@@ -13,6 +13,35 @@ use std::path::PathBuf;
 
 const MARKER: &str = "// oracle: ";
 
+/// Carried items the oracle changed at the 0.172 repin (oracle-0172: a repin
+/// takes no feature work and moves neither `BACKEND_REF` nor `RTWK_REF`):
+/// `(file, kind, name, why the item stays as it is)`. An entry holds only
+/// while the drift does: the carried item still differs from the oracle's
+/// (or the oracle's item is gone), and the marker is still in `core/src`; a
+/// carried item that equals the oracle again, or a marker that went, fails
+/// here until its entry goes.
+const KNOWN_DRIFT: &[(&str, &str, &str, &str)] = &[
+    (
+        "agents_overview_discovery.rs",
+        "fn",
+        "matches_query",
+        "0.172 matches the thread id and the git branch too and formats `&thread.cwd` \
+         with `{}`; the backend pin (e8ddca3f, 0.170-780 + BP-1) has `Thread.cwd: \
+         AbsolutePathBuf`, which has no Display (0.172 protocol: `LegacyAppPathString`), \
+         so the item cannot be carried verbatim until the dependency migration",
+    ),
+    (
+        "agents_overview_discovery.rs",
+        "fn",
+        "is_overview_thread",
+        "0.172 split it into `is_visible_in_agents_overview` (hides a thread attached \
+         to another one) and `is_overview_root`, with `ThreadListParams.included_thread_ids` \
+         and the backend id of each search page beside them; the pin has no \
+         `included_thread_ids`, and the agents slice carries the new items with the \
+         dependency migration",
+    ),
+];
+
 fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     for entry in fs::read_dir(dir).expect("read dir").flatten() {
         let path = entry.path();
@@ -109,6 +138,7 @@ fn carried_fragments_equal_the_oracle() {
     let mut files = Vec::new();
     rust_files(&root.join("core/src"), &mut files);
     let mut checked = 0;
+    let mut seen: Vec<usize> = Vec::new();
     let mut failures = Vec::new();
     for file in files {
         let text = fs::read_to_string(&file).expect("read");
@@ -124,17 +154,38 @@ fn carried_fragments_equal_the_oracle() {
             let oracle_path = root.join("../tui/src/app").join(source);
             let oracle = fs::read_to_string(&oracle_path)
                 .unwrap_or_else(|error| panic!("{}: {error}", oracle_path.display()));
+            let known = KNOWN_DRIFT
+                .iter()
+                .position(|(file, k, n, _)| *file == source && *k == kind && *n == name);
+            if let Some(known) = known {
+                seen.push(known);
+            }
             let Some(expected) = oracle_item(&oracle, kind, name) else {
-                failures.push(format!("{source}: no `{kind} {name}` in the oracle"));
+                if known.is_none() {
+                    failures.push(format!("{source}: no `{kind} {name}` in the oracle"));
+                }
                 continue;
             };
             let have = carried_item(&lines, index);
-            if normalise(&have) != normalise(&expected) {
-                failures.push(format!(
+            let drifted = normalise(&have) != normalise(&expected);
+            match (drifted, known) {
+                (true, None) => failures.push(format!(
                     "{source} {kind} {name} drifted\n--- carried\n{have}\n--- oracle\n{expected}"
-                ));
+                )),
+                (false, Some(_)) => failures.push(format!(
+                    "{source} {kind} {name} equals the oracle again: drop its KNOWN_DRIFT entry"
+                )),
+                (true, Some(_)) => continue,
+                (false, None) => {}
             }
             checked += 1;
+        }
+    }
+    for (at, (file, kind, name, _)) in KNOWN_DRIFT.iter().enumerate() {
+        if !seen.contains(&at) {
+            failures.push(format!(
+                "{file} {kind} {name}: KNOWN_DRIFT names a carried item that is gone"
+            ));
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));

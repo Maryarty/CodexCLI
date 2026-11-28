@@ -17,6 +17,14 @@ fn oracle(path: &str) -> String {
     std::fs::read_to_string(&full).unwrap_or_else(|e| panic!("{full}: {e}"))
 }
 
+/// Variants the oracle's enum has since 0.172 that the port does not carry
+/// yet: the repin (oracle-0172) takes no feature work, so `/rc` (manage
+/// remote control for the local background server) waits for its slice. The
+/// oracle's order and strings are compared without them, and
+/// `the_commands_the_repin_left_out_are_absent` fails once one is carried, so
+/// the entry cannot outlive the port of the command.
+const NOT_CARRIED_FROM_0_172: &[&str] = &["Rc"];
+
 /// `(variant, to_string, serializes)` of the oracle's enum, in order.
 fn oracle_variants() -> Vec<(String, Option<String>, Vec<String>)> {
     let text = oracle("slash_command.rs");
@@ -38,14 +46,37 @@ fn oracle_variants() -> Vec<(String, Option<String>, Vec<String>)> {
             }
         } else if line.is_empty() || line.starts_with("//") || line.starts_with('#') {
         } else if let Some(name) = line.strip_suffix(',') {
-            out.push((
+            let entry = (
                 name.to_string(),
                 to_string.take(),
                 std::mem::take(&mut serialize),
-            ));
+            );
+            if !NOT_CARRIED_FROM_0_172.contains(&name) {
+                out.push(entry);
+            }
         }
     }
     out
+}
+
+/// The other half of `NOT_CARRIED_FROM_0_172`: the oracle has the variants,
+/// the port has none of them, by name or by string. A port of one is the end
+/// of its entry.
+#[test]
+fn the_commands_the_repin_left_out_are_absent() {
+    let text = oracle("slash_command.rs");
+    for name in NOT_CARRIED_FROM_0_172 {
+        assert!(
+            text.contains(&format!("    {name},")),
+            "the oracle has no {name} any more: drop the entry"
+        );
+        assert!(
+            SlashCommand::ALL.iter().all(|c| format!("{c:?}") != *name),
+            "{name} is carried: drop the entry"
+        );
+    }
+    assert_eq!(SlashCommand::parse("rc"), None);
+    assert_eq!(SlashCommand::parse("remote"), None);
 }
 
 fn kebab(name: &str) -> String {
@@ -1449,7 +1480,9 @@ fn available_during_task_equals_the_oracles_arms() {
         );
         if let Some(verdict) = verdict {
             for name in names.drain(..) {
-                expected.insert(name, verdict);
+                if !NOT_CARRIED_FROM_0_172.contains(&name.as_str()) {
+                    expected.insert(name, verdict);
+                }
             }
         }
     }
