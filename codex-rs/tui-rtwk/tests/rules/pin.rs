@@ -103,21 +103,53 @@ fn table(manifest: &str, header: &str) -> String {
     out.trim_end().to_string()
 }
 
-/// ADR-001: codex-rs's patches are not applied to another workspace, so
-/// ours copies them verbatim and this test diffs the two.
+/// The directory of the backend pin (`codex-rs` at `BACKEND_REF`), read from the manifest's first
+/// backend path.
+fn backend_root() -> PathBuf {
+    let (_, first) = backend_paths().into_iter().next().expect("a backend crate");
+    let s = first.to_string_lossy().into_owned();
+    let pin = backend_pin();
+    PathBuf::from(&s[..s.find(&pin).expect("pin") + pin.len()])
+}
+
+const PATCH_HEADERS: [&str; 2] = [
+    "[patch.crates-io]",
+    "[patch.\"ssh://git@github.com/openai-oss-forks/tungstenite-rs.git\"]",
+];
+
+/// ADR-001: the patches of the workspace the port builds against are not applied to ours, so ours
+/// copies them verbatim and this test diffs the two. That workspace is the backend pin (`codex-rs`
+/// at `BACKEND_REF`), not `codex-rs/` of this tree: since the oracle re-pin to 0.172 (oracle-0172)
+/// the tree holds the tag's `codex-rs`, whose tables are newer than the pin's, and the pin does not
+/// move with the oracle.
 #[test]
-fn the_patch_tables_are_codex_rs_s_verbatim() {
+fn the_patch_tables_are_the_backend_pins_verbatim() {
+    let pin = std::fs::read_to_string(backend_root().join("Cargo.toml")).expect("pin Cargo.toml");
+    for header in PATCH_HEADERS {
+        let theirs = table(&pin, header);
+        assert!(theirs.lines().count() > 1, "{header} missing in the pin");
+        assert_eq!(table(&manifest(), header), theirs, "{header} differs");
+    }
+}
+
+/// The blocker of the dependency migration, kept visible (oracle-0172): `codex-rs/` of this tree is
+/// the oracle's tag (0.172) and its patch tables (crossterm, tokio-tungstenite, tungstenite
+/// revisions) are not the pin's, which is the port's. This fails when the two agree again, i.e.
+/// when `BACKEND_REF` has moved to a pin of the oracle's release: then the test goes and
+/// `the_patch_tables_are_the_backend_pins_verbatim` is the only one left.
+#[test]
+fn the_oracle_trees_patch_tables_still_differ_from_the_pin_until_the_migration() {
     let outer =
         std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../Cargo.toml"))
             .expect("codex-rs/Cargo.toml");
-    for header in [
-        "[patch.crates-io]",
-        "[patch.\"ssh://git@github.com/openai-oss-forks/tungstenite-rs.git\"]",
-    ] {
-        let theirs = table(&outer, header);
-        assert!(theirs.lines().count() > 1, "{header} missing in codex-rs");
-        assert_eq!(table(&manifest(), header), theirs, "{header} differs");
-    }
+    let differing = PATCH_HEADERS
+        .iter()
+        .filter(|header| table(&outer, header) != table(&manifest(), header))
+        .count();
+    assert!(
+        differing > 0,
+        "codex-rs/ of this tree and the pin agree: drop this test"
+    );
 }
 
 /// The backend pin (docs/rtwk-port/README.md): every codex backend crate is a

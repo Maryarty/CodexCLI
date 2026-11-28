@@ -629,10 +629,9 @@ fn cyber_policy_error_event_narrow_snapshot() {
         kit::Owner::ChatLive,
         "oracle 0.172 changed the snapshot cyber_policy_error_event_narrow_snapshot; the port fails: cyber_policy_error_event_narrow_snapshot: ours (right) differs from the oracle (left)",
     );
-    kit::delta(
-        Owner::ChatLive,
-        "G49 (TextWrap::Word does not break after `/`): the cell is drawn and its prose rows equal; the two links wrap at the width (`https://help.openai.com/en/artic` / `les/20001326`) where the oracle breaks after `https://`, `en/` and `enterprise-`",
-    );
+    // At 0.170 this test was a kit::delta (G49, TextWrap::Word does not break after `/`: the
+    // two links wrapped at the width where the oracle breaks after `https://`, `en/` and
+    // `enterprise-`); the 0.172 link differs first, so the verdict is pending until both go.
     let mut s = Screen::build(Owner::ChatLive).size(36, 20).live().open();
     s.feed(&refusal("turn-1", CYBER));
     s.assert_snap_region("cyber_policy_error_event_narrow_snapshot", info_row(&s), 0);

@@ -87,8 +87,7 @@ fn every_description_is_the_oracles_text() {
             .find(|c| format!("{c:?}") == *variant);
         let drawn = command.map(|c| strings::description(Lang::En, c));
         assert_eq!(
-            drawn.as_deref(),
-            *ours,
+            drawn, *ours,
             "{variant}: the port caught up with the oracle, drop the entry"
         );
     }

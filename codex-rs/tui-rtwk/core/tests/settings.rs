@@ -1186,7 +1186,10 @@ mod writes {
 #[test]
 fn a_pet_picked_is_written_to_the_config_as_tui_pet() {
     let mut rig = Rig::play(EMPTY).expect("plays");
-    let commands = send(&mut rig, SettingsIntent::Request(Edit::PetSelected("codex".into())));
+    let commands = send(
+        &mut rig,
+        SettingsIntent::Request(Edit::PetSelected("codex".into())),
+    );
     let (request, edits) = config_write(&commands).expect("the pick is a write of the config");
     assert_eq!(edits, vec![("tui.pet".to_owned(), "codex".into())]);
     written(&mut rig, request, Ok(()));
@@ -1203,7 +1206,10 @@ fn a_pet_picked_is_written_to_the_config_as_tui_pet() {
 #[test]
 fn a_pet_the_config_refuses_is_said_in_the_history() {
     let mut rig = Rig::play(EMPTY).expect("plays");
-    let commands = send(&mut rig, SettingsIntent::Request(Edit::PetSelected("codex".into())));
+    let commands = send(
+        &mut rig,
+        SettingsIntent::Request(Edit::PetSelected("codex".into())),
+    );
     let (request, _) = config_write(&commands).expect("a write");
     written(&mut rig, request, Err("read-only".into()));
     let commands = send(
