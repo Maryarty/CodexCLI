@@ -358,7 +358,7 @@
 | Ctrl+G — внешний редактор | ❌ | в keymap/catalogue.rs есть, обработчика и запуска $EDITOR нет | — | chunk-composer-states |
 | Ctrl+V / Alt+V — вставка картинки | 🟡 | `Ask::ClipboardImage` обслуживается (см. строку composer); с настоящим буфером в бинаре не гонялось | — | chunk-composer-images (сделана) |
 | Ctrl+L — очистить терминал | ❌ | в keymap/catalogue.rs есть, обработчика в session_page нет | — | задачи нет (chunk-commands завершена) |
-| Ctrl+Z — suspend | ✅ | корневая дверь `EditingKeys` (`app/terminal_effects.rs`) останавливает приложение для шелла (`suspend_to_shell` rtwk, как `job_control.rs` оракула); ближние двери пропускают клавишу (`press::yielding`), поле не берёт её как undo; остановка и `fg` (экран восстановлен в alt-screen и inline) в pty не проверены: в грамматике сценариев нет шага с сигналом | `pages::suspend` | chat-notify-suspend |
+| Ctrl+Z — suspend | ✅ | корневая дверь `EditingKeys` (`app/terminal_effects.rs`) останавливает приложение для шелла (`suspend_to_shell` rtwk, как `job_control.rs` оракула); ближние двери пропускают клавишу (`press::yielding`), поле не берёт её как undo; остановка и `fg` (экран восстановлен в alt-screen и inline) в pty не проверены: в грамматике сценариев нет шага с сигналом | `screens::suspend` | chat-notify-suspend |
 | Ctrl+X — leader (Ctrl+X b — смена бэкенда) | 🟡 | leader живёт только для баннера | — | chunk-live-banner-fallback |
 | ? — оверлей шорткатов | ✅ | — | — | — |
 | Left на пустом composer — Agents | ✅ | — | — | — |

@@ -1,4 +1,3 @@
-// test root: pages
 //! Ctrl+Z stops the app for the shell wherever the key is read (oracle `tui/job_control.rs`, read
 //! in `tui/event_stream.rs` before any view): in the composer, which would take it for its undo,
 //! in Vim's Normal mode and in the history search. The headless terminal is no process terminal,
