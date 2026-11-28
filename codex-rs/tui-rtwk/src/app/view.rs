@@ -97,7 +97,7 @@ pub fn view(app: &UiApp, cx: &mut ViewCx<'_, '_, UiApp>) -> AnyWidget {
         interrupt: cx.on_with(|app: &mut UiApp, id: ThreadId, _cx| {
             app.send(AppEv::Intent(Intent::Interrupt(id)));
         }),
-        quit: cx.on(|_, cx| cx.quit()),
+        quit: cx.on(|app: &mut UiApp, cx| app.quit(cx)),
         cycle: cx.on(|app: &mut UiApp, _cx| app.send(AppEv::Intent(Intent::CycleBackend))),
         copy: cx.on_with(|app: &mut UiApp, job: CopyJob, _cx| {
             let (request, ask) = app.ui.copies.ask(&job);

@@ -10,6 +10,9 @@ use std::path::Path;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::Mutex;
+use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::Ordering;
+use std::time::Duration;
 
 use rtwk::app::AppCx;
 use rtwk::overlay::DialogResult;
@@ -64,30 +67,117 @@ pub type IngressTx = UnboundedSender<Ingress>;
 /// runtime.
 pub type BackendTask = Pin<Box<dyn Future<Output = ()> + Send>>;
 
+/// How long a quit waits for the commands already sent to settle on their backend (the oracle's
+/// shutdown awaits its last requests the same way, and no longer than this).
+pub const SHUTDOWN_WAIT: Duration = Duration::from_secs(5);
+
+/// The commands the shell has sent and their backend has not settled yet: quitting waits until
+/// there are none (bounded by [`SHUTDOWN_WAIT`]), so the last commands of an apply, a login's
+/// cancel before all, reach the server before the backend's task is dropped with the app.
+#[derive(Clone, Debug, Default)]
+pub struct Outstanding(Arc<Pending>);
+
+#[derive(Debug, Default)]
+struct Pending {
+    open: AtomicUsize,
+    settled: tokio::sync::Notify,
+}
+
+impl Outstanding {
+    /// One more command is on its way.
+    fn issue(&self) -> Held {
+        self.0.open.fetch_add(1, Ordering::SeqCst);
+        Held(self.clone())
+    }
+
+    /// Every command sent has settled.
+    pub fn is_idle(&self) -> bool {
+        self.0.open.load(Ordering::SeqCst) == 0
+    }
+
+    /// Resolves when every command sent has settled.
+    pub async fn idle(&self) {
+        loop {
+            let settled = self.0.settled.notified();
+            tokio::pin!(settled);
+            // Registered before the count is read: a command that settles in between wakes it.
+            settled.as_mut().enable();
+            if self.is_idle() {
+                return;
+            }
+            settled.await;
+        }
+    }
+}
+
+/// A command's hold on the quit: a connector keeps it until the command's work is done (the
+/// reply is in, the request is sent) and drops it then, or with the work if that is dropped.
+#[derive(Debug)]
+pub struct Held(Outstanding);
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        if self.0.0.open.fetch_sub(1, Ordering::SeqCst) == 1 {
+            self.0.0.settled.notify_waiters();
+        }
+    }
+}
+
 /// A queued command with the request handle it is allowed to use. Local work has no such stamp.
 pub struct Dispatch {
     command: Command,
     address: Option<Address>,
+    held: Option<Held>,
 }
 
 impl Dispatch {
     pub fn new(command: Command, address: Option<Address>) -> Self {
-        Self { command, address }
+        Self {
+            command,
+            address,
+            held: None,
+        }
+    }
+
+    /// As `new`, the quit waiting for it (see [`Held`]).
+    fn counted(command: Command, address: Option<Address>, outstanding: &Outstanding) -> Self {
+        Self {
+            command,
+            address,
+            held: Some(outstanding.issue()),
+        }
     }
 
     /// Open the envelope just before selecting a handle. Its reply retains that handle's epoch.
+    /// The quit stops waiting for the command here: for a connector that settles it later
+    /// (`on_held`) the work is its own.
     pub fn on(
         self,
         backend: BackendId,
         transport_epoch: ConnEpoch,
     ) -> Option<(Command, Option<ConnEpoch>)> {
+        self.on_held(backend, transport_epoch)
+            .map(|(command, stamp, _)| (command, stamp))
+    }
+
+    /// As `on`, with the command's hold on the quit: the connector keeps it until the work is
+    /// done. None for a command of a stale handle (nothing to wait for).
+    pub fn on_held(
+        self,
+        backend: BackendId,
+        transport_epoch: ConnEpoch,
+    ) -> Option<(Command, Option<ConnEpoch>, Option<Held>)> {
         if self
             .address
             .is_some_and(|address| address.backend != backend || address.epoch != transport_epoch)
         {
             return None;
         }
-        Some((self.command, self.address.map(|address| address.epoch)))
+        Some((
+            self.command,
+            self.address.map(|address| address.epoch),
+            self.held,
+        ))
     }
 }
 
@@ -97,8 +187,19 @@ pub async fn next_dispatch(
     backend: BackendId,
     transport_epoch: ConnEpoch,
 ) -> Option<(Command, Option<ConnEpoch>)> {
+    next_dispatch_held(commands, backend, transport_epoch)
+        .await
+        .map(|(command, stamp, _)| (command, stamp))
+}
+
+/// As `next_dispatch`, with the command's [`Held`]: the quit waits while the connector keeps it.
+pub async fn next_dispatch_held(
+    commands: &mut UnboundedReceiver<Dispatch>,
+    backend: BackendId,
+    transport_epoch: ConnEpoch,
+) -> Option<(Command, Option<ConnEpoch>, Option<Held>)> {
     while let Some(dispatch) = commands.recv().await {
-        if let Some(command) = dispatch.on(backend, transport_epoch) {
+        if let Some(command) = dispatch.on_held(backend, transport_epoch) {
             return Some(command);
         }
     }
@@ -177,6 +278,12 @@ pub struct Link {
     pub(crate) clock: Arc<dyn Clock>,
     /// The nearest moment the app wants the clock told, as of its last step, for the timer.
     pub(crate) wake: Option<watch::Sender<Option<Wake>>>,
+    /// The commands sent that no backend has settled yet (the quit waits for them).
+    pub(crate) outstanding: Outstanding,
+    /// How long the quit waits for them.
+    pub(crate) shutdown_wait: Duration,
+    /// A quit is waiting for the commands.
+    pub(crate) leaving: bool,
 }
 
 impl Link {
@@ -189,7 +296,16 @@ impl Link {
             other_commands: BTreeMap::new(),
             clock: Arc::new(WallClock),
             wake: None,
+            outstanding: Outstanding::default(),
+            shutdown_wait: SHUTDOWN_WAIT,
+            leaving: false,
         }
+    }
+
+    /// The quit waits at most `wait` for the commands sent (the default is [`SHUTDOWN_WAIT`]).
+    pub fn with_shutdown_wait(mut self, wait: Duration) -> Self {
+        self.shutdown_wait = wait;
+        self
     }
 
     /// Reads the time from `clock` instead of the wall clock.
@@ -330,13 +446,36 @@ pub fn run_effects(app: &UiApp, fx: AppFx) {
         let Some((backend, address)) = app.core.dispatch_route(&command, tell) else {
             continue;
         };
-        let dispatch = Dispatch::new(command, address);
+        let dispatch = Dispatch::counted(command, address, &app.link.outstanding);
         if let Some(target) = app.link.other_commands.get(&backend) {
             let _ = target.send(dispatch);
         } else if backend == BackendId::default() {
             let _ = commands.send(dispatch);
         }
     }
+}
+
+/// Ends the app once the commands already sent have settled on their backends, but no later
+/// than the link's shutdown wait: the quit of a page, `Intent::Exit` and `/quit` come here after
+/// their effects went out (`run_effects`), and the backend's task is dropped with the app, so a
+/// command the server has not taken by then is lost. With nothing outstanding the app ends at
+/// once.
+pub fn quit(app: &mut UiApp, cx: &mut AppCx<'_, '_, UiApp>) {
+    if app.link.outstanding.is_idle() {
+        cx.quit();
+        return;
+    }
+    if std::mem::replace(&mut app.link.leaving, true) {
+        return;
+    }
+    let outstanding = app.link.outstanding.clone();
+    let wait = app.link.shutdown_wait;
+    cx.spawn_tokio(
+        async move {
+            let _ = tokio::time::timeout(wait, outstanding.idle()).await;
+        },
+        |_, (), cx| cx.quit(),
+    );
 }
 
 /// Puts an event into the ingress under `ingress.epoch`.

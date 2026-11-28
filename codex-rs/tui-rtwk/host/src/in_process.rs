@@ -78,9 +78,10 @@ use codex_tui_rtwk::services::exec::AppServerExec;
 use codex_tui_rtwk::services::shell::BackendTask;
 use codex_tui_rtwk::services::shell::Connector;
 use codex_tui_rtwk::services::shell::Dispatch;
+use codex_tui_rtwk::services::shell::Held;
 use codex_tui_rtwk::services::shell::IngressTx;
 use codex_tui_rtwk::services::shell::emit;
-use codex_tui_rtwk::services::shell::next_dispatch;
+use codex_tui_rtwk::services::shell::next_dispatch_held;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use futures::StreamExt;
 use futures::stream::FuturesUnordered;
@@ -131,6 +132,17 @@ impl<T> Drop for HandBack<T> {
             let _ = to.send(value);
         }
     }
+}
+
+/// `job` with the command's hold on the quit: it ends with the job, done or dropped (a quit waits
+/// for the commands of the last apply to settle, so a login's cancel is answered before the app
+/// and this future go).
+fn holding<T: Send + 'static>(job: Boxed<T>, held: Option<Held>) -> Boxed<T> {
+    Box::pin(async move {
+        let done = job.await;
+        drop(held);
+        done
+    })
 }
 
 /// What the in-process client is started with, for `config`.
@@ -721,19 +733,20 @@ async fn run(
                 }
                 Some(AppServerEvent::ThreadStreamReconnected(_)) => {}
             },
-            command = next_dispatch(&mut commands, backend, transport_epoch) => match command {
+            command = next_dispatch_held(&mut commands, backend, transport_epoch) => match command {
                 None => break,
-                Some((Command::RejectRequest { key, .. }, _)) => {
+                // The quit waits while a command's hold lives: the arm's, or its job's.
+                Some((Command::RejectRequest { key, .. }, _, _held)) => {
                     if key.epoch == request_epoch {
                         reject(client, &key).await;
                     }
                 }
-                Some((Command::ResolveRequest { key, result, .. }, _)) => {
+                Some((Command::ResolveRequest { key, result, .. }, _, _held)) => {
                     if key.epoch == request_epoch && let Some(ev) = resolve(client, key, result).await {
                         emit(&ingress, epoch, ev);
                     }
                 }
-                Some((command, reply_epoch)) => {
+                Some((command, reply_epoch, held)) => {
                     if !thread_asked && asks_thread(&command) {
                         thread_asked = true;
                         let (effects, ingress) = (effects.clone(), ingress.clone());
@@ -784,7 +797,7 @@ async fn run(
                             None,
                         ),
                     };
-                    let job = latest.wrap(&command, job);
+                    let job = holding(latest.wrap(&command, job), held);
                     let ticket = command.host_ticket();
                     if reply_epoch.is_some() {
                         transport_work.push(Box::pin(async move { (ticket, job.await) }));
@@ -1769,6 +1782,7 @@ pub(crate) async fn resolve(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use codex_tui_rtwk::services::shell::next_dispatch;
 
     #[tokio::test]
     async fn spoken_paths_of_a_local_workspace_are_answered_and_a_missing_workspace_has_none()

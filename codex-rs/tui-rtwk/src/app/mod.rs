@@ -226,6 +226,13 @@ impl UiApp {
         self
     }
 
+    /// A quit waits at most `wait` for the commands already sent to settle on their backend
+    /// (the default is `shell::SHUTDOWN_WAIT`): a test of that bound makes it short.
+    pub fn with_shutdown_wait(mut self, wait: std::time::Duration) -> Self {
+        self.link = self.link.with_shutdown_wait(wait);
+        self
+    }
+
     pub fn with_lang(mut self, lang: Lang) -> Self {
         self.ui.lang = lang;
         self
@@ -263,8 +270,15 @@ impl UiApp {
         }
         shell::run_effects(self, fx);
         if ends {
-            cx.quit();
+            self.quit(cx);
         }
+    }
+
+    /// The app ends once the commands it has sent have settled on their backends (bounded by the
+    /// shutdown wait): a page's quit and `/quit` come here after their effects went out, and the
+    /// backend's task is dropped with the app (`shell::quit`).
+    pub fn quit(&mut self, cx: &mut AppCx<'_, '_, UiApp>) {
+        shell::quit(self, cx);
     }
 
     /// The unsent text of the blank thread goes into the host's slot before the app ends: the

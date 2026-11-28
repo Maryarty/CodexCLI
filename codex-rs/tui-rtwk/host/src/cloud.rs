@@ -49,7 +49,7 @@ use codex_tui_rtwk::services::shell::Connector;
 use codex_tui_rtwk::services::shell::Dispatch;
 use codex_tui_rtwk::services::shell::IngressTx;
 use codex_tui_rtwk::services::shell::emit_from;
-use codex_tui_rtwk::services::shell::next_dispatch;
+use codex_tui_rtwk::services::shell::next_dispatch_held;
 use futures::StreamExt;
 use futures::stream::FuturesUnordered;
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -150,14 +150,14 @@ async fn run(
                     emit_from(&ingress, spec.id, epoch, AppEv::Backend(BackendEv::StreamRestored(ThreadId::new(&thread))));
                 }
             },
-            command = next_dispatch(&mut commands, spec.id, epoch) => match command {
+            command = next_dispatch_held(&mut commands, spec.id, epoch) => match command {
                 None => break,
-                Some((Command::RejectRequest { key, .. }, _)) => {
+                Some((Command::RejectRequest { key, .. }, _, _held)) => {
                     if key.epoch == epoch {
                         reject(&client, &key).await;
                     }
                 }
-                Some((Command::ResolveRequest { key, result, .. }, _)) => {
+                Some((Command::ResolveRequest { key, result, .. }, _, _held)) => {
                     if key.epoch == epoch && let Some(ev) = resolve(&client, key, result).await {
                         emit_from(&ingress, spec.id, epoch, ev);
                     }
@@ -168,7 +168,7 @@ async fn run(
                 Some((Command::Effect {
                     ask: HostAsk::ReconnectIdleThread { thread, error: IdleStreamError(error), .. },
                     ..
-                }, _)) => {
+                }, _, _held)) => {
                     let accepted = matches!(
                         &handle,
                         AppServerRequestHandle::Cloud(cloud) if cloud.reconnect_idle_thread(thread.as_str())
@@ -184,7 +184,7 @@ async fn run(
                         );
                     }
                 }
-                Some((command, _)) => {
+                Some((command, _, held)) => {
                     let job = work(
                         command.clone(),
                         handle.clone(),
@@ -194,7 +194,13 @@ async fn run(
                         spec.model.clone(),
                         None,
                     );
-                    inflight.push(latest.wrap(&command, job));
+                    // The quit waits while the command's hold lives (`shell::quit`).
+                    let job = latest.wrap(&command, job);
+                    inflight.push(Box::pin(async move {
+                        let done = job.await;
+                        drop(held);
+                        done
+                    }));
                 }
             },
             Some(done) = inflight.next(), if !inflight.is_empty() => {
