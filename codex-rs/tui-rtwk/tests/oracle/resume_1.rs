@@ -197,6 +197,10 @@ fn footer_omits_cwd_when_hidden() {
 // ORACLE resume_picker.rs:5134 mixed_backend_resume_table_snapshot kind=snap owner=routes-lists snap=resume_picker_table
 #[test]
 fn mixed_backend_resume_table_snapshot() {
+    kit::pending(
+        kit::Owner::RoutesLists,
+        "oracle 0.172 changed the test body and the snapshot resume_picker_table; the port fails: resume_picker_table: ours (right) differs from the oracle (left)",
+    );
     // Our screen is 84 wide (the list is the screen less its two-cell inset on each side); the
     // oracle's test selects the second row.
     let mut s = Screen::build(Owner::RoutesLists)

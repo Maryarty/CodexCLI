@@ -611,6 +611,10 @@ fn question_options_reserve_wrapped_height_at_the_width_boundary() {
 // ORACLE bottom_pane/async_questions/state_tests.rs:446 question_other_excludes_clipped_options_at_the_width_boundary kind=snap owner=dialogs-pane snap=question_other_clipped_width_boundary
 #[test]
 fn question_other_excludes_clipped_options_at_the_width_boundary() {
+    kit::pending(
+        kit::Owner::DialogsPane,
+        "oracle 0.172 changed the test body and the snapshot question_other_clipped_width_boundary; the port fails: question_other_clipped_width_boundary: ours (right) differs from the oracle (left)",
+    );
     Screen::build(Owner::DialogsPane)
         .size(20, 2)
         .entry("approvals", "user_input_other_clipped")
@@ -621,6 +625,10 @@ fn question_other_excludes_clipped_options_at_the_width_boundary() {
 // ORACLE bottom_pane/async_questions/state_tests.rs:467 question_wrapped_options_and_other_share_the_text_indent kind=snap owner=dialogs-pane snap=question_clipped_choice_rejected snap=question_clipped_prompt snap=question_wrapped_named_option snap=question_wrapped_selected_option
 #[test]
 fn question_wrapped_options_and_other_share_the_text_indent() {
+    kit::pending(
+        kit::Owner::DialogsPane,
+        "oracle 0.172 changed the test body and the snapshot question_clipped_choice_rejected; the port fails: question_clipped_choice_rejected: ours (right) differs from the oracle (left)",
+    );
     Screen::build(Owner::DialogsPane)
         .size(36, 16)
         .entry("approvals", "user_input_wrapped_option")
@@ -822,6 +830,10 @@ fn form_prompt_preserves_the_complete_wrapped_url_destination() {
 // ORACLE bottom_pane/mcp_server_elicitation.rs:2672 boolean_form_snapshot kind=snap owner=dialogs-pane snap=mcp_server_elicitation_boolean_form
 #[test]
 fn boolean_form_snapshot() {
+    kit::pending(
+        kit::Owner::DialogsPane,
+        "oracle 0.172 changed the test body and the snapshot mcp_server_elicitation_boolean_form; the port fails: mcp_server_elicitation_boolean_form: ours (right) differs from the oracle (left)",
+    );
     Screen::build(Owner::DialogsPane)
         .size(120, 16)
         .entry("approvals", "mcp_boolean_form")

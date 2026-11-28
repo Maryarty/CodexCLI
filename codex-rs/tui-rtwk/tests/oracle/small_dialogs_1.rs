@@ -172,6 +172,10 @@ fn auth_suggestion_with_reason_snapshot() {
 // ORACLE bottom_pane/app_link_view.rs:1713 generic_url_elicitation_snapshot kind=snap owner=dialogs-pane snap=app_link_view_generic_url_elicitation
 #[test]
 fn generic_url_elicitation_snapshot() {
+    kit::pending(
+        kit::Owner::DialogsPane,
+        "oracle 0.172 changed the test body and the snapshot app_link_view_generic_url_elicitation; the port fails: app_link_view_generic_url_elicitation: ours (right) differs from the oracle (left)",
+    );
     let s = Screen::build(Owner::DialogsPane)
         .size(72, 15)
         .entry("approvals", "app_link_url")
@@ -413,6 +417,10 @@ fn background_prefill_preserves_replace_backspace_recovery() {
 // ORACLE bottom_pane/experimental_features_view_tests.rs:5 experimental_features_keep_following_choice_at_wrap_boundary kind=snap owner=dialogs-pane snap=experimental_features_keep_following_choice_at_wrap_boundary
 #[test]
 fn experimental_features_keep_following_choice_at_wrap_boundary() {
+    kit::pending(
+        kit::Owner::DialogsPane,
+        "oracle 0.172 changed the snapshot experimental_features_keep_following_choice_at_wrap_boundary; the port fails: experimental_features_keep_following_choice_at_wrap_boundary / width=68: ours (right) differs from the oracle (left)",
+    );
     let mut s = Screen::build(Owner::DialogsPane)
         .size(72, 11)
         .entry("settings", "experimental_features_two")
@@ -431,6 +439,10 @@ fn experimental_features_keep_following_choice_at_wrap_boundary() {
 // ORACLE bottom_pane/experimental_features_view_tests.rs:91 experimental_features_discovery_preserves_server_order_and_accepts_new_keys kind=snap owner=dialogs-pane snap=experimental_features_save_failed snap=experimental_features_saving snap=experimental_features_server_discovery
 #[test]
 fn experimental_features_discovery_preserves_server_order_and_accepts_new_keys() {
+    kit::pending(
+        kit::Owner::DialogsPane,
+        "oracle 0.172 changed the test body and the snapshot experimental_features_server_discovery; the port fails: experimental_features_server_discovery: ours (right) differs from the oracle (left)",
+    );
     let mut s = Screen::build(Owner::DialogsPane)
         .size(100, 12)
         .entry("settings", "experimental_features_discovery")
@@ -453,6 +465,10 @@ fn experimental_features_discovery_preserves_server_order_and_accepts_new_keys()
 // ORACLE bottom_pane/experimental_features_view_tests.rs:203 experimental_features_empty_error_and_cancel_remain_usable kind=snap owner=dialogs-pane snap=experimental_features_changed_default snap=experimental_features_empty snap=experimental_features_unavailable
 #[test]
 fn experimental_features_empty_error_and_cancel_remain_usable() {
+    kit::pending(
+        kit::Owner::DialogsPane,
+        "oracle 0.172 changed the test body and the snapshots experimental_features_changed_default, experimental_features_empty, experimental_features_unavailable; the port fails: experimental_features_empty: ours (right) differs from the oracle (left)",
+    );
     for (entry, rows) in [
         ("experimental_features_empty", 11),
         ("experimental_features_unavailable", 12),

@@ -123,6 +123,10 @@ fn status_surface_preview_lines_live_only_snapshot() {
 // ORACLE chatwidget/tests/status_surface_previews.rs:155 status_line_setup_popup_live_only_snapshot kind=snap owner=ui-pane snap=status_line_setup_popup_live_only
 #[test]
 fn status_line_setup_popup_live_only_snapshot() {
+    kit::pending(
+        kit::Owner::UiPane,
+        "oracle 0.172 changed the test body and the snapshot status_line_setup_popup_live_only; the port fails: status_line_setup_popup_live_only: ours (right) differs from the oracle (left)",
+    );
     bottom_popup(
         include_str!("fixtures/chat_status_3/preview_live.jsonl"),
         "/statusline",

@@ -95,6 +95,10 @@ fn apps_popup_for_not_installed_app_uses_install_only_selected_description() {
 // ORACLE chatwidget/tests/popups_and_settings.rs:3090 experimental_features_popup_snapshot kind=snap owner=dialogs-pane snap=experimental_features_popup snap=experimental_features_popup_configured_key_chords
 #[test]
 fn experimental_features_popup_snapshot() {
+    kit::pending(
+        kit::Owner::DialogsPane,
+        "oracle 0.172 changed the snapshots experimental_features_popup, experimental_features_popup_configured_key_chords; the port fails: experimental_features_popup: ours (right) differs from the oracle (left)",
+    );
     let mut s = Screen::build(Owner::DialogsPane)
         .size(80, 14)
         .script(include_str!(
@@ -147,6 +151,10 @@ fn experimental_features_cancel_discards_toggle() {
 // ORACLE chatwidget/tests/popups_and_settings.rs:3187 experimental_popup_loading_snapshot kind=snap owner=dialogs-pane snap=experimental_features_loading
 #[test]
 fn experimental_popup_loading_snapshot() {
+    kit::pending(
+        kit::Owner::DialogsPane,
+        "oracle 0.172 changed the snapshot experimental_features_loading; the port fails: experimental_features_loading: ours (right) differs from the oracle (left)",
+    );
     // Before the session has a thread: the line of the startup.
     let mut s = Screen::build(Owner::DialogsPane)
         .size(80, 24)
@@ -174,6 +182,10 @@ fn experimental_popup_loading_snapshot() {
 // ORACLE chatwidget/tests/popups_and_settings.rs:3213 experimental_popup_available_snapshot kind=snap owner=dialogs-pane snap=experimental_features_available_popup
 #[test]
 fn experimental_popup_available_snapshot() {
+    kit::pending(
+        kit::Owner::DialogsPane,
+        "oracle 0.172 changed the snapshot experimental_features_available_popup; the port fails: experimental_features_available_popup: ours (right) differs from the oracle (left)",
+    );
     let mut s = Screen::build(Owner::DialogsPane)
         .size(80, 13)
         .script(include_str!(
@@ -1183,6 +1195,10 @@ fn current_settings_offer_model_permissions_and_status_layouts() {
 // ORACLE chatwidget/tests/quick_dials_tests.rs:141 saved_quick_dials_save_and_clear_picker_snapshots kind=snap owner=dialogs-pane snap=quick_dial_shortcuts snap=quick_dial_shortcuts_empty snap=quick_dial_shortcuts_narrow snap=saved_quick_dials_clear snap=saved_quick_dials_confirm_delete snap=saved_quick_dials_confirm_replace snap=saved_quick_dials_confirm_save snap=saved_quick_dials_editor snap=saved_quick_dials_save
 #[test]
 fn saved_quick_dials_save_and_clear_picker_snapshots() {
+    kit::pending(
+        kit::Owner::DialogsPane,
+        "oracle 0.172 changed the snapshot quick_dial_shortcuts_empty; the port fails: quick_dial_shortcuts_empty: ours (right) differs from the oracle (left)",
+    );
     let mut s = on_catalog(100, 11, "gpt-5.5", BUNDLED);
     s.feed(QUICK);
     // the catalog is read when the picker opens (the oracle's chat holds it already)

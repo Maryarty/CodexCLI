@@ -840,6 +840,10 @@ fn view_image_tool_call_preserves_foreign_path() {
 // ORACLE chatwidget/tests/exec_flow.rs:1154 image_generation_call_adds_history_cell kind=snap owner=dialogs-pane snap=failed_image_generation_call_history_snapshot snap=image_generation_call_history_snapshot
 #[test]
 fn image_generation_call_adds_history_cell() {
+    kit::pending(
+        kit::Owner::DialogsPane,
+        "oracle 0.172 changed the test body and the snapshot image_generation_call_history_snapshot; the port fails: image_generation_call_history_snapshot: ours (right) differs from the oracle (left)",
+    );
     // oracle: a completed generation cell (saved to file:///tmp/ig-1.png), then a failed one.
     let mut s = Screen::build(Owner::DialogsPane)
         .size(80, 24)

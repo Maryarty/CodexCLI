@@ -862,5 +862,5 @@ fn session_information_waits_for_older_pages_and_reappears_after_completion() {
     s.assert_absent("OpenAI Codex");
     s.history_page(rows(2), None);
     s.wheel_up(0, 0, 10);
-    s.assert_first_row(">_ OpenAI Codex (v0.170.0)");
+    s.assert_first_row(">_ OpenAI Codex (v0.172.0)");
 }

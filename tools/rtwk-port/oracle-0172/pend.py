@@ -48,7 +48,9 @@ def reds(path):
         text = '\n'.join([failure.text or '', case.findtext('system-out') or '', case.findtext('system-err') or ''])
         if re.search(r'PENDING\[|TODO\[port\]', text):
             continue
-        first = next((l.strip() for l in (failure.text or failure.get('message') or '').split('\n') if l.strip()), '')
+        lines = [l.strip() for l in (failure.text or failure.get('message') or '').split('\n') if l.strip()]
+        first = next((l for l in lines if not l.startswith("thread '")), '')
+        first = re.sub(r'^assertion failed: `\(left == right\)`: ', '', first)
         out.append((shard, test, first, text))
     return out
 

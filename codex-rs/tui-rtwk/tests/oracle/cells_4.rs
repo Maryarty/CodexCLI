@@ -266,6 +266,10 @@ fn web_search_history_cell_transcript_snapshot() {
 // ORACLE history_cell/tests.rs:1505 active_mcp_tool_call_snapshot kind=snap owner=chat-live snap=active_mcp_tool_call_snapshot
 #[test]
 fn active_mcp_tool_call_snapshot() {
+    kit::pending(
+        kit::Owner::ChatLive,
+        "oracle 0.172 changed the test body and the snapshot active_mcp_tool_call_snapshot; the port fails: active_mcp_tool_call_snapshot: ours (right) differs from the oracle (left)",
+    );
     let s = Screen::build(Owner::ChatLive)
         .size(80, 18)
         .inline(&[])

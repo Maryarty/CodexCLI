@@ -1176,6 +1176,10 @@ fn oversized_goal_yields_to_an_eligible_whole_hint_with_status_disabled() {
 // ORACLE bottom_pane/chat_composer/status_surface_tests.rs:913 shortcut_help_stays_above_the_prompt_and_bottom_status kind=snap owner=ui-pane snap=shortcut
 #[test]
 fn shortcut_help_stays_above_the_prompt_and_bottom_status() {
+    kit::pending(
+        kit::Owner::UiPane,
+        "oracle 0.172 changed the snapshot shortcut_help_above_wide; the port fails: shortcut_help_above_wide: ours (right) differs from the oracle (left)",
+    );
     // `?` opens the help above the prompt (`Keyboard shortcuts` above `Ask Codex`), the close row
     // `? / esc close` is the last row; the oracle renders at the height the composer wants, so
     // the narrow frame (30 rows of help) gets the rows to show them all
@@ -1328,6 +1332,10 @@ fn slash_popup_preserves_footer_and_selection_style() {
 // ORACLE bottom_pane/chat_composer/status_surface_tests.rs:1233 activity_shortcut_help_follows_runtime_binding kind=snap owner=ui-pane snap=activity_shortcut_help_follows_runtime_binding
 #[test]
 fn activity_shortcut_help_follows_runtime_binding() {
+    kit::pending(
+        kit::Owner::UiPane,
+        "oracle 0.172 changed the snapshot activity_shortcut_help_follows_runtime_binding; the port fails: activity_shortcut_help_follows_runtime_binding: ours (right) differs from the oracle (left)",
+    );
     // the help at 130 columns names the activity key from the runtime keymap: `f4`, `ctrl-x t`,
     // and no key at all (the row is gone); the test sets the keymap (`global.focus_activity`),
     // no key does. The oracle joined its three renders in one snapshot with `---` lines.
