@@ -6,9 +6,7 @@
 
 use rtwk::Handler;
 use rtwk::focus::{Focus, FocusNode, KeyEventResult, KeyPress};
-use rtwk::layout::{
-    BoxWidget, Column, CrossAxisAlignment, EdgeInsets, MainAxisSize, Padding,
-};
+use rtwk::layout::{BoxWidget, Column, CrossAxisAlignment, EdgeInsets, MainAxisSize, Padding};
 use rtwk::overlay::Dialog;
 use rtwk::style::{Span, Style};
 use rtwk::text::{Text, TextWrap};
@@ -111,10 +109,15 @@ impl State for CaptureState {
 
     fn init_state(&mut self, _: &Capture, cx: &mut Cx<'_, Self>) {
         let send = cx.local_sender();
-        self.node.set_on_key_event(Some(std::rc::Rc::new(move |_, key| {
-            send(Msg::Key(key));
-            KeyEventResult::Handled
-        })));
+        self.node
+            .set_on_key_event(Some(std::rc::Rc::new(move |_, key| {
+                // Ctrl+Z is the terminal's job control, not a key to bind (`ctrl-z is reserved`)
+                if press::is_suspend(&key) {
+                    return KeyEventResult::Ignored;
+                }
+                send(Msg::Key(key));
+                KeyEventResult::Handled
+            })));
     }
 
     fn dispose(&mut self) {

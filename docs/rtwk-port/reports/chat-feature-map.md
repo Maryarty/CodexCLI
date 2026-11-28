@@ -358,7 +358,7 @@
 | Ctrl+G — внешний редактор | ❌ | в keymap/catalogue.rs есть, обработчика и запуска $EDITOR нет | — | chunk-composer-states |
 | Ctrl+V / Alt+V — вставка картинки | 🟡 | `Ask::ClipboardImage` обслуживается (см. строку composer); с настоящим буфером в бинаре не гонялось | — | chunk-composer-images (сделана) |
 | Ctrl+L — очистить терминал | ❌ | в keymap/catalogue.rs есть, обработчика в session_page нет | — | задачи нет (chunk-commands завершена) |
-| Ctrl+Z — suspend | ? | в keymap зарезервирован; обработчик не найден | — | — |
+| Ctrl+Z — suspend | ✅ | корневая дверь `EditingKeys` (`app/terminal_effects.rs`) останавливает приложение для шелла (`suspend_to_shell` rtwk, как `job_control.rs` оракула); ближние двери пропускают клавишу (`press::yielding`), поле не берёт её как undo; остановка и `fg` (экран восстановлен в alt-screen и inline) в pty не проверены: в грамматике сценариев нет шага с сигналом | `pages::suspend` | chat-notify-suspend |
 | Ctrl+X — leader (Ctrl+X b — смена бэкенда) | 🟡 | leader живёт только для баннера | — | chunk-live-banner-fallback |
 | ? — оверлей шорткатов | ✅ | — | — | — |
 | Left на пустом composer — Agents | ✅ | — | — | — |
@@ -632,7 +632,7 @@ Core-половины первой волны: P1, P2, P3, P4, P5, P6, P9, P10, 
 ### Не пакеты: n/a, заблокировано, rtwk
 - Сайдбар (`app/sidebar*.rs`), inline-режим (`S27`: scrollback-снимки cells_4/5, exec/MCP), дерево UI (`ui_tree.rs`) — вне ленты чата, задачи sidebar/inline-mode/ui-tree остаются как есть.
 - rtwk-gaps (Needs, задач нет): `ListController::visible_range()` (закреплённая шапка prompt, TurnTip/head-tail 50+50), чтение start/end у `SelectionAreaController` (Shift-клик, расширение с клавиатуры), жесты двойного/тройного клика, пульс буллета (G-tool-bullet-pulse), форма `!cmd` (G-exec-user-shell).
-- Ctrl+Z suspend (?) и Ctrl+X leader — ждут решения, пакета нет.
+- Ctrl+X leader — ждёт решения, пакета нет (Ctrl+Z suspend сделан: chat-notify-suspend).
 
 ### Столкновения: пакеты, правящие один и тот же файл без реестра
 | Файл | Пакеты |

@@ -605,7 +605,7 @@ impl State for QueryState {
         let keymap = crate::keymap::keymap(cx);
         let chord = self.chord.clone();
         let field = EditingKeys::new(
-            move |c, key, _| {
+            crate::keymap::press::yielding(move |c, key, _| {
                 // what the reader selected comes first: its copy keys and Esc are the selection's
                 // (`handle_selection_key`), the page takes them
                 if keys.paused() && selection::key(key).is_some() {
@@ -626,7 +626,7 @@ impl State for QueryState {
                     taken
                 };
                 keys.take(taken)
-            },
+            }),
             field,
         )
         .controller(finder.query());

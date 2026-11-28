@@ -995,8 +995,11 @@ impl State for ScreenState {
                     true
                 }
             });
-        let field = EditingKeys::new(move |_, key, kcx| keys::take(&data_keys, key, kcx), field)
-            .controller(self.query.clone());
+        let field = EditingKeys::new(
+            crate::keymap::press::yielding(move |_, key, kcx| keys::take(&data_keys, key, kcx)),
+            field,
+        )
+        .controller(self.query.clone());
         let frame = Frame {
             rows: Rows {
                 look: look.clone(),

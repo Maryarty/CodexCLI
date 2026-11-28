@@ -287,7 +287,7 @@ impl State for HistoryFieldState {
                 }
             });
         let keys = EditingKeys::new(
-            move |_, key, _| {
+            crate::keymap::press::yielding(move |_, key, _| {
                 let now = || clock.as_ref().map(|clock| clock.now());
                 note_keyboard_activity(&draft, key, now);
                 if before_search_key(
@@ -305,7 +305,7 @@ impl State for HistoryFieldState {
                 };
                 send(Edit::Changed(lookups));
                 true
-            },
+            }),
             field,
         )
         .controller(self.visible.clone());

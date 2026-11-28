@@ -16,7 +16,7 @@ use rtwk::focus::{Focus, FocusNode, KeyPress};
 use rtwk::layout::{BoxWidget, Column, CrossAxisAlignment, Expanded, MainAxisSize, Row, SizedBox};
 use rtwk::overlay::Dialog;
 use rtwk::style::{Attrs, Span};
-use rtwk::text::{segmenter_of, Text};
+use rtwk::text::{Text, segmenter_of};
 use rtwk::{AnyWidget, Cx};
 
 use codex_tui_core::features::feedback::{Audience, Destination};
@@ -152,7 +152,11 @@ pub(super) fn build(view: NoteView, cx: &mut Cx<'_, SheetState>) -> AnyWidget {
         for row in lines.into_iter().skip(first).take(intro_height) {
             shown = shown.child(Text::rich(row));
         }
-        column = column.child(SizedBox::new(None, Some(size(intro_height)), Some(shown.into())));
+        column = column.child(SizedBox::new(
+            None,
+            Some(size(intro_height)),
+            Some(shown.into()),
+        ));
         // The input: the gutter on every row, a blank first row, then the field.
         let mut bars = Column::new();
         for _ in 0..input_height {
@@ -170,13 +174,14 @@ pub(super) fn build(view: NoteView, cx: &mut Cx<'_, SheetState>) -> AnyWidget {
             .on_submitted(on_submitted.clone());
         // the keys the note reads before its field: a page of the disclosure (the field would
         // take PageUp for its own caret), and the burst detector's
-        let (clock, burst, pasted, tell) = (clock.clone(), burst.clone(), burst.clone(), tell.clone());
+        let (clock, burst, pasted, tell) =
+            (clock.clone(), burst.clone(), burst.clone(), tell.clone());
         let field = field.on_paste(move |_| {
             pasted.borrow_mut().clear_after_explicit_paste();
             false
         });
         let field: AnyWidget = EditingKeys::new(
-            move |c, key, _| {
+            crate::keymap::press::yielding(move |c, key, _| {
                 if pressed_fixed(fixed::FEEDBACK_SCROLL_UP, key) {
                     tell(Msg::Scroll(-1));
                     return true;
@@ -188,7 +193,7 @@ pub(super) fn build(view: NoteView, cx: &mut Cx<'_, SheetState>) -> AnyWidget {
                 clock
                     .as_ref()
                     .is_some_and(|clock| take_key(&burst, c, key, clock.now()))
-            },
+            }),
             field,
         )
         .controller(text.clone())
@@ -202,7 +207,11 @@ pub(super) fn build(view: NoteView, cx: &mut Cx<'_, SheetState>) -> AnyWidget {
                     .child(SizedBox::new(None, Some(1), None))
                     .child(Expanded::new(1, field)),
             ));
-        column = column.child(SizedBox::new(None, Some(size(input_height)), Some(input.into())));
+        column = column.child(SizedBox::new(
+            None,
+            Some(size(input_height)),
+            Some(input.into()),
+        ));
         if height > 4 {
             let scrolls = if most_scroll > 0 {
                 let (key, words) = strings::SCROLL_HINT;
@@ -231,7 +240,10 @@ pub(super) fn build(view: NoteView, cx: &mut Cx<'_, SheetState>) -> AnyWidget {
         };
         // The long spelling when it fits, else the short one, drawn clipped when that does
         // not fit either (the oracle's `hints.width() > area.width` fallback).
-        let variants = [variant(&strings::HINTS_LONG), variant(&strings::HINTS_SHORT)];
+        let variants = [
+            variant(&strings::HINTS_LONG),
+            variant(&strings::HINTS_SHORT),
+        ];
         let (key_style, hint_style) = (dim.clone(), dim.clone());
         column = column.child(LayoutBuilder::new(move |cx, constraints| {
             let seg = segmenter_of(cx);

@@ -1,13 +1,24 @@
-//! Terminal effects for the root, delivered through rtwk's binding.
+//! Terminal effects for the root, delivered through rtwk's binding: the desktop notifications
+//! (`tui.notifications`) and the stop for the shell on Ctrl+Z (`tui/job_control.rs`).
+//!
+//! The oracle stops the process on Ctrl+Z in its event stream, before any view reads the key, so
+//! it works in a text field and in a modal alike. rtwk's host stops the app on a Ctrl+Z that
+//! nothing took (`stop_on_ctrl_z`), but a text field takes it for its undo, and the host has no
+//! hook before the focus tree: so the root has the outermost door of `EditingKeys` that takes it
+//! for the app, and every nearer door lets it by (`press::yielding`).
 
 use std::cell::Cell;
 use std::rc::Rc;
 
 use rtwk::binding::{AppBinding, InputListener};
+use rtwk::editing::EditingKeys;
+use rtwk::focus::KeyPress;
 use rtwk::{AnyWidget, Cx, Rebuild, State, StatefulWidget, impl_widget};
 use rtwk_core::input::InputEvent;
 
 use codex_tui_core::screens::chat::{DesktopNotice, NoticeKind};
+
+use crate::keymap::press;
 
 #[derive(Clone)]
 pub(super) struct TerminalEffects {
@@ -77,16 +88,29 @@ impl State for TerminalEffectsState {
         Rebuild::No
     }
 
-    fn build(&self, w: &TerminalEffects, _cx: &mut Cx<'_, Self>) -> AnyWidget {
+    fn build(&self, w: &TerminalEffects, cx: &mut Cx<'_, Self>) -> AnyWidget {
         let focused = self.focused.clone();
-        InputListener::new(w.child.clone(), move |event| {
+        let listener = InputListener::new(w.child.clone(), move |event| {
             if let InputEvent::Focus(value) = event {
                 focused.set(*value);
             }
             false
-        })
-        .into()
+        });
+        let binding = AppBinding::maybe_of(cx);
+        EditingKeys::new(move |_, key, _| suspends(binding.as_ref(), key), listener).into()
     }
+}
+
+/// Ctrl+Z in a text field: the shell has the terminal until it continues the app (`fg`), the
+/// terminal as the app found it (`SuspendContext::suspend`: the alternate screen restored, the
+/// inline viewport realigned). The stop runs after the frame the key asked for is drawn, and
+/// fails at once while another program has the terminal (the key is dropped).
+fn suspends(binding: Option<&AppBinding>, key: &KeyPress) -> bool {
+    let Some(binding) = binding.filter(|_| press::is_suspend(key)) else {
+        return false;
+    };
+    drop(binding.suspend_to_shell());
+    true
 }
 
 impl_widget!(stateful eq TerminalEffects);
