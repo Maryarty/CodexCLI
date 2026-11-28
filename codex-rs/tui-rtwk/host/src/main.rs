@@ -38,9 +38,9 @@ use codex_tui_rtwk::app::run::run_on;
 use codex_tui_rtwk::services::shell::Backend;
 use codex_tui_rtwk::services::startup::UpdateAction;
 
-/// How long `main` waits for the backend future to hand the client back: the time the quit
-/// itself gave the last commands to settle (`shell::quit`).
-const SHUTDOWN_WAIT: std::time::Duration = codex_tui_rtwk::services::shell::SHUTDOWN_WAIT;
+/// How long `main` waits for the backend future to hand the client back once the app has ended
+/// (the quit itself gave the last commands `shell::QUIT_WAIT` to settle).
+const HAND_BACK_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
 fn main() -> anyhow::Result<()> {
     codex_build_info::initialize!();
@@ -174,7 +174,7 @@ async fn launch(cli: &Cli, arg0_paths: Arg0DispatchPaths) -> anyhow::Result<Laun
     // Quitting waited for the commands the app had sent (`shell::quit`), then aborted the backend
     // future (rtwk unmounts the app and aborts its task), so nothing after its loop runs: the
     // client came back through `done_rx`, and the shutdown happens here.
-    if let Ok(Ok(client)) = tokio::time::timeout(SHUTDOWN_WAIT, done_rx).await {
+    if let Ok(Ok(client)) = tokio::time::timeout(HAND_BACK_WAIT, done_rx).await {
         let _ = client.shutdown().await;
     }
     result.map_err(|error| anyhow::anyhow!("the terminal app failed: {error}"))?;

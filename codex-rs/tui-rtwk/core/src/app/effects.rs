@@ -427,6 +427,16 @@ impl Ask {
         }
     }
 
+    /// Whether the host answers this ask by watching for as long as its subject lives (a voice
+    /// call's lock observer, which ends when the call does): such an ask is never a command a
+    /// quit could wait to see done.
+    pub fn is_watch(&self) -> bool {
+        matches!(
+            self,
+            Ask::Audio(call) if call.action == crate::screens::voice::AudioAction::ObserveLock
+        )
+    }
+
     /// How many characters a copy puts on the clipboard (the oracle's feedback counts what was
     /// copied, not what is selected, and in characters, not bytes or cells); none for another ask.
     pub fn characters(&self) -> usize {

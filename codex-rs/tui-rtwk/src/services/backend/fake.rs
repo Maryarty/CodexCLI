@@ -80,6 +80,9 @@ pub(crate) struct Shared {
     /// A turn's start stays unanswered while its images are prepared (a test ends the wait with
     /// `inject` of the failure, the host's `prepare_images`).
     hold_turn_start: bool,
+    /// The commands whose `Held` (the quit's wait for them) the fake keeps for ever, as a
+    /// connector keeps it across a job that does not end (`FakeHandle::keep_holds_of`).
+    keep_holds: Option<fn(&Command) -> bool>,
     /// The requests of these methods are answered only once their hold is released.
     held: BTreeMap<String, Hold>,
     /// The words before a turn's number in the id the fake mints (`mint_turns_as`); `turn-`
@@ -426,6 +429,14 @@ impl FakeHandle {
         }
     }
 
+    /// Keeps the quit's hold on every command `pick` chooses for ever, as a connector does for a
+    /// job that does not end on its own: a quit then waits for those commands (shell `Held`).
+    pub fn keep_holds_of(&self, pick: fn(&Command) -> bool) {
+        if let Ok(mut shared) = self.shared.lock() {
+            shared.keep_holds = Some(pick);
+        }
+    }
+
     /// The wire requests that went out (a page of the list is one per
     /// source), as JSON.
     pub fn requests(&self) -> Vec<serde_json::Value> {
@@ -562,6 +573,8 @@ async fn run_as(
             }
         });
     }
+    // The holds `keep_holds_of` chose: kept for the life of this loop.
+    let mut kept = Vec::new();
     loop {
         // Commands first: a barrier is seen only when none is queued.
         let dispatch = tokio::select! {
@@ -575,9 +588,17 @@ async fn run_as(
                 continue;
             }
         };
-        let Some((command, stamp)) = dispatch.on(backend, epoch) else {
+        let Some((command, stamp, held)) = dispatch.on_held(backend, epoch) else {
             continue;
         };
+        let keeps = shared
+            .lock()
+            .ok()
+            .and_then(|guard| guard.keep_holds)
+            .is_some_and(|pick| pick(&command));
+        if keeps {
+            kept.extend(held);
+        }
         let scripted = {
             let Ok(mut guard) = shared.lock() else {
                 return;

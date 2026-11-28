@@ -25,9 +25,11 @@ use tokio::time::Instant;
 use codex_tui_core::app::AppEv;
 use codex_tui_core::app::AppFx;
 use codex_tui_core::app::Command;
+use codex_tui_core::app::ConnectionState;
 use codex_tui_core::app::Ingress;
 use codex_tui_core::app::Now;
 use codex_tui_core::app::Wake;
+use codex_tui_core::app::effects::Ask;
 use codex_tui_core::ids::BackendId;
 use codex_tui_core::ids::ConnEpoch;
 use codex_tui_core::rpc::Address;
@@ -67,12 +69,13 @@ pub type IngressTx = UnboundedSender<Ingress>;
 /// runtime.
 pub type BackendTask = Pin<Box<dyn Future<Output = ()> + Send>>;
 
-/// How long a quit waits for the commands already sent to settle on their backend (the oracle's
-/// shutdown awaits its last requests the same way, and no longer than this).
-pub const SHUTDOWN_WAIT: Duration = Duration::from_secs(5);
+/// How long a quit waits for the commands already sent to settle on their backend: the oracle's
+/// first shutdown request is given this long before the process leaves
+/// (`SHUTDOWN_FIRST_EXIT_TIMEOUT`, `tui/src/app/event_dispatch.rs`).
+pub const QUIT_WAIT: Duration = Duration::from_secs(2);
 
 /// The commands the shell has sent and their backend has not settled yet: quitting waits until
-/// there are none (bounded by [`SHUTDOWN_WAIT`]), so the last commands of an apply, a login's
+/// there are none (bounded by [`QUIT_WAIT`]), so the last commands of an apply, a login's
 /// cancel before all, reach the server before the backend's task is dropped with the app.
 #[derive(Clone, Debug, Default)]
 pub struct Outstanding(Arc<Pending>);
@@ -139,12 +142,15 @@ impl Dispatch {
         }
     }
 
-    /// As `new`, the quit waiting for it (see [`Held`]).
+    /// As `new`, the quit waiting for it (see [`Held`]), unless the command is a watch
+    /// ([`Ask::is_watch`]): a watch works for as long as its subject lives (a voice call's lock
+    /// observer), so it is not something the quit could wait to see done.
     fn counted(command: Command, address: Option<Address>, outstanding: &Outstanding) -> Self {
+        let held = (!command.host_ask().is_some_and(Ask::is_watch)).then(|| outstanding.issue());
         Self {
             command,
             address,
-            held: Some(outstanding.issue()),
+            held,
         }
     }
 
@@ -281,8 +287,8 @@ pub struct Link {
     /// The commands sent that no backend has settled yet (the quit waits for them).
     pub(crate) outstanding: Outstanding,
     /// How long the quit waits for them.
-    pub(crate) shutdown_wait: Duration,
-    /// A quit is waiting for the commands.
+    pub(crate) quit_wait: Duration,
+    /// A quit is waiting for the commands: a second one ends the app at once.
     pub(crate) leaving: bool,
 }
 
@@ -297,14 +303,14 @@ impl Link {
             clock: Arc::new(WallClock),
             wake: None,
             outstanding: Outstanding::default(),
-            shutdown_wait: SHUTDOWN_WAIT,
+            quit_wait: QUIT_WAIT,
             leaving: false,
         }
     }
 
-    /// The quit waits at most `wait` for the commands sent (the default is [`SHUTDOWN_WAIT`]).
-    pub fn with_shutdown_wait(mut self, wait: Duration) -> Self {
-        self.shutdown_wait = wait;
+    /// The quit waits at most `wait` for the commands sent (the default is [`QUIT_WAIT`]).
+    pub fn with_quit_wait(mut self, wait: Duration) -> Self {
+        self.quit_wait = wait;
         self
     }
 
@@ -456,20 +462,25 @@ pub fn run_effects(app: &UiApp, fx: AppFx) {
 }
 
 /// Ends the app once the commands already sent have settled on their backends, but no later
-/// than the link's shutdown wait: the quit of a page, `Intent::Exit` and `/quit` come here after
+/// than the link's quit wait: the quit of a page, `Intent::Exit` and `/quit` come here after
 /// their effects went out (`run_effects`), and the backend's task is dropped with the app, so a
-/// command the server has not taken by then is lost. With nothing outstanding the app ends at
-/// once.
+/// command the server has not taken by then is lost. The app ends at once with nothing
+/// outstanding, when the first backend is not connected (the oracle leaves an offline session
+/// the same way: nothing is there to take a command), and on a quit asked again while one waits
+/// (the escape hatch). Nothing is drawn for the wait: the oracle's loop draws nothing while it
+/// waits either.
 pub fn quit(app: &mut UiApp, cx: &mut AppCx<'_, '_, UiApp>) {
-    if app.link.outstanding.is_idle() {
+    let connected = app.core.session().connections.get(&BackendId::default())
+        == Some(&ConnectionState::Connected);
+    if !connected
+        || app.link.outstanding.is_idle()
+        || std::mem::replace(&mut app.link.leaving, true)
+    {
         cx.quit();
         return;
     }
-    if std::mem::replace(&mut app.link.leaving, true) {
-        return;
-    }
     let outstanding = app.link.outstanding.clone();
-    let wait = app.link.shutdown_wait;
+    let wait = app.link.quit_wait;
     cx.spawn_tokio(
         async move {
             let _ = tokio::time::timeout(wait, outstanding.idle()).await;

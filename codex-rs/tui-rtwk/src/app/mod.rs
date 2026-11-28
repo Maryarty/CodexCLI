@@ -227,9 +227,9 @@ impl UiApp {
     }
 
     /// A quit waits at most `wait` for the commands already sent to settle on their backend
-    /// (the default is `shell::SHUTDOWN_WAIT`): a test of that bound makes it short.
-    pub fn with_shutdown_wait(mut self, wait: std::time::Duration) -> Self {
-        self.link = self.link.with_shutdown_wait(wait);
+    /// (the default is `shell::QUIT_WAIT`): a test of that bound makes it short.
+    pub fn with_quit_wait(mut self, wait: std::time::Duration) -> Self {
+        self.link = self.link.with_quit_wait(wait);
         self
     }
 

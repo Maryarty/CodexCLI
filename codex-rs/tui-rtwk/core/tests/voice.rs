@@ -143,6 +143,43 @@ fn preparing(app: &mut CodexApp) -> AppFx {
     preparing_for(app, "thread-1")
 }
 
+/// A quit never waits for the lock observer of a call (it ends with the call, `Ask::is_watch`),
+/// but it does wait for the call's other audio commands.
+#[test]
+fn the_lock_observer_of_a_call_is_a_watch_and_its_preparation_is_not() {
+    let mut app = ready();
+    let started = preparing(&mut app);
+    let audio: Vec<&AudioCommand> = started
+        .commands()
+        .iter()
+        .filter_map(|command| match command.host_ask() {
+            Some(Ask::Audio(audio)) => Some(audio),
+            _ => None,
+        })
+        .collect();
+    let watching = audio
+        .iter()
+        .filter(|audio| audio.action == AudioAction::ObserveLock)
+        .count();
+    assert_eq!(watching, 1, "{audio:?}");
+    for command in started.commands() {
+        let Some(ask @ Ask::Audio(audio)) = command.host_ask() else {
+            continue;
+        };
+        assert_eq!(
+            ask.is_watch(),
+            audio.action == AudioAction::ObserveLock,
+            "{audio:?}"
+        );
+    }
+    assert!(
+        audio
+            .iter()
+            .any(|audio| audio.action == AudioAction::Prepare)
+    );
+    assert!(!Ask::Suspend.is_watch());
+}
+
 #[test]
 fn voice_early_close_keeps_the_logical_call_owned_until_it_can_retry() {
     use codex_tui_core::commands::{SessionIntent, SlashCommand, VoiceControl};

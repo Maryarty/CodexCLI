@@ -3,21 +3,27 @@
 //! awaits the cancel before the process leaves). The server is a small scripted host that
 //! answers the launch facts and the login and records the cancel only after a delay (it keeps the
 //! command's `Held` until then, as the host's connectors do); the app is the real one on the frame
-//! loop that ends at a quit.
+//! loop that ends at a quit. A quit does not wait for the lock observer of a voice call (a watch
+//! that lives as long as the call), nor on a backend that is not connected, and a second quit
+//! while one waits ends the app at once; those run on the scripted server, which keeps the
+//! holds a test names for ever.
 
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::disallowed_methods)]
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use codex_tui_core::app::AppEv;
 use codex_tui_core::app::effects::Ask as HostAsk;
+use codex_tui_core::app::{AppEv, Command};
 use codex_tui_core::ids::{BackendId, ConnEpoch};
 use codex_tui_core::screens::ScreenEv;
+use codex_tui_core::screens::chat;
 use codex_tui_core::screens::onboarding::auth::{AuthResult, Offer, Outcome};
 use codex_tui_core::screens::onboarding::{Ask, Ev, Facts};
+use codex_tui_core::screens::voice::AudioAction;
 use codex_tui_rtwk::app::UiApp;
 use codex_tui_rtwk::app::run::app_view;
+use codex_tui_rtwk::services::backend::fake::{FakeHandle, FakeServer};
 use codex_tui_rtwk::services::shell::{
     Backend, BackendTask, Connector, Dispatch, IngressTx, emit, next_dispatch_held,
 };
@@ -117,7 +123,7 @@ fn at_the_menu(host: Host, wait: Option<Duration>) -> Tester {
     let mut t = Tester::with(Options::new().size(100, 30));
     let mut app = UiApp::new(Backend::Connector(Box::new(host)));
     if let Some(wait) = wait {
-        app = app.with_shutdown_wait(wait);
+        app = app.with_quit_wait(wait);
     }
     t.pump_app(app_view(app));
     until(&mut t, "the sign-in menu", |t| {
@@ -196,4 +202,113 @@ fn a_quit_with_nothing_outstanding_ends_at_once() {
     t.press("ctrl+c");
     until(&mut t, "the app to end", |t| !t.is_running());
     assert!(asked.elapsed() < Duration::from_secs(2));
+}
+
+/// A voice command of the app, by its action.
+fn audio(command: &Command, action: AudioAction) -> bool {
+    matches!(command.host_ask(), Some(HostAsk::Audio(call)) if call.action == action)
+}
+
+fn observes_the_lock(command: &Command) -> bool {
+    audio(command, AudioAction::ObserveLock)
+}
+
+fn prepares(command: &Command) -> bool {
+    audio(command, AudioAction::Prepare)
+}
+
+/// The app on the scripted server, at its chat, the quit waiting `wait` at most. The server keeps
+/// the holds of the commands `keeps` chooses for ever (a connector's job that does not end).
+fn at_the_chat(keeps: fn(&Command) -> bool, wait: Duration) -> (Tester, FakeHandle) {
+    let (server, fake) = FakeServer::new();
+    fake.keep_holds_of(keeps);
+    let mut t = Tester::with(Options::new().size(100, 30));
+    let app = UiApp::new(Backend::Fake(server)).with_quit_wait(wait);
+    t.pump_app(app_view(app));
+    until(&mut t, "the chat", |t| t.screen().contains("Ask Codex"));
+    (t, fake)
+}
+
+/// F8 starts a voice call: the app asks the host to observe the desktop lock and to prepare the
+/// audio, and the host never answers either.
+fn start_a_call(t: &mut Tester, fake: &FakeHandle) {
+    let epoch = fake.epoch().expect("attached");
+    fake.inject(
+        epoch,
+        AppEv::Screen(ScreenEv::Chat(chat::Ev::VoiceAvailable(true))),
+    );
+    t.pump_for(Duration::from_millis(100));
+    t.press("f8");
+    until(t, "the call's audio commands", |_| {
+        let commands = fake.commands();
+        commands.iter().any(observes_the_lock) && commands.iter().any(prepares)
+    });
+}
+
+fn quit_with_the_command(t: &mut Tester) {
+    t.type_text("/quit");
+    until(t, "the command in the composer", |t| {
+        t.screen().contains("/quit")
+    });
+    // The composer's paste detector has let go of the keys before Enter ends the app.
+    t.pump_for(Duration::from_millis(100));
+    t.press("enter");
+}
+
+/// The lock observer of a call is held by the host for as long as the call lives: the quit that
+/// follows `/quit` does not wait for it, whatever the wait is.
+#[test]
+fn a_quit_during_a_voice_call_does_not_wait_for_its_lock_observer() {
+    let _guard = rtwk_tokio::enter(runtime());
+    let (mut t, fake) = at_the_chat(observes_the_lock, Duration::from_secs(60));
+    start_a_call(&mut t, &fake);
+    quit_with_the_command(&mut t);
+    until(&mut t, "the app to end", |t| !t.is_running());
+}
+
+/// The same call with the preparation held for ever instead: that command is waited for, so the
+/// quit above ended for the lock observer's sake only.
+#[test]
+fn a_quit_during_a_voice_call_waits_for_its_preparation() {
+    let _guard = rtwk_tokio::enter(runtime());
+    let wait = Duration::from_millis(400);
+    let (mut t, fake) = at_the_chat(prepares, wait);
+    start_a_call(&mut t, &fake);
+    let asked = Instant::now();
+    quit_with_the_command(&mut t);
+    t.pump_for(Duration::from_millis(100));
+    assert!(t.is_running(), "the quit waits for the preparation");
+    until(&mut t, "the app to end", |t| !t.is_running());
+    assert!(asked.elapsed() >= wait);
+}
+
+/// A backend that is not connected has nothing to take a command: the quit ends the app at once
+/// (the oracle exits an offline session without its shutdown request), with a command the
+/// server holds for ever.
+#[test]
+fn a_quit_without_a_connection_ends_at_once() {
+    let _guard = rtwk_tokio::enter(runtime());
+    let (mut t, fake) = at_the_chat(prepares, Duration::from_secs(60));
+    start_a_call(&mut t, &fake);
+    let epoch = fake.epoch().expect("attached");
+    fake.inject(epoch, AppEv::Disconnected);
+    t.pump_for(Duration::from_millis(200));
+    quit_with_the_command(&mut t);
+    until(&mut t, "the app to end", |t| !t.is_running());
+}
+
+/// A quit asked again while one waits ends the app at once (the escape hatch), however long the
+/// wait is.
+#[test]
+fn a_second_quit_ends_the_app_at_once() {
+    let _guard = rtwk_tokio::enter(runtime());
+    let (mut t, fake) = at_the_chat(prepares, Duration::from_secs(60));
+    start_a_call(&mut t, &fake);
+    quit_with_the_command(&mut t);
+    t.pump_for(Duration::from_millis(200));
+    assert!(t.is_running(), "the first quit waits for the preparation");
+    // The composer still holds `/quit`: Enter asks for the quit again.
+    assert!(t.screen().contains("/quit"), "{}", t.screen());
+    t.press("enter");
+    until(&mut t, "the app to end", |t| !t.is_running());
 }
