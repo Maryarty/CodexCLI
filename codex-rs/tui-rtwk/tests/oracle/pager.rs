@@ -7,7 +7,7 @@
 use crate::kit::{self, Owner, Screen};
 
 // ---- oracle: pager_overlay.rs (3 screen-level tests here; 1 state tests left to routes-lists)
-// ORACLE pager_overlay.rs:568 static_overlay_snapshot_basic kind=snap owner=chat-live snap=static_overlay_snapshot_basic
+// ORACLE pager_overlay.rs:578 static_overlay_snapshot_basic kind=snap owner=chat-live snap=static_overlay_snapshot_basic
 #[test]
 fn static_overlay_snapshot_basic() {
     let s = Screen::build(Owner::ChatLive)
@@ -17,7 +17,7 @@ fn static_overlay_snapshot_basic() {
     s.assert_snap("static_overlay_snapshot_basic");
 }
 
-// ORACLE pager_overlay.rs:581 static_overlay_wraps_long_lines kind=snap owner=chat-live snap=static_overlay_wraps_long_lines
+// ORACLE pager_overlay.rs:591 static_overlay_wraps_long_lines kind=snap owner=chat-live snap=static_overlay_wraps_long_lines
 #[test]
 fn static_overlay_wraps_long_lines() {
     let s = Screen::build(Owner::ChatLive)
@@ -27,7 +27,7 @@ fn static_overlay_wraps_long_lines() {
     s.assert_snap("static_overlay_wraps_long_lines");
 }
 
-// ORACLE pager_overlay.rs:593 pager_view_content_height_counts_renderables kind=ui owner=chat-live
+// ORACLE pager_overlay.rs:603 pager_view_content_height_counts_renderables kind=ui owner=chat-live
 #[test]
 fn pager_view_content_height_counts_renderables() {
     kit::na(
@@ -55,7 +55,7 @@ fn fallback_handles_offsets_near_maximum_height() {
     );
 }
 
-// ---- oracle: pager_overlay/transcript_tests.rs (18 screen-level tests here; 4 state tests left to routes-lists)
+// ---- oracle: pager_overlay/transcript_tests.rs (19 screen-level tests here; 4 state tests left to routes-lists)
 // ORACLE pager_overlay/transcript_tests.rs:32 empty_pending_select_mode_closes_instead_of_retaining_overlay_focus kind=ui owner=chat-live
 #[test]
 fn empty_pending_select_mode_closes_instead_of_retaining_overlay_focus() {
@@ -453,4 +453,13 @@ fn navigation_supersedes_home_before_and_after_the_first_draw() {
         actual.history_page(kit::turns_of("received older history", 0..1), None);
         actual.assert_same_rows_in(&expected.shot(), 1..6);
     }
+}
+
+// ORACLE pager_overlay/transcript_tests.rs:995 thread_links_return_navigation_to_the_overlay_owner kind=ui owner=routes-lists
+#[test]
+fn thread_links_return_navigation_to_the_overlay_owner() {
+    kit::pending(
+        kit::Owner::RoutesLists,
+        "oracle 0.172 (new test, the re-pin carries no feature work): thread links return the navigation to the overlay's owner",
+    );
 }

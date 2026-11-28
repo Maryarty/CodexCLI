@@ -367,6 +367,69 @@ fn backend_banner_changed_remedy_keeps_fallback_until_applicable_replacement() {
     }
 }
 
+// ORACLE chatwidget/tests/backend_banners_tests.rs:105 backend_banner_zero_actions_preserve_guidance_and_composer_input kind=snap owner=chat-live
+#[test]
+fn backend_banner_zero_actions_preserve_guidance_and_composer_input() {
+    kit::pending(
+        kit::Owner::ChatLive,
+        "oracle test of 0.170 that banner-fallback (41472b5ac) dropped from this shard with its manifest line; restored by the 0.172 re-pin as a stub, not ported: backend banners: zero actions keep the guidance and the composer input, dismissal follows the occurrence, the source model of an occurrence, a turn on another model keeps the hidden occurrence, the displaced switch prompt, an owner notification completing across an account change, a new turn dismisses only the shown dismissible content",
+    );
+}
+
+// ORACLE chatwidget/tests/backend_banners_tests.rs:142 backend_banner_dismissal_tracks_occurrence_not_copy_or_model kind=ui owner=chat-live
+#[test]
+fn backend_banner_dismissal_tracks_occurrence_not_copy_or_model() {
+    kit::pending(
+        kit::Owner::ChatLive,
+        "oracle test of 0.170 that banner-fallback (41472b5ac) dropped from this shard with its manifest line; restored by the 0.172 re-pin as a stub, not ported: backend banners: zero actions keep the guidance and the composer input, dismissal follows the occurrence, the source model of an occurrence, a turn on another model keeps the hidden occurrence, the displaced switch prompt, an owner notification completing across an account change, a new turn dismisses only the shown dismissible content",
+    );
+}
+
+// ORACLE chatwidget/tests/backend_banners_tests.rs:165 backend_banner_occurrence_uses_explicit_or_legacy_source_model kind=ui owner=chat-live
+#[test]
+fn backend_banner_occurrence_uses_explicit_or_legacy_source_model() {
+    kit::pending(
+        kit::Owner::ChatLive,
+        "oracle test of 0.170 that banner-fallback (41472b5ac) dropped from this shard with its manifest line; restored by the 0.172 re-pin as a stub, not ported: backend banners: zero actions keep the guidance and the composer input, dismissal follows the occurrence, the source model of an occurrence, a turn on another model keeps the hidden occurrence, the displaced switch prompt, an owner notification completing across an account change, a new turn dismisses only the shown dismissible content",
+    );
+}
+
+// ORACLE chatwidget/tests/backend_banners_tests.rs:189 backend_banner_turn_on_another_model_preserves_hidden_occurrence kind=ui owner=chat-live
+#[test]
+fn backend_banner_turn_on_another_model_preserves_hidden_occurrence() {
+    kit::pending(
+        kit::Owner::ChatLive,
+        "oracle test of 0.170 that banner-fallback (41472b5ac) dropped from this shard with its manifest line; restored by the 0.172 re-pin as a stub, not ported: backend banners: zero actions keep the guidance and the composer input, dismissal follows the occurrence, the source model of an occurrence, a turn on another model keeps the hidden occurrence, the displaced switch prompt, an owner notification completing across an account change, a new turn dismisses only the shown dismissible content",
+    );
+}
+
+// ORACLE chatwidget/tests/backend_banners_tests.rs:208 backend_banner_restores_only_programmatically_displaced_switch_prompt kind=ui owner=chat-live
+#[test]
+fn backend_banner_restores_only_programmatically_displaced_switch_prompt() {
+    kit::pending(
+        kit::Owner::ChatLive,
+        "oracle test of 0.170 that banner-fallback (41472b5ac) dropped from this shard with its manifest line; restored by the 0.172 re-pin as a stub, not ported: backend banners: zero actions keep the guidance and the composer input, dismissal follows the occurrence, the source model of an occurrence, a turn on another model keeps the hidden occurrence, the displaced switch prompt, an owner notification completing across an account change, a new turn dismisses only the shown dismissible content",
+    );
+}
+
+// ORACLE chatwidget/tests/backend_banners_tests.rs:234 owner_notification_completion_cannot_cross_account_change kind=snap owner=chat-live
+#[test]
+fn owner_notification_completion_cannot_cross_account_change() {
+    kit::pending(
+        kit::Owner::ChatLive,
+        "oracle test of 0.170 that banner-fallback (41472b5ac) dropped from this shard with its manifest line; restored by the 0.172 re-pin as a stub, not ported: backend banners: zero actions keep the guidance and the composer input, dismissal follows the occurrence, the source model of an occurrence, a turn on another model keeps the hidden occurrence, the displaced switch prompt, an owner notification completing across an account change, a new turn dismisses only the shown dismissible content",
+    );
+}
+
+// ORACLE chatwidget/tests/backend_banners_tests.rs:262 backend_banner_new_turn_dismisses_only_shown_dismissible_content kind=ui owner=chat-live
+#[test]
+fn backend_banner_new_turn_dismisses_only_shown_dismissible_content() {
+    kit::pending(
+        kit::Owner::ChatLive,
+        "oracle test of 0.170 that banner-fallback (41472b5ac) dropped from this shard with its manifest line; restored by the 0.172 re-pin as a stub, not ported: backend banners: zero actions keep the guidance and the composer input, dismissal follows the occurrence, the source model of an occurrence, a turn on another model keeps the hidden occurrence, the displaced switch prompt, an owner notification completing across an account change, a new turn dismisses only the shown dismissible content",
+    );
+}
+
 // ---- oracle: chatwidget/tests/compaction_tests.rs (4 screen-level tests here; 2 state tests left to chat-live)
 // ORACLE chatwidget/tests/compaction_tests.rs:31 compaction_status_survives_follow_up_and_preserves_turn_time kind=snap owner=chat-live snap=compaction_completed snap=compaction_running snap=compaction_running_narrow
 #[test]
@@ -618,7 +681,7 @@ fn older_tool_projection_matches_initial_replay() {
         .assert();
 }
 
-// ORACLE chatwidget/tests/history_projection.rs:180 snapshot_formatter_reasoning_matches_compact_and_detailed_replay kind=snap owner=chat-live
+// ORACLE chatwidget/tests/history_projection.rs:181 snapshot_formatter_reasoning_matches_compact_and_detailed_replay kind=snap owner=chat-live
 #[test]
 fn snapshot_formatter_reasoning_matches_compact_and_detailed_replay() {
     let mut s = resumed_raw(vec![kit::replay_turn(
@@ -634,7 +697,7 @@ fn snapshot_formatter_reasoning_matches_compact_and_detailed_replay() {
     s.assert_contains("Raw detail.");
 }
 
-// ORACLE chatwidget/tests/history_projection.rs:250 raw_reasoning_keeps_its_own_heading kind=snap owner=chat-live
+// ORACLE chatwidget/tests/history_projection.rs:251 raw_reasoning_keeps_its_own_heading kind=snap owner=chat-live
 #[test]
 fn raw_reasoning_keeps_its_own_heading() {
     let mut s = resumed_raw(vec![kit::replay_turn(
@@ -650,7 +713,7 @@ fn raw_reasoning_keeps_its_own_heading() {
     s.assert_row(at + 1, "  Keep this heading and its details.");
 }
 
-// ORACLE chatwidget/tests/history_projection.rs:269 snapshot_formatter_completed_patch_needs_no_started_notification kind=snap owner=chat-live
+// ORACLE chatwidget/tests/history_projection.rs:270 snapshot_formatter_completed_patch_needs_no_started_notification kind=snap owner=chat-live
 #[test]
 fn snapshot_formatter_completed_patch_needs_no_started_notification() {
     let s = resumed(vec![kit::replay_turn(
@@ -664,7 +727,7 @@ fn snapshot_formatter_completed_patch_needs_no_started_notification() {
     );
 }
 
-// ORACLE chatwidget/tests/history_projection.rs:307 snapshot_formatter_live_and_buffered_patch_notifications_render_once kind=snap owner=chat-live
+// ORACLE chatwidget/tests/history_projection.rs:308 snapshot_formatter_live_and_buffered_patch_notifications_render_once kind=snap owner=chat-live
 #[test]
 fn snapshot_formatter_live_and_buffered_patch_notifications_render_once() {
     let mut s = Screen::build(Owner::ChatLive)
@@ -692,7 +755,7 @@ fn snapshot_formatter_live_and_buffered_patch_notifications_render_once() {
     }
 }
 
-// ORACLE chatwidget/tests/history_projection.rs:344 snapshot_formatter_empty_success_and_failed_patch_keep_their_outcomes kind=snap owner=chat-live snap=empty
+// ORACLE chatwidget/tests/history_projection.rs:345 snapshot_formatter_empty_success_and_failed_patch_keep_their_outcomes kind=snap owner=chat-live snap=empty
 #[test]
 fn snapshot_formatter_empty_success_and_failed_patch_keep_their_outcomes() {
     let empty = serde_json::json!({"type": "fileChange", "id": "empty", "changes": [], "status": "completed"});
@@ -906,7 +969,7 @@ fn user_message(id: &str, text: &str, more: serde_json::Value) -> serde_json::Va
     content.extend(more.as_array().cloned().unwrap_or_default());
     serde_json::json!({"type": "userMessage", "id": id, "content": content})
 }
-// ORACLE chatwidget/tests/history_replay.rs:18 resumed_initial_messages_render_history kind=snap owner=chat-live
+// ORACLE chatwidget/tests/history_replay.rs:16 resumed_initial_messages_render_history kind=snap owner=chat-live
 #[test]
 fn resumed_initial_messages_render_history() {
     let turn = kit::replay_turn(
@@ -931,7 +994,7 @@ fn resumed_initial_messages_render_history() {
     s.assert_text_count("Daybreak is on for new turns.", 1);
 }
 
-// ORACLE chatwidget/tests/history_replay.rs:130 replayed_failed_turns_preserve_overload_warnings_between_retries kind=snap owner=chat-live
+// ORACLE chatwidget/tests/history_replay.rs:132 replayed_failed_turns_preserve_overload_warnings_between_retries kind=snap owner=chat-live
 #[test]
 fn replayed_failed_turns_preserve_overload_warnings_between_retries() {
     let prompt = "The workspace also looks super confusing with its separator.";
@@ -959,7 +1022,7 @@ fn replayed_failed_turns_preserve_overload_warnings_between_retries() {
     );
 }
 
-// ORACLE chatwidget/tests/history_replay.rs:181 restored_conversation_ultra_remains_selected_after_switching_to_plan kind=ui owner=chat-live
+// ORACLE chatwidget/tests/history_replay.rs:183 restored_conversation_ultra_remains_selected_after_switching_to_plan kind=ui owner=chat-live
 #[test]
 fn restored_conversation_ultra_remains_selected_after_switching_to_plan() {
     kit::na(
@@ -968,7 +1031,7 @@ fn restored_conversation_ultra_remains_selected_after_switching_to_plan() {
     );
 }
 
-// ORACLE chatwidget/tests/history_replay.rs:219 replayed_user_messages_seed_composer_history kind=ui owner=chat-live
+// ORACLE chatwidget/tests/history_replay.rs:224 replayed_user_messages_seed_composer_history kind=ui owner=chat-live
 #[test]
 fn replayed_user_messages_seed_composer_history() {
     let mut s = resumed(vec![
@@ -995,7 +1058,7 @@ fn replayed_user_messages_seed_composer_history() {
     s.assert_composer("use $sample");
 }
 
-// ORACLE chatwidget/tests/history_replay.rs:309 replayed_review_prompt_does_not_seed_composer_history kind=ui owner=chat-live
+// ORACLE chatwidget/tests/history_replay.rs:314 replayed_review_prompt_does_not_seed_composer_history kind=ui owner=chat-live
 #[test]
 fn replayed_review_prompt_does_not_seed_composer_history() {
     let mut s = resumed(vec![kit::replay_turn(
@@ -1009,7 +1072,7 @@ fn replayed_review_prompt_does_not_seed_composer_history() {
     s.assert_composer("");
 }
 
-// ORACLE chatwidget/tests/history_replay.rs:333 replayed_delegated_tool_output_is_attributed_without_seeding_composer_history kind=snap owner=chat-live snap=replayed_delegated_tool_output
+// ORACLE chatwidget/tests/history_replay.rs:338 replayed_delegated_tool_output_is_attributed_without_seeding_composer_history kind=snap owner=chat-live snap=replayed_delegated_tool_output
 #[test]
 fn replayed_delegated_tool_output_is_attributed_without_seeding_composer_history() {
     let item = serde_json::json!({
@@ -1034,7 +1097,7 @@ fn replayed_delegated_tool_output_is_attributed_without_seeding_composer_history
     s.assert_composer("");
 }
 
-// ORACLE chatwidget/tests/history_replay.rs:410 replayed_nested_review_prompts_do_not_render_or_seed_composer_history kind=snap owner=chat-live
+// ORACLE chatwidget/tests/history_replay.rs:415 replayed_nested_review_prompts_do_not_render_or_seed_composer_history kind=snap owner=chat-live
 #[test]
 fn replayed_nested_review_prompts_do_not_render_or_seed_composer_history() {
     let hint = "current changes";
@@ -1091,7 +1154,7 @@ fn replayed_nested_review_prompts_do_not_render_or_seed_composer_history() {
     s.assert_composer(hint);
 }
 
-// ORACLE chatwidget/tests/history_replay.rs:853 replayed_user_message_with_only_remote_images_renders_history_cell kind=ui owner=chat-live
+// ORACLE chatwidget/tests/history_replay.rs:865 replayed_user_message_with_only_remote_images_renders_history_cell kind=ui owner=chat-live
 #[test]
 fn replayed_user_message_with_only_remote_images_renders_history_cell() {
     kit::na(
@@ -1100,7 +1163,7 @@ fn replayed_user_message_with_only_remote_images_renders_history_cell() {
     );
 }
 
-// ORACLE chatwidget/tests/history_replay.rs:914 replayed_user_message_with_only_local_images_renders_history_cell kind=ui owner=chat-live
+// ORACLE chatwidget/tests/history_replay.rs:929 replayed_user_message_with_only_local_images_renders_history_cell kind=ui owner=chat-live
 #[test]
 fn replayed_user_message_with_only_local_images_renders_history_cell() {
     kit::na(
@@ -1131,7 +1194,7 @@ fn parent_thread(id: &str, name: Option<&str>) -> serde_json::Value {
     })
 }
 
-// ORACLE chatwidget/tests/history_replay.rs:973 forked_thread_history_line_includes_name_and_id_snapshot kind=snap owner=chat-live snap=forked_thread_history_line
+// ORACLE chatwidget/tests/history_replay.rs:991 forked_thread_history_line_includes_name_and_id_snapshot kind=snap owner=chat-live snap=forked_thread_history_line
 #[test]
 fn forked_thread_history_line_includes_name_and_id_snapshot() {
     let mut s = Screen::build(Owner::ChatLive)
@@ -1151,7 +1214,7 @@ fn forked_thread_history_line_includes_name_and_id_snapshot() {
     );
 }
 
-// ORACLE chatwidget/tests/history_replay.rs:1003 forked_thread_history_line_without_name_shows_id_once_snapshot kind=snap owner=chat-live snap=forked_thread_history_line_without_name
+// ORACLE chatwidget/tests/history_replay.rs:1021 forked_thread_history_line_without_name_shows_id_once_snapshot kind=snap owner=chat-live snap=forked_thread_history_line_without_name
 #[test]
 fn forked_thread_history_line_without_name_shows_id_once_snapshot() {
     let mut s = Screen::build(Owner::ChatLive)
@@ -1168,7 +1231,7 @@ fn forked_thread_history_line_without_name_shows_id_once_snapshot() {
     );
 }
 
-// ORACLE chatwidget/tests/history_replay.rs:1091 prompt_edit_thread_history_line_snapshot kind=snap owner=chat-live snap=prompt_edit_thread_history_line
+// ORACLE chatwidget/tests/history_replay.rs:1109 prompt_edit_thread_history_line_snapshot kind=snap owner=chat-live snap=prompt_edit_thread_history_line
 #[test]
 fn prompt_edit_thread_history_line_snapshot() {
     // The oracle calls `emit_prompt_edit_thread_event` and snapshots the cell it sends; the edit
@@ -1193,7 +1256,7 @@ fn prompt_edit_thread_history_line_snapshot() {
     );
 }
 
-// ORACLE chatwidget/tests/history_replay.rs:1113 app_server_forked_thread_history_line_uses_app_server_title_snapshot kind=snap owner=chat-live snap=app_server_forked_thread_history_line
+// ORACLE chatwidget/tests/history_replay.rs:1131 app_server_forked_thread_history_line_uses_app_server_title_snapshot kind=snap owner=chat-live snap=app_server_forked_thread_history_line
 #[test]
 fn app_server_forked_thread_history_line_uses_app_server_title_snapshot() {
     let mut s = Screen::build(Owner::ChatLive)
@@ -1217,7 +1280,7 @@ fn app_server_forked_thread_history_line_uses_app_server_title_snapshot() {
     s.assert_absent("stale-local-thread");
 }
 
-// ORACLE chatwidget/tests/history_replay.rs:1153 app_server_forked_thread_history_line_without_app_server_name_ignores_local_snapshot kind=snap owner=chat-live snap=app_server_forked_thread_history_line_without_app_server_name
+// ORACLE chatwidget/tests/history_replay.rs:1171 app_server_forked_thread_history_line_without_app_server_name_ignores_local_snapshot kind=snap owner=chat-live snap=app_server_forked_thread_history_line_without_app_server_name
 #[test]
 fn app_server_forked_thread_history_line_without_app_server_name_ignores_local_snapshot() {
     let mut s = Screen::build(Owner::ChatLive)
@@ -1237,7 +1300,7 @@ fn app_server_forked_thread_history_line_without_app_server_name_ignores_local_s
     );
 }
 
-// ORACLE chatwidget/tests/history_replay.rs:1195 thread_snapshot_replay_preserves_agent_message_during_review_mode kind=ui owner=chat-live
+// ORACLE chatwidget/tests/history_replay.rs:1213 thread_snapshot_replay_preserves_agent_message_during_review_mode kind=ui owner=chat-live
 #[test]
 fn thread_snapshot_replay_preserves_agent_message_during_review_mode() {
     let s = resumed(vec![kit::replay_turn(
@@ -1250,7 +1313,7 @@ fn thread_snapshot_replay_preserves_agent_message_during_review_mode() {
     s.assert_contains("Review progress update");
 }
 
-// ORACLE chatwidget/tests/history_replay.rs:1276 replayed_reasoning_item_preserves_summary_parts_and_hides_raw_reasoning_when_disabled kind=ui owner=chat-live
+// ORACLE chatwidget/tests/history_replay.rs:1294 replayed_reasoning_item_preserves_summary_parts_and_hides_raw_reasoning_when_disabled kind=ui owner=chat-live
 #[test]
 fn replayed_reasoning_item_preserves_summary_parts_and_hides_raw_reasoning_when_disabled() {
     let mut s = resumed(vec![kit::replay_turn(
@@ -1266,7 +1329,7 @@ fn replayed_reasoning_item_preserves_summary_parts_and_hides_raw_reasoning_when_
     s.assert_absent("Raw reasoning");
 }
 
-// ORACLE chatwidget/tests/history_replay.rs:1328 replayed_reasoning_item_shows_raw_reasoning_when_enabled kind=ui owner=chat-live
+// ORACLE chatwidget/tests/history_replay.rs:1349 replayed_reasoning_item_shows_raw_reasoning_when_enabled kind=ui owner=chat-live
 #[test]
 fn replayed_reasoning_item_shows_raw_reasoning_when_enabled() {
     let mut s = resumed_raw(vec![kit::replay_turn(
@@ -1280,7 +1343,7 @@ fn replayed_reasoning_item_shows_raw_reasoning_when_enabled() {
     s.assert_contains("Raw reasoning");
 }
 
-// ORACLE chatwidget/tests/history_replay.rs:1376 replayed_mcp_tool_call_stays_active_until_completion kind=ui owner=chat-live
+// ORACLE chatwidget/tests/history_replay.rs:1400 replayed_mcp_tool_call_stays_active_until_completion kind=ui owner=chat-live
 #[test]
 fn replayed_mcp_tool_call_stays_active_until_completion() {
     let call = |status: &str| {
@@ -1323,7 +1386,7 @@ fn failed_repl(server: &str) -> serde_json::Value {
     )
 }
 
-// ORACLE chatwidget/tests/history_replay.rs:1419 failed_repl_mcp_tool_call_preserves_status_and_result kind=snap owner=chat-live
+// ORACLE chatwidget/tests/history_replay.rs:1444 failed_repl_mcp_tool_call_preserves_status_and_result kind=snap owner=chat-live
 #[test]
 fn failed_repl_mcp_tool_call_preserves_status_and_result() {
     for server in ["node_repl", "cua_repl"] {
@@ -1418,7 +1481,7 @@ fn failed_repl_inline_preview_matches_live_and_replay() {
     }
 }
 
-// ORACLE chatwidget/tests/history_replay.rs:1482 deferred_mcp_lifecycle_events_keep_fifo_after_stream_finishes kind=ui owner=chat-live
+// ORACLE chatwidget/tests/history_replay.rs:1508 deferred_mcp_lifecycle_events_keep_fifo_after_stream_finishes kind=ui owner=chat-live
 #[test]
 fn deferred_mcp_lifecycle_events_keep_fifo_after_stream_finishes() {
     let mut s = Screen::build(Owner::ChatLive)
@@ -1454,7 +1517,7 @@ fn deferred_mcp_lifecycle_events_keep_fifo_after_stream_finishes() {
     s.assert_contains("deferred result");
 }
 
-// ORACLE chatwidget/tests/history_replay.rs:1544 live_reasoning_summary_is_not_rendered_twice_when_item_completes kind=ui owner=chat-live
+// ORACLE chatwidget/tests/history_replay.rs:1572 live_reasoning_summary_is_not_rendered_twice_when_item_completes kind=ui owner=chat-live
 #[test]
 fn live_reasoning_summary_is_not_rendered_twice_when_item_completes() {
     let mut s = Screen::build(Owner::ChatLive)
@@ -1489,7 +1552,7 @@ fn live_reasoning_summary_is_not_rendered_twice_when_item_completes() {
     }
 }
 
-// ORACLE chatwidget/tests/history_replay.rs:1605 live_reasoning_summary_drops_empty_parts_without_losing_content kind=ui owner=chat-live
+// ORACLE chatwidget/tests/history_replay.rs:1633 live_reasoning_summary_drops_empty_parts_without_losing_content kind=ui owner=chat-live
 #[test]
 fn live_reasoning_summary_drops_empty_parts_without_losing_content() {
     let mut s = Screen::build(Owner::ChatLive)
@@ -1526,7 +1589,7 @@ fn live_reasoning_summary_drops_empty_parts_without_losing_content() {
     s.assert_contains("• done");
 }
 
-// ORACLE chatwidget/tests/history_replay.rs:1685 thread_snapshot_replayed_turn_started_marks_task_running kind=snap owner=chat-live
+// ORACLE chatwidget/tests/history_replay.rs:1713 thread_snapshot_replayed_turn_started_marks_task_running kind=snap owner=chat-live
 #[test]
 fn thread_snapshot_replayed_turn_started_marks_task_running() {
     let mut s = Screen::build(Owner::ChatLive)
@@ -1540,7 +1603,7 @@ fn thread_snapshot_replayed_turn_started_marks_task_running() {
     s.assert_contains(" • esc to interrupt)");
 }
 
-// ORACLE chatwidget/tests/history_replay.rs:1723 replayed_in_progress_turn_marks_task_running kind=snap owner=chat-live snap=replayed_in_progress_turn
+// ORACLE chatwidget/tests/history_replay.rs:1751 replayed_in_progress_turn_marks_task_running kind=snap owner=chat-live snap=replayed_in_progress_turn
 #[test]
 fn replayed_in_progress_turn_marks_task_running() {
     for items_view in ["full", "notLoaded"] {

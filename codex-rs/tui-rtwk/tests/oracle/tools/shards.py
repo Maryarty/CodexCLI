@@ -8,7 +8,9 @@ Outputs:
   docs/rtwk-port/test-shards.md        the table of shards and the files left out
   tests/oracle/<shard>.rs              one stub test per screen-level oracle test
 A shard file that exists is never overwritten (a porter may have started it);
-the table is rewritten. The shard modules are the files of tests/oracle/: the roots' module
+the table is rewritten. Once the shard files exist their manifests (`// ORACLE <file>:<line> <fn>`)
+are the assignment of the tests to shards: a repin does not re-cut the shards, a test the manifests do
+not name joins the shard of its oracle file (tools/rtwk-port/oracle-0172/sync.py writes the stubs). The shard modules are the files of tests/oracle/: the roots' module
 lists are written by build.rs of test-mods, so this script no longer edits tests/oracle.rs.
 
 A test is *screen-level* when it asserts an insta snapshot (kind `snap`) or
@@ -27,6 +29,10 @@ ORACLE = os.path.normpath(os.path.join(CRATE, '..', 'tui', 'src'))
 REPO = os.path.normpath(os.path.join(CRATE, '..', '..'))
 MAX = 60       # screen-level tests per shard, at most
 CHUNK = 55     # a file bigger than MAX is cut into pieces of about this size
+
+STABLE_CAP = 75   # a new oracle file joins a shard of its group only below this size
+MANIFEST = re.compile(r'^// ORACLE (\S+?):(\d+) (\w+) kind=')
+RENAMED = {}   # (file, fn) of a manifest -> (file, fn) of the oracle now (sync.py: the tests a release renamed)
 
 TEST_RE = re.compile(r'^\s*#\[(tokio::)?test(\(|\])')
 FN_RE = re.compile(r'^\s*(pub(\([a-z]+\))? )?(async )?fn (\w+)')
@@ -47,7 +53,7 @@ RULES = [
     (r'^chatwidget/tests/(exec_flow|approval_requests|guardian|questions_tests|question_notifications_tests|question_turn_end_tests)\.rs$', 'S13', 'dialogs-pane', 'chat-approvals'),
     (r'^chatwidget/tests/(popups_and_settings|permissions|permission_picker_tests|permission_shortcuts_tests|model_picker_tests|model_display_name_tests|review_picker_tests|worktree_picker_tests|copy_export_picker_tests|goal_menu|plugin_catalog_tests|bedrock_catalog_tests|collaboration_catalog_tests|session_model_selection_tests|quick_dials_tests|skills_summary_tests|security_setup_tests)\.rs$', 'S14', 'dialogs-pane', 'chat-popups'),
     (r'^chatwidget/tests/(slash_commands|composer_submission|startup_submission_tests|sparkle_submission_tests)\.rs$|^chatwidget/(slash_command_args_tests|reasoning_shortcuts)\.rs$|^startup_draft', 'S10', 'chat-nav-pane', 'chat-commands'),
-    (r'^chatwidget/tests/(status_and_layout|status_command_tests|status_surface_command_tests|status_surface_previews|terminal_title|terminal_program_status|program_status|reasoning_status_tests|subagent_activity_tests|dynamic_activity_tests|tool_activity_tests|computer_activity_tests)\.rs$|^chatwidget/status_state\.rs$|^status_indicator_widget', 'S10', 'ui-pane', 'chat-status'),
+    (r'^chatwidget/tests/(status_and_layout|status_command_tests|status_surface_command_tests|status_surface_previews|terminal_title|terminal_program_status|program_status|reasoning_status_tests|subagent_activity_tests|dynamic_activity_tests|tool_activity_tests|computer_activity_tests)\.rs$|^chatwidget/(status_state|statusline_reader_tests)\.rs$|^status_indicator_widget', 'S10', 'ui-pane', 'chat-status'),
     (r'^chatwidget/', 'S10', 'chat-live', 'chat-live'),
     # bottom pane
     (r'^bottom_pane/(approval_overlay|mcp_server_elicitation|request_user_input|async_questions|pending_thread_approvals|questions_tests|user_verification_tests)', 'S13', 'dialogs-pane', 'approvals'),
@@ -55,7 +61,7 @@ RULES = [
     (r'^bottom_pane/(app_link_view|custom_prompt_view|feedback|hooks_browser|experimental_features|memories_settings|skills_toggle|warnings_view|shortcut_overlay|status_line_setup|title_setup)', 'S23', 'dialogs-pane', 'small-dialogs'),
     (r'^bottom_pane/(command_popup|file_search_popup|skill_popup|mentions_v2|slash_commands|mention_usage|chat_composer/(history_search|mentions_layout|completion_target|popup_state|skill_completion|slash_input))', 'S12', 'chat-nav-pane', 'composer-popups'),
     (r'^bottom_pane/textarea', 'S10', 'chat-live', 'textarea'),
-    (r'^bottom_pane/(mod\.rs|view_stack_tests|footer|pending_input_preview|unified_exec_footer|tests/|status_line_style|voice_strip|effort_|chat_composer/(status_surface|footer_state|sparkle|warning_notice)|chat_composer_effort)', 'S10', 'ui-pane', 'pane-footer'),
+    (r'^bottom_pane/(mod\.rs|view_stack_tests|footer|pending_input_preview|unified_exec_footer|tests/|status_line_style|status_line_tests|voice_strip|effort_|chat_composer/(status_surface|footer_state|sparkle|warning_notice)|chat_composer_effort)', 'S10', 'ui-pane', 'pane-footer'),
     (r'^bottom_pane/', 'S10', 'chat-live', 'composer'),
     # cells, markdown, streaming
     (r'^history_cell/|^exec_cell/|^diff_render\.rs$', 'S11', 'chat-live', 'cells'),
@@ -171,7 +177,8 @@ def out_reason(rel):
     return 'not a VS2 file'
 
 
-def main(check):
+def main(check, capture=None):
+    """`capture` (a dict) is filled with the plan instead of writing: sync.py reads it."""
     files, snaps, nsnaps = scan()
     groups = collections.OrderedDict()
     core_only = []
@@ -201,6 +208,14 @@ def main(check):
     for _rx, _s, _o, g in RULES:
         if g and g not in order:
             order.append(g)
+    asg = manifest_assignment()
+    if asg:
+        shards = stable_shards(groups, asg, order)
+        if capture is not None:
+            capture.update(shards=shards, files=files, snaps=snaps)
+            return
+        render(shards, core_only, out, out_tests, files, snaps, nsnaps, check)
+        return
     for group, entries in sorted(groups.items(), key=lambda kv: order.index(kv[0])):
         pieces = []
         for rel, screen, owner, cands, logic in entries:
@@ -228,7 +243,79 @@ def main(check):
         for k, pack in enumerate(packs, 1):
             sid = group.replace('-', '_') + ('_%d' % k if len(packs) > 1 else '')
             shards.append({'id': sid, 'group': group, 'pieces': pack})
+    if capture is not None:
+        capture.update(shards=shards, files=files, snaps=snaps)
+        return
     render(shards, core_only, out, out_tests, files, snaps, nsnaps, check)
+
+
+def manifest_assignment():
+    """(oracle file, fn name) -> shard id, read from the manifests of the shard files that exist."""
+    out = {}
+    d = os.path.join(CRATE, 'tests/oracle')
+    for n in sorted(os.listdir(d)):
+        if not n.endswith('.rs') or n == 'guards.rs':
+            continue
+        with open(os.path.join(d, n), encoding='utf-8') as f:
+            for line in f:
+                m = MANIFEST.match(line)
+                if m:
+                    out[(m.group(1), m.group(3))] = n[:-3]
+    for old, new in RENAMED.items():
+        if old in out:
+            out.setdefault(new, out[old])
+    return out
+
+
+def shard_order(sid):
+    base, _, tail = sid.rpartition('_')
+    return (base, int(tail)) if tail.isdigit() else (sid, 0)
+
+
+def stable_shards(groups, asg, order):
+    """The shards as the shard files hold them. A test no manifest names joins the shard of the
+    other tests of its oracle file (a file that moved keeps its tests' shard through their fn
+    names), else the smallest shard of its group under STABLE_CAP, else a new shard of the group."""
+    by_name = collections.defaultdict(set)
+    for (_rel, fn), sid in asg.items():
+        by_name[fn].add(sid)
+    placed = collections.OrderedDict()   # sid -> {'group': g, 'pieces': [[rel, screen, owner, tests, logic, total]]}
+    loose = []
+    for group, entries in sorted(groups.items(), key=lambda kv: order.index(kv[0])):
+        for rel, screen, owner, cands, logic in entries:
+            stem = os.path.basename(os.path.splitext(rel)[0])
+            here, rest = collections.OrderedDict(), []
+            for t in cands:
+                sid = asg.get((rel, t['name'])) or asg.get((rel, '%s_%s' % (stem, t['name'])))
+                if sid is None and len(by_name.get(t['name'], ())) == 1:
+                    sid = next(iter(by_name[t['name']]))
+                if sid is None:
+                    rest.append(t)
+                else:
+                    here.setdefault(sid, []).append(t)
+            if rest and here:
+                here[max(here, key=lambda k: len(here[k]))].extend(rest)
+                rest = []
+            for sid, tests in here.items():
+                sh = placed.setdefault(sid, {'id': sid, 'group': group, 'pieces': []})
+                sh['pieces'].append([rel, screen, owner, tests, logic, len(cands)])
+            if rest:
+                loose.append((group, rel, screen, owner, rest, logic))
+    for group, rel, screen, owner, tests, logic in loose:
+        mine = [sh for sh in placed.values() if sh['group'] == group]
+        small = [sh for sh in mine if sum(len(p[3]) for p in sh['pieces']) < STABLE_CAP]
+        if small:
+            sh = min(small, key=lambda x: sum(len(p[3]) for p in x['pieces']))
+        else:
+            sid = '%s_%d' % (group.replace('-', '_'), len(mine) + 1)
+            sh = placed.setdefault(sid, {'id': sid, 'group': group, 'pieces': []})
+        sh['pieces'].append([rel, screen, owner, tests, logic, len(tests)])
+    shards = []
+    for sh in sorted(placed.values(), key=lambda x: (order.index(x['group']), shard_order(x['id']))):
+        sh['pieces'] = [(rel, screen, owner, tests, round(logic * len(tests) / total))
+                        for rel, screen, owner, tests, logic, total in sh['pieces']]
+        shards.append(sh)
+    return shards
 
 
 def unique_names(shard):

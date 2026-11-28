@@ -522,7 +522,7 @@ fn paste_burst_modified_queue_binding_still_dispatches() {
     s.assert_has_row("  ↳ x");
 }
 
-// ---- oracle: bottom_pane/chat_composer/reconnect_tests.rs (6 screen-level tests here; 5 state tests left to chat-live)
+// ---- oracle: bottom_pane/chat_composer/reconnect_tests.rs (8 screen-level tests here; 6 state tests left to chat-live)
 // ORACLE bottom_pane/chat_composer/reconnect_tests.rs:10 draft_handoff_preserves_newline_after_short_unicode_prefix kind=snap owner=chat-live
 #[test]
 fn draft_handoff_preserves_newline_after_short_unicode_prefix() {
@@ -606,7 +606,7 @@ fn reconnect_edit_removes_deleted_attachment_and_paste_metadata() {
     s.assert_absent("[Image #1]");
 }
 
-// ORACLE bottom_pane/chat_composer/reconnect_tests.rs:297 unavailable_thread_expands_pasted_commands_without_dispatching kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer/reconnect_tests.rs:416 unavailable_thread_expands_pasted_commands_without_dispatching kind=ui owner=chat-live
 #[test]
 fn unavailable_thread_expands_pasted_commands_without_dispatching() {
     let mut s = chat(100, 24);
@@ -636,6 +636,24 @@ fn unavailable_thread_expands_pasted_commands_without_dispatching() {
     offline.keys("enter");
     offline.assert_saved_draft(&command);
     offline.assert_no_turn();
+}
+
+// ORACLE bottom_pane/chat_composer/reconnect_tests.rs:228 unavailable_thread_accepts_highlighted_recovery_completion kind=snap owner=chat-live snap=unavailable_thread_recovery_completion
+#[test]
+fn unavailable_thread_accepts_highlighted_recovery_completion() {
+    kit::pending(
+        kit::Owner::ChatLive,
+        "oracle 0.172 (new test, the re-pin carries no feature work): the composer after a disconnect: an edit invalidates the ordinary redo, an unavailable thread accepts the highlighted recovery completion",
+    );
+}
+
+// ORACLE bottom_pane/chat_composer/reconnect_tests.rs:432 disconnected_edit_invalidates_ordinary_redo kind=ui owner=chat-live
+#[test]
+fn disconnected_edit_invalidates_ordinary_redo() {
+    kit::pending(
+        kit::Owner::ChatLive,
+        "oracle 0.172 (new test, the re-pin carries no feature work): the composer after a disconnect: an edit invalidates the ordinary redo, an unavailable thread accepts the highlighted recovery completion",
+    );
 }
 
 // ---- oracle: bottom_pane/chat_composer/snapshot_tests.rs (3 screen-level tests here; 0 state tests left to chat-live)
@@ -698,8 +716,8 @@ fn draft_and_voice_composer_snapshots() {
     s.assert_snap_frame_except("voice_composer", "", &[5]);
 }
 
-// ---- oracle: bottom_pane/chat_composer/vim_history_tests.rs (22 screen-level tests here; 9 state tests left to chat-live)
-// ORACLE bottom_pane/chat_composer/vim_history_tests.rs:83 recovered_answers_undo_as_one_vim_edit kind=snap owner=chat-live snap=recovered_answer_cancels_vim_search
+// ---- oracle: bottom_pane/chat_composer/edit_history_tests.rs (26 screen-level tests here; 10 state tests left to chat-live)
+// ORACLE bottom_pane/chat_composer/edit_history_tests.rs:83 recovered_answers_undo_as_one_vim_edit kind=snap owner=chat-live snap=recovered_answer_cancels_vim_search
 #[test]
 fn recovered_answers_undo_as_one_vim_edit() {
     kit::na(
@@ -708,7 +726,7 @@ fn recovered_answers_undo_as_one_vim_edit() {
     );
 }
 
-// ORACLE bottom_pane/chat_composer/vim_history_tests.rs:209 undo_and_redo_preserve_confirmed_vim_search kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer/edit_history_tests.rs:209 undo_and_redo_preserve_confirmed_vim_search kind=ui owner=chat-live
 #[test]
 fn undo_and_redo_preserve_confirmed_vim_search() {
     let mut s = chat(100, 24);
@@ -732,7 +750,7 @@ fn undo_and_redo_preserve_confirmed_vim_search() {
     s.assert_cursor(3, p);
 }
 
-// ORACLE bottom_pane/chat_composer/vim_history_tests.rs:245 normal_mode_explicit_paste_is_its_own_edit_and_replaces_stale_redo kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer/edit_history_tests.rs:245 normal_mode_explicit_paste_is_its_own_edit_and_replaces_stale_redo kind=ui owner=chat-live
 #[test]
 fn normal_mode_explicit_paste_is_its_own_edit_and_replaces_stale_redo() {
     let mut s = chat(100, 24);
@@ -751,7 +769,7 @@ fn normal_mode_explicit_paste_is_its_own_edit_and_replaces_stale_redo() {
     s.assert_row(p, "› Zabc");
 }
 
-// ORACLE bottom_pane/chat_composer/vim_history_tests.rs:300 deleting_a_selected_remote_image_is_one_undoable_vim_edit kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer/edit_history_tests.rs:300 deleting_a_selected_remote_image_is_one_undoable_vim_edit kind=ui owner=chat-live
 #[test]
 fn deleting_a_selected_remote_image_is_one_undoable_vim_edit() {
     let url = "https://example.com/remote-vim.png";
@@ -769,7 +787,7 @@ fn deleting_a_selected_remote_image_is_one_undoable_vim_edit() {
     s.assert_sole_turn(kit::Turn::text("abc").remote_images(&[url]));
 }
 
-// ORACLE bottom_pane/chat_composer/vim_history_tests.rs:322 direct_edits_join_the_active_vim_insert_transaction kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer/edit_history_tests.rs:322 direct_edits_join_the_active_vim_insert_transaction kind=ui owner=chat-live
 #[test]
 fn direct_edits_join_the_active_vim_insert_transaction() {
     let mut s = chat(100, 24);
@@ -791,7 +809,7 @@ fn direct_edits_join_the_active_vim_insert_transaction() {
     s.assert_row(p, "› ABC[Image #1]Dabc");
 }
 
-// ORACLE bottom_pane/chat_composer/vim_history_tests.rs:339 vim_search_query_paste_does_not_invalidate_draft_redo kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer/edit_history_tests.rs:339 vim_search_query_paste_does_not_invalidate_draft_redo kind=ui owner=chat-live
 #[test]
 fn vim_search_query_paste_does_not_invalidate_draft_redo() {
     let mut s = chat(100, 24);
@@ -806,7 +824,7 @@ fn vim_search_query_paste_does_not_invalidate_draft_redo() {
     s.assert_row(p, "› lpha beta alpha");
 }
 
-// ORACLE bottom_pane/chat_composer/vim_history_tests.rs:356 vim_redo_keeps_its_binding_when_history_is_empty kind=snap owner=chat-live snap=vim_empty_redo_stays_normal
+// ORACLE bottom_pane/chat_composer/edit_history_tests.rs:356 vim_redo_keeps_its_binding_when_history_is_empty kind=snap owner=chat-live snap=vim_empty_redo_stays_normal
 #[test]
 fn vim_redo_keeps_its_binding_when_history_is_empty() {
     let mut s = vim_alone(60, 9);
@@ -827,7 +845,7 @@ fn vim_redo_keeps_its_binding_when_history_is_empty() {
     s.assert_snap("vim_empty_redo_stays_normal");
 }
 
-// ORACLE bottom_pane/chat_composer/vim_history_tests.rs:415 removing_the_shell_prefix_is_its_own_undoable_edit kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer/edit_history_tests.rs:415 removing_the_shell_prefix_is_its_own_undoable_edit kind=ui owner=chat-live
 #[test]
 fn removing_the_shell_prefix_is_its_own_undoable_edit() {
     let mut s = chat(100, 24);
@@ -842,7 +860,7 @@ fn removing_the_shell_prefix_is_its_own_undoable_edit() {
     s.assert_row(prompt(&s), "! foo");
 }
 
-// ORACLE bottom_pane/chat_composer/vim_history_tests.rs:451 canceled_history_preview_preserves_active_vim_commands kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer/edit_history_tests.rs:451 canceled_history_preview_preserves_active_vim_commands kind=ui owner=chat-live
 #[test]
 fn canceled_history_preview_preserves_active_vim_commands() {
     for query in ["", "archive", "missing"] {
@@ -871,7 +889,7 @@ fn canceled_history_preview_preserves_active_vim_commands() {
     }
 }
 
-// ORACLE bottom_pane/chat_composer/vim_history_tests.rs:497 undo_and_redo_use_configured_bindings_and_support_unbinding kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer/edit_history_tests.rs:497 undo_and_redo_use_configured_bindings_and_support_unbinding kind=ui owner=chat-live
 #[test]
 fn undo_and_redo_use_configured_bindings_and_support_unbinding() {
     let mut s = Screen::build(Owner::ChatLive)
@@ -893,7 +911,7 @@ fn undo_and_redo_use_configured_bindings_and_support_unbinding() {
     // the unbinding and the Ctrl+R bindings of the oracle follow the same pattern
 }
 
-// ORACLE bottom_pane/chat_composer/vim_history_tests.rs:561 undo_and_redo_restore_deleted_large_paste_payload kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer/edit_history_tests.rs:561 undo_and_redo_restore_deleted_large_paste_payload kind=ui owner=chat-live
 #[test]
 fn undo_and_redo_restore_deleted_large_paste_payload() {
     let mut s = chat(100, 24);
@@ -916,7 +934,7 @@ fn undo_and_redo_restore_deleted_large_paste_payload() {
     s.assert_row(p, "› alpha");
 }
 
-// ORACLE bottom_pane/chat_composer/vim_history_tests.rs:584 undo_and_redo_restore_deleted_image_attachment kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer/edit_history_tests.rs:584 undo_and_redo_restore_deleted_image_attachment kind=ui owner=chat-live
 #[test]
 fn undo_and_redo_restore_deleted_image_attachment() {
     let mut s = chat(100, 24);
@@ -935,7 +953,7 @@ fn undo_and_redo_restore_deleted_image_attachment() {
     s.assert_sole_turn(kit::Turn::text("alpha [Image #1]").image_paths(&[&path]));
 }
 
-// ORACLE bottom_pane/chat_composer/vim_history_tests.rs:614 vim_replace_yank_preserves_existing_image_and_recovers_atomically kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer/edit_history_tests.rs:614 vim_replace_yank_preserves_existing_image_and_recovers_atomically kind=ui owner=chat-live
 #[test]
 fn vim_replace_yank_preserves_existing_image_and_recovers_atomically() {
     let mut s = chat(100, 24);
@@ -947,7 +965,7 @@ fn vim_replace_yank_preserves_existing_image_and_recovers_atomically() {
     s.assert_contains("abcdefghij");
 }
 
-// ORACLE bottom_pane/chat_composer/vim_history_tests.rs:680 vim_replace_preserves_slash_completion_and_dispatch kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer/edit_history_tests.rs:680 vim_replace_preserves_slash_completion_and_dispatch kind=ui owner=chat-live
 #[test]
 fn vim_replace_preserves_slash_completion_and_dispatch() {
     let mut s = chat(100, 24);
@@ -958,7 +976,7 @@ fn vim_replace_preserves_slash_completion_and_dispatch() {
     // Enter runs /diff (InputResult::Command(Diff)): the diff screen is not a composer assertion
 }
 
-// ORACLE bottom_pane/chat_composer/vim_history_tests.rs:690 vim_replace_backspace_restores_characters_in_new_slash_element kind=snap owner=chat-live snap=vim_replace_slash_recovery
+// ORACLE bottom_pane/chat_composer/edit_history_tests.rs:690 vim_replace_backspace_restores_characters_in_new_slash_element kind=snap owner=chat-live snap=vim_replace_slash_recovery
 #[test]
 fn vim_replace_backspace_restores_characters_in_new_slash_element() {
     let mut s = chat(100, 9);
@@ -974,7 +992,7 @@ fn vim_replace_backspace_restores_characters_in_new_slash_element() {
     // under it, so the rows and the caret are what is compared
 }
 
-// ORACLE bottom_pane/chat_composer/vim_history_tests.rs:714 vim_replace_delete_backward_restores_characters_hidden_by_prompt_prefixes kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer/edit_history_tests.rs:714 vim_replace_delete_backward_restores_characters_hidden_by_prompt_prefixes kind=ui owner=chat-live
 #[test]
 fn vim_replace_delete_backward_restores_characters_hidden_by_prompt_prefixes() {
     let mut s = chat(100, 24);
@@ -986,7 +1004,7 @@ fn vim_replace_delete_backward_restores_characters_hidden_by_prompt_prefixes() {
     s.assert_cursor(2, p);
 }
 
-// ORACLE bottom_pane/chat_composer/vim_history_tests.rs:725 vim_editing_modes_use_the_same_large_and_image_paste_handling kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer/edit_history_tests.rs:725 vim_editing_modes_use_the_same_large_and_image_paste_handling kind=ui owner=chat-live
 #[test]
 fn vim_editing_modes_use_the_same_large_and_image_paste_handling() {
     // The oracle's `vim_composer("next")` (F9 turns Vim on, in Normal mode) enters Insert (`i`)
@@ -1010,7 +1028,7 @@ fn vim_editing_modes_use_the_same_large_and_image_paste_handling() {
     }
 }
 
-// ORACLE bottom_pane/chat_composer/vim_history_tests.rs:746 vim_replace_paste_bursts_preserve_overwritten_text_and_repeat kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer/edit_history_tests.rs:746 vim_replace_paste_bursts_preserve_overwritten_text_and_repeat kind=ui owner=chat-live
 #[test]
 fn vim_replace_paste_bursts_preserve_overwritten_text_and_repeat() {
     for pasted in ["XYZ", "日\u{3000}語"] {
@@ -1026,7 +1044,7 @@ fn vim_replace_paste_bursts_preserve_overwritten_text_and_repeat() {
     }
 }
 
-// ORACLE bottom_pane/chat_composer/vim_history_tests.rs:765 vim_replace_completion_preserves_suffix kind=snap owner=chat-live snap=vim_replace_completion_suffix
+// ORACLE bottom_pane/chat_composer/edit_history_tests.rs:765 vim_replace_completion_preserves_suffix kind=snap owner=chat-live snap=vim_replace_completion_suffix
 #[test]
 fn vim_replace_completion_preserves_suffix() {
     // Replace mode: `R@ma` over `abc next`, then the path `ma` completes the token and Backspace
@@ -1043,7 +1061,7 @@ fn vim_replace_completion_preserves_suffix() {
     );
 }
 
-// ORACLE bottom_pane/chat_composer/vim_history_tests.rs:797 external_editor_import_preserves_replace_backspace_recovery kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer/edit_history_tests.rs:797 external_editor_import_preserves_replace_backspace_recovery kind=ui owner=chat-live
 #[test]
 fn external_editor_import_preserves_replace_backspace_recovery() {
     let mut s = chat(100, 24);
@@ -1063,7 +1081,7 @@ fn external_editor_import_preserves_replace_backspace_recovery() {
     s.assert_contains("Replace");
 }
 
-// ORACLE bottom_pane/chat_composer/vim_history_tests.rs:829 cancelled_history_search_preserves_literal_bang_draft kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer/edit_history_tests.rs:829 cancelled_history_search_preserves_literal_bang_draft kind=ui owner=chat-live
 #[test]
 fn cancelled_history_search_preserves_literal_bang_draft() {
     let mut s = chat(100, 24);
@@ -1077,7 +1095,7 @@ fn cancelled_history_search_preserves_literal_bang_draft() {
     s.assert_row(prompt(&s), PLACEHOLDER);
 }
 
-// ORACLE bottom_pane/chat_composer/vim_history_tests.rs:851 editor_actions_insert_shell_prefixes kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer/edit_history_tests.rs:851 editor_actions_insert_shell_prefixes kind=ui owner=chat-live
 #[test]
 fn editor_actions_insert_shell_prefixes() {
     let mut s = chat(100, 24);
@@ -1092,6 +1110,42 @@ fn editor_actions_insert_shell_prefixes() {
         s.type_text(commands);
         s.assert_row(prompt(&s), expected);
     }
+}
+
+// ORACLE bottom_pane/chat_composer/edit_history_tests.rs:878 ordinary_composer_undo_redo_restores_grouped_typing_and_paste kind=snap owner=chat-live snap=ordinary_composer_undo
+#[test]
+fn ordinary_composer_undo_redo_restores_grouped_typing_and_paste() {
+    kit::pending(
+        kit::Owner::ChatLive,
+        "oracle 0.172 (new test, the re-pin carries no feature work): the ordinary composer has undo and redo over grouped typing and paste (0.170 had it for the vim modes only)",
+    );
+}
+
+// ORACLE bottom_pane/chat_composer/edit_history_tests.rs:933 detected_paste_is_separate_from_preceding_typing kind=ui owner=chat-live
+#[test]
+fn detected_paste_is_separate_from_preceding_typing() {
+    kit::pending(
+        kit::Owner::ChatLive,
+        "oracle 0.172 (new test, the re-pin carries no feature work): the ordinary composer has undo and redo over grouped typing and paste (0.170 had it for the vim modes only)",
+    );
+}
+
+// ORACLE bottom_pane/chat_composer/edit_history_tests.rs:993 deferred_command_preserves_undo_until_consumed kind=ui owner=chat-live
+#[test]
+fn deferred_command_preserves_undo_until_consumed() {
+    kit::pending(
+        kit::Owner::ChatLive,
+        "oracle 0.172 (new test, the re-pin carries no feature work): the ordinary composer has undo and redo over grouped typing and paste (0.170 had it for the vim modes only)",
+    );
+}
+
+// ORACLE bottom_pane/chat_composer/edit_history_tests.rs:1022 altgr_delete_word_is_an_undoable_deletion kind=ui owner=chat-live
+#[test]
+fn altgr_delete_word_is_an_undoable_deletion() {
+    kit::pending(
+        kit::Owner::ChatLive,
+        "oracle 0.172 (new test, the re-pin carries no feature work): the ordinary composer has undo and redo over grouped typing and paste (0.170 had it for the vim modes only)",
+    );
 }
 
 // ---- oracle: bottom_pane/chat_composer/vim_register_tests.rs (11 screen-level tests here; 4 state tests left to chat-live)

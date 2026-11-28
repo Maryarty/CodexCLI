@@ -247,7 +247,7 @@ fn structured_tool_cell_renders_raw_plain_text_without_prefix_or_style() {
     s.assert_in_order(&["Called search.find_docs(", "alpha", "beta"]);
 }
 
-// ORACLE history_cell/tests.rs:522 delegated_message_list_spacing_in_scrollback_and_transcript kind=snap owner=chat-live snap=delegated_message_list_spacing_in_scrollback_and_transcript
+// ORACLE history_cell/tests.rs:523 delegated_message_list_spacing_in_scrollback_and_transcript kind=snap owner=chat-live snap=delegated_message_list_spacing_in_scrollback_and_transcript
 #[test]
 fn delegated_message_list_spacing_in_scrollback_and_transcript() {
     let s = Screen::build(Owner::ChatLive)
@@ -268,7 +268,7 @@ fn delegated_message_list_spacing_in_scrollback_and_transcript() {
     // it is compared when the overlay is on S11.
 }
 
-// ORACLE history_cell/tests.rs:543 raw_mode_toggle_transcript_snapshot kind=snap owner=chat-live snap=raw_mode_toggle_transcript
+// ORACLE history_cell/tests.rs:544 raw_mode_toggle_transcript_snapshot kind=snap owner=chat-live snap=raw_mode_toggle_transcript
 #[test]
 fn raw_mode_toggle_transcript_snapshot() {
     // The snapshot's three frames are the oracle's cell-level renderings (`display_lines`,
@@ -303,7 +303,7 @@ fn raw_mode_toggle_transcript_snapshot() {
     s.assert_absent("```text");
 }
 
-// ORACLE history_cell/tests.rs:600 image_generation_call_renders_saved_path kind=ui owner=chat-live
+// ORACLE history_cell/tests.rs:602 image_generation_call_renders_saved_path kind=ui owner=chat-live
 #[test]
 fn image_generation_call_renders_saved_path() {
     let s = Screen::build(Owner::ChatLive)
@@ -319,7 +319,7 @@ fn image_generation_call_renders_saved_path() {
     ]);
 }
 
-// ORACLE history_cell/tests.rs:650 unified_exec_interaction_cell_retains_detailed_input kind=snap owner=chat-live
+// ORACLE history_cell/tests.rs:667 unified_exec_interaction_cell_retains_detailed_input kind=snap owner=chat-live
 #[test]
 fn unified_exec_interaction_cell_retains_detailed_input() {
     // oracle: the interaction cell keeps all 16 lines of the input in the detailed transcript.
@@ -351,7 +351,7 @@ fn unified_exec_interaction_cell_retains_detailed_input() {
     ]);
 }
 
-// ORACLE history_cell/tests.rs:676 unified_exec_interaction_cell_retains_detailed_wait kind=ui owner=chat-live
+// ORACLE history_cell/tests.rs:693 unified_exec_interaction_cell_retains_detailed_wait kind=ui owner=chat-live
 #[test]
 fn unified_exec_interaction_cell_retains_detailed_wait() {
     // oracle: a wait with no command is `Waited for background terminal` in the detailed transcript.
@@ -365,7 +365,7 @@ fn unified_exec_interaction_cell_retains_detailed_wait() {
     s.assert_contains("• Waited for background terminal");
 }
 
-// ORACLE history_cell/tests.rs:683 final_message_separator_preserves_runtime_metrics_for_short_turns kind=ui owner=chat-live
+// ORACLE history_cell/tests.rs:700 final_message_separator_preserves_runtime_metrics_for_short_turns kind=ui owner=chat-live
 #[test]
 fn final_message_separator_preserves_runtime_metrics_for_short_turns() {
     // The oracle renders at width 600 and expects exactly one row.
@@ -395,7 +395,7 @@ fn final_message_separator_preserves_runtime_metrics_for_short_turns() {
     }
 }
 
-// ORACLE history_cell/tests.rs:731 runtime_metrics_label_rounds_fractional_tbt_milliseconds kind=snap owner=chat-live
+// ORACLE history_cell/tests.rs:748 runtime_metrics_label_rounds_fractional_tbt_milliseconds kind=snap owner=chat-live
 #[test]
 fn runtime_metrics_label_rounds_fractional_tbt_milliseconds() {
     let s = Screen::build(Owner::ChatLive)
@@ -408,7 +408,7 @@ fn runtime_metrics_label_rounds_fractional_tbt_milliseconds() {
     s.assert_has_row("  Worked for 12s • TBT: 2ms (iapi) 5ms (service)");
 }
 
-// ORACLE history_cell/tests.rs:742 final_message_separator_includes_worked_label_after_one_minute kind=ui owner=chat-live
+// ORACLE history_cell/tests.rs:759 final_message_separator_includes_worked_label_after_one_minute kind=ui owner=chat-live
 #[test]
 fn final_message_separator_includes_worked_label_after_one_minute() {
     let s = Screen::build(Owner::ChatLive)
@@ -429,7 +429,7 @@ fn ps_row(s: &Screen) -> usize {
         .unwrap_or_else(|| panic!("the /ps cell is not on the screen:\n{}", s.text()))
 }
 
-// ORACLE history_cell/tests.rs:751 ps_output_empty_snapshot kind=snap owner=chat-live snap=ps_output_empty_snapshot
+// ORACLE history_cell/tests.rs:768 ps_output_empty_snapshot kind=snap owner=chat-live snap=ps_output_empty_snapshot
 #[test]
 fn ps_output_empty_snapshot() {
     let mut s = Screen::build(Owner::ChatLive).size(60, 12).live().open();
@@ -438,7 +438,7 @@ fn ps_output_empty_snapshot() {
     s.assert_snap_region("ps_output_empty_snapshot", ps_row(&s), 0);
 }
 
-// ORACLE history_cell/tests.rs:758 session_info_uses_availability_nux_tooltip_override kind=ui owner=chat-live
+// ORACLE history_cell/tests.rs:775 session_info_uses_availability_nux_tooltip_override kind=ui owner=chat-live
 #[test]
 fn session_info_uses_availability_nux_tooltip_override() {
     let s = Screen::build(Owner::ChatLive)
@@ -449,7 +449,7 @@ fn session_info_uses_availability_nux_tooltip_override() {
     s.assert_contains("Model just became available");
 }
 
-// ORACLE history_cell/tests.rs:780 session_info_availability_nux_tooltip_snapshot kind=snap owner=chat-live snap=session_info_availability_nux_tooltip_snapshot
+// ORACLE history_cell/tests.rs:793 session_info_availability_nux_tooltip_snapshot kind=snap owner=chat-live snap=session_info_availability_nux_tooltip_snapshot
 #[test]
 fn session_info_availability_nux_tooltip_snapshot() {
     let s = Screen::build(Owner::ChatLive)
@@ -472,7 +472,7 @@ fn session_info_availability_nux_tooltip_snapshot() {
     s.assert_row(y + 3, "  Tip: Model just became available");
 }
 
-// ORACLE history_cell/tests.rs:799 session_info_preserves_styled_tooltip_links kind=snap owner=chat-live snap=session_info_preserves_styled_tooltip_links
+// ORACLE history_cell/tests.rs:811 session_info_preserves_styled_tooltip_links kind=snap owner=chat-live snap=session_info_preserves_styled_tooltip_links
 #[test]
 fn session_info_preserves_styled_tooltip_links() {
     let s = Screen::build(Owner::ChatLive)
@@ -494,7 +494,7 @@ fn session_info_preserves_styled_tooltip_links() {
     s.assert_link("Codex community", "https://example.com");
 }
 
-// ORACLE history_cell/tests.rs:851 session_info_first_event_respects_tooltip_preference kind=ui owner=chat-live
+// ORACLE history_cell/tests.rs:863 session_info_first_event_respects_tooltip_preference kind=ui owner=chat-live
 #[test]
 fn session_info_first_event_respects_tooltip_preference() {
     // The first run: the help shows (tooltips on) and the availability notice is taken unseen.
@@ -518,7 +518,7 @@ fn session_info_first_event_respects_tooltip_preference() {
     s.assert_absent("model changed:");
 }
 
-// ORACLE history_cell/tests.rs:875 session_info_hides_tooltips_when_disabled kind=ui owner=chat-live
+// ORACLE history_cell/tests.rs:887 session_info_hides_tooltips_when_disabled kind=ui owner=chat-live
 #[test]
 fn session_info_hides_tooltips_when_disabled() {
     let s = Screen::build(Owner::ChatLive)
@@ -533,7 +533,7 @@ fn session_info_hides_tooltips_when_disabled() {
     s.assert_absent("Model just became available");
 }
 
-// ORACLE history_cell/tests.rs:894 ps_output_multiline_snapshot kind=snap owner=chat-live snap=ps_output_multiline_snapshot
+// ORACLE history_cell/tests.rs:906 ps_output_multiline_snapshot kind=snap owner=chat-live snap=ps_output_multiline_snapshot
 #[test]
 fn ps_output_multiline_snapshot() {
     let mut s = Screen::build(Owner::ChatLive)
@@ -547,7 +547,7 @@ fn ps_output_multiline_snapshot() {
     s.assert_snap_region("ps_output_multiline_snapshot", ps_row(&s), 0);
 }
 
-// ORACLE history_cell/tests.rs:918 ps_output_multiline_long_command_snapshot kind=snap owner=chat-live snap=ps_output_multiline_long_command_snapshot
+// ORACLE history_cell/tests.rs:930 ps_output_multiline_long_command_snapshot kind=snap owner=chat-live snap=ps_output_multiline_long_command_snapshot
 #[test]
 fn ps_output_multiline_long_command_snapshot() {
     let mut s = Screen::build(Owner::ChatLive)
@@ -561,7 +561,7 @@ fn ps_output_multiline_long_command_snapshot() {
     s.assert_snap_region("ps_output_multiline_long_command_snapshot", ps_row(&s), 0);
 }
 
-// ORACLE history_cell/tests.rs:928 cyber_policy_error_event_snapshot kind=snap owner=chat-live snap=cyber_policy_error_event_snapshot
+// ORACLE history_cell/tests.rs:940 cyber_policy_error_event_snapshot kind=snap owner=chat-live snap=cyber_policy_error_event_snapshot
 #[test]
 fn cyber_policy_error_event_snapshot() {
     // No fact of the account: the refusal words as `Apply`.
@@ -570,7 +570,7 @@ fn cyber_policy_error_event_snapshot() {
     s.assert_snap_region("cyber_policy_error_event_snapshot", info_row(&s), 0);
 }
 
-// ORACLE history_cell/tests.rs:935 cyber_policy_error_event_astra_snapshot kind=snap owner=chat-live snap=cyber_policy_error_event_astra_snapshot
+// ORACLE history_cell/tests.rs:947 cyber_policy_error_event_astra_snapshot kind=snap owner=chat-live snap=cyber_policy_error_event_astra_snapshot
 #[test]
 fn cyber_policy_error_event_astra_snapshot() {
     // An eligible account on the Astra model, whose catalog lists no Daybreak program.
@@ -584,7 +584,7 @@ fn cyber_policy_error_event_astra_snapshot() {
     s.assert_snap_region("cyber_policy_error_event_astra_snapshot", info_row(&s), 0);
 }
 
-// ORACLE history_cell/tests.rs:942 cyber_policy_error_event_available_snapshot kind=snap owner=chat-live snap=cyber_policy_error_event_available_snapshot
+// ORACLE history_cell/tests.rs:954 cyber_policy_error_event_available_snapshot kind=snap owner=chat-live snap=cyber_policy_error_event_available_snapshot
 #[test]
 fn cyber_policy_error_event_available_snapshot() {
     // Daybreak is off, then on: two refusals, each worded by the setting of its moment.
@@ -604,7 +604,7 @@ fn cyber_policy_error_event_available_snapshot() {
     );
 }
 
-// ORACLE history_cell/tests.rs:957 safety_access_block_event_snapshot kind=snap owner=chat-live snap=safety_access_block_event_snapshot
+// ORACLE history_cell/tests.rs:969 safety_access_block_event_snapshot kind=snap owner=chat-live snap=safety_access_block_event_snapshot
 #[test]
 fn safety_access_block_event_snapshot() {
     let mut s = Screen::build(Owner::ChatLive).size(80, 12).live().open();
@@ -614,7 +614,7 @@ fn safety_access_block_event_snapshot() {
     // is the raw rendering of the same cell; it is compared once the cell is on S11.
 }
 
-// ORACLE history_cell/tests.rs:966 cyber_policy_error_event_narrow_snapshot kind=snap owner=chat-live snap=cyber_policy_error_event_narrow_snapshot
+// ORACLE history_cell/tests.rs:978 cyber_policy_error_event_narrow_snapshot kind=snap owner=chat-live snap=cyber_policy_error_event_narrow_snapshot
 #[test]
 fn cyber_policy_error_event_narrow_snapshot() {
     kit::delta(
@@ -626,7 +626,7 @@ fn cyber_policy_error_event_narrow_snapshot() {
     s.assert_snap_region("cyber_policy_error_event_narrow_snapshot", info_row(&s), 0);
 }
 
-// ORACLE history_cell/tests.rs:973 ps_output_long_command_snapshot kind=snap owner=chat-live snap=ps_output_long_command_snapshot
+// ORACLE history_cell/tests.rs:985 ps_output_long_command_snapshot kind=snap owner=chat-live snap=ps_output_long_command_snapshot
 #[test]
 fn ps_output_long_command_snapshot() {
     let mut s = Screen::build(Owner::ChatLive)
@@ -640,7 +640,7 @@ fn ps_output_long_command_snapshot() {
     s.assert_snap_region("ps_output_long_command_snapshot", ps_row(&s), 0);
 }
 
-// ORACLE history_cell/tests.rs:985 ps_output_halfwidth_sound_marks_snapshot kind=snap owner=chat-live snap=ps_output_halfwidth_sound_marks_snapshot
+// ORACLE history_cell/tests.rs:997 ps_output_halfwidth_sound_marks_snapshot kind=snap owner=chat-live snap=ps_output_halfwidth_sound_marks_snapshot
 #[test]
 fn ps_output_halfwidth_sound_marks_snapshot() {
     let mut s = Screen::build(Owner::ChatLive)
@@ -655,7 +655,7 @@ fn ps_output_halfwidth_sound_marks_snapshot() {
     s.assert_snap_region("ps_output_halfwidth_sound_marks_snapshot", ps_row(&s), 0);
 }
 
-// ORACLE history_cell/tests.rs:995 ps_output_many_sessions_snapshot kind=snap owner=chat-live snap=ps_output_many_sessions_snapshot
+// ORACLE history_cell/tests.rs:1007 ps_output_many_sessions_snapshot kind=snap owner=chat-live snap=ps_output_many_sessions_snapshot
 #[test]
 fn ps_output_many_sessions_snapshot() {
     let mut s = Screen::build(Owner::ChatLive)
@@ -669,7 +669,7 @@ fn ps_output_many_sessions_snapshot() {
     s.assert_snap_region("ps_output_many_sessions_snapshot", ps_row(&s), 0);
 }
 
-// ORACLE history_cell/tests.rs:1009 ps_output_chunk_leading_whitespace_snapshot kind=snap owner=chat-live snap=ps_output_chunk_leading_whitespace_snapshot
+// ORACLE history_cell/tests.rs:1021 ps_output_chunk_leading_whitespace_snapshot kind=snap owner=chat-live snap=ps_output_chunk_leading_whitespace_snapshot
 #[test]
 fn ps_output_chunk_leading_whitespace_snapshot() {
     let mut s = Screen::build(Owner::ChatLive)
@@ -683,7 +683,7 @@ fn ps_output_chunk_leading_whitespace_snapshot() {
     s.assert_snap_region("ps_output_chunk_leading_whitespace_snapshot", ps_row(&s), 0);
 }
 
-// ORACLE history_cell/tests.rs:1022 error_event_oversized_input_snapshot kind=snap owner=chat-live snap=error_event_oversized_input_snapshot
+// ORACLE history_cell/tests.rs:1034 error_event_oversized_input_snapshot kind=snap owner=chat-live snap=error_event_oversized_input_snapshot
 #[test]
 fn error_event_oversized_input_snapshot() {
     let s = Screen::build(Owner::ChatLive)
@@ -700,7 +700,7 @@ fn error_event_oversized_input_snapshot() {
     s.assert_snap_region("error_event_oversized_input_snapshot", row, 0);
 }
 
-// ORACLE history_cell/tests.rs:1031 error_event_bedrock_expired_signature_snapshot kind=snap owner=chat-live snap=error_event_bedrock_expired_signature_snapshot
+// ORACLE history_cell/tests.rs:1043 error_event_bedrock_expired_signature_snapshot kind=snap owner=chat-live snap=error_event_bedrock_expired_signature_snapshot
 #[test]
 fn error_event_bedrock_expired_signature_snapshot() {
     // The oracle's snapshot is the cell's `display_lines`, one unwrapped line: the terminal is
@@ -720,7 +720,7 @@ fn error_event_bedrock_expired_signature_snapshot() {
     s.assert_snap_region("error_event_bedrock_expired_signature_snapshot", row, 0);
 }
 
-// ORACLE history_cell/tests.rs:1056 mcp_tools_output_masks_sensitive_values kind=snap owner=chat-live snap=mcp_tools_output_masks_sensitive_values
+// ORACLE history_cell/tests.rs:1068 mcp_tools_output_masks_sensitive_values kind=snap owner=chat-live snap=mcp_tools_output_masks_sensitive_values
 #[test]
 fn mcp_tools_output_masks_sensitive_values() {
     kit::na(
@@ -755,7 +755,7 @@ fn mcp_tools_output_masks_sensitive_values() {
     s.assert_absent("secret");
 }
 
-// ORACLE history_cell/tests.rs:1122 mcp_tools_output_lists_tools_for_hyphenated_server_names kind=snap owner=chat-live snap=mcp_tools_output_lists_tools_for_hyphenated_server_names
+// ORACLE history_cell/tests.rs:1134 mcp_tools_output_lists_tools_for_hyphenated_server_names kind=snap owner=chat-live snap=mcp_tools_output_lists_tools_for_hyphenated_server_names
 #[test]
 fn mcp_tools_output_lists_tools_for_hyphenated_server_names() {
     kit::na(

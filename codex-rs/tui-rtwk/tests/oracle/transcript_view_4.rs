@@ -6,7 +6,7 @@
 
 use crate::kit::{self, Owner, Screen};
 
-// ---- oracle: transcript_view/search_tests.rs (27 screen-level tests here; 9 state tests left to chat-live)
+// ---- oracle: transcript_view/search_tests.rs (27 screen-level tests here; 10 state tests left to chat-live)
 // ORACLE transcript_view/search_tests.rs:34 search_match_separates_user_prompts_only_while_visible kind=snap owner=chat-live
 #[test]
 fn search_match_separates_user_prompts_only_while_visible() {
@@ -437,7 +437,7 @@ fn enter_preserves_the_initial_scan_and_each_older_page_until_the_first_match() 
     s.assert_text_style("LONG T0000 USER", "reversed");
 }
 
-// ORACLE transcript_view/search_tests.rs:922 search_finds_the_first_older_entry_after_replaying_the_session_header kind=ui owner=chat-live
+// ORACLE transcript_view/search_tests.rs:949 search_finds_the_first_older_entry_after_replaying_the_session_header kind=ui owner=chat-live
 #[test]
 fn search_finds_the_first_older_entry_after_replaying_the_session_header() {
     // the oracle parks the view and replays the thread (the session header, then the recent
@@ -457,7 +457,7 @@ fn search_finds_the_first_older_entry_after_replaying_the_session_header() {
     s.assert_contains("oldest needle");
 }
 
-// ORACLE transcript_view/search_tests.rs:968 next_previous_highlight_and_cancel_share_the_transcript_position kind=snap owner=chat-live
+// ORACLE transcript_view/search_tests.rs:995 next_previous_highlight_and_cancel_share_the_transcript_position kind=snap owner=chat-live
 #[test]
 fn next_previous_highlight_and_cancel_share_the_transcript_position() {
     let mut s = Screen::build(Owner::ChatLive)
@@ -486,7 +486,7 @@ fn next_previous_highlight_and_cancel_share_the_transcript_position() {
     s.assert_same_rows(&original);
 }
 
-// ORACLE transcript_view/search_tests.rs:1026 legacy_search_shortcuts_navigate_in_both_directions_without_wrapping kind=snap owner=chat-live
+// ORACLE transcript_view/search_tests.rs:1053 legacy_search_shortcuts_navigate_in_both_directions_without_wrapping kind=snap owner=chat-live
 #[test]
 fn legacy_search_shortcuts_navigate_in_both_directions_without_wrapping() {
     let mut s = Screen::build(Owner::ChatLive)
@@ -519,7 +519,7 @@ fn legacy_search_shortcuts_navigate_in_both_directions_without_wrapping() {
     );
 }
 
-// ORACLE transcript_view/search_tests.rs:1066 find_expands_only_the_match_and_preserves_manual_disclosures kind=snap owner=chat-live snap=find_selective_expansion
+// ORACLE transcript_view/search_tests.rs:1093 find_expands_only_the_match_and_preserves_manual_disclosures kind=snap owner=chat-live snap=find_selective_expansion
 #[test]
 fn find_expands_only_the_match_and_preserves_manual_disclosures() {
     let mut s = Screen::build(Owner::ChatLive)
@@ -578,7 +578,7 @@ fn find_expands_only_the_match_and_preserves_manual_disclosures() {
     s.assert_absent("hidden newer needle");
 }
 
-// ORACLE transcript_view/search_tests.rs:1202 find_searches_hidden_live_content_and_collapses_it_when_leaving_the_match kind=ui owner=chat-live
+// ORACLE transcript_view/search_tests.rs:1229 find_searches_hidden_live_content_and_collapses_it_when_leaving_the_match kind=ui owner=chat-live
 #[test]
 fn find_searches_hidden_live_content_and_collapses_it_when_leaving_the_match() {
     let mut s = Screen::build(Owner::ChatLive)
@@ -612,7 +612,7 @@ fn find_searches_hidden_live_content_and_collapses_it_when_leaving_the_match() {
     s.assert_contains("updated live");
 }
 
-// ORACLE transcript_view/search_tests.rs:1268 selected_hidden_live_match_keeps_its_revision_without_persisting_expansion kind=ui owner=chat-live
+// ORACLE transcript_view/search_tests.rs:1295 selected_hidden_live_match_keeps_its_revision_without_persisting_expansion kind=ui owner=chat-live
 #[test]
 fn selected_hidden_live_match_keeps_its_revision_without_persisting_expansion() {
     let mut s = Screen::build(Owner::ChatLive)
@@ -642,7 +642,7 @@ fn selected_hidden_live_match_keeps_its_revision_without_persisting_expansion() 
     s.assert_absent("hidden");
 }
 
-// ORACLE transcript_view/search_tests.rs:1343 find_reveals_hidden_command_output_and_restores_compact_presentation kind=ui owner=chat-live
+// ORACLE transcript_view/search_tests.rs:1370 find_reveals_hidden_command_output_and_restores_compact_presentation kind=ui owner=chat-live
 #[test]
 fn find_reveals_hidden_command_output_and_restores_compact_presentation() {
     kit::pending(
@@ -676,7 +676,7 @@ fn find_reveals_hidden_command_output_and_restores_compact_presentation() {
     s.assert_same_rows(&compact);
 }
 
-// ORACLE transcript_view/search_tests.rs:1415 search_preserves_both_presentation_positions kind=ui owner=chat-live
+// ORACLE transcript_view/search_tests.rs:1442 search_preserves_both_presentation_positions kind=ui owner=chat-live
 #[test]
 fn search_preserves_both_presentation_positions() {
     kit::na(
@@ -685,7 +685,7 @@ fn search_preserves_both_presentation_positions() {
     );
 }
 
-// ORACLE transcript_view/search_tests.rs:1537 live_match_stays_displayed_after_commit_and_a_fresh_query_searches_current_content kind=ui owner=chat-live
+// ORACLE transcript_view/search_tests.rs:1564 live_match_stays_displayed_after_commit_and_a_fresh_query_searches_current_content kind=ui owner=chat-live
 #[test]
 fn live_match_stays_displayed_after_commit_and_a_fresh_query_searches_current_content() {
     let mut s = Screen::build(Owner::ChatLive)
@@ -730,7 +730,7 @@ fn live_match_stays_displayed_after_commit_and_a_fresh_query_searches_current_co
     );
 }
 
-// ORACLE transcript_view/search_tests.rs:1664 leaving_a_regrouped_search_match_restarts_from_current_history kind=ui owner=chat-live
+// ORACLE transcript_view/search_tests.rs:1691 leaving_a_regrouped_search_match_restarts_from_current_history kind=ui owner=chat-live
 #[test]
 fn leaving_a_regrouped_search_match_restarts_from_current_history() {
     // no entry regroups when a page joins (see the two tests before), so the match is not
@@ -751,7 +751,7 @@ fn leaving_a_regrouped_search_match_restarts_from_current_history() {
     s.assert_text_style("needle", "reversed");
 }
 
-// ORACLE transcript_view/search_tests.rs:1721 refining_a_query_restores_the_reading_position_while_history_loads kind=ui owner=chat-live
+// ORACLE transcript_view/search_tests.rs:1748 refining_a_query_restores_the_reading_position_while_history_loads kind=ui owner=chat-live
 #[test]
 fn refining_a_query_restores_the_reading_position_while_history_loads() {
     // the oracle's two positions: the latest row, and a reading position at the first entry
@@ -785,7 +785,7 @@ fn refining_a_query_restores_the_reading_position_while_history_loads() {
     }
 }
 
-// ORACLE transcript_view/search_tests.rs:1772 bounded_query_paste_keeps_the_suffix_and_whole_graphemes kind=snap owner=chat-live
+// ORACLE transcript_view/search_tests.rs:1799 bounded_query_paste_keeps_the_suffix_and_whole_graphemes kind=snap owner=chat-live
 #[test]
 fn bounded_query_paste_keeps_the_suffix_and_whole_graphemes() {
     let mut s = Screen::build(Owner::ChatLive)
@@ -819,7 +819,7 @@ fn bounded_query_paste_keeps_the_suffix_and_whole_graphemes() {
     s.assert_find_query(&full[..full.len() - 1]);
 }
 
-// ORACLE transcript_view/search_tests.rs:1819 selection_keys_precede_find_and_typing_returns_to_query kind=ui owner=chat-live
+// ORACLE transcript_view/search_tests.rs:1846 selection_keys_precede_find_and_typing_returns_to_query kind=ui owner=chat-live
 #[test]
 fn selection_keys_precede_find_and_typing_returns_to_query() {
     let mut s = Screen::build(Owner::ChatLive)
@@ -843,8 +843,8 @@ fn selection_keys_precede_find_and_typing_returns_to_query() {
     s.assert_style(7, 2, "!reversed");
 }
 
-// ---- oracle: transcript_view/select_mode_tests.rs (19 screen-level tests here; 0 state tests left to chat-live)
-// ORACLE transcript_view/select_mode_tests.rs:37 entry_starts_on_the_last_selectable_visible_line kind=ui owner=chat-live
+// ---- oracle: transcript_view/select_mode_tests.rs (24 screen-level tests here; 3 state tests left to chat-live)
+// ORACLE transcript_view/select_mode_tests.rs:38 entry_starts_on_the_last_selectable_visible_line kind=ui owner=chat-live
 #[test]
 fn entry_starts_on_the_last_selectable_visible_line() {
     // oracle case 1 (`top`, `bottom` at 32x6): `v` marks `b`, the first cell of the last line
@@ -908,7 +908,7 @@ fn entry_starts_on_the_last_selectable_visible_line() {
     s.assert_text_style("h", "reversed");
 }
 
-// ORACLE transcript_view/select_mode_tests.rs:72 character_motion_crosses_line_and_entry_boundaries_without_invisible_stops kind=ui owner=chat-live
+// ORACLE transcript_view/select_mode_tests.rs:73 character_motion_crosses_line_and_entry_boundaries_without_invisible_stops kind=ui owner=chat-live
 #[test]
 fn character_motion_crosses_line_and_entry_boundaries_without_invisible_stops() {
     // oracle case 1: `a` / blank / blank / `b`; left, v marks `a`; esc, right, v marks `b`
@@ -981,7 +981,7 @@ fn character_motion_crosses_line_and_entry_boundaries_without_invisible_stops() 
     s.assert_style_in("123456789012345678901234567890", 29, "reversed");
 }
 
-// ORACLE transcript_view/select_mode_tests.rs:166 vertical_motion_keeps_the_preferred_display_column kind=ui owner=chat-live
+// ORACLE transcript_view/select_mode_tests.rs:167 vertical_motion_keeps_the_preferred_display_column kind=ui owner=chat-live
 #[test]
 fn vertical_motion_keeps_the_preferred_display_column() {
     // oracle: `abcdef` / `x` / `abcdef`; right x3, up x2, v marks the `d` of the first line (column
@@ -998,7 +998,7 @@ fn vertical_motion_keeps_the_preferred_display_column() {
     s.assert_text_style("x", "!reversed");
 }
 
-// ORACLE transcript_view/select_mode_tests.rs:181 enter_without_a_mark_exits_but_enter_with_a_mark_copies_and_follows kind=ui owner=chat-live
+// ORACLE transcript_view/select_mode_tests.rs:182 enter_without_a_mark_exits_but_enter_with_a_mark_copies_and_follows kind=ui owner=chat-live
 #[test]
 fn enter_without_a_mark_exits_but_enter_with_a_mark_copies_and_follows() {
     let mut s = Screen::build(Owner::ChatLive)
@@ -1019,7 +1019,7 @@ fn enter_without_a_mark_exits_but_enter_with_a_mark_copies_and_follows() {
     s.assert_absent("v mark · enter/q close");
 }
 
-// ORACLE transcript_view/select_mode_tests.rs:207 word_motion_crosses_entries_and_word_end_selects_the_destination_word kind=ui owner=chat-live
+// ORACLE transcript_view/select_mode_tests.rs:208 word_motion_crosses_entries_and_word_end_selects_the_destination_word kind=ui owner=chat-live
 #[test]
 fn word_motion_crosses_entries_and_word_end_selects_the_destination_word() {
     let mut s = Screen::build(Owner::ChatLive)
@@ -1036,7 +1036,7 @@ fn word_motion_crosses_entries_and_word_end_selects_the_destination_word() {
     s.assert_text_style("gamma", "!reversed");
 }
 
-// ORACLE transcript_view/select_mode_tests.rs:223 reverse_line_selection_copies_complete_lines_in_document_order kind=ui owner=chat-live
+// ORACLE transcript_view/select_mode_tests.rs:224 reverse_line_selection_copies_complete_lines_in_document_order kind=ui owner=chat-live
 #[test]
 fn reverse_line_selection_copies_complete_lines_in_document_order() {
     let mut s = Screen::build(Owner::ChatLive)
@@ -1051,7 +1051,7 @@ fn reverse_line_selection_copies_complete_lines_in_document_order() {
     s.assert_text_style("third", "reversed");
 }
 
-// ORACLE transcript_view/select_mode_tests.rs:238 logical_line_end_handles_empty_lines_and_shifted_dollar kind=ui owner=chat-live
+// ORACLE transcript_view/select_mode_tests.rs:239 logical_line_end_handles_empty_lines_and_shifted_dollar kind=ui owner=chat-live
 #[test]
 fn logical_line_end_handles_empty_lines_and_shifted_dollar() {
     // oracle case 1: `abc` / blank / `z`; g then $ then v marks `c`
@@ -1083,7 +1083,7 @@ fn logical_line_end_handles_empty_lines_and_shifted_dollar() {
     s.assert_contains("abc");
 }
 
-// ORACLE transcript_view/select_mode_tests.rs:270 configured_pager_page_motion_moves_the_select_cursor kind=ui owner=chat-live
+// ORACLE transcript_view/select_mode_tests.rs:271 configured_pager_page_motion_moves_the_select_cursor kind=ui owner=chat-live
 #[test]
 fn configured_pager_page_motion_moves_the_select_cursor() {
     // the oracle's view is 6 rows with no footer; the port's select hint row takes one, so the
@@ -1104,7 +1104,7 @@ fn configured_pager_page_motion_moves_the_select_cursor() {
     s.assert_style_in("line 5", 1, "!reversed");
 }
 
-// ORACLE transcript_view/select_mode_tests.rs:303 transcript_end_character_selection_includes_the_last_grapheme kind=ui owner=chat-live
+// ORACLE transcript_view/select_mode_tests.rs:304 transcript_end_character_selection_includes_the_last_grapheme kind=ui owner=chat-live
 #[test]
 fn transcript_end_character_selection_includes_the_last_grapheme() {
     let mut s = Screen::build(Owner::ChatLive)
@@ -1119,7 +1119,7 @@ fn transcript_end_character_selection_includes_the_last_grapheme() {
     s.assert_text_style("🙂", "reversed");
 }
 
-// ORACLE transcript_view/select_mode_tests.rs:315 swapping_the_active_end_preserves_text_and_moves_the_shrinking_endpoint kind=ui owner=chat-live
+// ORACLE transcript_view/select_mode_tests.rs:316 swapping_the_active_end_preserves_text_and_moves_the_shrinking_endpoint kind=ui owner=chat-live
 #[test]
 fn swapping_the_active_end_preserves_text_and_moves_the_shrinking_endpoint() {
     let mut s = Screen::build(Owner::ChatLive)
@@ -1136,7 +1136,7 @@ fn swapping_the_active_end_preserves_text_and_moves_the_shrinking_endpoint() {
     s.assert_text_style("bcd", "reversed");
 }
 
-// ORACLE transcript_view/select_mode_tests.rs:334 confirmed_copy_keeps_the_select_mode_caret_on_the_active_grapheme kind=ui owner=chat-live
+// ORACLE transcript_view/select_mode_tests.rs:335 confirmed_copy_keeps_the_select_mode_caret_on_the_active_grapheme kind=ui owner=chat-live
 #[test]
 fn confirmed_copy_keeps_the_select_mode_caret_on_the_active_grapheme() {
     let mut s = Screen::build(Owner::ChatLive)
@@ -1155,7 +1155,7 @@ fn confirmed_copy_keeps_the_select_mode_caret_on_the_active_grapheme() {
     s.assert_text_style("b", "reversed");
 }
 
-// ORACLE transcript_view/select_mode_tests.rs:360 find_accepts_at_the_match_and_cancel_restores_the_saved_selection kind=ui owner=chat-live
+// ORACLE transcript_view/select_mode_tests.rs:361 find_accepts_at_the_match_and_cancel_restores_the_saved_selection kind=ui owner=chat-live
 #[test]
 fn find_accepts_at_the_match_and_cancel_restores_the_saved_selection() {
     let mut s = Screen::build(Owner::ChatLive)
@@ -1208,7 +1208,7 @@ fn find_accepts_at_the_match_and_cancel_restores_the_saved_selection() {
     }
 }
 
-// ORACLE transcript_view/select_mode_tests.rs:469 accepted_find_repeats_into_the_select_cursor kind=ui owner=chat-live
+// ORACLE transcript_view/select_mode_tests.rs:470 accepted_find_repeats_into_the_select_cursor kind=ui owner=chat-live
 #[test]
 fn accepted_find_repeats_into_the_select_cursor() {
     let mut s = Screen::build(Owner::ChatLive)
@@ -1244,7 +1244,7 @@ fn accepted_find_repeats_into_the_select_cursor() {
     s.assert_style_in(line, 13, "reversed");
 }
 
-// ORACLE transcript_view/select_mode_tests.rs:536 accepted_find_pins_an_expanded_match_before_select_mode_exits kind=ui owner=chat-live
+// ORACLE transcript_view/select_mode_tests.rs:537 accepted_find_pins_an_expanded_match_before_select_mode_exits kind=ui owner=chat-live
 #[test]
 fn accepted_find_pins_an_expanded_match_before_select_mode_exits() {
     kit::pending(
@@ -1267,7 +1267,7 @@ fn accepted_find_pins_an_expanded_match_before_select_mode_exits() {
     s.assert_contains("hidden needle");
 }
 
-// ORACLE transcript_view/select_mode_tests.rs:617 beginning_motion_finishes_at_the_first_grapheme_after_paging kind=ui owner=chat-live
+// ORACLE transcript_view/select_mode_tests.rs:618 beginning_motion_finishes_at_the_first_grapheme_after_paging kind=ui owner=chat-live
 #[test]
 fn beginning_motion_finishes_at_the_first_grapheme_after_paging() {
     // the oracle starts with `newer` only (partial history); g asks for the older pages, and once
@@ -1287,7 +1287,7 @@ fn beginning_motion_finishes_at_the_first_grapheme_after_paging() {
     s.assert_text_style("o", "reversed");
 }
 
-// ORACLE transcript_view/select_mode_tests.rs:637 shift_click_extends_from_the_keyboard_marks_fixed_anchor kind=ui owner=chat-live
+// ORACLE transcript_view/select_mode_tests.rs:638 shift_click_extends_from_the_keyboard_marks_fixed_anchor kind=ui owner=chat-live
 #[test]
 fn shift_click_extends_from_the_keyboard_marks_fixed_anchor() {
     kit::pending(
@@ -1308,7 +1308,7 @@ fn shift_click_extends_from_the_keyboard_marks_fixed_anchor() {
     s.assert_text_style("abc", "reversed");
 }
 
-// ORACLE transcript_view/select_mode_tests.rs:664 existing_mouse_selection_keeps_its_word_or_line_unit kind=ui owner=chat-live
+// ORACLE transcript_view/select_mode_tests.rs:665 existing_mouse_selection_keeps_its_word_or_line_unit kind=ui owner=chat-live
 #[test]
 fn existing_mouse_selection_keeps_its_word_or_line_unit() {
     // oracle case 1: a double click on `alpha` (column 1), select mode, h: the word unit keeps `alph` marked
@@ -1344,7 +1344,7 @@ fn existing_mouse_selection_keeps_its_word_or_line_unit() {
     s.assert_text_style("second", "reversed");
 }
 
-// ORACLE transcript_view/select_mode_tests.rs:699 passive_mouse_events_do_not_reanchor_a_reverse_line_mark kind=ui owner=chat-live
+// ORACLE transcript_view/select_mode_tests.rs:700 passive_mouse_events_do_not_reanchor_a_reverse_line_mark kind=ui owner=chat-live
 #[test]
 fn passive_mouse_events_do_not_reanchor_a_reverse_line_mark() {
     let mut s = Screen::build(Owner::ChatLive)
@@ -1366,7 +1366,7 @@ fn passive_mouse_events_do_not_reanchor_a_reverse_line_mark() {
     s.assert_text_style("first", "!reversed");
 }
 
-// ORACLE transcript_view/select_mode_tests.rs:735 select_mode_renders_cursor_and_scannable_footer_hints kind=snap owner=chat-live snap=select_mode_renders_cursor_and_scannable_footer_hints
+// ORACLE transcript_view/select_mode_tests.rs:736 select_mode_renders_cursor_and_scannable_footer_hints kind=snap owner=chat-live snap=select_mode_renders_cursor_and_scannable_footer_hints
 #[test]
 fn select_mode_renders_cursor_and_scannable_footer_hints() {
     // the oracle's footer is its own one-row buffer under a 32x6 view; here the hint row is a row
@@ -1409,6 +1409,51 @@ fn select_mode_renders_cursor_and_scannable_footer_hints() {
     s.keys("enter v right");
     s.assert_style_in("alpha beta", 6, "reversed");
     s.assert_style_in("alpha beta", 7, "bold underlined reversed");
+}
+
+// ORACLE transcript_view/select_mode_tests.rs:835 keyboard_table_mark_selects_cells_and_swaps_rectangle_corners kind=snap owner=chat-live snap=keyboard_table_mark_selects_cells_and_swaps_rectangle_corners
+#[test]
+fn keyboard_table_mark_selects_cells_and_swaps_rectangle_corners() {
+    kit::pending(
+        kit::Owner::ChatLive,
+        "oracle 0.172 (new test, the re-pin carries no feature work): select mode: in-cell word motion past escaped pipes, keyboard cell text across wraps, table marks and shift-click anchors",
+    );
+}
+
+// ORACLE transcript_view/select_mode_tests.rs:913 shift_click_extends_from_the_fixed_in_cell_text_anchor kind=ui owner=chat-live
+#[test]
+fn shift_click_extends_from_the_fixed_in_cell_text_anchor() {
+    kit::pending(
+        kit::Owner::ChatLive,
+        "oracle 0.172 (new test, the re-pin carries no feature work): select mode: in-cell word motion past escaped pipes, keyboard cell text across wraps, table marks and shift-click anchors",
+    );
+}
+
+// ORACLE transcript_view/select_mode_tests.rs:947 in_cell_word_motion_projects_boundaries_past_escaped_pipes kind=ui owner=chat-live
+#[test]
+fn in_cell_word_motion_projects_boundaries_past_escaped_pipes() {
+    kit::pending(
+        kit::Owner::ChatLive,
+        "oracle 0.172 (new test, the re-pin carries no feature work): select mode: in-cell word motion past escaped pipes, keyboard cell text across wraps, table marks and shift-click anchors",
+    );
+}
+
+// ORACLE transcript_view/select_mode_tests.rs:968 shift_click_replaces_the_cell_mark_at_the_same_endpoint kind=ui owner=chat-live
+#[test]
+fn shift_click_replaces_the_cell_mark_at_the_same_endpoint() {
+    kit::pending(
+        kit::Owner::ChatLive,
+        "oracle 0.172 (new test, the re-pin carries no feature work): select mode: in-cell word motion past escaped pipes, keyboard cell text across wraps, table marks and shift-click anchors",
+    );
+}
+
+// ORACLE transcript_view/select_mode_tests.rs:1065 keyboard_cell_text_crosses_wraps_without_selecting_neighbors kind=ui owner=chat-live
+#[test]
+fn keyboard_cell_text_crosses_wraps_without_selecting_neighbors() {
+    kit::pending(
+        kit::Owner::ChatLive,
+        "oracle 0.172 (new test, the re-pin carries no feature work): select mode: in-cell word motion past escaped pipes, keyboard cell text across wraps, table marks and shift-click anchors",
+    );
 }
 
 // ---- oracle: transcript_view/selection_tests.rs (14 screen-level tests here; 0 state tests left to chat-live)

@@ -74,6 +74,7 @@ fn hyperlink_chat(width: u16, height: u16, markdown: &str) -> Screen {
 }
 
 // ---- oracle: markdown_render/math_tests.rs (7 screen-level tests here; 1 state test left to chat-live)
+// ---- oracle: markdown_render/math_tests.rs (6 screen-level tests here; 2 state tests left to chat-live)
 // ORACLE markdown_render/math_tests.rs:16 unicode_math_inline_snapshot kind=snap owner=chat-live snap=unicode_math_inline_snapshot
 #[test]
 fn unicode_math_inline_snapshot() {
@@ -425,7 +426,7 @@ fn lists_preserve_layout() {
     stage.assert_in_order(&["9. ☐ Numbered task with", "10. ☑ Done", "11. Ordinary"]);
 }
 
-// ---- oracle: markdown_render/web_links_tests.rs (9 screen-level tests here; 1 state tests left to chat-live)
+// ---- oracle: markdown_render/web_links_tests.rs (10 screen-level tests here; 1 state tests left to chat-live)
 // ORACLE markdown_render/web_links_tests.rs:22 bare_urls_are_styled_without_coloring_surrounding_prose kind=snap owner=chat-live snap=bare_urls_are_styled_without_coloring_surrounding_prose
 #[test]
 fn bare_urls_are_styled_without_coloring_surrounding_prose() {
@@ -515,7 +516,7 @@ fn empty_web_link_labels_keep_a_visible_destination() {
     }
 }
 
-// ORACLE markdown_render/web_links_tests.rs:200 label_only_web_links_keep_targets_after_prose_and_table_wrapping kind=ui owner=chat-live
+// ORACLE markdown_render/web_links_tests.rs:229 label_only_web_links_keep_targets_after_prose_and_table_wrapping kind=ui owner=chat-live
 #[test]
 fn label_only_web_links_keep_targets_after_prose_and_table_wrapping() {
     kit::pending(
@@ -541,7 +542,7 @@ fn label_only_web_links_keep_targets_after_prose_and_table_wrapping() {
     }
 }
 
-// ORACLE markdown_render/web_links_tests.rs:231 streaming_and_full_render_agree_with_label_only_links kind=ui owner=chat-live
+// ORACLE markdown_render/web_links_tests.rs:260 streaming_and_full_render_agree_with_label_only_links kind=ui owner=chat-live
 #[test]
 fn streaming_and_full_render_agree_with_label_only_links() {
     // The oracle compares the streamed render of every prefix with the full render; this
@@ -557,7 +558,7 @@ fn streaming_and_full_render_agree_with_label_only_links() {
     s.assert_has_row("Trailing text.");
 }
 
-// ORACLE markdown_render/web_links_tests.rs:250 label_only_and_fallback_presentations_snapshot kind=snap owner=chat-live snap=label_only_and_fallback_presentations_snapshot
+// ORACLE markdown_render/web_links_tests.rs:279 label_only_and_fallback_presentations_snapshot kind=snap owner=chat-live snap=label_only_and_fallback_presentations_snapshot
 #[test]
 fn label_only_and_fallback_presentations_snapshot() {
     // The oracle's snapshot holds both presentations as Debug text; the label-only one is
@@ -578,7 +579,16 @@ fn label_only_and_fallback_presentations_snapshot() {
     s.assert_link("docs", "https://example.com/docs");
 }
 
-// ---- oracle: markdown_render_tests.rs (40 screen-level tests here; 0 state tests left to chat-live)
+// ORACLE markdown_render/web_links_tests.rs:200 empty_reader_local_links_keep_a_visible_destination kind=ui owner=chat-live
+#[test]
+fn empty_reader_local_links_keep_a_visible_destination() {
+    kit::pending(
+        kit::Owner::ChatLive,
+        "oracle 0.172 (new test, the re-pin carries no feature work): an empty reader keeps a visible destination for local links",
+    );
+}
+
+// ---- oracle: markdown_render_tests.rs (44 screen-level tests here; 0 state tests left to chat-live)
 // ORACLE markdown_render_tests.rs:36 bare_url_with_tilde_keeps_complete_hyperlink kind=snap owner=chat-live snap=codex_tui__markdown_render__markdown_render_tests__bare_url_with_tilde_keeps_complete_hyperlink
 #[test]
 fn bare_url_with_tilde_keeps_complete_hyperlink() {
@@ -1053,4 +1063,40 @@ fn nested_ordered_in_unordered() {
     );
     let s = chat(80, 24, "- Outer\n    1. One\n    2. Two\n- Last\n");
     s.assert_in_order(&["• Outer", "    1. One", "    2. Two", "• Last"]);
+}
+
+// ORACLE markdown_render_tests.rs:2191 narrow_header_only_table_retains_local_file_target kind=ui owner=chat-live
+#[test]
+fn narrow_header_only_table_retains_local_file_target() {
+    kit::pending(
+        kit::Owner::ChatLive,
+        "oracle 0.172 (new test, the re-pin carries no feature work): narrow header-only and record tables keep link columns, escaped pipes and local file targets; a POSIX file URI keeps a literal backslash in its preview target",
+    );
+}
+
+// ORACLE markdown_render_tests.rs:2220 narrow_header_only_table_preserves_link_columns_and_escaped_pipes kind=ui owner=chat-live
+#[test]
+fn narrow_header_only_table_preserves_link_columns_and_escaped_pipes() {
+    kit::pending(
+        kit::Owner::ChatLive,
+        "oracle 0.172 (new test, the re-pin carries no feature work): narrow header-only and record tables keep link columns, escaped pipes and local file targets; a POSIX file URI keeps a literal backslash in its preview target",
+    );
+}
+
+// ORACLE markdown_render_tests.rs:2240 narrow_table_record_labels_keep_local_file_targets kind=ui owner=chat-live
+#[test]
+fn narrow_table_record_labels_keep_local_file_targets() {
+    kit::pending(
+        kit::Owner::ChatLive,
+        "oracle 0.172 (new test, the re-pin carries no feature work): narrow header-only and record tables keep link columns, escaped pipes and local file targets; a POSIX file URI keeps a literal backslash in its preview target",
+    );
+}
+
+// ORACLE markdown_render_tests.rs:2262 posix_file_uri_keeps_literal_backslash_in_preview_target kind=ui owner=chat-live
+#[test]
+fn posix_file_uri_keeps_literal_backslash_in_preview_target() {
+    kit::pending(
+        kit::Owner::ChatLive,
+        "oracle 0.172 (new test, the re-pin carries no feature work): narrow header-only and record tables keep link columns, escaped pipes and local file targets; a POSIX file URI keeps a literal backslash in its preview target",
+    );
 }

@@ -287,7 +287,7 @@ fn usage_row(s: &Screen) -> usize {
 }
 
 // ---- oracle: chatwidget/tests/status_and_layout.rs (47 screen-level tests here; 40 state tests left to ui-pane)
-// ORACLE chatwidget/tests/status_and_layout.rs:3171 unsupported_code_mode_warning_renders_as_warning_history_cell kind=snap owner=ui-pane
+// ORACLE chatwidget/tests/status_and_layout.rs:3215 unsupported_code_mode_warning_renders_as_warning_history_cell kind=snap owner=ui-pane
 #[test]
 fn unsupported_code_mode_warning_renders_as_warning_history_cell() {
     let mut s = Screen::build(Owner::UiPane).size(80, 24).live().open();
@@ -308,7 +308,7 @@ fn warning(message: &str) -> String {
     .to_string()
 }
 
-// ORACLE chatwidget/tests/status_and_layout.rs:3187 repeated_model_metadata_warning_is_hidden_for_same_slug kind=ui owner=ui-pane
+// ORACLE chatwidget/tests/status_and_layout.rs:3231 repeated_model_metadata_warning_is_hidden_for_same_slug kind=ui owner=ui-pane
 #[test]
 fn repeated_model_metadata_warning_is_hidden_for_same_slug() {
     let mut s = Screen::build(Owner::UiPane).size(80, 24).live().open();
@@ -320,7 +320,7 @@ fn repeated_model_metadata_warning_is_hidden_for_same_slug() {
     s.assert_text_count("Model metadata for `unknown-model`", 1);
 }
 
-// ORACLE chatwidget/tests/status_and_layout.rs:3215 status_line_invalid_items_warn_once kind=ui owner=ui-pane
+// ORACLE chatwidget/tests/status_and_layout.rs:3259 status_line_invalid_items_warn_once kind=ui owner=ui-pane
 #[test]
 fn status_line_invalid_items_warn_once() {
     let mut s = Screen::build(Owner::UiPane).size(110, 24).live().open();
@@ -339,7 +339,7 @@ fn status_line_invalid_items_warn_once() {
     );
 }
 
-// ORACLE chatwidget/tests/status_and_layout.rs:3243 status_line_hostname_renders_current_machine_hostname kind=ui owner=ui-pane
+// ORACLE chatwidget/tests/status_and_layout.rs:3287 status_line_hostname_renders_current_machine_hostname kind=ui owner=ui-pane
 #[test]
 fn status_line_hostname_renders_current_machine_hostname() {
     // oracle: `hostname` is a valid status line item and renders the machine's name, with no
@@ -353,7 +353,7 @@ fn status_line_hostname_renders_current_machine_hostname() {
     s.assert_absent("invalid");
 }
 
-// ORACLE chatwidget/tests/status_and_layout.rs:3258 status_line_context_used_renders_labeled_percent kind=ui owner=ui-pane
+// ORACLE chatwidget/tests/status_and_layout.rs:3302 status_line_context_used_renders_labeled_percent kind=ui owner=ui-pane
 #[test]
 fn status_line_context_used_renders_labeled_percent() {
     let s = Screen::build(Owner::UiPane)
@@ -364,7 +364,7 @@ fn status_line_context_used_renders_labeled_percent() {
     s.assert_absent("invalid");
 }
 
-// ORACLE chatwidget/tests/status_and_layout.rs:3273 status_line_context_remaining_renders_labeled_percent kind=ui owner=ui-pane
+// ORACLE chatwidget/tests/status_and_layout.rs:3317 status_line_context_remaining_renders_labeled_percent kind=ui owner=ui-pane
 #[test]
 fn status_line_context_remaining_renders_labeled_percent() {
     let s = Screen::build(Owner::UiPane)
@@ -377,7 +377,7 @@ fn status_line_context_remaining_renders_labeled_percent() {
     s.assert_absent("invalid");
 }
 
-// ORACLE chatwidget/tests/status_and_layout.rs:3291 status_line_legacy_context_usage_renders_context_used_percent kind=ui owner=ui-pane
+// ORACLE chatwidget/tests/status_and_layout.rs:3335 status_line_legacy_context_usage_renders_context_used_percent kind=ui owner=ui-pane
 #[test]
 fn status_line_legacy_context_usage_renders_context_used_percent() {
     let s = Screen::build(Owner::UiPane)
@@ -388,7 +388,7 @@ fn status_line_legacy_context_usage_renders_context_used_percent() {
     s.assert_absent("invalid");
 }
 
-// ORACLE chatwidget/tests/status_and_layout.rs:3306 status_line_estimated_thread_cost_fetches_and_renders_backend_estimate kind=ui owner=ui-pane
+// ORACLE chatwidget/tests/status_and_layout.rs:3350 status_line_estimated_thread_cost_fetches_and_renders_backend_estimate kind=ui owner=ui-pane
 #[test]
 fn status_line_estimated_thread_cost_fetches_and_renders_backend_estimate() {
     // a thread with backend auth on a Business plan, status_line = estimated-thread-cost; the
@@ -403,7 +403,7 @@ fn status_line_estimated_thread_cost_fetches_and_renders_backend_estimate() {
     s.assert_requests_of("account/usage/read", 1);
 }
 
-// ORACLE chatwidget/tests/status_and_layout.rs:3343 status_line_thread_credits_fetches_and_renders_fractional_credits kind=ui owner=ui-pane
+// ORACLE chatwidget/tests/status_and_layout.rs:3387 status_line_thread_credits_fetches_and_renders_fractional_credits kind=ui owner=ui-pane
 #[test]
 fn status_line_thread_credits_fetches_and_renders_fractional_credits() {
     // status_line = thread-credits; the usage answer is 5.24 credits, shown as 5.2
@@ -417,7 +417,7 @@ fn status_line_thread_credits_fetches_and_renders_fractional_credits() {
     s.assert_requests_of("account/usage/read", 1);
 }
 
-// ORACLE chatwidget/tests/status_and_layout.rs:3453 terminal_title_thread_usage_fetches_and_renders_without_status_line kind=ui owner=ui-pane
+// ORACLE chatwidget/tests/status_and_layout.rs:3497 terminal_title_thread_usage_fetches_and_renders_without_status_line kind=ui owner=ui-pane
 #[test]
 fn terminal_title_thread_usage_fetches_and_renders_without_status_line() {
     // status_line empty, terminal_title = thread-credits, estimated-thread-cost; usage 5.2 credits, ~$0.21
@@ -431,7 +431,7 @@ fn terminal_title_thread_usage_fetches_and_renders_without_status_line() {
     s.assert_requests_of("account/usage/read", 1);
 }
 
-// ORACLE chatwidget/tests/status_and_layout.rs:3905 status_line_estimated_thread_cost_footer_snapshot kind=snap owner=ui-pane snap=status_line_estimated_thread_cost_footer
+// ORACLE chatwidget/tests/status_and_layout.rs:3949 status_line_estimated_thread_cost_footer_snapshot kind=snap owner=ui-pane snap=status_line_estimated_thread_cost_footer
 #[test]
 fn status_line_estimated_thread_cost_footer_snapshot() {
     // status_line = model-with-reasoning, thread-credits, estimated-thread-cost; usage 5.2 credits, ~$0.21
@@ -443,7 +443,7 @@ fn status_line_estimated_thread_cost_footer_snapshot() {
     s.assert_snap("status_line_estimated_thread_cost_footer");
 }
 
-// ORACLE chatwidget/tests/status_and_layout.rs:3950 status_line_workspace_headline_renders_cached_value kind=ui owner=ui-pane
+// ORACLE chatwidget/tests/status_and_layout.rs:3994 status_line_workspace_headline_renders_cached_value kind=ui owner=ui-pane
 #[test]
 fn status_line_workspace_headline_renders_cached_value() {
     let s = Screen::build(Owner::UiPane)
@@ -454,7 +454,7 @@ fn status_line_workspace_headline_renders_cached_value() {
     s.assert_absent("invalid");
 }
 
-// ORACLE chatwidget/tests/status_and_layout.rs:4210 interrupted_turn_clears_visible_running_hook kind=snap owner=ui-pane snap=interrupted_turn_clears_visible_running_hook
+// ORACLE chatwidget/tests/status_and_layout.rs:4278 interrupted_turn_clears_visible_running_hook kind=snap owner=ui-pane snap=interrupted_turn_clears_visible_running_hook
 #[test]
 fn interrupted_turn_clears_visible_running_hook() {
     // a task started, a PreToolUse hook that says what it checks, revealed; the interrupt
@@ -477,7 +477,7 @@ fn interrupted_turn_clears_visible_running_hook() {
     s.assert_absent("checking command policy");
 }
 
-// ORACLE chatwidget/tests/status_and_layout.rs:4237 completed_turn_clears_visible_running_hook kind=snap owner=ui-pane snap=completed_turn_clears_visible_running_hook
+// ORACLE chatwidget/tests/status_and_layout.rs:4305 completed_turn_clears_visible_running_hook kind=snap owner=ui-pane snap=completed_turn_clears_visible_running_hook
 #[test]
 fn completed_turn_clears_visible_running_hook() {
     // the same with a hook that says nothing of itself (`Running hook`) and a completed turn
@@ -499,7 +499,7 @@ fn completed_turn_clears_visible_running_hook() {
     s.assert_absent("Running hook");
 }
 
-// ORACLE chatwidget/tests/status_and_layout.rs:4264 status_line_processing_tier_updates_with_selection kind=snap owner=ui-pane
+// ORACLE chatwidget/tests/status_and_layout.rs:4332 status_line_processing_tier_updates_with_selection kind=snap owner=ui-pane
 #[test]
 fn status_line_processing_tier_updates_with_selection() {
     let status = |tier: &str, fast_mode: bool| {
@@ -556,7 +556,7 @@ fn status_line_processing_tier_updates_with_selection() {
     surfaces(&s, "Standard");
 }
 
-// ORACLE chatwidget/tests/status_and_layout.rs:4319 status_line_fast_mode_footer_snapshot kind=snap owner=ui-pane snap=status_line_fast_mode_footer
+// ORACLE chatwidget/tests/status_and_layout.rs:4387 status_line_fast_mode_footer_snapshot kind=snap owner=ui-pane snap=status_line_fast_mode_footer
 #[test]
 fn status_line_fast_mode_footer_snapshot() {
     let s = Screen::build(Owner::UiPane)
@@ -566,7 +566,7 @@ fn status_line_fast_mode_footer_snapshot() {
     s.assert_snap("status_line_fast_mode_footer");
 }
 
-// ORACLE chatwidget/tests/status_and_layout.rs:4375 terminal_title_model_updates_on_model_change_without_manual_refresh kind=snap owner=ui-pane snap=terminal_title_model_display_name
+// ORACLE chatwidget/tests/status_and_layout.rs:4443 terminal_title_model_updates_on_model_change_without_manual_refresh kind=snap owner=ui-pane snap=terminal_title_model_display_name
 #[test]
 fn terminal_title_model_updates_on_model_change_without_manual_refresh() {
     let mut s = Screen::build(Owner::UiPane)
@@ -579,7 +579,7 @@ fn terminal_title_model_updates_on_model_change_without_manual_refresh() {
     s.assert_title("gpt-5.2");
 }
 
-// ORACLE chatwidget/tests/status_and_layout.rs:4391 status_line_and_terminal_title_reasoning_render_only_effort kind=ui owner=ui-pane
+// ORACLE chatwidget/tests/status_and_layout.rs:4459 status_line_and_terminal_title_reasoning_render_only_effort kind=ui owner=ui-pane
 #[test]
 fn status_line_and_terminal_title_reasoning_render_only_effort() {
     // oracle: the `reasoning` item is the effort alone on both surfaces (the Fast tier is no part of it).
@@ -591,7 +591,7 @@ fn status_line_and_terminal_title_reasoning_render_only_effort() {
     s.assert_title("xhigh");
 }
 
-// ORACLE chatwidget/tests/status_and_layout.rs:4444 status_line_model_with_reasoning_plan_mode_footer_snapshot kind=snap owner=ui-pane snap=status_line_model_with_reasoning_plan_mode_footer
+// ORACLE chatwidget/tests/status_and_layout.rs:4512 status_line_model_with_reasoning_plan_mode_footer_snapshot kind=snap owner=ui-pane snap=status_line_model_with_reasoning_plan_mode_footer
 #[test]
 fn status_line_model_with_reasoning_plan_mode_footer_snapshot() {
     let s = Screen::build(Owner::UiPane)
@@ -601,7 +601,7 @@ fn status_line_model_with_reasoning_plan_mode_footer_snapshot() {
     s.assert_snap("status_line_model_with_reasoning_plan_mode_footer");
 }
 
-// ORACLE chatwidget/tests/status_and_layout.rs:4471 renamed_thread_footer_title_snapshot kind=snap owner=ui-pane snap=renamed_thread_footer_title
+// ORACLE chatwidget/tests/status_and_layout.rs:4539 renamed_thread_footer_title_snapshot kind=snap owner=ui-pane snap=renamed_thread_footer_title
 #[test]
 fn renamed_thread_footer_title_snapshot() {
     // oracle: the thread is renamed; the status line shows the new title after the model.
@@ -612,7 +612,7 @@ fn renamed_thread_footer_title_snapshot() {
     s.assert_snap("renamed_thread_footer_title");
 }
 
-// ORACLE chatwidget/tests/status_and_layout.rs:4509 status_line_model_with_reasoning_speed_footer_snapshots kind=snap owner=ui-pane snap=status_line_model_with_reasoning_fast_footer snap=status_line_model_with_reasoning_ultrafast_footer
+// ORACLE chatwidget/tests/status_and_layout.rs:4577 status_line_model_with_reasoning_speed_footer_snapshots kind=snap owner=ui-pane snap=status_line_model_with_reasoning_fast_footer snap=status_line_model_with_reasoning_ultrafast_footer
 #[test]
 fn status_line_model_with_reasoning_speed_footer_snapshots() {
     let status = |tier: &str, items: &str| {
@@ -637,7 +637,7 @@ fn status_line_model_with_reasoning_speed_footer_snapshots() {
     s.assert_has_row_trimmed("gpt-5.4 xhigh low latency");
 }
 
-// ORACLE chatwidget/tests/status_and_layout.rs:4583 status_line_model_with_reasoning_context_remaining_footer_snapshot kind=snap owner=ui-pane snap=status_line_model_with_reasoning_context_remaining_footer
+// ORACLE chatwidget/tests/status_and_layout.rs:4651 status_line_model_with_reasoning_context_remaining_footer_snapshot kind=snap owner=ui-pane snap=status_line_model_with_reasoning_context_remaining_footer
 #[test]
 fn status_line_model_with_reasoning_context_remaining_footer_snapshot() {
     let s = Screen::build(Owner::UiPane)
@@ -649,7 +649,7 @@ fn status_line_model_with_reasoning_context_remaining_footer_snapshot() {
     s.assert_snap("status_line_model_with_reasoning_context_remaining_footer");
 }
 
-// ORACLE chatwidget/tests/status_and_layout.rs:4617 status_line_goal_active_token_budget_footer_snapshot kind=snap owner=ui-pane snap=status_line_goal_active_token_budget_footer
+// ORACLE chatwidget/tests/status_and_layout.rs:4685 status_line_goal_active_token_budget_footer_snapshot kind=snap owner=ui-pane snap=status_line_goal_active_token_budget_footer
 #[test]
 fn status_line_goal_active_token_budget_footer_snapshot() {
     let s = Screen::build(Owner::UiPane)
@@ -659,7 +659,7 @@ fn status_line_goal_active_token_budget_footer_snapshot() {
     s.assert_snap("status_line_goal_active_token_budget_footer");
 }
 
-// ORACLE chatwidget/tests/status_and_layout.rs:4654 status_line_goal_complete_elapsed_footer_snapshot kind=snap owner=ui-pane snap=status_line_goal_complete_elapsed_footer
+// ORACLE chatwidget/tests/status_and_layout.rs:4722 status_line_goal_complete_elapsed_footer_snapshot kind=snap owner=ui-pane snap=status_line_goal_complete_elapsed_footer
 #[test]
 fn status_line_goal_complete_elapsed_footer_snapshot() {
     let s = Screen::build(Owner::UiPane)
@@ -669,7 +669,7 @@ fn status_line_goal_complete_elapsed_footer_snapshot() {
     s.assert_snap("status_line_goal_complete_elapsed_footer");
 }
 
-// ORACLE chatwidget/tests/status_and_layout.rs:4847 goal_status_indicator_line_formats_goal_text kind=ui owner=ui-pane
+// ORACLE chatwidget/tests/status_and_layout.rs:4918 goal_status_indicator_line_formats_goal_text kind=ui owner=ui-pane
 #[test]
 fn goal_status_indicator_line_formats_goal_text() {
     // (status, token budget, tokens used, seconds used, the indicator's line); the oracle builds
@@ -733,7 +733,7 @@ fn goal_status_indicator_line_formats_goal_text() {
     }
 }
 
-// ORACLE chatwidget/tests/status_and_layout.rs:4913 runtime_metrics_websocket_timing_logs_and_final_separator_sums_totals kind=ui owner=ui-pane
+// ORACLE chatwidget/tests/status_and_layout.rs:4984 runtime_metrics_websocket_timing_logs_and_final_separator_sums_totals kind=ui owner=ui-pane
 #[test]
 fn runtime_metrics_websocket_timing_logs_and_final_separator_sums_totals() {
     let mut s = Screen::build(Owner::UiPane).size(100, 24).live().open();
@@ -760,7 +760,7 @@ fn runtime_metrics_websocket_timing_logs_and_final_separator_sums_totals() {
     interrupted.assert_contains("WebSocket timing: TTFT: 120ms (iapi) • TBT: 50ms (service)");
 }
 
-// ORACLE chatwidget/tests/status_and_layout.rs:4959 multiple_agent_messages_in_single_turn_emit_multiple_headers kind=ui owner=ui-pane
+// ORACLE chatwidget/tests/status_and_layout.rs:5030 multiple_agent_messages_in_single_turn_emit_multiple_headers kind=ui owner=ui-pane
 #[test]
 fn multiple_agent_messages_in_single_turn_emit_multiple_headers() {
     let mut s = Screen::build(Owner::UiPane).size(80, 24).live().open();
@@ -775,7 +775,7 @@ fn multiple_agent_messages_in_single_turn_emit_multiple_headers() {
     s.assert_text_count("Second message", 1);
 }
 
-// ORACLE chatwidget/tests/status_and_layout.rs:4998 final_reasoning_then_message_without_deltas_are_rendered kind=snap owner=ui-pane snap=final_reasoning_then_message_without_deltas_are_rendered
+// ORACLE chatwidget/tests/status_and_layout.rs:5069 final_reasoning_then_message_without_deltas_are_rendered kind=snap owner=ui-pane snap=final_reasoning_then_message_without_deltas_are_rendered
 #[test]
 fn final_reasoning_then_message_without_deltas_are_rendered() {
     let mut s = Screen::build(Owner::UiPane).size(80, 24).live().open();
@@ -804,7 +804,7 @@ fn prose_delta(method: &str, id: &str, text: &str) -> String {
     .to_string()
 }
 
-// ORACLE chatwidget/tests/status_and_layout.rs:5023 deltas_then_same_final_message_are_rendered_snapshot kind=snap owner=ui-pane snap=deltas_then_same_final_message_are_rendered_snapshot
+// ORACLE chatwidget/tests/status_and_layout.rs:5094 deltas_then_same_final_message_are_rendered_snapshot kind=snap owner=ui-pane snap=deltas_then_same_final_message_are_rendered_snapshot
 #[test]
 fn deltas_then_same_final_message_are_rendered_snapshot() {
     let mut s = Screen::build(Owner::UiPane).size(80, 24).live().open();
@@ -835,7 +835,7 @@ fn deltas_then_same_final_message_are_rendered_snapshot() {
     s.assert_text_count(answer, 1);
 }
 
-// ORACLE chatwidget/tests/status_and_layout.rs:5057 unterminated_prose_is_visible_before_completion kind=snap owner=ui-pane snap=unterminated_agent_prose_preview snap=unterminated_plan_prose_preview
+// ORACLE chatwidget/tests/status_and_layout.rs:5128 unterminated_prose_is_visible_before_completion kind=snap owner=ui-pane snap=unterminated_agent_prose_preview snap=unterminated_plan_prose_preview
 #[test]
 fn unterminated_prose_is_visible_before_completion() {
     for method in ["item/agentMessage/delta", "item/plan/delta"] {
@@ -849,7 +849,7 @@ fn unterminated_prose_is_visible_before_completion() {
     }
 }
 
-// ORACLE chatwidget/tests/status_and_layout.rs:5233 reasoning_delta_does_not_double_schedule_visible_status_redraw kind=ui owner=ui-pane
+// ORACLE chatwidget/tests/status_and_layout.rs:5304 reasoning_delta_does_not_double_schedule_visible_status_redraw kind=ui owner=ui-pane
 #[test]
 fn reasoning_delta_does_not_double_schedule_visible_status_redraw() {
     kit::na(
@@ -870,7 +870,7 @@ fn reasoning_delta_does_not_double_schedule_visible_status_redraw() {
     s.assert_contains("Checking files");
 }
 
-// ORACLE chatwidget/tests/status_and_layout.rs:5257 reasoning_delta_restores_recreated_status_indicator_header kind=snap owner=ui-pane snap=reasoning_delta_restores_recreated_status_indicator
+// ORACLE chatwidget/tests/status_and_layout.rs:5328 reasoning_delta_restores_recreated_status_indicator_header kind=snap owner=ui-pane snap=reasoning_delta_restores_recreated_status_indicator
 #[test]
 fn reasoning_delta_restores_recreated_status_indicator_header() {
     let mut s = Screen::build(Owner::UiPane)
@@ -999,7 +999,7 @@ fn reasoning_status_keeps_the_new_turn_hidden_under_an_older_terminal() {
     s.assert_contains("esc to interrupt");
 }
 
-// ORACLE chatwidget/tests/status_and_layout.rs:5296 user_prompt_submit_app_server_hook_notifications_render_snapshot kind=snap owner=ui-pane snap=user_prompt_submit_app_server_hook_notifications_render_snapshot
+// ORACLE chatwidget/tests/status_and_layout.rs:5367 user_prompt_submit_app_server_hook_notifications_render_snapshot kind=snap owner=ui-pane snap=user_prompt_submit_app_server_hook_notifications_render_snapshot
 #[test]
 fn user_prompt_submit_app_server_hook_notifications_render_snapshot() {
     // UserPromptSubmit starts and stops within the turn's input: the stop is written to history
@@ -1031,7 +1031,7 @@ fn user_prompt_submit_app_server_hook_notifications_render_snapshot() {
     s.assert_absent("Working");
 }
 
-// ORACLE chatwidget/tests/status_and_layout.rs:5372 hook_events_render_consistently kind=ui owner=ui-pane
+// ORACLE chatwidget/tests/status_and_layout.rs:5443 hook_events_render_consistently kind=ui owner=ui-pane
 #[test]
 fn hook_events_render_consistently() {
     for (event, id, message) in [
@@ -1086,7 +1086,7 @@ fn hook_events_render_consistently() {
     }
 }
 
-// ORACLE chatwidget/tests/status_and_layout.rs:5400 quiet_hook_cleanup_starts_when_the_hook_is_revealed kind=ui owner=ui-pane
+// ORACLE chatwidget/tests/status_and_layout.rs:5471 quiet_hook_cleanup_starts_when_the_hook_is_revealed kind=ui owner=ui-pane
 #[test]
 fn quiet_hook_cleanup_starts_when_the_hook_is_revealed() {
     let id = "post-tool-use:0:/tmp/hooks.json";
@@ -1123,7 +1123,7 @@ fn quiet_hook_cleanup_starts_when_the_hook_is_revealed() {
     s.assert_absent("Hook");
 }
 
-// ORACLE chatwidget/tests/status_and_layout.rs:5440 blocked_and_failed_hooks_render_feedback_and_errors kind=snap owner=ui-pane snap=hook_blocked_failed_feedback_history_snapshot
+// ORACLE chatwidget/tests/status_and_layout.rs:5511 blocked_and_failed_hooks_render_feedback_and_errors kind=snap owner=ui-pane snap=hook_blocked_failed_feedback_history_snapshot
 #[test]
 fn blocked_and_failed_hooks_render_feedback_and_errors() {
     let frames = Frames {
@@ -1155,7 +1155,7 @@ fn blocked_and_failed_hooks_render_feedback_and_errors() {
     frames.history(&s, 0, "• Blocked by hook");
 }
 
-// ORACLE chatwidget/tests/status_and_layout.rs:5484 completed_hook_with_output_flushes_immediately kind=snap owner=ui-pane snap=completed_hook_with_output_flushes_immediately_snapshot
+// ORACLE chatwidget/tests/status_and_layout.rs:5555 completed_hook_with_output_flushes_immediately kind=snap owner=ui-pane snap=completed_hook_with_output_flushes_immediately_snapshot
 #[test]
 fn completed_hook_with_output_flushes_immediately() {
     let frames = Frames {
@@ -1182,7 +1182,7 @@ fn completed_hook_with_output_flushes_immediately() {
     frames.history(&s, 5, "• Blocked by hook");
 }
 
-// ORACLE chatwidget/tests/status_and_layout.rs:5523 completed_hook_output_precedes_following_assistant_message kind=snap owner=ui-pane snap=completed_hook_output_precedes_following_assistant_message_snapshot
+// ORACLE chatwidget/tests/status_and_layout.rs:5594 completed_hook_output_precedes_following_assistant_message kind=snap owner=ui-pane snap=completed_hook_output_precedes_following_assistant_message_snapshot
 #[test]
 fn completed_hook_output_precedes_following_assistant_message() {
     let frames = Frames {
@@ -1209,7 +1209,7 @@ fn completed_hook_output_precedes_following_assistant_message() {
     frames.history(&s, 0, "• Blocked by hook");
 }
 
-// ORACLE chatwidget/tests/status_and_layout.rs:5577 completed_same_id_hook_output_survives_restart kind=snap owner=ui-pane snap=completed_same_id_hook_output_survives_restart_snapshot
+// ORACLE chatwidget/tests/status_and_layout.rs:5648 completed_same_id_hook_output_survives_restart kind=snap owner=ui-pane snap=completed_same_id_hook_output_survives_restart_snapshot
 #[test]
 fn completed_same_id_hook_output_survives_restart() {
     let frames = Frames {
@@ -1236,7 +1236,7 @@ fn completed_same_id_hook_output_survives_restart() {
     frames.history(&s, 2, "• Hook stopped");
 }
 
-// ORACLE chatwidget/tests/status_and_layout.rs:5627 running_hooks_fit_around_background_activity_and_finish_without_history_snapshot kind=snap owner=ui-pane snap=long_running_hook_below_background_activity_row snap=mixed_running_hooks_share_background_activity_row snap=running_hooks_share_background_activity_row
+// ORACLE chatwidget/tests/status_and_layout.rs:5698 running_hooks_fit_around_background_activity_and_finish_without_history_snapshot kind=snap owner=ui-pane snap=long_running_hook_below_background_activity_row snap=mixed_running_hooks_share_background_activity_row snap=running_hooks_share_background_activity_row
 #[test]
 fn running_hooks_fit_around_background_activity_and_finish_without_history_snapshot() {
     for (messages, name) in [
@@ -1299,7 +1299,7 @@ fn running_hooks_fit_around_background_activity_and_finish_without_history_snaps
     }
 }
 
-// ORACLE chatwidget/tests/status_and_layout.rs:5694 session_end_hook_has_standalone_activity_row kind=snap owner=ui-pane snap=session_end_hook_activity snap=session_end_hook_activity_without_message
+// ORACLE chatwidget/tests/status_and_layout.rs:5765 session_end_hook_has_standalone_activity_row kind=snap owner=ui-pane snap=session_end_hook_activity snap=session_end_hook_activity_without_message
 #[test]
 fn session_end_hook_has_standalone_activity_row() {
     for (message, name) in [
@@ -1329,7 +1329,7 @@ fn session_end_hook_has_standalone_activity_row() {
     }
 }
 
-// ORACLE chatwidget/tests/status_and_layout.rs:5732 overlapping_hook_live_cell_tracks_parallel_quiet_hooks kind=snap owner=ui-pane snap=overlapping_hook_live_cell_snapshot
+// ORACLE chatwidget/tests/status_and_layout.rs:5803 overlapping_hook_live_cell_tracks_parallel_quiet_hooks kind=snap owner=ui-pane snap=overlapping_hook_live_cell_snapshot
 #[test]
 fn overlapping_hook_live_cell_tracks_parallel_quiet_hooks() {
     let frames = Frames {
@@ -1371,7 +1371,7 @@ fn overlapping_hook_live_cell_tracks_parallel_quiet_hooks() {
     s.assert_absent("Hook");
 }
 
-// ORACLE chatwidget/tests/status_and_layout.rs:5806 running_hook_does_not_displace_active_exec_cell kind=snap owner=ui-pane snap=hook_runs_while_exec_active_snapshot
+// ORACLE chatwidget/tests/status_and_layout.rs:5877 running_hook_does_not_displace_active_exec_cell kind=snap owner=ui-pane snap=hook_runs_while_exec_active_snapshot
 #[test]
 fn running_hook_does_not_displace_active_exec_cell() {
     let frames = Frames {
@@ -1408,7 +1408,7 @@ fn running_hook_does_not_displace_active_exec_cell() {
     s.assert_absent("Hook");
 }
 
-// ORACLE chatwidget/tests/status_and_layout.rs:5913 stopped_hook_hides_model_context_and_preserves_stop_reason_snapshot kind=snap owner=ui-pane snap=stopped_hook_hides_model_context_and_preserves_stop_reason
+// ORACLE chatwidget/tests/status_and_layout.rs:5984 stopped_hook_hides_model_context_and_preserves_stop_reason_snapshot kind=snap owner=ui-pane snap=stopped_hook_hides_model_context_and_preserves_stop_reason
 #[test]
 fn stopped_hook_hides_model_context_and_preserves_stop_reason_snapshot() {
     let frames = Frames {
@@ -1437,7 +1437,7 @@ fn stopped_hook_hides_model_context_and_preserves_stop_reason_snapshot() {
     s.assert_absent("intentionally long");
 }
 
-// ORACLE chatwidget/tests/status_and_layout.rs:6029 chatwidget_exec_and_status_layout_vt100_snapshot kind=snap owner=ui-pane snap=chatwidget_exec_and_status_layout_vt100_snapshot
+// ORACLE chatwidget/tests/status_and_layout.rs:6100 chatwidget_exec_and_status_layout_vt100_snapshot kind=snap owner=ui-pane snap=chatwidget_exec_and_status_layout_vt100_snapshot
 #[test]
 fn chatwidget_exec_and_status_layout_vt100_snapshot() {
     // The oracle prints the history into a 40-row terminal (an inline viewport) and compares the
@@ -1484,7 +1484,7 @@ fn chatwidget_exec_and_status_layout_vt100_snapshot() {
     ]);
 }
 
-// ORACLE chatwidget/tests/status_and_layout.rs:6130 chatwidget_markdown_code_blocks_vt100_snapshot kind=snap owner=ui-pane snap=chatwidget_markdown_code_blocks_vt100_snapshot
+// ORACLE chatwidget/tests/status_and_layout.rs:6201 chatwidget_markdown_code_blocks_vt100_snapshot kind=snap owner=ui-pane snap=chatwidget_markdown_code_blocks_vt100_snapshot
 #[test]
 fn chatwidget_markdown_code_blocks_vt100_snapshot() {
     kit::pending(
@@ -1521,7 +1521,7 @@ fn chatwidget_markdown_code_blocks_vt100_snapshot() {
     ]);
 }
 
-// ORACLE chatwidget/tests/status_and_layout.rs:6211 chatwidget_tall kind=snap owner=ui-pane snap=chatwidget_tall
+// ORACLE chatwidget/tests/status_and_layout.rs:6282 chatwidget_tall kind=snap owner=ui-pane snap=chatwidget_tall
 #[test]
 fn chatwidget_tall() {
     kit::pending(
@@ -1760,8 +1760,8 @@ fn status_command_drops_stale_usd_when_updated_usage_has_only_credits() {
     s.assert_rows_with("50 credits", 2);
 }
 
-// ---- oracle: chatwidget/tests/status_surface_command_tests.rs (1 screen-level tests here; 1 state tests left to ui-pane)
-// ORACLE chatwidget/tests/status_surface_command_tests.rs:29 inline_status_surface_commands_are_session_only_and_atomic kind=snap owner=ui-pane
+// ---- oracle: chatwidget/tests/status_surface_command_tests.rs (2 screen-level tests here; 1 state tests left to ui-pane)
+// ORACLE chatwidget/tests/status_surface_command_tests.rs:41 inline_status_surface_commands_are_session_only_and_atomic kind=snap owner=ui-pane
 #[test]
 fn inline_status_surface_commands_are_session_only_and_atomic() {
     // The oracle's `cache_rate_limit_snapshot`: a 30-day window 35% used and a 7-day one 50% used.
@@ -1804,4 +1804,13 @@ fn inline_status_surface_commands_are_session_only_and_atomic() {
     s.keys("enter");
     s.assert_no_request("config/batchWrite");
     s.assert_no_request("config/value/write");
+}
+
+// ORACLE chatwidget/tests/status_surface_command_tests.rs:29 built_in_statusline_accepts_a_second_enter kind=ui owner=ui-pane
+#[test]
+fn built_in_statusline_accepts_a_second_enter() {
+    kit::pending(
+        kit::Owner::UiPane,
+        "oracle 0.172 (new test, the re-pin carries no feature work): the built-in status line accepts a second Enter",
+    );
 }

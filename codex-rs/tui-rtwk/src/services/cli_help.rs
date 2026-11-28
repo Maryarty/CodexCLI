@@ -1,5 +1,5 @@
 //! What `--help` and `--version` print: the shipped oracle's own text
-//! (`codex` 0.170.0, captured from its binary at the width clap uses without
+//! (`codex` 0.172.0, captured from its binary at the width clap uses without
 //! a terminal), for the top level and the `agents` subcommand. It is data
 //! for the terminal, not UI; the host prints it before anything starts.
 

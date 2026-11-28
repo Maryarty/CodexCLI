@@ -131,6 +131,7 @@ fn long_paths_keep_disclosure_and_choices_visible() {
     s.assert_snap("only_repository_root_fits_40x16");
 }
 
+// ---- oracle: onboarding/welcome.rs (3 screen-level tests here; 0 state tests left to startup-flow)
 // ORACLE onboarding/welcome.rs:166 welcome_renders_animation_on_first_draw kind=ui owner=startup-flow
 #[test]
 fn welcome_renders_animation_on_first_draw() {

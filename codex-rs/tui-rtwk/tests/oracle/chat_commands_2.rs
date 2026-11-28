@@ -30,7 +30,7 @@ const TURN2_STARTED: &str = include_str!("fixtures/chat_commands_2/turn2_started
 const TALKED: &str = r#"{"step":"notify","message":{"method":"item/completed","params":{"threadId":"thread-1","turnId":"turn-1","completedAtMs":0,"startedAtMs":0,"item":{"type":"userMessage","id":"u1","clientId":null,"content":[{"type":"text","text":"fix the login timeout","text_elements":[]}]}}}}
 {"step":"notify","message":{"method":"item/completed","params":{"threadId":"thread-1","turnId":"turn-1","completedAtMs":0,"startedAtMs":0,"item":{"type":"agentMessage","id":"a1","text":"I raised the timeout.","phase":null}}}}"#;
 
-// ---- oracle: chatwidget/tests/slash_commands.rs (46 screen-level tests here; 22 state tests left to chat-nav-pane)
+// ---- oracle: chatwidget/tests/slash_commands.rs (47 screen-level tests here; 23 state tests left to chat-nav-pane)
 // ORACLE chatwidget/tests/slash_commands.rs:110 service_tier_commands_and_saved_selection_respect_independent_speed_policy kind=snap owner=chat-nav-pane
 #[test]
 fn service_tier_commands_and_saved_selection_respect_independent_speed_policy() {
@@ -1227,4 +1227,13 @@ fn slash_copy_picker_escape_dismisses_without_copying() {
     s.assert_contains("Whole response");
     s.keys("esc");
     s.assert_absent("Whole response");
+}
+
+// ORACLE chatwidget/tests/slash_commands.rs:2562 slash_rc_arguments_direct_user_to_menu kind=snap owner=chat-nav-pane
+#[test]
+fn slash_rc_arguments_direct_user_to_menu() {
+    kit::pending(
+        kit::Owner::ChatNavPane,
+        "oracle 0.172 (new test, the re-pin carries no feature work): `/rc` with arguments directs the user to the menu",
+    );
 }

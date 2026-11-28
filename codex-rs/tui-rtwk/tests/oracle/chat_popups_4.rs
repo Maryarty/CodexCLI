@@ -120,9 +120,13 @@ fn experimental_features_popup_snapshot() {
     s.assert_snap_region("experimental_features_popup_configured_key_chords", top, 0);
 }
 
-// ORACLE chatwidget/tests/popups_and_settings.rs:3153 experimental_features_toggle_saves_on_exit kind=ui owner=dialogs-pane
+// ORACLE chatwidget/tests/popups_and_settings.rs:3153 experimental_features_cancel_discards_toggle kind=ui owner=dialogs-pane
 #[test]
-fn experimental_features_toggle_saves_on_exit() {
+fn experimental_features_cancel_discards_toggle() {
+    kit::pending(
+        kit::Owner::DialogsPane,
+        "oracle 0.172 changed the behaviour with the name: a remapped cancel on the experimental features view closes it and discards the toggle (0.170 saved it on exit and sent SaveExperimentalFeatures); the port keeps the saving behaviour of 0.170",
+    );
     let mut s = Screen::build(Owner::DialogsPane)
         .size(80, 24)
         .keymap(&[("list.cancel", "f2")])
@@ -140,7 +144,7 @@ fn experimental_features_toggle_saves_on_exit() {
     s.assert_config_write(&[("features.js_repl", serde_json::json!(true))]);
 }
 
-// ORACLE chatwidget/tests/popups_and_settings.rs:3204 experimental_popup_loading_snapshot kind=snap owner=dialogs-pane snap=experimental_features_loading
+// ORACLE chatwidget/tests/popups_and_settings.rs:3187 experimental_popup_loading_snapshot kind=snap owner=dialogs-pane snap=experimental_features_loading
 #[test]
 fn experimental_popup_loading_snapshot() {
     // Before the session has a thread: the line of the startup.
@@ -167,7 +171,7 @@ fn experimental_popup_loading_snapshot() {
     s.assert_absent("Experimental features");
 }
 
-// ORACLE chatwidget/tests/popups_and_settings.rs:3230 experimental_popup_available_snapshot kind=snap owner=dialogs-pane snap=experimental_features_available_popup
+// ORACLE chatwidget/tests/popups_and_settings.rs:3213 experimental_popup_available_snapshot kind=snap owner=dialogs-pane snap=experimental_features_available_popup
 #[test]
 fn experimental_popup_available_snapshot() {
     let mut s = Screen::build(Owner::DialogsPane)
@@ -181,7 +185,7 @@ fn experimental_popup_available_snapshot() {
     s.assert_snap_region("experimental_features_available_popup", 1, 0);
 }
 
-// ORACLE chatwidget/tests/popups_and_settings.rs:3259 feature_enable_prompts_snapshot kind=snap owner=dialogs-pane snap=memories_enable_prompt snap=multi_agent_enable_prompt
+// ORACLE chatwidget/tests/popups_and_settings.rs:3242 feature_enable_prompts_snapshot kind=snap owner=dialogs-pane snap=memories_enable_prompt snap=multi_agent_enable_prompt
 #[test]
 fn feature_enable_prompts_snapshot() {
     // `/memories` while the memory tool is off (the live chat has no facts of it): the prompt.
@@ -229,7 +233,7 @@ fn feature_enable_prompts_snapshot() {
     s.assert_absent("Learn more");
 }
 
-// ORACLE chatwidget/tests/popups_and_settings.rs:3289 memories_settings_popup_snapshot kind=snap owner=dialogs-pane snap=memories_settings_popup
+// ORACLE chatwidget/tests/popups_and_settings.rs:3272 memories_settings_popup_snapshot kind=snap owner=dialogs-pane snap=memories_settings_popup
 #[test]
 fn memories_settings_popup_snapshot() {
     let mut s = Screen::build(Owner::DialogsPane)
@@ -245,7 +249,7 @@ fn memories_settings_popup_snapshot() {
     s.assert_snap_region("memories_settings_popup", 1, 0);
 }
 
-// ORACLE chatwidget/tests/popups_and_settings.rs:3302 memories_reset_confirmation_snapshot kind=snap owner=dialogs-pane snap=memories_reset_confirmation
+// ORACLE chatwidget/tests/popups_and_settings.rs:3285 memories_reset_confirmation_snapshot kind=snap owner=dialogs-pane snap=memories_reset_confirmation
 #[test]
 fn memories_reset_confirmation_snapshot() {
     let mut s = Screen::build(Owner::DialogsPane)
@@ -265,7 +269,7 @@ fn memories_reset_confirmation_snapshot() {
     s.keys("esc");
 }
 
-// ORACLE chatwidget/tests/popups_and_settings.rs:3323 memories_settings_toggle_saves_on_enter kind=ui owner=dialogs-pane
+// ORACLE chatwidget/tests/popups_and_settings.rs:3306 memories_settings_toggle_saves_on_enter kind=ui owner=dialogs-pane
 #[test]
 fn memories_settings_toggle_saves_on_enter() {
     kit::na(
@@ -274,7 +278,7 @@ fn memories_settings_toggle_saves_on_enter() {
     );
 }
 
-// ORACLE chatwidget/tests/popups_and_settings.rs:3344 memories_reset_confirmation_sends_event_on_confirm kind=ui owner=dialogs-pane
+// ORACLE chatwidget/tests/popups_and_settings.rs:3327 memories_reset_confirmation_sends_event_on_confirm kind=ui owner=dialogs-pane
 #[test]
 fn memories_reset_confirmation_sends_event_on_confirm() {
     kit::na(
@@ -394,7 +398,7 @@ fn on_effort(s: &mut Screen, model: &str, effort: &str) {
     ));
 }
 
-// ORACLE chatwidget/tests/popups_and_settings.rs:3360 model_selection_popup_snapshot kind=snap owner=dialogs-pane snap=model_selection_popup
+// ORACLE chatwidget/tests/popups_and_settings.rs:3343 model_selection_popup_snapshot kind=snap owner=dialogs-pane snap=model_selection_popup
 #[test]
 fn model_selection_popup_snapshot() {
     let mut s = on_catalog(80, 14, "gpt-5.5", BUNDLED);
@@ -403,7 +407,7 @@ fn model_selection_popup_snapshot() {
     s.assert_snap("model_selection_popup");
 }
 
-// ORACLE chatwidget/tests/popups_and_settings.rs:3375 model_picker_refresh_rejects_obsolete_and_unusable_replies kind=ui owner=dialogs-pane
+// ORACLE chatwidget/tests/popups_and_settings.rs:3358 model_picker_refresh_rejects_obsolete_and_unusable_replies kind=ui owner=dialogs-pane
 #[test]
 fn model_picker_refresh_rejects_obsolete_and_unusable_replies() {
     let mut s = Screen::build(Owner::DialogsPane).size(80, 24).live().open();
@@ -416,7 +420,7 @@ fn model_picker_refresh_rejects_obsolete_and_unusable_replies() {
     s.assert_same_rows(&before);
 }
 
-// ORACLE chatwidget/tests/popups_and_settings.rs:3419 model_picker_refreshes_startup_catalog kind=snap owner=dialogs-pane snap=model_selection_popup snap=model_picker_refreshes_auto_models
+// ORACLE chatwidget/tests/popups_and_settings.rs:3402 model_picker_refreshes_startup_catalog kind=snap owner=dialogs-pane snap=model_selection_popup snap=model_picker_refreshes_auto_models
 #[test]
 fn model_picker_refreshes_startup_catalog() {
     for (explicit_all_models, hidden_startup) in [(false, false), (true, false), (false, true)] {
@@ -458,7 +462,7 @@ fn model_picker_refreshes_startup_catalog() {
     }
 }
 
-// ORACLE chatwidget/tests/popups_and_settings.rs:3463 model_picker_queued_all_models_uses_refreshed_catalog kind=snap owner=dialogs-pane snap=model_selection_popup
+// ORACLE chatwidget/tests/popups_and_settings.rs:3446 model_picker_queued_all_models_uses_refreshed_catalog kind=snap owner=dialogs-pane snap=model_selection_popup
 #[test]
 fn model_picker_queued_all_models_uses_refreshed_catalog() {
     // the startup catalog has an auto model and gpt-5.5; the refresh is the bundled catalog
@@ -474,7 +478,7 @@ fn model_picker_queued_all_models_uses_refreshed_catalog() {
     s.assert_snap("model_selection_popup");
 }
 
-// ORACLE chatwidget/tests/popups_and_settings.rs:3487 model_picker_refresh_preserves_highlight kind=snap owner=dialogs-pane snap=model_picker_refresh_preserves_highlight
+// ORACLE chatwidget/tests/popups_and_settings.rs:3470 model_picker_refresh_preserves_highlight kind=snap owner=dialogs-pane snap=model_picker_refresh_preserves_highlight
 #[test]
 fn model_picker_refresh_preserves_highlight() {
     for (remove_selected, reasoning_submenu, expected) in [
@@ -516,7 +520,7 @@ fn model_picker_refresh_preserves_highlight() {
     }
 }
 
-// ORACLE chatwidget/tests/popups_and_settings.rs:3536 model_picker_refreshes_service_tier_controls kind=snap owner=dialogs-pane snap=model_picker_refreshes_service_tier_controls
+// ORACLE chatwidget/tests/popups_and_settings.rs:3519 model_picker_refreshes_service_tier_controls kind=snap owner=dialogs-pane snap=model_picker_refreshes_service_tier_controls
 #[test]
 fn model_picker_refreshes_service_tier_controls() {
     // the config says fast; the catalog first gives the model the tier, then takes it away
@@ -549,7 +553,7 @@ fn model_picker_refreshes_service_tier_controls() {
     s.assert_snap_region("model_picker_refreshes_service_tier_controls", row, 0);
 }
 
-// ORACLE chatwidget/tests/popups_and_settings.rs:3561 model_picker_refresh_preserves_dismissal_and_reasoning_submenu kind=snap owner=dialogs-pane snap=model_selection_popup
+// ORACLE chatwidget/tests/popups_and_settings.rs:3544 model_picker_refresh_preserves_dismissal_and_reasoning_submenu kind=snap owner=dialogs-pane snap=model_selection_popup
 #[test]
 fn model_picker_refresh_preserves_dismissal_and_reasoning_submenu() {
     for (dismiss, explicit_all_models, accept_reasoning) in [
@@ -599,7 +603,7 @@ fn model_picker_refresh_preserves_dismissal_and_reasoning_submenu() {
     }
 }
 
-// ORACLE chatwidget/tests/popups_and_settings.rs:3615 model_picker_refresh_dismisses_empty_choices kind=snap owner=dialogs-pane
+// ORACLE chatwidget/tests/popups_and_settings.rs:3598 model_picker_refresh_dismisses_empty_choices kind=snap owner=dialogs-pane
 #[test]
 fn model_picker_refresh_dismisses_empty_choices() {
     for (explicit_all_models, reasoning_submenu) in
@@ -642,7 +646,7 @@ fn model_picker_refresh_dismisses_empty_choices() {
     }
 }
 
-// ORACLE chatwidget/tests/popups_and_settings.rs:3654 skills_menu_default_mentions_shortcut_snapshot kind=snap owner=dialogs-pane snap=skills_menu_default_mentions_shortcut
+// ORACLE chatwidget/tests/popups_and_settings.rs:3637 skills_menu_default_mentions_shortcut_snapshot kind=snap owner=dialogs-pane snap=skills_menu_default_mentions_shortcut
 #[test]
 fn skills_menu_default_mentions_shortcut_snapshot() {
     let mut s = Screen::build(Owner::DialogsPane).size(80, 9).live().open();
@@ -651,7 +655,7 @@ fn skills_menu_default_mentions_shortcut_snapshot() {
     s.assert_snap_region("skills_menu_default_mentions_shortcut", 1, 0);
 }
 
-// ORACLE chatwidget/tests/popups_and_settings.rs:3663 model_picker_hides_show_in_picker_false_models_from_cache kind=snap owner=dialogs-pane snap=model_picker_filters_hidden_models
+// ORACLE chatwidget/tests/popups_and_settings.rs:3646 model_picker_hides_show_in_picker_false_models_from_cache kind=snap owner=dialogs-pane snap=model_picker_filters_hidden_models
 #[test]
 fn model_picker_hides_show_in_picker_false_models_from_cache() {
     // the oracle's `preset(slug, show_in_picker)`
@@ -680,7 +684,7 @@ fn model_picker_hides_show_in_picker_false_models_from_cache() {
     s.assert_absent("test-hidden-model");
 }
 
-// ORACLE chatwidget/tests/popups_and_settings.rs:3740 model_reasoning_selection_popup_snapshot kind=snap owner=dialogs-pane snap=model_reasoning_selection_popup
+// ORACLE chatwidget/tests/popups_and_settings.rs:3723 model_reasoning_selection_popup_snapshot kind=snap owner=dialogs-pane snap=model_reasoning_selection_popup
 #[test]
 fn model_reasoning_selection_popup_snapshot() {
     let model = with_efforts(
@@ -706,7 +710,7 @@ fn model_reasoning_selection_popup_snapshot() {
     s.assert_snap("model_reasoning_selection_popup");
 }
 
-// ORACLE chatwidget/tests/popups_and_settings.rs:3773 model_advanced_reasoning_selection_popup_snapshot kind=snap owner=dialogs-pane snap=model_advanced_reasoning_selection_popup
+// ORACLE chatwidget/tests/popups_and_settings.rs:3756 model_advanced_reasoning_selection_popup_snapshot kind=snap owner=dialogs-pane snap=model_advanced_reasoning_selection_popup
 #[test]
 fn model_advanced_reasoning_selection_popup_snapshot() {
     let mut model = bundled_model("gpt-5.5");
@@ -727,7 +731,7 @@ fn model_advanced_reasoning_selection_popup_snapshot() {
     s.assert_snap("model_advanced_reasoning_selection_popup");
 }
 
-// ORACLE chatwidget/tests/popups_and_settings.rs:3795 model_reasoning_selection_popup_applies_custom_effort kind=ui owner=dialogs-pane
+// ORACLE chatwidget/tests/popups_and_settings.rs:3778 model_reasoning_selection_popup_applies_custom_effort kind=ui owner=dialogs-pane
 #[test]
 fn model_reasoning_selection_popup_applies_custom_effort() {
     kit::na(
@@ -736,7 +740,7 @@ fn model_reasoning_selection_popup_applies_custom_effort() {
     );
 }
 
-// ORACLE chatwidget/tests/popups_and_settings.rs:3878 ultra_reasoning_selection_warns_for_high_multi_agent_concurrency kind=snap owner=dialogs-pane snap=ultra_reasoning_selection_high_multi_agent_concurrency_warning
+// ORACLE chatwidget/tests/popups_and_settings.rs:3861 ultra_reasoning_selection_warns_for_high_multi_agent_concurrency kind=snap owner=dialogs-pane snap=ultra_reasoning_selection_high_multi_agent_concurrency_warning
 #[test]
 fn ultra_reasoning_selection_warns_for_high_multi_agent_concurrency() {
     let model = with_efforts(
@@ -765,7 +769,7 @@ fn ultra_reasoning_selection_warns_for_high_multi_agent_concurrency() {
     );
 }
 
-// ORACLE chatwidget/tests/popups_and_settings.rs:3898 max_reasoning_selection_persists_model_selection kind=ui owner=dialogs-pane
+// ORACLE chatwidget/tests/popups_and_settings.rs:3881 max_reasoning_selection_persists_model_selection kind=ui owner=dialogs-pane
 #[test]
 fn max_reasoning_selection_persists_model_selection() {
     kit::na(
@@ -774,7 +778,7 @@ fn max_reasoning_selection_persists_model_selection() {
     );
 }
 
-// ORACLE chatwidget/tests/popups_and_settings.rs:3984 reasoning_shortcut_clears_armed_quit_shortcut kind=ui owner=dialogs-pane
+// ORACLE chatwidget/tests/popups_and_settings.rs:3967 reasoning_shortcut_clears_armed_quit_shortcut kind=ui owner=dialogs-pane
 #[test]
 fn reasoning_shortcut_clears_armed_quit_shortcut() {
     let mut s = Screen::build(Owner::DialogsPane).size(80, 24).live().open();
@@ -783,7 +787,7 @@ fn reasoning_shortcut_clears_armed_quit_shortcut() {
     s.assert_absent("again to quit");
 }
 
-// ORACLE chatwidget/tests/popups_and_settings.rs:4005 reasoning_shortcut_is_ignored_with_model_popup_open kind=ui owner=dialogs-pane
+// ORACLE chatwidget/tests/popups_and_settings.rs:3988 reasoning_shortcut_is_ignored_with_model_popup_open kind=ui owner=dialogs-pane
 #[test]
 fn reasoning_shortcut_is_ignored_with_model_popup_open() {
     kit::na(
@@ -805,7 +809,7 @@ fn settings_updated(model: &str, effort: &str, mode: &str) -> String {
     .to_string()
 }
 
-// ORACLE chatwidget/tests/popups_and_settings.rs:4029 reasoning_up_shortcuts_reach_max_in_default_and_plan_modes kind=snap owner=dialogs-pane snap=reasoning_shortcut_max_footer snap=reasoning_shortcut_max_plan_footer
+// ORACLE chatwidget/tests/popups_and_settings.rs:4012 reasoning_up_shortcuts_reach_max_in_default_and_plan_modes kind=snap owner=dialogs-pane snap=reasoning_shortcut_max_footer snap=reasoning_shortcut_max_plan_footer
 #[test]
 fn reasoning_up_shortcuts_reach_max_in_default_and_plan_modes() {
     let max = include_str!("fixtures/chat_popups_4/max_catalog.json").trim();
@@ -851,7 +855,7 @@ fn reasoning_up_shortcuts_reach_max_in_default_and_plan_modes() {
     }
 }
 
-// ORACLE chatwidget/tests/popups_and_settings.rs:4108 reasoning_up_shortcut_does_not_silently_enter_ultra kind=snap owner=dialogs-pane
+// ORACLE chatwidget/tests/popups_and_settings.rs:4091 reasoning_up_shortcut_does_not_silently_enter_ultra kind=snap owner=dialogs-pane
 #[test]
 fn reasoning_up_shortcut_does_not_silently_enter_ultra() {
     for (catalog, model) in [
@@ -889,7 +893,7 @@ fn reasoning_up_shortcut_does_not_silently_enter_ultra() {
     }
 }
 
-// ORACLE chatwidget/tests/popups_and_settings.rs:4159 reasoning_down_shortcut_can_leave_advanced_effort kind=ui owner=dialogs-pane
+// ORACLE chatwidget/tests/popups_and_settings.rs:4142 reasoning_down_shortcut_can_leave_advanced_effort kind=ui owner=dialogs-pane
 #[test]
 fn reasoning_down_shortcut_can_leave_advanced_effort() {
     kit::na(
@@ -898,7 +902,7 @@ fn reasoning_down_shortcut_can_leave_advanced_effort() {
     );
 }
 
-// ORACLE chatwidget/tests/popups_and_settings.rs:4196 reasoning_popup_shows_extra_high_with_space kind=ui owner=dialogs-pane
+// ORACLE chatwidget/tests/popups_and_settings.rs:4179 reasoning_popup_shows_extra_high_with_space kind=ui owner=dialogs-pane
 #[test]
 fn reasoning_popup_shows_extra_high_with_space() {
     let mut s = on_startup_catalog(120, 24, "gpt-5.5", &[bundled_model("gpt-5.5")]);
@@ -910,7 +914,7 @@ fn reasoning_popup_shows_extra_high_with_space() {
     s.assert_absent("Extrahigh");
 }
 
-// ORACLE chatwidget/tests/popups_and_settings.rs:4216 single_reasoning_option_skips_selection kind=ui owner=dialogs-pane
+// ORACLE chatwidget/tests/popups_and_settings.rs:4199 single_reasoning_option_skips_selection kind=ui owner=dialogs-pane
 #[test]
 fn single_reasoning_option_skips_selection() {
     let mut s = Screen::build(Owner::DialogsPane).size(80, 24).live().open();
@@ -919,7 +923,7 @@ fn single_reasoning_option_skips_selection() {
     s.assert_absent("Select Reasoning Level");
 }
 
-// ORACLE chatwidget/tests/popups_and_settings.rs:4266 advanced_only_reasoning_option_requires_explicit_selection kind=snap owner=dialogs-pane snap=advanced_only_reasoning_selection_popup
+// ORACLE chatwidget/tests/popups_and_settings.rs:4249 advanced_only_reasoning_option_requires_explicit_selection kind=snap owner=dialogs-pane snap=advanced_only_reasoning_selection_popup
 #[test]
 fn advanced_only_reasoning_option_requires_explicit_selection() {
     let mut model = with_efforts("gpt-5.5", &[("ultra", "Ultra reasoning")]);
@@ -933,7 +937,7 @@ fn advanced_only_reasoning_option_requires_explicit_selection() {
     s.assert_no_request("thread/settings/update");
 }
 
-// ORACLE chatwidget/tests/popups_and_settings.rs:4288 auto_model_advertising_advanced_effort_opens_reasoning_picker kind=ui owner=dialogs-pane
+// ORACLE chatwidget/tests/popups_and_settings.rs:4271 auto_model_advertising_advanced_effort_opens_reasoning_picker kind=ui owner=dialogs-pane
 #[test]
 fn auto_model_advertising_advanced_effort_opens_reasoning_picker() {
     kit::na(
@@ -942,7 +946,7 @@ fn auto_model_advertising_advanced_effort_opens_reasoning_picker() {
     );
 }
 
-// ORACLE chatwidget/tests/popups_and_settings.rs:4320 feedback_selection_popup_snapshot kind=snap owner=dialogs-pane snap=feedback_command_suggestion snap=feedback_selection_popup
+// ORACLE chatwidget/tests/popups_and_settings.rs:4303 feedback_selection_popup_snapshot kind=snap owner=dialogs-pane snap=feedback_command_suggestion snap=feedback_selection_popup
 #[test]
 fn feedback_selection_popup_snapshot() {
     kit::pending(
@@ -957,7 +961,7 @@ fn feedback_selection_popup_snapshot() {
     s.assert_snap("feedback_selection_popup");
 }
 
-// ORACLE chatwidget/tests/popups_and_settings.rs:4341 feedback_stops_before_collecting_a_note_when_no_destination_is_available kind=snap owner=dialogs-pane
+// ORACLE chatwidget/tests/popups_and_settings.rs:4324 feedback_stops_before_collecting_a_note_when_no_destination_is_available kind=snap owner=dialogs-pane
 #[test]
 fn feedback_stops_before_collecting_a_note_when_no_destination_is_available() {
     let mut s = Screen::build(Owner::DialogsPane)
@@ -978,7 +982,7 @@ fn feedback_stops_before_collecting_a_note_when_no_destination_is_available() {
     s.assert_contains("• Feedback is unavailable in Cloud threads.");
 }
 
-// ORACLE chatwidget/tests/popups_and_settings.rs:4359 feedback_upload_consent_popup_snapshot kind=snap owner=dialogs-pane snap=feedback_upload_consent_popup
+// ORACLE chatwidget/tests/popups_and_settings.rs:4342 feedback_upload_consent_popup_snapshot kind=snap owner=dialogs-pane snap=feedback_upload_consent_popup
 #[test]
 fn feedback_upload_consent_popup_snapshot() {
     // a bug report (the first category), the Windows sandbox log included
@@ -986,7 +990,7 @@ fn feedback_upload_consent_popup_snapshot() {
     assert_consent_rows(&s, "feedback_upload_consent_popup");
 }
 
-// ORACLE chatwidget/tests/popups_and_settings.rs:4381 feedback_good_result_consent_popup_includes_connectivity_diagnostics_filename kind=snap owner=dialogs-pane snap=feedback_good_result_consent_popup
+// ORACLE chatwidget/tests/popups_and_settings.rs:4364 feedback_good_result_consent_popup_includes_connectivity_diagnostics_filename kind=snap owner=dialogs-pane snap=feedback_good_result_consent_popup
 #[test]
 fn feedback_good_result_consent_popup_includes_connectivity_diagnostics_filename() {
     // a good result (the third): the file is named, the proxy list is left out
@@ -1062,7 +1066,7 @@ fn assert_consent_rows(s: &Screen, name: &str) {
     kit::assert_rows_are(&have, &want);
 }
 
-// ORACLE chatwidget/tests/popups_and_settings.rs:4403 reasoning_popup_escape_returns_to_model_popup kind=ui owner=dialogs-pane
+// ORACLE chatwidget/tests/popups_and_settings.rs:4386 reasoning_popup_escape_returns_to_model_popup kind=ui owner=dialogs-pane
 #[test]
 fn reasoning_popup_escape_returns_to_model_popup() {
     let mut s = on_startup_catalog(80, 24, "gpt-5.5", &[bundled_model("gpt-5.5")]);
@@ -1075,7 +1079,7 @@ fn reasoning_popup_escape_returns_to_model_popup() {
     s.assert_absent("Select Reasoning Level");
 }
 
-// ORACLE chatwidget/tests/popups_and_settings.rs:4422 account_change_dismisses_the_previous_app_directory_snapshot kind=snap owner=dialogs-pane snap=connector_scope_invalidation
+// ORACLE chatwidget/tests/popups_and_settings.rs:4405 account_change_dismisses_the_previous_app_directory_snapshot kind=snap owner=dialogs-pane snap=connector_scope_invalidation
 #[test]
 fn account_change_dismisses_the_previous_app_directory_snapshot() {
     let mut s = Screen::build(Owner::DialogsPane).size(80, 16).live().open();

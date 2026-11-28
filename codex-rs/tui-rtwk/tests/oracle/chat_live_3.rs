@@ -87,7 +87,7 @@ fn safety_buffering(turn: &str) -> String {
 }
 
 // ---- oracle: chatwidget/tests/mcp_startup.rs (20 screen-level tests here; 11 state tests left to chat-live)
-// ORACLE chatwidget/tests/mcp_startup.rs:95 mcp_startup_dedupes_same_round_duplicate_failure_warning kind=ui owner=chat-live
+// ORACLE chatwidget/tests/mcp_startup.rs:99 mcp_startup_dedupes_same_round_duplicate_failure_warning kind=ui owner=chat-live
 #[test]
 fn mcp_startup_dedupes_same_round_duplicate_failure_warning() {
     // oracle: beta starts, alpha starts and fails twice in the same round: one warning cell; then beta ready gives the summary.
@@ -105,7 +105,7 @@ fn mcp_startup_dedupes_same_round_duplicate_failure_warning() {
     s.assert_has_row(INCOMPLETE_ROW);
 }
 
-// ORACLE chatwidget/tests/mcp_startup.rs:131 mcp_startup_header_booting_snapshot kind=snap owner=chat-live snap=mcp_startup_header_booting
+// ORACLE chatwidget/tests/mcp_startup.rs:135 mcp_startup_header_booting_snapshot kind=snap owner=chat-live snap=mcp_startup_header_booting
 #[test]
 fn mcp_startup_header_booting_snapshot() {
     // oracle: a turn-less starting server makes the bottom pane task-running with no status indicator (the snapshot shows none).
@@ -115,7 +115,7 @@ fn mcp_startup_header_booting_snapshot() {
     s.assert_snap("mcp_startup_header_booting");
 }
 
-// ORACLE chatwidget/tests/mcp_startup.rs:216 review_opens_during_mcp_startup kind=snap owner=chat-live snap=review_during_mcp_startup
+// ORACLE chatwidget/tests/mcp_startup.rs:220 review_opens_during_mcp_startup kind=snap owner=chat-live snap=review_during_mcp_startup
 #[test]
 fn review_opens_during_mcp_startup() {
     for dismiss_completion in [false, true] {
@@ -138,7 +138,7 @@ fn review_opens_during_mcp_startup() {
     }
 }
 
-// ORACLE chatwidget/tests/mcp_startup.rs:242 inline_review_submits_during_mcp_startup kind=ui owner=chat-live
+// ORACLE chatwidget/tests/mcp_startup.rs:246 inline_review_submits_during_mcp_startup kind=ui owner=chat-live
 #[test]
 fn inline_review_submits_during_mcp_startup() {
     let mut s = Screen::build(Owner::ChatLive).size(80, 24).live().open();
@@ -150,7 +150,7 @@ fn inline_review_submits_during_mcp_startup() {
     s.assert_absent("check regressions");
 }
 
-// ORACLE chatwidget/tests/mcp_startup.rs:266 review_and_fork_during_mcp_startup_preserve_drafts_when_foreground_work_is_pending kind=ui owner=chat-live
+// ORACLE chatwidget/tests/mcp_startup.rs:270 review_and_fork_during_mcp_startup_preserve_drafts_when_foreground_work_is_pending kind=ui owner=chat-live
 #[test]
 fn review_and_fork_during_mcp_startup_preserve_drafts_when_foreground_work_is_pending() {
     for activity in ["turn", "review", "pending", "queued", "images"] {
@@ -208,7 +208,7 @@ fn review_and_fork_during_mcp_startup_preserve_drafts_when_foreground_work_is_pe
     }
 }
 
-// ORACLE chatwidget/tests/mcp_startup.rs:347 pending_mcp_startup_dispatches_queued_slash_commands kind=ui owner=chat-live
+// ORACLE chatwidget/tests/mcp_startup.rs:351 pending_mcp_startup_dispatches_queued_slash_commands kind=ui owner=chat-live
 #[test]
 fn pending_mcp_startup_dispatches_queued_slash_commands() {
     let mut s = Screen::build(Owner::ChatLive).size(80, 24).live().open();
@@ -221,7 +221,7 @@ fn pending_mcp_startup_dispatches_queued_slash_commands() {
     s.assert_rows_differ(&before);
 }
 
-// ORACLE chatwidget/tests/mcp_startup.rs:376 pending_mcp_startup_does_not_reject_queued_compaction kind=ui owner=chat-live
+// ORACLE chatwidget/tests/mcp_startup.rs:380 pending_mcp_startup_does_not_reject_queued_compaction kind=ui owner=chat-live
 #[test]
 fn pending_mcp_startup_does_not_reject_queued_compaction() {
     let mut s = Screen::build(Owner::ChatLive).size(80, 24).live().open();
@@ -236,7 +236,7 @@ fn pending_mcp_startup_does_not_reject_queued_compaction() {
     s.assert_absent("is disabled while a task is in progress");
 }
 
-// ORACLE chatwidget/tests/mcp_startup.rs:394 pending_mcp_startup_does_not_drain_follow_up_before_review_starts kind=ui owner=chat-live
+// ORACLE chatwidget/tests/mcp_startup.rs:398 pending_mcp_startup_does_not_drain_follow_up_before_review_starts kind=ui owner=chat-live
 #[test]
 fn pending_mcp_startup_does_not_drain_follow_up_before_review_starts() {
     let mut s = Screen::build(Owner::ChatLive).size(80, 24).live().open();
@@ -257,7 +257,7 @@ fn pending_mcp_startup_does_not_drain_follow_up_before_review_starts() {
     s.keys("enter");
 }
 
-// ORACLE chatwidget/tests/mcp_startup.rs:421 pending_mcp_startup_does_not_unblock_external_review kind=snap owner=chat-live
+// ORACLE chatwidget/tests/mcp_startup.rs:425 pending_mcp_startup_does_not_unblock_external_review kind=snap owner=chat-live
 #[test]
 fn pending_mcp_startup_does_not_unblock_external_review() {
     let mut s = Screen::build(Owner::ChatLive).size(80, 24).live().open();
@@ -287,7 +287,7 @@ fn pending_mcp_startup_does_not_unblock_external_review() {
     s.assert_requests_of("review/start", 0);
 }
 
-// ORACLE chatwidget/tests/mcp_startup.rs:461 pending_mcp_startup_does_not_unblock_foreground_shell kind=ui owner=chat-live
+// ORACLE chatwidget/tests/mcp_startup.rs:465 pending_mcp_startup_does_not_unblock_foreground_shell kind=ui owner=chat-live
 #[test]
 fn pending_mcp_startup_does_not_unblock_foreground_shell() {
     let mut s = Screen::build(Owner::ChatLive).size(80, 24).live().open();
@@ -302,7 +302,7 @@ fn pending_mcp_startup_does_not_unblock_foreground_shell() {
     // oracle: /fork then dispatches (an InsertHistoryCell event; its text is not asserted).
 }
 
-// ORACLE chatwidget/tests/mcp_startup.rs:540 app_server_mcp_startup_failure_renders_warning_history kind=snap owner=chat-live snap=app_server_mcp_startup_failure_renders_warning_history
+// ORACLE chatwidget/tests/mcp_startup.rs:544 app_server_mcp_startup_failure_renders_warning_history kind=snap owner=chat-live snap=app_server_mcp_startup_failure_renders_warning_history
 #[test]
 fn app_server_mcp_startup_failure_renders_warning_history() {
     kit::na(
@@ -322,7 +322,7 @@ fn app_server_mcp_startup_failure_renders_warning_history() {
     s.assert_has_row("› Ask Codex to do anything");
 }
 
-// ORACLE chatwidget/tests/mcp_startup.rs:609 mcp_startup_failure_restores_running_status_header kind=snap owner=chat-live
+// ORACLE chatwidget/tests/mcp_startup.rs:638 mcp_startup_failure_restores_running_status_header kind=snap owner=chat-live
 #[test]
 fn mcp_startup_failure_restores_running_status_header() {
     let mut s = Screen::build(Owner::ChatLive).size(80, 24).live().open();
@@ -342,7 +342,7 @@ fn mcp_startup_failure_restores_running_status_header() {
     s.assert_contains("Working");
 }
 
-// ORACLE chatwidget/tests/mcp_startup.rs:694 app_server_mcp_startup_lag_settles_startup_and_tracks_new_starts kind=snap owner=chat-live
+// ORACLE chatwidget/tests/mcp_startup.rs:723 app_server_mcp_startup_lag_settles_startup_and_tracks_new_starts kind=snap owner=chat-live
 #[test]
 fn app_server_mcp_startup_lag_settles_startup_and_tracks_new_starts() {
     let mut s = Screen::build(Owner::ChatLive).size(80, 24).live().open();
@@ -361,7 +361,7 @@ fn app_server_mcp_startup_lag_settles_startup_and_tracks_new_starts() {
     s.assert_same_rows(&settled);
 }
 
-// ORACLE chatwidget/tests/mcp_startup.rs:732 app_server_mcp_startup_lag_reports_only_explicit_cancellations kind=ui owner=chat-live
+// ORACLE chatwidget/tests/mcp_startup.rs:761 app_server_mcp_startup_lag_reports_only_explicit_cancellations kind=ui owner=chat-live
 #[test]
 fn app_server_mcp_startup_lag_reports_only_explicit_cancellations() {
     let mut s = Screen::build(Owner::ChatLive).size(80, 24).live().open();
@@ -375,7 +375,7 @@ fn app_server_mcp_startup_lag_reports_only_explicit_cancellations() {
     s.assert_has_row(INTERRUPTED_ROW);
 }
 
-// ORACLE chatwidget/tests/mcp_startup.rs:757 app_server_mcp_startup_reports_failure_after_lag kind=ui owner=chat-live
+// ORACLE chatwidget/tests/mcp_startup.rs:786 app_server_mcp_startup_reports_failure_after_lag kind=ui owner=chat-live
 #[test]
 fn app_server_mcp_startup_reports_failure_after_lag() {
     let mut s = Screen::build(Owner::ChatLive).size(80, 24).live().open();
@@ -389,7 +389,7 @@ fn app_server_mcp_startup_reports_failure_after_lag() {
     s.assert_absent("MCP startup interrupted");
 }
 
-// ORACLE chatwidget/tests/mcp_startup.rs:794 app_server_mcp_startup_reports_cancellation_after_lag kind=ui owner=chat-live
+// ORACLE chatwidget/tests/mcp_startup.rs:823 app_server_mcp_startup_reports_cancellation_after_lag kind=ui owner=chat-live
 #[test]
 fn app_server_mcp_startup_reports_cancellation_after_lag() {
     let mut s = Screen::build(Owner::ChatLive).size(80, 24).live().open();
@@ -401,7 +401,7 @@ fn app_server_mcp_startup_reports_cancellation_after_lag() {
     s.assert_has_row(INTERRUPTED_ROW);
 }
 
-// ORACLE chatwidget/tests/mcp_startup.rs:815 app_server_mcp_startup_after_lag_can_settle_without_starting_updates kind=ui owner=chat-live
+// ORACLE chatwidget/tests/mcp_startup.rs:844 app_server_mcp_startup_after_lag_can_settle_without_starting_updates kind=ui owner=chat-live
 #[test]
 fn app_server_mcp_startup_after_lag_can_settle_without_starting_updates() {
     let mut s = Screen::build(Owner::ChatLive).size(80, 24).live().open();
@@ -416,7 +416,7 @@ fn app_server_mcp_startup_after_lag_can_settle_without_starting_updates() {
     s.assert_same_rows(&failed);
 }
 
-// ORACLE chatwidget/tests/mcp_startup.rs:846 app_server_mcp_startup_late_failure_does_not_reopen_the_next_round kind=ui owner=chat-live
+// ORACLE chatwidget/tests/mcp_startup.rs:875 app_server_mcp_startup_late_failure_does_not_reopen_the_next_round kind=ui owner=chat-live
 #[test]
 fn app_server_mcp_startup_late_failure_does_not_reopen_the_next_round() {
     let mut s = Screen::build(Owner::ChatLive).size(80, 24).live().open();
@@ -444,7 +444,7 @@ fn app_server_mcp_startup_late_failure_does_not_reopen_the_next_round() {
     s.assert_same_rows(&before);
 }
 
-// ORACLE chatwidget/tests/mcp_startup.rs:890 app_server_mcp_startup_completed_failure_does_not_carry_into_the_next_round kind=ui owner=chat-live
+// ORACLE chatwidget/tests/mcp_startup.rs:919 app_server_mcp_startup_completed_failure_does_not_carry_into_the_next_round kind=ui owner=chat-live
 #[test]
 fn app_server_mcp_startup_completed_failure_does_not_carry_into_the_next_round() {
     let mut s = Screen::build(Owner::ChatLive).size(80, 24).live().open();
@@ -461,7 +461,7 @@ fn app_server_mcp_startup_completed_failure_does_not_carry_into_the_next_round()
     s.assert_contains(INCOMPLETE_ROW);
 }
 
-// ORACLE chatwidget/tests/mcp_startup.rs:927 app_server_mcp_startup_next_reported_start_reactivates_progress kind=ui owner=chat-live
+// ORACLE chatwidget/tests/mcp_startup.rs:956 app_server_mcp_startup_next_reported_start_reactivates_progress kind=ui owner=chat-live
 #[test]
 fn app_server_mcp_startup_next_reported_start_reactivates_progress() {
     let mut s = Screen::build(Owner::ChatLive).size(80, 24).live().open();

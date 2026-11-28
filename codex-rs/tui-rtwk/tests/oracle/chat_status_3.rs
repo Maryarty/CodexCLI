@@ -81,8 +81,8 @@ fn popup_of(script: &'static str, command: &str, snap: &str, no_thread: bool) ->
     s
 }
 
-// ---- oracle: chatwidget/tests/status_surface_previews.rs (16 screen-level tests here; 6 state tests left to ui-pane)
-// ORACLE chatwidget/tests/status_surface_previews.rs:16 thread_color_preview_matches_footer kind=snap owner=ui-pane
+// ---- oracle: chatwidget/tests/status_surface_previews.rs (18 screen-level tests here; 5 state tests left to ui-pane)
+// ORACLE chatwidget/tests/status_surface_previews.rs:8 thread_color_preview_matches_footer kind=snap owner=ui-pane
 #[test]
 fn thread_color_preview_matches_footer() {
     let mut s = Screen::build(Owner::UiPane)
@@ -101,7 +101,7 @@ fn thread_color_preview_matches_footer() {
     s.assert_text_style("·", "!bold");
 }
 
-// ORACLE chatwidget/tests/status_surface_previews.rs:138 status_surface_preview_lines_live_only_snapshot kind=snap owner=ui-pane snap=status_surface_previews_live_only
+// ORACLE chatwidget/tests/status_surface_previews.rs:129 status_surface_preview_lines_live_only_snapshot kind=snap owner=ui-pane snap=status_surface_previews_live_only
 #[test]
 fn status_surface_preview_lines_live_only_snapshot() {
     let mut s = Screen::build(Owner::UiPane)
@@ -120,7 +120,7 @@ fn status_surface_preview_lines_live_only_snapshot() {
     );
 }
 
-// ORACLE chatwidget/tests/status_surface_previews.rs:164 status_line_setup_popup_live_only_snapshot kind=snap owner=ui-pane snap=status_line_setup_popup_live_only
+// ORACLE chatwidget/tests/status_surface_previews.rs:155 status_line_setup_popup_live_only_snapshot kind=snap owner=ui-pane snap=status_line_setup_popup_live_only
 #[test]
 fn status_line_setup_popup_live_only_snapshot() {
     bottom_popup(
@@ -130,7 +130,7 @@ fn status_line_setup_popup_live_only_snapshot() {
     );
 }
 
-// ORACLE chatwidget/tests/status_surface_previews.rs:183 status_surface_preview_lines_hardcoded_only_snapshot kind=snap owner=ui-pane snap=status_surface_previews_hardcoded_only
+// ORACLE chatwidget/tests/status_surface_previews.rs:185 status_surface_preview_lines_hardcoded_only_snapshot kind=snap owner=ui-pane snap=status_surface_previews_hardcoded_only
 #[test]
 fn status_surface_preview_lines_hardcoded_only_snapshot() {
     let mut s = Screen::build(Owner::UiPane)
@@ -150,7 +150,7 @@ fn status_surface_preview_lines_hardcoded_only_snapshot() {
     s.assert_contains("thread title | feat/awesome-feature | Tasks 0/0");
 }
 
-// ORACLE chatwidget/tests/status_surface_previews.rs:222 status_line_setup_popup_hardcoded_only_snapshot kind=snap owner=ui-pane snap=status_line_setup_popup_hardcoded_only
+// ORACLE chatwidget/tests/status_surface_previews.rs:224 status_line_setup_popup_hardcoded_only_snapshot kind=snap owner=ui-pane snap=status_line_setup_popup_hardcoded_only
 #[test]
 fn status_line_setup_popup_hardcoded_only_snapshot() {
     bottom_popup_no_thread(
@@ -160,7 +160,7 @@ fn status_line_setup_popup_hardcoded_only_snapshot() {
     );
 }
 
-// ORACLE chatwidget/tests/status_surface_previews.rs:239 status_line_setup_popup_workspace_headline_snapshot kind=snap owner=ui-pane snap=status_line_setup_popup_workspace_headline
+// ORACLE chatwidget/tests/status_surface_previews.rs:241 status_line_setup_popup_workspace_headline_snapshot kind=snap owner=ui-pane snap=status_line_setup_popup_workspace_headline
 #[test]
 fn status_line_setup_popup_workspace_headline_snapshot() {
     bottom_popup(
@@ -170,7 +170,7 @@ fn status_line_setup_popup_workspace_headline_snapshot() {
     );
 }
 
-// ORACLE chatwidget/tests/status_surface_previews.rs:251 status_surface_preview_lines_mixed_snapshot kind=snap owner=ui-pane snap=status_surface_previews_mixed
+// ORACLE chatwidget/tests/status_surface_previews.rs:253 status_surface_preview_lines_mixed_snapshot kind=snap owner=ui-pane snap=status_surface_previews_mixed
 #[test]
 fn status_surface_preview_lines_mixed_snapshot() {
     let mut s = Screen::build(Owner::UiPane)
@@ -187,7 +187,7 @@ fn status_surface_preview_lines_mixed_snapshot() {
     s.assert_contains("project | Mixed preview thread | Tasks 0/0");
 }
 
-// ORACLE chatwidget/tests/status_surface_previews.rs:274 status_surface_preview_lines_rate_limits_snapshot kind=snap owner=ui-pane snap=status_surface_previews_rate_limits
+// ORACLE chatwidget/tests/status_surface_previews.rs:276 status_surface_preview_lines_rate_limits_snapshot kind=snap owner=ui-pane snap=status_surface_previews_rate_limits
 #[test]
 fn status_surface_preview_lines_rate_limits_snapshot() {
     let mut s = Screen::build(Owner::UiPane)
@@ -204,7 +204,7 @@ fn status_surface_preview_lines_rate_limits_snapshot() {
     s.assert_contains("monthly 65% left | weekly 50% left");
 }
 
-// ORACLE chatwidget/tests/status_surface_previews.rs:291 status_surface_preview_lines_thread_usage_snapshot kind=snap owner=ui-pane snap=status_surface_previews_thread_usage
+// ORACLE chatwidget/tests/status_surface_previews.rs:293 status_surface_preview_lines_thread_usage_snapshot kind=snap owner=ui-pane snap=status_surface_previews_thread_usage
 #[test]
 fn status_surface_preview_lines_thread_usage_snapshot() {
     let mut s = Screen::build(Owner::UiPane)
@@ -221,7 +221,7 @@ fn status_surface_preview_lines_thread_usage_snapshot() {
     s.assert_contains("5.2 credits | ~$0.21");
 }
 
-// ORACLE chatwidget/tests/status_surface_previews.rs:438 status_line_setup_popup_rate_limits_snapshot kind=snap owner=ui-pane snap=status_line_setup_popup_rate_limits
+// ORACLE chatwidget/tests/status_surface_previews.rs:440 status_line_setup_popup_rate_limits_snapshot kind=snap owner=ui-pane snap=status_line_setup_popup_rate_limits
 #[test]
 fn status_line_setup_popup_rate_limits_snapshot() {
     bottom_popup(
@@ -231,7 +231,7 @@ fn status_line_setup_popup_rate_limits_snapshot() {
     );
 }
 
-// ORACLE chatwidget/tests/status_surface_previews.rs:453 status_line_setup_popup_mixed_snapshot kind=snap owner=ui-pane snap=status_line_setup_popup_mixed
+// ORACLE chatwidget/tests/status_surface_previews.rs:455 status_line_setup_popup_mixed_snapshot kind=snap owner=ui-pane snap=status_line_setup_popup_mixed
 #[test]
 fn status_line_setup_popup_mixed_snapshot() {
     bottom_popup(
@@ -241,7 +241,7 @@ fn status_line_setup_popup_mixed_snapshot() {
     );
 }
 
-// ORACLE chatwidget/tests/status_surface_previews.rs:474 terminal_title_setup_popup_live_only_snapshot kind=snap owner=ui-pane snap=terminal_title_setup_popup_live_only
+// ORACLE chatwidget/tests/status_surface_previews.rs:476 terminal_title_setup_popup_live_only_snapshot kind=snap owner=ui-pane snap=terminal_title_setup_popup_live_only
 #[test]
 fn terminal_title_setup_popup_live_only_snapshot() {
     bottom_popup(
@@ -251,7 +251,7 @@ fn terminal_title_setup_popup_live_only_snapshot() {
     );
 }
 
-// ORACLE chatwidget/tests/status_surface_previews.rs:494 terminal_title_setup_popup_hardcoded_only_snapshot kind=snap owner=ui-pane snap=terminal_title_setup_popup_hardcoded_only
+// ORACLE chatwidget/tests/status_surface_previews.rs:496 terminal_title_setup_popup_hardcoded_only_snapshot kind=snap owner=ui-pane snap=terminal_title_setup_popup_hardcoded_only
 #[test]
 fn terminal_title_setup_popup_hardcoded_only_snapshot() {
     bottom_popup_no_thread(
@@ -261,7 +261,7 @@ fn terminal_title_setup_popup_hardcoded_only_snapshot() {
     );
 }
 
-// ORACLE chatwidget/tests/status_surface_previews.rs:509 terminal_title_setup_popup_mixed_snapshot kind=snap owner=ui-pane snap=terminal_title_setup_popup_mixed
+// ORACLE chatwidget/tests/status_surface_previews.rs:511 terminal_title_setup_popup_mixed_snapshot kind=snap owner=ui-pane snap=terminal_title_setup_popup_mixed
 #[test]
 fn terminal_title_setup_popup_mixed_snapshot() {
     bottom_popup(
@@ -271,7 +271,7 @@ fn terminal_title_setup_popup_mixed_snapshot() {
     );
 }
 
-// ORACLE chatwidget/tests/status_surface_previews.rs:529 terminal_title_setup_popup_rate_limits_snapshot kind=snap owner=ui-pane snap=terminal_title_setup_popup_rate_limits
+// ORACLE chatwidget/tests/status_surface_previews.rs:531 terminal_title_setup_popup_rate_limits_snapshot kind=snap owner=ui-pane snap=terminal_title_setup_popup_rate_limits
 #[test]
 fn terminal_title_setup_popup_rate_limits_snapshot() {
     bottom_popup(
@@ -281,13 +281,31 @@ fn terminal_title_setup_popup_rate_limits_snapshot() {
     );
 }
 
-// ORACLE chatwidget/tests/status_surface_previews.rs:544 terminal_title_setup_popup_thread_usage_snapshot kind=snap owner=ui-pane snap=terminal_title_setup_popup_thread_usage
+// ORACLE chatwidget/tests/status_surface_previews.rs:546 terminal_title_setup_popup_thread_usage_snapshot kind=snap owner=ui-pane snap=terminal_title_setup_popup_thread_usage
 #[test]
 fn terminal_title_setup_popup_thread_usage_snapshot() {
     bottom_popup(
         include_str!("fixtures/chat_status_3/usage_title_popup.jsonl"),
         "/title",
         "terminal_title_setup_popup_thread_usage",
+    );
+}
+
+// ORACLE chatwidget/tests/status_surface_previews.rs:174 status_line_setup_popup_cloud_hides_create kind=snap owner=ui-pane snap=status_line_setup_popup_native_cloud
+#[test]
+fn status_line_setup_popup_cloud_hides_create() {
+    kit::pending(
+        kit::Owner::UiPane,
+        "oracle 0.172 (new test, the re-pin carries no feature work): status and title previews when the project root is missing, the status line setup popup hides Create in cloud threads",
+    );
+}
+
+// ORACLE chatwidget/tests/status_surface_previews.rs:560 missing_project_root_uses_different_status_and_title_preview_sources kind=snap owner=ui-pane
+#[test]
+fn missing_project_root_uses_different_status_and_title_preview_sources() {
+    kit::pending(
+        kit::Owner::UiPane,
+        "oracle 0.172 (new test, the re-pin carries no feature work): status and title previews when the project root is missing, the status line setup popup hides Create in cloud threads",
     );
 }
 
@@ -540,8 +558,8 @@ fn image_result_live_and_replay_render_in_the_owning_call() {
     }
 }
 
-// ---- oracle: status_indicator_widget.rs (6 screen-level tests here; 4 state tests left to ui-pane)
-// ORACLE status_indicator_widget.rs:367 renders_with_working_header kind=snap owner=ui-pane snap=renders_with_working_header
+// ---- oracle: status_indicator_widget.rs (8 screen-level tests here; 3 state tests left to ui-pane)
+// ORACLE status_indicator_widget.rs:399 renders_with_working_header kind=snap owner=ui-pane snap=renders_with_working_header
 #[test]
 fn renders_with_working_header() {
     Screen::build(Owner::UiPane)
@@ -552,7 +570,7 @@ fn renders_with_working_header() {
         .assert_snap("renders_with_working_header");
 }
 
-// ORACLE status_indicator_widget.rs:387 renders_truncated kind=snap owner=ui-pane snap=renders_truncated
+// ORACLE status_indicator_widget.rs:419 renders_truncated kind=snap owner=ui-pane snap=renders_truncated
 #[test]
 fn renders_truncated() {
     Screen::build(Owner::UiPane)
@@ -563,7 +581,7 @@ fn renders_truncated() {
         .assert_snap("renders_truncated");
 }
 
-// ORACLE status_indicator_widget.rs:407 renders_wrapped_details_panama_two_lines kind=snap owner=ui-pane snap=renders_wrapped_details_panama_two_lines
+// ORACLE status_indicator_widget.rs:439 renders_wrapped_details_panama_two_lines kind=snap owner=ui-pane snap=renders_wrapped_details_panama_two_lines
 #[test]
 fn renders_wrapped_details_panama_two_lines() {
     Screen::build(Owner::UiPane)
@@ -574,7 +592,7 @@ fn renders_wrapped_details_panama_two_lines() {
         .assert_snap("renders_wrapped_details_panama_two_lines");
 }
 
-// ORACLE status_indicator_widget.rs:437 renders_without_spinner_when_animations_disabled kind=ui owner=ui-pane
+// ORACLE status_indicator_widget.rs:469 renders_without_spinner_when_animations_disabled kind=ui owner=ui-pane
 #[test]
 fn renders_without_spinner_when_animations_disabled() {
     let s = Screen::build(Owner::UiPane)
@@ -585,7 +603,7 @@ fn renders_without_spinner_when_animations_disabled() {
     s.assert_row_starts_with(0, "Working (0s • esc to interrupt)");
 }
 
-// ORACLE status_indicator_widget.rs:462 renders_remapped_interrupt_hint kind=snap owner=ui-pane snap=renders_remapped_interrupt_hint
+// ORACLE status_indicator_widget.rs:494 renders_remapped_interrupt_hint kind=snap owner=ui-pane snap=renders_remapped_interrupt_hint
 #[test]
 fn renders_remapped_interrupt_hint() {
     Screen::build(Owner::UiPane)
@@ -597,7 +615,7 @@ fn renders_remapped_interrupt_hint() {
         .assert_snap("renders_remapped_interrupt_hint");
 }
 
-// ORACLE status_indicator_widget.rs:483 hook_status_reflows_without_displacing_controls_or_details kind=snap owner=ui-pane snap=hook_status_reflows_with_background_activity snap=hook_status_reflows_without_background_activity
+// ORACLE status_indicator_widget.rs:515 hook_status_reflows_without_displacing_controls_or_details kind=snap owner=ui-pane snap=hook_status_reflows_with_background_activity snap=hook_status_reflows_without_background_activity
 #[test]
 fn hook_status_reflows_without_displacing_controls_or_details() {
     // The oracle draws the row alone at four widths: the fit width (2 rows), one column less
@@ -634,6 +652,24 @@ fn hook_status_reflows_without_displacing_controls_or_details() {
     }
 }
 
+// ORACLE status_indicator_widget.rs:352 static_bidi_headers_only_schedule_clock_ticks_without_progress kind=ui owner=ui-pane
+#[test]
+fn static_bidi_headers_only_schedule_clock_ticks_without_progress() {
+    kit::pending(
+        kit::Owner::UiPane,
+        "oracle 0.172 (new test, the re-pin carries no feature work): the status indicator adds an ellipsis when its details overflow and schedules clock ticks only for static bidi headers",
+    );
+}
+
+// ORACLE status_indicator_widget.rs:562 details_overflow_adds_ellipsis kind=snap owner=ui-pane
+#[test]
+fn details_overflow_adds_ellipsis() {
+    kit::pending(
+        kit::Owner::UiPane,
+        "oracle 0.172 (new test, the re-pin carries no feature work): the status indicator adds an ellipsis when its details overflow and schedules clock ticks only for static bidi headers",
+    );
+}
+
 // ---- oracle: status_indicator_widget/effects_tests.rs (1 screen-level tests here; 0 state tests left to ui-pane)
 // ORACLE status_indicator_widget/effects_tests.rs:9 shimmer_and_progress_are_independent_and_obey_master_switch kind=snap owner=ui-pane snap=codex_tui__status_indicator_widget__effects_tests__shimmer_and_progress_are_independent_and_obey_master_switch
 #[test]
@@ -664,4 +700,14 @@ fn shimmer_and_progress_are_independent_and_obey_master_switch() {
     let s = open("working_row_effects_master_off");
     s.assert_has_row("Working (0s • esc to interrupt)");
     s.assert_absent("• Working");
+}
+
+// ---- oracle: chatwidget/statusline_reader_tests.rs (1 screen-level tests here; 0 state tests left to ui-pane)
+// ORACLE chatwidget/statusline_reader_tests.rs:27 statusline_resource_requires_one_matching_json_text_item kind=snap owner=ui-pane
+#[test]
+fn statusline_resource_requires_one_matching_json_text_item() {
+    kit::pending(
+        kit::Owner::UiPane,
+        "oracle 0.172 (new test, the re-pin carries no feature work): a status-line resource needs exactly one matching JSON text item",
+    );
 }

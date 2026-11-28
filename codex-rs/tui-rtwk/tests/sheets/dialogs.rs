@@ -212,7 +212,6 @@ fn session_shortcut_overlay_closes_on_question_mark_and_on_escape() {
 
 // shortcut_overlay_tests.rs: shortcut_overlay_draws_base_keyboard_and_falls_back_to_the_list
 #[test]
-#[ignore = "not in oracle 0.170.0: bottom_pane/shortcut_overlay/keyboard.rs, snapshot shortcut_keyboard_base; open: the oracle draws this in its bottom pane"]
 fn shortcut_overlay_draws_base_keyboard_and_falls_back_to_the_list() {
     let mut h = open(120, 30, "shortcut_overlay");
     assert!(

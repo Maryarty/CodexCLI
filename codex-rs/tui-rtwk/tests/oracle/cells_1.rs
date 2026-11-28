@@ -647,7 +647,7 @@ fn raw_grouped_history_retains_terminal_input_and_omits_reasoning() {
 }
 
 // ---- oracle: history_cell/computer_activity_tests.rs (4 screen-level tests here; 1 state tests left to chat-live)
-// ORACLE history_cell/computer_activity_tests.rs:68 computer_activity_active_and_interrupted kind=snap owner=chat-live snap=computer_activity_active snap=computer_activity_interrupted
+// ORACLE history_cell/computer_activity_tests.rs:69 computer_activity_active_and_interrupted kind=snap owner=chat-live snap=computer_activity_active snap=computer_activity_interrupted
 #[test]
 fn computer_activity_active_and_interrupted() {
     let mut s = Screen::build(Owner::ChatLive)
@@ -663,7 +663,7 @@ fn computer_activity_active_and_interrupted() {
     s.assert_snap_region("computer_activity_interrupted", cell_row(&s), 0);
 }
 
-// ORACLE history_cell/computer_activity_tests.rs:87 computer_activity_prioritizes_errors_and_images_without_reordering kind=snap owner=chat-live snap=computer_activity_compact snap=computer_activity_expanded snap=computer_activity_mixed snap=computer_activity_narrow
+// ORACLE history_cell/computer_activity_tests.rs:88 computer_activity_prioritizes_errors_and_images_without_reordering kind=snap owner=chat-live snap=computer_activity_compact snap=computer_activity_expanded snap=computer_activity_mixed snap=computer_activity_narrow
 #[test]
 fn computer_activity_prioritizes_errors_and_images_without_reordering() {
     let mut s = Screen::build(Owner::ChatLive).size(90, 12).inline(&[]).script(include_str!("fixtures/cells_1/computer_activity_prioritizes_errors_and_images_without_reordering.jsonl")).open();
@@ -672,7 +672,7 @@ fn computer_activity_prioritizes_errors_and_images_without_reordering() {
     s.assert_snap_region("computer_activity_narrow", cell_row(&s), 0);
 }
 
-// ORACLE history_cell/computer_activity_tests.rs:146 computer_activity_completed_and_transport_errors_keep_full_details kind=snap owner=chat-live snap=computer_activity_failed_result snap=computer_activity_success
+// ORACLE history_cell/computer_activity_tests.rs:147 computer_activity_completed_and_transport_errors_keep_full_details kind=snap owner=chat-live snap=computer_activity_failed_result snap=computer_activity_success
 #[test]
 fn computer_activity_completed_and_transport_errors_keep_full_details() {
     // Tall enough that the bottom pane of a running turn leaves the whole cell on the screen.
@@ -683,7 +683,7 @@ fn computer_activity_completed_and_transport_errors_keep_full_details() {
     s.assert_snap_region("computer_activity_failed_result", cell_row(&s), 0);
 }
 
-// ORACLE history_cell/computer_activity_tests.rs:179 computer_activity_preview_handles_unicode_and_long_diagnostics kind=snap owner=chat-live snap=computer_activity_unicode
+// ORACLE history_cell/computer_activity_tests.rs:180 computer_activity_preview_handles_unicode_and_long_diagnostics kind=snap owner=chat-live snap=computer_activity_unicode
 #[test]
 fn computer_activity_preview_handles_unicode_and_long_diagnostics() {
     let s = Screen::build(Owner::ChatLive)
@@ -923,7 +923,7 @@ fn mcp_inventory_connection_states() {
     s.assert_snap_region("mcp_inventory_connection_states", mcp_row(&s), 0);
 }
 
-// ORACLE history_cell/mcp_tests.rs:73 mcp_inventory_older_app_server_authentication kind=snap owner=chat-live snap=mcp_inventory_older_app_server_authentication
+// ORACLE history_cell/mcp_tests.rs:80 mcp_inventory_older_app_server_authentication kind=snap owner=chat-live snap=mcp_inventory_older_app_server_authentication
 #[test]
 fn mcp_inventory_older_app_server_authentication() {
     // oracle: servers of an older app server (no `runtimeStatus`): the auth status words them.
@@ -943,14 +943,14 @@ fn mcp_inventory_older_app_server_authentication() {
     );
 }
 
-// ORACLE history_cell/mcp_tests.rs:140 mcp_preview_shares_one_limit_across_blocks_and_preserves_transcript kind=snap owner=chat-live snap=mcp_preview_shares_one_limit_across_blocks_and_preserves_transcript
+// ORACLE history_cell/mcp_tests.rs:147 mcp_preview_shares_one_limit_across_blocks_and_preserves_transcript kind=snap owner=chat-live snap=mcp_preview_shares_one_limit_across_blocks_and_preserves_transcript
 #[test]
 fn mcp_preview_shares_one_limit_across_blocks_and_preserves_transcript() {
     let s = Screen::build(Owner::ChatLive).size(80, 24).script(include_str!("fixtures/cells_1/mcp_preview_shares_one_limit_across_blocks_and_preserves_transcript.jsonl")).open();
     s.assert_contains("Called search.lookup");
 }
 
-// ORACLE history_cell/mcp_tests.rs:195 code_mode_output_shares_a_row_budget_across_blocks kind=snap owner=chat-live
+// ORACLE history_cell/mcp_tests.rs:203 code_mode_output_shares_a_row_budget_across_blocks kind=snap owner=chat-live
 #[test]
 fn code_mode_output_shares_a_row_budget_across_blocks() {
     // The oracle's inline snapshot at 40 columns, then its transcript at 100.
@@ -972,7 +972,7 @@ fn code_mode_output_shares_a_row_budget_across_blocks() {
     s.assert_in_order(&["    Button", "    Link", "    Footer"]);
 }
 
-// ORACLE history_cell/mcp_tests.rs:238 code_mode_output_preserves_trailing_failure_diagnostics_in_transcript kind=snap owner=chat-live
+// ORACLE history_cell/mcp_tests.rs:247 code_mode_output_preserves_trailing_failure_diagnostics_in_transcript kind=snap owner=chat-live
 #[test]
 fn code_mode_output_preserves_trailing_failure_diagnostics_in_transcript() {
     // The oracle asserts the inline `display_lines` snapshot (`+6 lines (⌃t to view transcript)`,
@@ -991,14 +991,14 @@ fn code_mode_output_preserves_trailing_failure_diagnostics_in_transcript() {
     );
 }
 
-// ORACLE history_cell/mcp_tests.rs:282 code_mode_output_row_budget_applies_after_wrapping_and_to_errors kind=ui owner=chat-live
+// ORACLE history_cell/mcp_tests.rs:292 code_mode_output_row_budget_applies_after_wrapping_and_to_errors kind=ui owner=chat-live
 #[test]
 fn code_mode_output_row_budget_applies_after_wrapping_and_to_errors() {
     let s = Screen::build(Owner::ChatLive).size(40, 24).script(include_str!("fixtures/cells_1/code_mode_output_row_budget_applies_after_wrapping_and_to_errors.jsonl")).open();
     s.assert_contains("transcript tail");
 }
 
-// ORACLE history_cell/mcp_tests.rs:345 projected_content_preserves_full_rendering kind=ui owner=chat-live
+// ORACLE history_cell/mcp_tests.rs:356 projected_content_preserves_full_rendering kind=ui owner=chat-live
 #[test]
 fn projected_content_preserves_full_rendering() {
     kit::na(
@@ -1021,7 +1021,7 @@ fn projected_content_preserves_full_rendering() {
     ]);
 }
 
-// ORACLE history_cell/mcp_tests.rs:388 projected_image_marker_still_requires_a_complete_image kind=ui owner=chat-live
+// ORACLE history_cell/mcp_tests.rs:399 projected_image_marker_still_requires_a_complete_image kind=ui owner=chat-live
 #[test]
 fn projected_image_marker_still_requires_a_complete_image() {
     let s = Screen::build(Owner::ChatLive)
@@ -1033,7 +1033,7 @@ fn projected_image_marker_still_requires_a_complete_image() {
     s.assert_contains("Returned image");
 }
 
-// ORACLE history_cell/mcp_tests.rs:405 code_mode_preserves_text_fields_on_nontext_and_unknown_blocks kind=snap owner=chat-live
+// ORACLE history_cell/mcp_tests.rs:416 code_mode_preserves_text_fields_on_nontext_and_unknown_blocks kind=snap owner=chat-live
 #[test]
 fn code_mode_preserves_text_fields_on_nontext_and_unknown_blocks() {
     let s = Screen::build(Owner::ChatLive)
@@ -1046,7 +1046,7 @@ fn code_mode_preserves_text_fields_on_nontext_and_unknown_blocks() {
     s.assert_contains("unknown-side output");
 }
 
-// ORACLE history_cell/mcp_tests.rs:534 titled_image_call_keeps_error_and_full_title_when_narrow kind=snap owner=chat-live snap=titled_image_call_keeps_error_and_full_title_when_narrow
+// ORACLE history_cell/mcp_tests.rs:547 titled_image_call_keeps_error_and_full_title_when_narrow kind=snap owner=chat-live snap=titled_image_call_keeps_error_and_full_title_when_narrow
 #[test]
 fn titled_image_call_keeps_error_and_full_title_when_narrow() {
     let s = Screen::build(Owner::ChatLive)

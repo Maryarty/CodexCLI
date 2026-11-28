@@ -248,7 +248,7 @@ fn transition_frames_snapshot() {
 }
 
 // ---- oracle: bottom_pane/footer.rs (3 screen-level tests here; 1 state tests left to ui-pane)
-// ORACLE bottom_pane/footer.rs:961 voice_footer_rendering_preserves_text_and_styles kind=snap owner=ui-pane snap=voice_footer_rendered_styles
+// ORACLE bottom_pane/footer.rs:967 voice_footer_rendering_preserves_text_and_styles kind=snap owner=ui-pane snap=voice_footer_rendered_styles
 #[test]
 fn voice_footer_rendering_preserves_text_and_styles() {
     let mut s = Screen::build(Owner::UiPane)
@@ -265,7 +265,7 @@ fn voice_footer_rendering_preserves_text_and_styles() {
     s.assert_style_in("voice ● listen", 6, "fg=Red");
 }
 
-// ORACLE bottom_pane/footer.rs:1260 footer_snapshots kind=snap owner=ui-pane snap=footer_active_agent_label snap=footer_composer_has_draft_queue_hint_enabled snap=footer_context_tokens_used snap=footer_ctrl_c_quit_idle snap=footer_esc_hint_idle snap=footer_esc_hint_primed snap=footer_mode_indicator_narrow_overlap_hides snap=footer_mode_indicator_running_hides_hint snap=footer_mode_indicator_wide snap=footer_shortcuts_collaboration_modes_enabled snap=footer_shortcuts_context_running snap=footer_shortcuts_default snap=footer_shortcuts_running snap=footer_shortcuts_shift_and_esc snap=footer_status_line_disabled_context_right snap=footer_status_line_enabled_mode_and_ide_context_right snap=footer_status_line_enabled_mode_right snap=footer_status_line_enabled_no_mode_right snap=footer_status_line_overrides_draft_idle snap=footer_status_line_overrides_shortcuts snap=footer_status_line_truncated_with_gap snap=footer_status_line_with_active_agent_label snap=footer_status_line_yields_to_queue_hint
+// ORACLE bottom_pane/footer.rs:1271 footer_snapshots kind=snap owner=ui-pane snap=footer_active_agent_label snap=footer_composer_has_draft_queue_hint_enabled snap=footer_context_tokens_used snap=footer_ctrl_c_quit_idle snap=footer_esc_hint_idle snap=footer_esc_hint_primed snap=footer_mode_indicator_narrow_overlap_hides snap=footer_mode_indicator_running_hides_hint snap=footer_mode_indicator_wide snap=footer_shortcuts_collaboration_modes_enabled snap=footer_shortcuts_context_running snap=footer_shortcuts_default snap=footer_shortcuts_running snap=footer_shortcuts_shift_and_esc snap=footer_status_line_disabled_context_right snap=footer_status_line_enabled_mode_and_ide_context_right snap=footer_status_line_enabled_mode_right snap=footer_status_line_enabled_no_mode_right snap=footer_status_line_overrides_draft_idle snap=footer_status_line_overrides_shortcuts snap=footer_status_line_truncated_with_gap snap=footer_status_line_with_active_agent_label snap=footer_status_line_yields_to_queue_hint
 #[test]
 fn footer_snapshots() {
     // Each oracle snapshot is one `FooterProps` of the oracle's standalone footer; here one entry
@@ -315,7 +315,7 @@ fn footer_snapshots() {
     // pane_footer_1).
 }
 
-// ORACLE bottom_pane/footer.rs:1672 footer_status_line_truncates_to_keep_mode_indicator kind=ui owner=ui-pane
+// ORACLE bottom_pane/footer.rs:1683 footer_status_line_truncates_to_keep_mode_indicator kind=ui owner=ui-pane
 #[test]
 fn footer_status_line_truncates_to_keep_mode_indicator() {
     let mut s = Screen::build(Owner::UiPane)
@@ -358,8 +358,8 @@ fn footer_pr_link_at(project: &str, width: u16, legacy: bool, bidi: bool) -> Scr
     s
 }
 
-// ---- oracle: bottom_pane/footer/footer_content_tests.rs (3 screen-level tests here; 0 state tests left to ui-pane)
-// ORACLE bottom_pane/footer/footer_content_tests.rs:11 clipped_links_keep_their_cells_after_a_halfwidth_katakana_grapheme kind=ui owner=ui-pane
+// ---- oracle: bottom_pane/status_line_tests.rs (3 screen-level tests here; 0 state tests left to ui-pane)
+// ORACLE bottom_pane/status_line_tests.rs:12 clipped_links_keep_their_cells_after_a_halfwidth_katakana_grapheme kind=ui owner=ui-pane
 #[test]
 fn clipped_links_keep_their_cells_after_a_halfwidth_katakana_grapheme() {
     // The oracle's line is `ｶﾞ` (a link of its own to the project), ` · `, `PR #42` (the pull
@@ -377,7 +377,7 @@ fn clipped_links_keep_their_cells_after_a_halfwidth_katakana_grapheme() {
     s.assert_no_link("…");
 }
 
-// ORACLE bottom_pane/footer/footer_content_tests.rs:35 arabic_prefix_keeps_link_on_the_painted_cells_at_exact_fit_and_overflow kind=ui owner=ui-pane
+// ORACLE bottom_pane/status_line_tests.rs:39 arabic_prefix_keeps_link_on_the_painted_cells_at_exact_fit_and_overflow kind=ui owner=ui-pane
 #[test]
 fn arabic_prefix_keeps_link_on_the_painted_cells_at_exact_fit_and_overflow() {
     // `لا · PR #42` is 11 cells (13 with the indent: exact fit) and one cell narrower clips the
@@ -412,17 +412,17 @@ fn footer_pr_links_follow_native_painted_cells_through_resize() {
     assert_footer_pr_link("لا", "ال");
 }
 
-// ORACLE bottom_pane/footer/footer_content_tests.rs:60 prepared_tree_uses_its_natural_width_and_paints_only_the_footer_viewport kind=snap owner=ui-pane snap=prepared_tree_uses_its_natural_width_and_paints_only_the_footer_viewport
+// ORACLE bottom_pane/status_line_tests.rs:61 prepared_tree_paints_only_the_footer_viewport kind=snap owner=ui-pane snap=prepared_tree_uses_its_natural_width_and_paints_only_the_footer_viewport
 #[test]
-fn prepared_tree_uses_its_natural_width_and_paints_only_the_footer_viewport() {
+fn prepared_tree_paints_only_the_footer_viewport() {
     kit::na(
         Owner::UiPane,
         "a state the port cannot have: the oracle's `FooterContent::from(UiTree)` draws an extension's `ui_tree` link node, which no live producer builds (the oracle's app never makes a ui_tree status row, only its tests); the native status line's links and clipping are the tests above and `native_status_wraps_links_within_the_host_budget`",
     );
 }
 
-// ---- oracle: bottom_pane/mod.rs (32 screen-level tests here; 8 state tests left to ui-pane)
-// ORACLE bottom_pane/mod.rs:2801 flush_buffered_typing_in_background_and_covering_editors kind=ui owner=ui-pane
+// ---- oracle: bottom_pane/mod.rs (33 screen-level tests here; 8 state tests left to ui-pane)
+// ORACLE bottom_pane/mod.rs:2849 flush_buffered_typing_in_background_and_covering_editors kind=ui owner=ui-pane
 #[test]
 fn flush_buffered_typing_in_background_and_covering_editors() {
     let mut s = Screen::build(Owner::UiPane).live().open();
@@ -430,7 +430,7 @@ fn flush_buffered_typing_in_background_and_covering_editors() {
     s.assert_contains("main draft");
 }
 
-// ORACLE bottom_pane/mod.rs:2844 inline_banner_snapshot kind=snap owner=ui-pane snap=inline_banner_wrapped_and_truncated
+// ORACLE bottom_pane/mod.rs:2892 inline_banner_snapshot kind=snap owner=ui-pane snap=inline_banner_wrapped_and_truncated
 #[test]
 fn inline_banner_snapshot() {
     // The oracle draws the bottom pane alone at its desired height (19 rows at 44); the chat
@@ -449,7 +449,7 @@ fn inline_banner_snapshot() {
     s.assert_snap_rows_blanks_aside("inline_banner_wrapped_and_truncated");
 }
 
-// ORACLE bottom_pane/mod.rs:2880 escape_closes_shortcut_help_before_inline_banner kind=ui owner=ui-pane
+// ORACLE bottom_pane/mod.rs:2928 escape_closes_shortcut_help_before_inline_banner kind=ui owner=ui-pane
 #[test]
 fn escape_closes_shortcut_help_before_inline_banner() {
     let mut s = usage_banner(
@@ -466,7 +466,7 @@ fn escape_closes_shortcut_help_before_inline_banner() {
     s.assert_absent("Usage limit reached");
 }
 
-// ORACLE bottom_pane/mod.rs:2909 backend_banner_snapshots_and_numbered_actions kind=snap owner=ui-pane
+// ORACLE bottom_pane/mod.rs:2957 backend_banner_snapshots_and_numbered_actions kind=snap owner=ui-pane
 #[test]
 fn backend_banner_snapshots_and_numbered_actions() {
     for (action, label) in [
@@ -503,7 +503,7 @@ fn backend_banner_snapshots_and_numbered_actions() {
     }
 }
 
-// ORACLE bottom_pane/mod.rs:3016 transition_events_reach_a_view_covered_by_a_modal kind=ui owner=ui-pane
+// ORACLE bottom_pane/mod.rs:3075 transition_events_reach_a_view_covered_by_a_modal kind=ui owner=ui-pane
 #[test]
 fn transition_events_reach_a_view_covered_by_a_modal() {
     kit::na(
@@ -512,7 +512,7 @@ fn transition_events_reach_a_view_covered_by_a_modal() {
     );
 }
 
-// ORACLE bottom_pane/mod.rs:3129 ctrl_c_cancels_history_search_without_clearing_draft_or_showing_quit_hint kind=ui owner=ui-pane
+// ORACLE bottom_pane/mod.rs:3188 ctrl_c_cancels_history_search_without_clearing_draft_or_showing_quit_hint kind=ui owner=ui-pane
 #[test]
 fn ctrl_c_cancels_history_search_without_clearing_draft_or_showing_quit_hint() {
     let mut s = Screen::build(Owner::UiPane).live().open();
@@ -524,7 +524,7 @@ fn ctrl_c_cancels_history_search_without_clearing_draft_or_showing_quit_hint() {
     s.assert_same_rows(&typed);
 }
 
-// ORACLE bottom_pane/mod.rs:3162 overlay_not_shown_above_approval_modal kind=ui owner=ui-pane
+// ORACLE bottom_pane/mod.rs:3221 overlay_not_shown_above_approval_modal kind=ui owner=ui-pane
 #[test]
 fn overlay_not_shown_above_approval_modal() {
     let s = Screen::build(Owner::UiPane)
@@ -540,7 +540,7 @@ fn overlay_not_shown_above_approval_modal() {
     );
 }
 
-// ORACLE bottom_pane/mod.rs:3210 approval_request_is_delayed_after_recent_typing kind=ui owner=ui-pane
+// ORACLE bottom_pane/mod.rs:3269 approval_request_is_delayed_after_recent_typing kind=ui owner=ui-pane
 #[test]
 fn approval_request_is_delayed_after_recent_typing() {
     // The composer source of the oracle's loop (the warning sources are the warnings strip's).
@@ -556,7 +556,7 @@ fn approval_request_is_delayed_after_recent_typing() {
     s.assert_contains("Would you like to run the following command?");
 }
 
-// ORACLE bottom_pane/mod.rs:3296 typed_approval_shortcuts_during_delay_stay_in_composer kind=ui owner=ui-pane
+// ORACLE bottom_pane/mod.rs:3355 typed_approval_shortcuts_during_delay_stay_in_composer kind=ui owner=ui-pane
 #[test]
 fn typed_approval_shortcuts_during_delay_stay_in_composer() {
     let mut s = Screen::build(Owner::UiPane).live().open();
@@ -568,7 +568,7 @@ fn typed_approval_shortcuts_during_delay_stay_in_composer() {
     s.assert_absent("Would you like to run the following command?");
 }
 
-// ORACLE bottom_pane/mod.rs:3327 delayed_approval_shortcut_works_after_idle_deadline kind=ui owner=ui-pane
+// ORACLE bottom_pane/mod.rs:3386 delayed_approval_shortcut_works_after_idle_deadline kind=ui owner=ui-pane
 #[test]
 fn delayed_approval_shortcut_works_after_idle_deadline() {
     let mut s = Screen::build(Owner::UiPane).live().open();
@@ -586,7 +586,7 @@ fn delayed_approval_shortcut_works_after_idle_deadline() {
     );
 }
 
-// ORACLE bottom_pane/mod.rs:3415 apply_text_suggestion_updates_matching_prompt_beneath_an_overlay kind=ui owner=ui-pane
+// ORACLE bottom_pane/mod.rs:3474 apply_text_suggestion_updates_matching_prompt_beneath_an_overlay kind=ui owner=ui-pane
 #[test]
 fn apply_text_suggestion_updates_matching_prompt_beneath_an_overlay() {
     let mut s = Screen::build(Owner::UiPane).size(80, 24).live().open();
@@ -610,7 +610,7 @@ fn apply_text_suggestion_updates_matching_prompt_beneath_an_overlay() {
     s.assert_set_names(&["Fix login timeout"]);
 }
 
-// ORACLE bottom_pane/mod.rs:3480 completing_top_view_preserves_underlying_view kind=ui owner=ui-pane
+// ORACLE bottom_pane/mod.rs:3539 completing_top_view_preserves_underlying_view kind=ui owner=ui-pane
 #[test]
 fn completing_top_view_preserves_underlying_view() {
     kit::na(
@@ -619,7 +619,7 @@ fn completing_top_view_preserves_underlying_view() {
     );
 }
 
-// ORACLE bottom_pane/mod.rs:3505 composer_shown_after_denied_while_task_running kind=ui owner=ui-pane
+// ORACLE bottom_pane/mod.rs:3564 composer_shown_after_denied_while_task_running kind=ui owner=ui-pane
 #[test]
 fn composer_shown_after_denied_while_task_running() {
     let mut s = Screen::build(Owner::UiPane)
@@ -647,7 +647,7 @@ fn composer_shown_after_denied_while_task_running() {
     s.assert_absent("Would you like to run the following command?");
 }
 
-// ORACLE bottom_pane/mod.rs:3574 status_indicator_visible_during_command_execution kind=snap owner=ui-pane snap=status_timer_survives_hidden_row
+// ORACLE bottom_pane/mod.rs:3633 status_indicator_visible_during_command_execution kind=snap owner=ui-pane snap=status_timer_survives_hidden_row
 #[test]
 fn status_indicator_visible_during_command_execution() {
     let s = Screen::build(Owner::UiPane)
@@ -659,7 +659,7 @@ fn status_indicator_visible_during_command_execution() {
     s.assert_snap("status_timer_survives_hidden_row");
 }
 
-// ORACLE bottom_pane/mod.rs:3626 turn_start_keeps_an_outstanding_approval_paused kind=ui owner=ui-pane
+// ORACLE bottom_pane/mod.rs:3685 turn_start_keeps_an_outstanding_approval_paused kind=ui owner=ui-pane
 #[test]
 fn turn_start_keeps_an_outstanding_approval_paused() {
     kit::na(
@@ -668,7 +668,7 @@ fn turn_start_keeps_an_outstanding_approval_paused() {
     );
 }
 
-// ORACLE bottom_pane/mod.rs:3649 status_and_composer_fill_height_without_bottom_padding kind=snap owner=ui-pane snap=status_and_composer_fill_height_without_bottom_padding
+// ORACLE bottom_pane/mod.rs:3708 status_and_composer_fill_height_without_bottom_padding kind=snap owner=ui-pane snap=status_and_composer_fill_height_without_bottom_padding
 #[test]
 fn status_and_composer_fill_height_without_bottom_padding() {
     let s = Screen::build(Owner::UiPane)
@@ -679,7 +679,7 @@ fn status_and_composer_fill_height_without_bottom_padding() {
     s.assert_snap("status_and_composer_fill_height_without_bottom_padding");
 }
 
-// ORACLE bottom_pane/mod.rs:3681 status_only_snapshot kind=snap owner=ui-pane snap=status_only_snapshot
+// ORACLE bottom_pane/mod.rs:3740 status_only_snapshot kind=snap owner=ui-pane snap=status_only_snapshot
 #[test]
 fn status_only_snapshot() {
     let s = Screen::build(Owner::UiPane)
@@ -690,7 +690,7 @@ fn status_only_snapshot() {
     s.assert_snap("status_only_snapshot");
 }
 
-// ORACLE bottom_pane/mod.rs:3705 unified_exec_summary_does_not_increase_height_when_status_visible kind=ui owner=ui-pane
+// ORACLE bottom_pane/mod.rs:3764 unified_exec_summary_does_not_increase_height_when_status_visible kind=ui owner=ui-pane
 #[test]
 fn unified_exec_summary_does_not_increase_height_when_status_visible() {
     let s = Screen::build(Owner::UiPane)
@@ -703,7 +703,7 @@ fn unified_exec_summary_does_not_increase_height_when_status_visible() {
     s.assert_contains("background terminal running · /ps to view");
 }
 
-// ORACLE bottom_pane/mod.rs:3735 status_with_details_and_queued_messages_snapshot kind=snap owner=ui-pane snap=status_with_details_and_queued_messages_snapshot
+// ORACLE bottom_pane/mod.rs:3794 status_with_details_and_queued_messages_snapshot kind=snap owner=ui-pane snap=status_with_details_and_queued_messages_snapshot
 #[test]
 fn status_with_details_and_queued_messages_snapshot() {
     let s = Screen::build(Owner::UiPane)
@@ -714,7 +714,7 @@ fn status_with_details_and_queued_messages_snapshot() {
     s.assert_snap("status_with_details_and_queued_messages_snapshot");
 }
 
-// ORACLE bottom_pane/mod.rs:3773 queued_messages_visible_when_status_hidden_snapshot kind=snap owner=ui-pane snap=queued_messages_visible_when_status_hidden_snapshot
+// ORACLE bottom_pane/mod.rs:3832 queued_messages_visible_when_status_hidden_snapshot kind=snap owner=ui-pane snap=queued_messages_visible_when_status_hidden_snapshot
 #[test]
 fn queued_messages_visible_when_status_hidden_snapshot() {
     let s = Screen::build(Owner::UiPane)
@@ -725,7 +725,7 @@ fn queued_messages_visible_when_status_hidden_snapshot() {
     s.assert_snap("queued_messages_visible_when_status_hidden_snapshot");
 }
 
-// ORACLE bottom_pane/mod.rs:3806 status_and_queued_messages_snapshot kind=snap owner=ui-pane snap=status_and_queued_messages_snapshot
+// ORACLE bottom_pane/mod.rs:3865 status_and_queued_messages_snapshot kind=snap owner=ui-pane snap=status_and_queued_messages_snapshot
 #[test]
 fn status_and_queued_messages_snapshot() {
     let s = Screen::build(Owner::UiPane)
@@ -736,7 +736,7 @@ fn status_and_queued_messages_snapshot() {
     s.assert_snap("status_and_queued_messages_snapshot");
 }
 
-// ORACLE bottom_pane/mod.rs:3838 remote_images_render_above_composer_text kind=ui owner=ui-pane
+// ORACLE bottom_pane/mod.rs:3897 remote_images_render_above_composer_text kind=ui owner=ui-pane
 #[test]
 fn remote_images_render_above_composer_text() {
     let mut s = Screen::build(Owner::UiPane)
@@ -749,7 +749,7 @@ fn remote_images_render_above_composer_text() {
     s.assert_composer("draft below images");
 }
 
-// ORACLE bottom_pane/mod.rs:3892 esc_with_skill_popup_does_not_interrupt_task kind=ui owner=ui-pane
+// ORACLE bottom_pane/mod.rs:3951 esc_with_skill_popup_does_not_interrupt_task kind=ui owner=ui-pane
 #[test]
 fn esc_with_skill_popup_does_not_interrupt_task() {
     let mut s = Screen::build(Owner::UiPane).live().open();
@@ -758,7 +758,7 @@ fn esc_with_skill_popup_does_not_interrupt_task() {
     s.assert_contains("$");
 }
 
-// ORACLE bottom_pane/mod.rs:3941 esc_dismisses_slash_command_popup_without_interrupting_task kind=snap owner=ui-pane snap=slash_command_popup_dismissed
+// ORACLE bottom_pane/mod.rs:4000 esc_dismisses_slash_command_popup_without_interrupting_task kind=snap owner=ui-pane snap=slash_command_popup_dismissed
 #[test]
 fn esc_dismisses_slash_command_popup_without_interrupting_task() {
     let mut s = Screen::build(Owner::UiPane)
@@ -774,7 +774,7 @@ fn esc_dismisses_slash_command_popup_without_interrupting_task() {
     s.assert_interrupts(0);
 }
 
-// ORACLE bottom_pane/mod.rs:4010 esc_with_agent_command_without_popup_does_not_interrupt_task kind=ui owner=ui-pane
+// ORACLE bottom_pane/mod.rs:4069 esc_with_agent_command_without_popup_does_not_interrupt_task kind=ui owner=ui-pane
 #[test]
 fn esc_with_agent_command_without_popup_does_not_interrupt_task() {
     let mut s = Screen::build(Owner::UiPane).live().open();
@@ -783,7 +783,7 @@ fn esc_with_agent_command_without_popup_does_not_interrupt_task() {
     s.assert_contains("/subagents");
 }
 
-// ORACLE bottom_pane/mod.rs:4047 esc_release_after_dismissing_agent_picker_does_not_interrupt_task kind=ui owner=ui-pane
+// ORACLE bottom_pane/mod.rs:4106 esc_release_after_dismissing_agent_picker_does_not_interrupt_task kind=ui owner=ui-pane
 #[test]
 fn esc_release_after_dismissing_agent_picker_does_not_interrupt_task() {
     let mut s = Screen::build(Owner::UiPane)
@@ -799,7 +799,7 @@ fn esc_release_after_dismissing_agent_picker_does_not_interrupt_task() {
     s.assert_interrupts(0);
 }
 
-// ORACLE bottom_pane/mod.rs:4096 esc_interrupts_running_task_when_no_popup kind=ui owner=ui-pane
+// ORACLE bottom_pane/mod.rs:4155 esc_interrupts_running_task_when_no_popup kind=ui owner=ui-pane
 #[test]
 fn esc_interrupts_running_task_when_no_popup() {
     kit::na(
@@ -808,7 +808,7 @@ fn esc_interrupts_running_task_when_no_popup() {
     );
 }
 
-// ORACLE bottom_pane/mod.rs:4129 remapped_interrupt_turn_uses_configured_key_including_agent_drafts kind=ui owner=ui-pane
+// ORACLE bottom_pane/mod.rs:4188 remapped_interrupt_turn_uses_configured_key_including_agent_drafts kind=ui owner=ui-pane
 #[test]
 fn remapped_interrupt_turn_uses_configured_key_including_agent_drafts() {
     let mut s = Screen::build(Owner::UiPane)
@@ -826,7 +826,7 @@ fn remapped_interrupt_turn_uses_configured_key_including_agent_drafts() {
     s.assert_composer("/subagents next");
 }
 
-// ORACLE bottom_pane/mod.rs:4160 selection_view_esc_respects_remapped_list_cancel kind=ui owner=ui-pane
+// ORACLE bottom_pane/mod.rs:4219 selection_view_esc_respects_remapped_list_cancel kind=ui owner=ui-pane
 #[test]
 fn selection_view_esc_respects_remapped_list_cancel() {
     let mut s = Screen::build(Owner::UiPane)
@@ -842,7 +842,7 @@ fn selection_view_esc_respects_remapped_list_cancel() {
     s.assert_contains("Ask Codex to do anything");
 }
 
-// ORACLE bottom_pane/mod.rs:4191 esc_routes_to_handle_key_event_when_requested kind=ui owner=ui-pane
+// ORACLE bottom_pane/mod.rs:4250 esc_routes_to_handle_key_event_when_requested kind=ui owner=ui-pane
 #[test]
 fn esc_routes_to_handle_key_event_when_requested() {
     kit::na(
@@ -851,7 +851,7 @@ fn esc_routes_to_handle_key_event_when_requested() {
     );
 }
 
-// ORACLE bottom_pane/mod.rs:4251 release_events_are_ignored_for_active_view kind=ui owner=ui-pane
+// ORACLE bottom_pane/mod.rs:4310 release_events_are_ignored_for_active_view kind=ui owner=ui-pane
 #[test]
 fn release_events_are_ignored_for_active_view() {
     kit::na(
@@ -860,12 +860,21 @@ fn release_events_are_ignored_for_active_view() {
     );
 }
 
-// ORACLE bottom_pane/mod.rs:4306 paste_completion_clears_stacked_views_and_restores_composer_input kind=ui owner=ui-pane
+// ORACLE bottom_pane/mod.rs:4365 paste_completion_clears_stacked_views_and_restores_composer_input kind=ui owner=ui-pane
 #[test]
 fn paste_completion_clears_stacked_views_and_restores_composer_input() {
     kit::na(
         Owner::UiPane,
         "the oracle uses two dummy BottomPaneView instances. The upper one's handle_paste unconditionally completes and the test inspects how the lower one is retired. The native production dialogs edit or route paste; there is no equivalent dialog whose paste completes it",
+    );
+}
+
+// ORACLE bottom_pane/mod.rs:2802 clipboard_image_undo_preserves_buffered_typing kind=ui owner=ui-pane
+#[test]
+fn clipboard_image_undo_preserves_buffered_typing() {
+    kit::pending(
+        kit::Owner::UiPane,
+        "oracle 0.172 (new test, the re-pin carries no feature work): undo of a clipboard image keeps the buffered typing",
     );
 }
 
@@ -1073,7 +1082,7 @@ fn render_multiline_pending_steer_uses_single_prefix_and_truncates() {
 }
 
 // ---- oracle: bottom_pane/status_line_style.rs (2 screen-level tests here; 7 state tests left to ui-pane)
-// ORACLE bottom_pane/status_line_style.rs:400 light_status_line_corrects_pale_custom_theme_colors kind=snap owner=ui-pane snap=light_status_line_corrects_pale_custom_theme_colors
+// ORACLE bottom_pane/status_line_style.rs:405 light_status_line_corrects_pale_custom_theme_colors kind=snap owner=ui-pane snap=light_status_line_corrects_pale_custom_theme_colors
 #[test]
 fn light_status_line_corrects_pale_custom_theme_colors() {
     kit::pending(
@@ -1087,7 +1096,7 @@ fn light_status_line_corrects_pale_custom_theme_colors() {
     s.assert_snap("light_status_line_corrects_pale_custom_theme_colors");
 }
 
-// ORACLE bottom_pane/status_line_style.rs:443 status_line_theme_colors_at_limited_color_depths kind=snap owner=ui-pane
+// ORACLE bottom_pane/status_line_style.rs:448 status_line_theme_colors_at_limited_color_depths kind=snap owner=ui-pane
 #[test]
 fn status_line_theme_colors_at_limited_color_depths() {
     kit::pending(

@@ -20,7 +20,7 @@ fn times(key: &str, n: usize) -> String {
 }
 
 // ---- oracle: bottom_pane/chat_composer.rs (50 screen-level tests here; 22 state tests left to chat-live)
-// ORACLE bottom_pane/chat_composer.rs:10375 file_completion_preserves_large_paste_placeholder_elements kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer.rs:10463 file_completion_preserves_large_paste_placeholder_elements kind=ui owner=chat-live
 #[test]
 fn file_completion_preserves_large_paste_placeholder_elements() {
     let mut s = Screen::build(Owner::ChatLive)
@@ -37,7 +37,7 @@ fn file_completion_preserves_large_paste_placeholder_elements() {
     s.assert_contains("src/main.rs");
 }
 
-// ORACLE bottom_pane/chat_composer.rs:10494 adjacent_image_completion_inserts_leading_separator kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer.rs:10582 adjacent_image_completion_inserts_leading_separator kind=ui owner=chat-live
 #[test]
 fn adjacent_image_completion_inserts_leading_separator() {
     kit::pending(
@@ -54,7 +54,7 @@ fn adjacent_image_completion_inserts_leading_separator() {
     s.assert_row(prompt(&s), "› @sample@other");
 }
 
-// ORACLE bottom_pane/chat_composer.rs:10560 file_completion_for_sigil_path_does_not_reopen_popup kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer.rs:10648 file_completion_for_sigil_path_does_not_reopen_popup kind=ui owner=chat-live
 #[test]
 fn file_completion_for_sigil_path_does_not_reopen_popup() {
     let mut s = Screen::build(Owner::ChatLive)
@@ -71,7 +71,7 @@ fn file_completion_for_sigil_path_does_not_reopen_popup() {
     s.assert_in_order(&["@scope/main.rs", "next"]);
 }
 
-// ORACLE bottom_pane/chat_composer.rs:10599 dismissed_file_popup_tracks_token_across_leading_whitespace_edits kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer.rs:10687 dismissed_file_popup_tracks_token_across_leading_whitespace_edits kind=ui owner=chat-live
 #[test]
 fn dismissed_file_popup_tracks_token_across_leading_whitespace_edits() {
     let mut s = Screen::build(Owner::ChatLive).size(100, 24).live().open();
@@ -86,7 +86,7 @@ fn dismissed_file_popup_tracks_token_across_leading_whitespace_edits() {
     s.assert_row(prompt(&s), "› @ma");
 }
 
-// ORACLE bottom_pane/chat_composer.rs:10622 dismissed_file_popup_ignores_token_substrings_in_leading_paste kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer.rs:10710 dismissed_file_popup_ignores_token_substrings_in_leading_paste kind=ui owner=chat-live
 #[test]
 fn dismissed_file_popup_ignores_token_substrings_in_leading_paste() {
     let mut s = Screen::build(Owner::ChatLive).size(100, 24).live().open();
@@ -98,7 +98,7 @@ fn dismissed_file_popup_ignores_token_substrings_in_leading_paste() {
     s.assert_row(prompt(&s), "› email@ma.com @ma");
 }
 
-// ORACLE bottom_pane/chat_composer.rs:10642 test_multiple_pastes_submission kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer.rs:10730 test_multiple_pastes_submission kind=ui owner=chat-live
 #[test]
 fn test_multiple_pastes_submission() {
     let mut s = Screen::build(Owner::ChatLive).size(100, 24).live().open();
@@ -113,7 +113,7 @@ fn test_multiple_pastes_submission() {
     s.assert_absent("[Pasted Content");
 }
 
-// ORACLE bottom_pane/chat_composer.rs:10721 test_placeholder_deletion kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer.rs:10809 test_placeholder_deletion kind=ui owner=chat-live
 #[test]
 fn test_placeholder_deletion() {
     let mut s = Screen::build(Owner::ChatLive).size(100, 24).live().open();
@@ -135,7 +135,7 @@ fn test_placeholder_deletion() {
     s.assert_row(prompt(&s), "›  and ");
 }
 
-// ORACLE bottom_pane/chat_composer.rs:10798 deleting_duplicate_length_pastes_removes_only_target kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer.rs:10886 deleting_duplicate_length_pastes_removes_only_target kind=ui owner=chat-live
 #[test]
 fn deleting_duplicate_length_pastes_removes_only_target() {
     let mut s = Screen::build(Owner::ChatLive).size(100, 24).live().open();
@@ -149,7 +149,7 @@ fn deleting_duplicate_length_pastes_removes_only_target() {
     s.assert_row(prompt(&s), "› [Pasted Content 1004 chars]");
 }
 
-// ORACLE bottom_pane/chat_composer.rs:10840 large_paste_numbering_continues_with_same_length_placeholder kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer.rs:10928 large_paste_numbering_continues_with_same_length_placeholder kind=ui owner=chat-live
 #[test]
 fn large_paste_numbering_continues_with_same_length_placeholder() {
     let mut s = Screen::build(Owner::ChatLive).size(100, 24).live().open();
@@ -168,7 +168,7 @@ fn large_paste_numbering_continues_with_same_length_placeholder() {
     );
 }
 
-// ORACLE bottom_pane/chat_composer.rs:10885 large_paste_numbering_reuses_after_all_deleted kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer.rs:10973 large_paste_numbering_reuses_after_all_deleted kind=ui owner=chat-live
 #[test]
 fn large_paste_numbering_reuses_after_all_deleted() {
     let mut s = Screen::build(Owner::ChatLive).size(100, 24).live().open();
@@ -180,7 +180,7 @@ fn large_paste_numbering_reuses_after_all_deleted() {
     s.assert_row(prompt(&s), "› [Pasted Content 1004 chars]");
 }
 
-// ORACLE bottom_pane/chat_composer.rs:10922 test_partial_placeholder_deletion kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer.rs:11010 test_partial_placeholder_deletion kind=ui owner=chat-live
 #[test]
 fn test_partial_placeholder_deletion() {
     // oracle case 1: the cursor 5 chars before the placeholder's end, Backspace
@@ -202,7 +202,7 @@ fn test_partial_placeholder_deletion() {
     s.assert_row(prompt(&s), "› Ask Codex to do anything");
 }
 
-// ORACLE bottom_pane/chat_composer.rs:10975 attach_image_and_submit_includes_local_image_paths kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer.rs:11063 attach_image_and_submit_includes_local_image_paths kind=ui owner=chat-live
 #[test]
 fn attach_image_and_submit_includes_local_image_paths() {
     let mut s = Screen::build(Owner::ChatLive).size(100, 24).live().open();
@@ -215,7 +215,7 @@ fn attach_image_and_submit_includes_local_image_paths() {
     s.assert_contains("[Image #1] hi");
 }
 
-// ORACLE bottom_pane/chat_composer.rs:11013 submit_captures_recent_mention_bindings_before_clearing_textarea kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer.rs:11101 submit_captures_recent_mention_bindings_before_clearing_textarea kind=ui owner=chat-live
 #[test]
 fn submit_captures_recent_mention_bindings_before_clearing_textarea() {
     let mut s = Screen::build(Owner::ChatLive)
@@ -232,7 +232,7 @@ fn submit_captures_recent_mention_bindings_before_clearing_textarea() {
     s.assert_sole_turn(kit::Turn::any().skills(&[("figma", "/tmp/user/figma/SKILL.md")]));
 }
 
-// ORACLE bottom_pane/chat_composer.rs:11047 history_navigation_restores_remote_and_local_image_attachments kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer.rs:11135 history_navigation_restores_remote_and_local_image_attachments kind=ui owner=chat-live
 #[test]
 fn history_navigation_restores_remote_and_local_image_attachments() {
     let mut s = Screen::build(Owner::ChatLive)
@@ -256,7 +256,7 @@ fn history_navigation_restores_remote_and_local_image_attachments() {
     s.assert_contains("[Image #1]");
 }
 
-// ORACLE bottom_pane/chat_composer.rs:11081 history_navigation_restores_remote_only_submissions kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer.rs:11169 history_navigation_restores_remote_only_submissions kind=ui owner=chat-live
 #[test]
 fn history_navigation_restores_remote_only_submissions() {
     let mut s = Screen::build(Owner::ChatLive)
@@ -278,7 +278,7 @@ fn history_navigation_restores_remote_only_submissions() {
     s.assert_contains("[Image #2]");
 }
 
-// ORACLE bottom_pane/chat_composer.rs:11113 history_navigation_leaves_cursor_at_end_of_line kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer.rs:11201 history_navigation_leaves_cursor_at_end_of_line kind=ui owner=chat-live
 #[test]
 fn history_navigation_leaves_cursor_at_end_of_line() {
     let mut s = Screen::build(Owner::ChatLive).size(100, 24).live().open();
@@ -297,7 +297,7 @@ fn history_navigation_leaves_cursor_at_end_of_line() {
     s.assert_row(prompt(&s), "› Ask Codex to do anything");
 }
 
-// ORACLE bottom_pane/chat_composer.rs:11168 vim_normal_operator_pending_consumes_submit_key kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer.rs:11256 vim_normal_operator_pending_consumes_submit_key kind=ui owner=chat-live
 #[test]
 fn vim_normal_operator_pending_consumes_submit_key() {
     let mut s = Screen::build(Owner::ChatLive).size(100, 24).live().open();
@@ -310,7 +310,7 @@ fn vim_normal_operator_pending_consumes_submit_key() {
     s.assert_contains("Vim: Normal");
 }
 
-// ORACLE bottom_pane/chat_composer.rs:11197 remapped_editor_history_navigation_does_not_fall_back_to_up kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer.rs:11285 remapped_editor_history_navigation_does_not_fall_back_to_up kind=ui owner=chat-live
 #[test]
 fn remapped_editor_history_navigation_does_not_fall_back_to_up() {
     // oracle: editor.move_up remapped to F2
@@ -328,7 +328,7 @@ fn remapped_editor_history_navigation_does_not_fall_back_to_up() {
     s.assert_row(prompt(&s), "› first");
 }
 
-// ORACLE bottom_pane/chat_composer.rs:11230 history_navigation_from_start_of_bang_command_recalls_older_entry kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer.rs:11318 history_navigation_from_start_of_bang_command_recalls_older_entry kind=ui owner=chat-live
 #[test]
 fn history_navigation_from_start_of_bang_command_recalls_older_entry() {
     let mut s = Screen::build(Owner::ChatLive).size(100, 24).live().open();
@@ -343,7 +343,7 @@ fn history_navigation_from_start_of_bang_command_recalls_older_entry() {
     s.assert_row(prompt(&s), "› first");
 }
 
-// ORACLE bottom_pane/chat_composer.rs:11266 vim_normal_history_navigation_from_start_of_bang_command_recalls_older_entry kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer.rs:11354 vim_normal_history_navigation_from_start_of_bang_command_recalls_older_entry kind=ui owner=chat-live
 #[test]
 fn vim_normal_history_navigation_from_start_of_bang_command_recalls_older_entry() {
     let mut s = Screen::build(Owner::ChatLive).size(100, 24).live().open();
@@ -359,7 +359,7 @@ fn vim_normal_history_navigation_from_start_of_bang_command_recalls_older_entry(
     s.assert_row(prompt(&s), "› first");
 }
 
-// ORACLE bottom_pane/chat_composer.rs:11326 large_paste_preserves_image_text_elements_on_submit kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer.rs:11414 large_paste_preserves_image_text_elements_on_submit kind=ui owner=chat-live
 #[test]
 fn large_paste_preserves_image_text_elements_on_submit() {
     let mut s = Screen::build(Owner::ChatLive).size(100, 24).live().open();
@@ -372,7 +372,7 @@ fn large_paste_preserves_image_text_elements_on_submit() {
     s.assert_absent("[Pasted Content");
 }
 
-// ORACLE bottom_pane/chat_composer.rs:11369 large_paste_with_leading_whitespace_trims_and_shifts_elements kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer.rs:11457 large_paste_with_leading_whitespace_trims_and_shifts_elements kind=ui owner=chat-live
 #[test]
 fn large_paste_with_leading_whitespace_trims_and_shifts_elements() {
     let mut s = Screen::build(Owner::ChatLive).size(100, 24).live().open();
@@ -385,7 +385,7 @@ fn large_paste_with_leading_whitespace_trims_and_shifts_elements() {
     s.assert_absent("[Pasted Content");
 }
 
-// ORACLE bottom_pane/chat_composer.rs:11412 pasted_crlf_normalizes_newlines_for_elements kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer.rs:11500 pasted_crlf_normalizes_newlines_for_elements kind=ui owner=chat-live
 #[test]
 fn pasted_crlf_normalizes_newlines_for_elements() {
     let mut s = Screen::build(Owner::ChatLive).size(100, 24).live().open();
@@ -397,7 +397,7 @@ fn pasted_crlf_normalizes_newlines_for_elements() {
     s.assert_in_order(&["line1", "line2", "[Image #1]"]);
 }
 
-// ORACLE bottom_pane/chat_composer.rs:11455 suppressed_submission_restores_pending_paste_payload kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer.rs:11543 suppressed_submission_restores_pending_paste_payload kind=ui owner=chat-live
 #[test]
 fn suppressed_submission_restores_pending_paste_payload() {
     let mut s = Screen::build(Owner::ChatLive).size(100, 24).live().open();
@@ -415,7 +415,7 @@ fn suppressed_submission_restores_pending_paste_payload() {
     s.assert_absent("[Pasted Content");
 }
 
-// ORACLE bottom_pane/chat_composer.rs:11508 attach_image_without_text_submits_empty_text_and_images kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer.rs:11596 attach_image_without_text_submits_empty_text_and_images kind=ui owner=chat-live
 #[test]
 fn attach_image_without_text_submits_empty_text_and_images() {
     let mut s = Screen::build(Owner::ChatLive).size(100, 24).live().open();
@@ -425,7 +425,7 @@ fn attach_image_without_text_submits_empty_text_and_images() {
     s.assert_contains("[Image #1]");
 }
 
-// ORACLE bottom_pane/chat_composer.rs:11547 duplicate_image_placeholders_get_suffix kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer.rs:11635 duplicate_image_placeholders_get_suffix kind=ui owner=chat-live
 #[test]
 fn duplicate_image_placeholders_get_suffix() {
     let mut s = Screen::build(Owner::ChatLive).size(100, 24).live().open();
@@ -436,7 +436,7 @@ fn duplicate_image_placeholders_get_suffix() {
     s.assert_row(prompt(&s), "› [Image #1] [Image #2]");
 }
 
-// ORACLE bottom_pane/chat_composer.rs:11576 image_placeholder_backspace_behaves_like_text_placeholder kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer.rs:11664 image_placeholder_backspace_behaves_like_text_placeholder kind=ui owner=chat-live
 #[test]
 fn image_placeholder_backspace_behaves_like_text_placeholder() {
     let mut s = Screen::build(Owner::ChatLive).size(100, 24).live().open();
@@ -453,7 +453,7 @@ fn image_placeholder_backspace_behaves_like_text_placeholder() {
     s.assert_contains("[Image #1]");
 }
 
-// ORACLE bottom_pane/chat_composer.rs:11615 backspace_with_multibyte_text_before_placeholder_does_not_panic kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer.rs:11703 backspace_with_multibyte_text_before_placeholder_does_not_panic kind=ui owner=chat-live
 #[test]
 fn backspace_with_multibyte_text_before_placeholder_does_not_panic() {
     let mut s = Screen::build(Owner::ChatLive).size(100, 24).live().open();
@@ -463,7 +463,7 @@ fn backspace_with_multibyte_text_before_placeholder_does_not_panic() {
     s.assert_row(prompt(&s), "› [Image #1]日本");
 }
 
-// ORACLE bottom_pane/chat_composer.rs:11645 deleting_one_of_duplicate_image_placeholders_removes_one_entry kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer.rs:11733 deleting_one_of_duplicate_image_placeholders_removes_one_entry kind=ui owner=chat-live
 #[test]
 fn deleting_one_of_duplicate_image_placeholders_removes_one_entry() {
     let mut s = Screen::build(Owner::ChatLive).size(100, 24).live().open();
@@ -477,7 +477,7 @@ fn deleting_one_of_duplicate_image_placeholders_removes_one_entry() {
     s.assert_row(prompt(&s), "›  [Image #1]");
 }
 
-// ORACLE bottom_pane/chat_composer.rs:11701 deleting_reordered_image_one_renumbers_text_in_place kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer.rs:11789 deleting_reordered_image_one_renumbers_text_in_place kind=ui owner=chat-live
 #[test]
 fn deleting_reordered_image_one_renumbers_text_in_place() {
     let mut s = Screen::build(Owner::ChatLive).size(100, 24).live().open();
@@ -499,7 +499,7 @@ fn deleting_reordered_image_one_renumbers_text_in_place() {
     s.assert_sole_turn(kit::Turn::any().image_paths(&[second.as_path()]));
 }
 
-// ORACLE bottom_pane/chat_composer.rs:11764 deleting_first_text_element_renumbers_following_text_element kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer.rs:11852 deleting_first_text_element_renumbers_following_text_element kind=ui owner=chat-live
 #[test]
 fn deleting_first_text_element_renumbers_following_text_element() {
     let mut s = Screen::build(Owner::ChatLive).size(100, 24).live().open();
@@ -511,7 +511,7 @@ fn deleting_first_text_element_renumbers_following_text_element() {
     s.assert_row(prompt(&s), "› [Image #1]");
 }
 
-// ORACLE bottom_pane/chat_composer.rs:11803 pasting_filepath_attaches_image kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer.rs:11891 pasting_filepath_attaches_image kind=ui owner=chat-live
 #[test]
 fn pasting_filepath_attaches_image() {
     let mut s = Screen::build(Owner::ChatLive).size(100, 24).live().open();
@@ -521,7 +521,7 @@ fn pasting_filepath_attaches_image() {
     s.assert_row(prompt(&s), "› [Image #1]");
 }
 
-// ORACLE bottom_pane/chat_composer.rs:11829 slash_path_input_submits_without_command_error kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer.rs:11917 slash_path_input_submits_without_command_error kind=ui owner=chat-live
 #[test]
 fn slash_path_input_submits_without_command_error() {
     let mut s = Screen::build(Owner::ChatLive).size(100, 24).live().open();
@@ -532,7 +532,7 @@ fn slash_path_input_submits_without_command_error() {
     s.assert_contains("/Users/example/project/src/main.rs");
 }
 
-// ORACLE bottom_pane/chat_composer.rs:11866 slash_with_leading_space_submits_as_text kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer.rs:11954 slash_with_leading_space_submits_as_text kind=ui owner=chat-live
 #[test]
 fn slash_with_leading_space_submits_as_text() {
     let mut s = Screen::build(Owner::ChatLive).size(100, 24).live().open();
@@ -543,7 +543,7 @@ fn slash_with_leading_space_submits_as_text() {
     s.assert_contains("/this-looks-like-a-command");
 }
 
-// ORACLE bottom_pane/chat_composer.rs:11903 shortcut_modified_input_does_not_enter_paste_bursts kind=snap owner=chat-live snap=shortcut_modified_space_is_not_rendered
+// ORACLE bottom_pane/chat_composer.rs:11991 shortcut_modified_input_does_not_enter_paste_bursts kind=snap owner=chat-live snap=shortcut_modified_space_is_not_rendered
 #[test]
 fn shortcut_modified_input_does_not_enter_paste_bursts() {
     // oracle snapshot shortcut_modified_space_is_not_rendered: 'a', SUPER+space, 'b' typed fast, then the flush
@@ -557,7 +557,7 @@ fn shortcut_modified_input_does_not_enter_paste_bursts() {
     s.assert_snap("shortcut_modified_space_is_not_rendered");
 }
 
-// ORACLE bottom_pane/chat_composer.rs:11949 plain_and_shift_spaces_insert_normally kind=snap owner=chat-live snap=plain_space_is_rendered
+// ORACLE bottom_pane/chat_composer.rs:12037 plain_and_shift_spaces_insert_normally kind=snap owner=chat-live snap=plain_space_is_rendered
 #[test]
 fn plain_and_shift_spaces_insert_normally() {
     // oracle snapshot plain_space_is_rendered: 'a', ' ', 'b' typed fast, then the flush
@@ -570,7 +570,7 @@ fn plain_and_shift_spaces_insert_normally() {
     s.assert_snap("plain_space_is_rendered");
 }
 
-// ORACLE bottom_pane/chat_composer.rs:11987 non_text_input_flushes_pending_paste_without_inserting_text kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer.rs:12075 non_text_input_flushes_pending_paste_without_inserting_text kind=ui owner=chat-live
 #[test]
 fn non_text_input_flushes_pending_paste_without_inserting_text() {
     let mut s = Screen::build(Owner::ChatLive).size(100, 24).live().open();
@@ -580,7 +580,7 @@ fn non_text_input_flushes_pending_paste_without_inserting_text() {
     s.assert_row(prompt(&s), "› ab");
 }
 
-// ORACLE bottom_pane/chat_composer.rs:12014 platform_specific_altgr_input_remains_text kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer.rs:12102 platform_specific_altgr_input_remains_text kind=ui owner=chat-live
 #[test]
 fn platform_specific_altgr_input_remains_text() {
     let mut s = Screen::build(Owner::ChatLive).size(100, 24).live().open();
@@ -589,7 +589,7 @@ fn platform_specific_altgr_input_remains_text() {
     s.assert_row(prompt(&s), "› Ask Codex to do anything");
 }
 
-// ORACLE bottom_pane/chat_composer.rs:12044 pending_first_ascii_char_flushes_as_typed kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer.rs:12132 pending_first_ascii_char_flushes_as_typed kind=ui owner=chat-live
 #[test]
 fn pending_first_ascii_char_flushes_as_typed() {
     let mut s = Screen::build(Owner::ChatLive).size(100, 24).live().open();
@@ -601,7 +601,7 @@ fn pending_first_ascii_char_flushes_as_typed() {
     s.assert_row(prompt(&s), "› h");
 }
 
-// ORACLE bottom_pane/chat_composer.rs:12073 burst_paste_fast_small_buffers_and_flushes_on_stop kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer.rs:12161 burst_paste_fast_small_buffers_and_flushes_on_stop kind=ui owner=chat-live
 #[test]
 fn burst_paste_fast_small_buffers_and_flushes_on_stop() {
     let mut s = Screen::build(Owner::ChatLive).size(100, 24).live().open();
@@ -613,7 +613,7 @@ fn burst_paste_fast_small_buffers_and_flushes_on_stop() {
     s.assert_row(prompt(&s), &format!("› {}", "a".repeat(32)));
 }
 
-// ORACLE bottom_pane/chat_composer.rs:12124 burst_paste_fast_large_inserts_placeholder_on_flush kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer.rs:12212 burst_paste_fast_large_inserts_placeholder_on_flush kind=ui owner=chat-live
 #[test]
 fn burst_paste_fast_large_inserts_placeholder_on_flush() {
     let mut s = Screen::build(Owner::ChatLive).size(100, 24).live().open();
@@ -625,7 +625,7 @@ fn burst_paste_fast_large_inserts_placeholder_on_flush() {
     s.assert_row(prompt(&s), "› [Pasted Content 1001 chars]");
 }
 
-// ORACLE bottom_pane/chat_composer.rs:12163 humanlike_typing_1000_chars_appears_live_no_placeholder kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer.rs:12251 humanlike_typing_1000_chars_appears_live_no_placeholder kind=ui owner=chat-live
 #[test]
 fn humanlike_typing_1000_chars_appears_live_no_placeholder() {
     let mut s = Screen::build(Owner::ChatLive).size(100, 24).live().open();
@@ -634,7 +634,7 @@ fn humanlike_typing_1000_chars_appears_live_no_placeholder() {
     s.assert_absent("[Pasted Content");
 }
 
-// ORACLE bottom_pane/chat_composer.rs:12191 slash_popup_not_activated_for_slash_space_text_history_like_input kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer.rs:12279 slash_popup_not_activated_for_slash_space_text_history_like_input kind=ui owner=chat-live
 #[test]
 fn slash_popup_not_activated_for_slash_space_text_history_like_input() {
     let mut s = Screen::build(Owner::ChatLive).size(100, 24).live().open();
@@ -646,7 +646,7 @@ fn slash_popup_not_activated_for_slash_space_text_history_like_input() {
     s.assert_row(prompt(&s), "› / test");
 }
 
-// ORACLE bottom_pane/chat_composer.rs:12269 bare_slash_command_can_be_recalled_after_recording_pending_history kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer.rs:12357 bare_slash_command_can_be_recalled_after_recording_pending_history kind=ui owner=chat-live
 #[test]
 fn bare_slash_command_can_be_recalled_after_recording_pending_history() {
     let mut s = Screen::build(Owner::ChatLive).size(100, 24).live().open();
@@ -657,7 +657,7 @@ fn bare_slash_command_can_be_recalled_after_recording_pending_history() {
     s.assert_row(prompt(&s), "› /diff");
 }
 
-// ORACLE bottom_pane/chat_composer.rs:12294 popup_selected_slash_command_records_canonical_command_history kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer.rs:12382 popup_selected_slash_command_records_canonical_command_history kind=ui owner=chat-live
 #[test]
 fn popup_selected_slash_command_records_canonical_command_history() {
     let mut s = Screen::build(Owner::ChatLive).size(100, 24).live().open();
@@ -667,7 +667,7 @@ fn popup_selected_slash_command_records_canonical_command_history() {
     s.assert_row(prompt(&s), "› /diff");
 }
 
-// ORACLE bottom_pane/chat_composer.rs:12319 inline_slash_command_can_be_recalled_after_recording_pending_history kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer.rs:12407 inline_slash_command_can_be_recalled_after_recording_pending_history kind=ui owner=chat-live
 #[test]
 fn inline_slash_command_can_be_recalled_after_recording_pending_history() {
     let mut s = Screen::build(Owner::ChatLive).size(100, 24).live().open();
@@ -677,7 +677,7 @@ fn inline_slash_command_can_be_recalled_after_recording_pending_history() {
     s.assert_row(prompt(&s), "› /plan investigate this");
 }
 
-// ORACLE bottom_pane/chat_composer.rs:12545 current_text_with_pending_expands_overlapping_placeholders kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer.rs:12633 current_text_with_pending_expands_overlapping_placeholders kind=ui owner=chat-live
 #[test]
 fn current_text_with_pending_expands_overlapping_placeholders() {
     let mut s = Screen::build(Owner::ChatLive).size(100, 24).live().open();
@@ -691,7 +691,7 @@ fn current_text_with_pending_expands_overlapping_placeholders() {
     s.assert_absent("[Pasted Content");
 }
 
-// ORACLE bottom_pane/chat_composer.rs:12706 delete_selected_remote_image_relabels_local_placeholders kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer.rs:12794 delete_selected_remote_image_relabels_local_placeholders kind=ui owner=chat-live
 #[test]
 fn delete_selected_remote_image_relabels_local_placeholders() {
     let mut s = Screen::build(Owner::ChatLive)
@@ -709,7 +709,7 @@ fn delete_selected_remote_image_relabels_local_placeholders() {
     s.assert_row(prompt(&s), "› [Image #1]");
 }
 
-// ORACLE bottom_pane/chat_composer.rs:12747 input_disabled_ignores_keypresses_and_hides_cursor kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer.rs:12835 input_disabled_ignores_keypresses_and_hides_cursor kind=ui owner=chat-live
 #[test]
 fn input_disabled_ignores_keypresses_and_hides_cursor() {
     let mut s = Screen::build(Owner::ChatLive).size(100, 24).live().open();
@@ -724,7 +724,7 @@ fn input_disabled_ignores_keypresses_and_hides_cursor() {
     s.assert_cursor_hidden();
 }
 
-// ORACLE bottom_pane/chat_composer.rs:12785 shutdown_in_progress_disables_input_and_uses_hint_without_footer kind=snap owner=chat-live snap=shutdown_in_progress
+// ORACLE bottom_pane/chat_composer.rs:12873 shutdown_in_progress_disables_input_and_uses_hint_without_footer kind=snap owner=chat-live snap=shutdown_in_progress
 #[test]
 fn shutdown_in_progress_disables_input_and_uses_hint_without_footer() {
     // oracle snapshot shutdown_in_progress at 40x5: the draft 'hello', then show_shutdown_in_progress
@@ -749,7 +749,7 @@ fn parent_owned_thread_allows_local_commands() {
     );
 }
 
-// ORACLE bottom_pane/chat_composer/agents_navigation_tests.rs:46 parent_owned_thread_allows_safe_command_selected_from_prefix kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer/agents_navigation_tests.rs:49 parent_owned_thread_allows_safe_command_selected_from_prefix kind=ui owner=chat-live
 #[test]
 fn parent_owned_thread_allows_safe_command_selected_from_prefix() {
     kit::na(
@@ -758,7 +758,7 @@ fn parent_owned_thread_allows_safe_command_selected_from_prefix() {
     );
 }
 
-// ORACLE bottom_pane/chat_composer/agents_navigation_tests.rs:59 left_navigates_only_from_an_empty_prompt kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer/agents_navigation_tests.rs:62 left_navigates_only_from_an_empty_prompt kind=ui owner=chat-live
 #[test]
 fn left_navigates_only_from_an_empty_prompt() {
     let mut s = Screen::build(Owner::ChatLive).size(100, 24).live().open();
@@ -775,7 +775,7 @@ fn left_navigates_only_from_an_empty_prompt() {
     s.assert_contains("Agent command center");
 }
 
-// ORACLE bottom_pane/chat_composer/agents_navigation_tests.rs:82 left_respects_attachments_pastes_and_other_input_surfaces kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer/agents_navigation_tests.rs:85 left_respects_attachments_pastes_and_other_input_surfaces kind=ui owner=chat-live
 #[test]
 fn left_respects_attachments_pastes_and_other_input_surfaces() {
     // oracle: Left with a typed 'x' in the draft: no agents overview, the rows stay
@@ -792,7 +792,7 @@ fn left_respects_attachments_pastes_and_other_input_surfaces() {
     s.assert_same_rows(&before);
 }
 
-// ORACLE bottom_pane/chat_composer/agents_navigation_tests.rs:106 agents_navigation_hint_snapshots kind=snap owner=chat-live snap=agents_navigation_enabled snap=agents_navigation_help snap=agents_navigation_status
+// ORACLE bottom_pane/chat_composer/agents_navigation_tests.rs:109 agents_navigation_hint_snapshots kind=snap owner=chat-live snap=agents_navigation_enabled snap=agents_navigation_help snap=agents_navigation_status
 #[test]
 fn agents_navigation_hint_snapshots() {
     // oracle snapshot agents_navigation_enabled (80 wide)
@@ -816,9 +816,9 @@ fn agents_navigation_hint_snapshots() {
     s.assert_snap("agents_navigation_status");
 }
 
-// ORACLE bottom_pane/chat_composer/agents_navigation_tests.rs:134 left_respects_editor_and_vim_history_remaps kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer/agents_navigation_tests.rs:137 left_respects_editor_and_edit_history_remaps kind=ui owner=chat-live
 #[test]
-fn left_respects_editor_and_vim_history_remaps() {
+fn left_respects_editor_and_edit_history_remaps() {
     // editor remap: move_left = ctrl-b, move_up = left; `previous` submitted, then Left recalls it
     let mut s = Screen::build(Owner::ChatLive)
         .size(100, 24)

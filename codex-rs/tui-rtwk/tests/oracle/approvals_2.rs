@@ -772,7 +772,7 @@ fn halfwidth_sound_marks_are_truncated_and_rendered_at_a_grapheme_boundary() {
 }
 
 // ---- oracle: bottom_pane/user_verification_tests.rs (7 screen-level tests here; 1 state tests left to dialogs-pane)
-// ORACLE bottom_pane/user_verification_tests.rs:58 prompt_snapshot kind=snap owner=dialogs-pane snap=user_verification_prompt
+// ORACLE bottom_pane/user_verification_tests.rs:59 prompt_snapshot kind=snap owner=dialogs-pane snap=user_verification_prompt
 #[test]
 fn prompt_snapshot() {
     let s = Screen::build(Owner::DialogsPane)
@@ -782,7 +782,7 @@ fn prompt_snapshot() {
     s.assert_snap("user_verification_prompt");
 }
 
-// ORACLE bottom_pane/user_verification_tests.rs:67 clipped_prompt_exposes_fullscreen_hint kind=snap owner=dialogs-pane snap=user_verification_narrow
+// ORACLE bottom_pane/user_verification_tests.rs:68 clipped_prompt_exposes_fullscreen_hint kind=snap owner=dialogs-pane snap=user_verification_narrow
 #[test]
 fn clipped_prompt_exposes_fullscreen_hint() {
     let s = Screen::build(Owner::DialogsPane)
@@ -792,7 +792,7 @@ fn clipped_prompt_exposes_fullscreen_hint() {
     s.assert_snap("user_verification_narrow");
 }
 
-// ORACLE bottom_pane/user_verification_tests.rs:76 waiting_snapshot_and_duplicate_approval_suppression kind=snap owner=dialogs-pane snap=user_verification_waiting
+// ORACLE bottom_pane/user_verification_tests.rs:77 waiting_snapshot_and_duplicate_approval_suppression kind=snap owner=dialogs-pane snap=user_verification_waiting
 #[test]
 fn waiting_snapshot_and_duplicate_approval_suppression() {
     let mut s = Screen::build(Owner::DialogsPane).size(80, 7).live().open();
@@ -807,7 +807,7 @@ fn waiting_snapshot_and_duplicate_approval_suppression() {
     s.assert_contains("Waiting for verification");
 }
 
-// ORACLE bottom_pane/user_verification_tests.rs:93 cancellation_is_available_before_and_during_verification kind=ui owner=dialogs-pane
+// ORACLE bottom_pane/user_verification_tests.rs:94 cancellation_is_available_before_and_during_verification kind=ui owner=dialogs-pane
 #[test]
 fn cancellation_is_available_before_and_during_verification() {
     kit::na(
@@ -816,7 +816,7 @@ fn cancellation_is_available_before_and_during_verification() {
     );
 }
 
-// ORACLE bottom_pane/user_verification_tests.rs:135 full_screen_request_is_available_before_and_during_verification kind=ui owner=dialogs-pane
+// ORACLE bottom_pane/user_verification_tests.rs:136 full_screen_request_is_available_before_and_during_verification kind=ui owner=dialogs-pane
 #[test]
 fn full_screen_request_is_available_before_and_during_verification() {
     kit::na(
@@ -825,7 +825,7 @@ fn full_screen_request_is_available_before_and_during_verification() {
     );
 }
 
-// ORACLE bottom_pane/user_verification_tests.rs:159 long_url_tokens_remain_visible_in_a_narrow_verification_prompt kind=snap owner=dialogs-pane snap=user_verification_long_urls
+// ORACLE bottom_pane/user_verification_tests.rs:160 long_url_tokens_remain_visible_in_a_narrow_verification_prompt kind=snap owner=dialogs-pane snap=user_verification_long_urls
 #[test]
 fn long_url_tokens_remain_visible_in_a_narrow_verification_prompt() {
     kit::pending(
@@ -844,7 +844,7 @@ fn long_url_tokens_remain_visible_in_a_narrow_verification_prompt() {
     );
 }
 
-// ORACLE bottom_pane/user_verification_tests.rs:206 full_screen_pager_reaches_the_end_of_a_long_request kind=snap owner=dialogs-pane snap=user_verification_full_screen_bottom
+// ORACLE bottom_pane/user_verification_tests.rs:208 full_screen_pager_reaches_the_end_of_a_long_request kind=snap owner=dialogs-pane snap=user_verification_full_screen_bottom
 #[test]
 fn full_screen_pager_reaches_the_end_of_a_long_request() {
     let mut s = Screen::build(Owner::DialogsPane).size(40, 12).live().open();

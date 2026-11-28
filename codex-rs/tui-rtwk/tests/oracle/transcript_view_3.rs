@@ -61,7 +61,7 @@ fn mixed_plain_output_remains_literal_in_html() {
     );
 }
 
-// ORACLE transcript_view/markdown_copy_tests.rs:404 mixed_user_prose_preserves_literal_text_without_code_fences kind=snap owner=chat-live snap=codex_tui__transcript_view__markdown_copy_tests__mixed_user_prose_preserves_literal_text_without_code_fences
+// ORACLE transcript_view/markdown_copy_tests.rs:405 mixed_user_prose_preserves_literal_text_without_code_fences kind=snap owner=chat-live snap=codex_tui__transcript_view__markdown_copy_tests__mixed_user_prose_preserves_literal_text_without_code_fences
 #[test]
 fn mixed_user_prose_preserves_literal_text_without_code_fences() {
     kit::na(
@@ -70,7 +70,7 @@ fn mixed_user_prose_preserves_literal_text_without_code_fences() {
     );
 }
 
-// ORACLE transcript_view/markdown_copy_tests.rs:442 copied_selection_keeps_its_revision_and_format_across_resize kind=ui owner=chat-live
+// ORACLE transcript_view/markdown_copy_tests.rs:444 copied_selection_keeps_its_revision_and_format_across_resize kind=ui owner=chat-live
 #[test]
 fn copied_selection_keeps_its_revision_and_format_across_resize() {
     kit::na(
@@ -79,7 +79,7 @@ fn copied_selection_keeps_its_revision_and_format_across_resize() {
     );
 }
 
-// ORACLE transcript_view/markdown_copy_tests.rs:491 literal_punctuation_is_not_reinterpreted_and_selected_breaks_survive kind=ui owner=chat-live
+// ORACLE transcript_view/markdown_copy_tests.rs:493 literal_punctuation_is_not_reinterpreted_and_selected_breaks_survive kind=ui owner=chat-live
 #[test]
 fn literal_punctuation_is_not_reinterpreted_and_selected_breaks_survive() {
     kit::na(
@@ -88,7 +88,7 @@ fn literal_punctuation_is_not_reinterpreted_and_selected_breaks_survive() {
     );
 }
 
-// ORACLE transcript_view/markdown_copy_tests.rs:506 explicit_hard_breaks_survive_only_when_selected kind=ui owner=chat-live
+// ORACLE transcript_view/markdown_copy_tests.rs:508 explicit_hard_breaks_survive_only_when_selected kind=ui owner=chat-live
 #[test]
 fn explicit_hard_breaks_survive_only_when_selected() {
     kit::na(
@@ -97,7 +97,7 @@ fn explicit_hard_breaks_survive_only_when_selected() {
     );
 }
 
-// ORACLE transcript_view/markdown_copy_tests.rs:517 task_lists_and_transformed_tables_keep_their_meaning kind=ui owner=chat-live
+// ORACLE transcript_view/markdown_copy_tests.rs:519 task_lists_and_transformed_tables_keep_their_meaning kind=ui owner=chat-live
 #[test]
 fn task_lists_and_transformed_tables_keep_their_meaning() {
     kit::na(
@@ -106,7 +106,7 @@ fn task_lists_and_transformed_tables_keep_their_meaning() {
     );
 }
 
-// ORACLE transcript_view/markdown_copy_tests.rs:538 link_entities_are_not_decoded_twice kind=ui owner=chat-live
+// ORACLE transcript_view/markdown_copy_tests.rs:540 link_entities_are_not_decoded_twice kind=ui owner=chat-live
 #[test]
 fn link_entities_are_not_decoded_twice() {
     kit::na(
@@ -115,7 +115,7 @@ fn link_entities_are_not_decoded_twice() {
     );
 }
 
-// ORACLE transcript_view/markdown_copy_tests.rs:551 selected_local_link_keeps_one_visible_destination kind=ui owner=chat-live
+// ORACLE transcript_view/markdown_copy_tests.rs:553 selected_local_link_keeps_one_visible_destination kind=ui owner=chat-live
 #[test]
 fn selected_local_link_keeps_one_visible_destination() {
     kit::na(
@@ -124,7 +124,7 @@ fn selected_local_link_keeps_one_visible_destination() {
     );
 }
 
-// ORACLE transcript_view/markdown_copy_tests.rs:562 complete_rules_keep_structure_and_partial_rules_keep_selected_text kind=snap owner=chat-live snap=codex_tui__transcript_view__markdown_copy_tests__complete_rules_keep_structure_and_partial_rules_keep_selected_text
+// ORACLE transcript_view/markdown_copy_tests.rs:564 complete_rules_keep_structure_and_partial_rules_keep_selected_text kind=snap owner=chat-live snap=codex_tui__transcript_view__markdown_copy_tests__complete_rules_keep_structure_and_partial_rules_keep_selected_text
 #[test]
 fn complete_rules_keep_structure_and_partial_rules_keep_selected_text() {
     kit::na(
@@ -133,7 +133,7 @@ fn complete_rules_keep_structure_and_partial_rules_keep_selected_text() {
     );
 }
 
-// ORACLE transcript_view/markdown_copy_tests.rs:581 table_spillover_keeps_prose_outside_the_literal_table kind=snap owner=chat-live snap=codex_tui__transcript_view__markdown_copy_tests__table_spillover_keeps_prose_outside_the_literal_table
+// ORACLE transcript_view/markdown_copy_tests.rs:583 table_spillover_keeps_prose_outside_the_literal_table kind=snap owner=chat-live snap=codex_tui__transcript_view__markdown_copy_tests__table_spillover_keeps_prose_outside_the_literal_table
 #[test]
 fn table_spillover_keeps_prose_outside_the_literal_table() {
     kit::na(
@@ -142,7 +142,7 @@ fn table_spillover_keeps_prose_outside_the_literal_table() {
     );
 }
 
-// ORACLE transcript_view/markdown_copy_tests.rs:594 partial_prose_keeps_leading_whitespace_outside_code_blocks kind=snap owner=chat-live snap=codex_tui__transcript_view__markdown_copy_tests__partial_prose_keeps_leading_whitespace_outside_code_blocks
+// ORACLE transcript_view/markdown_copy_tests.rs:596 partial_prose_keeps_leading_whitespace_outside_code_blocks kind=snap owner=chat-live snap=codex_tui__transcript_view__markdown_copy_tests__partial_prose_keeps_leading_whitespace_outside_code_blocks
 #[test]
 fn partial_prose_keeps_leading_whitespace_outside_code_blocks() {
     kit::na(
@@ -151,7 +151,7 @@ fn partial_prose_keeps_leading_whitespace_outside_code_blocks() {
     );
 }
 
-// ORACLE transcript_view/markdown_copy_tests.rs:618 nested_tables_keep_their_copy_containers kind=snap owner=chat-live snap=codex_tui__transcript_view__markdown_copy_tests__nested_tables_keep_their_copy_containers
+// ORACLE transcript_view/markdown_copy_tests.rs:620 nested_tables_keep_their_copy_containers kind=snap owner=chat-live snap=codex_tui__transcript_view__markdown_copy_tests__nested_tables_keep_their_copy_containers
 #[test]
 fn nested_tables_keep_their_copy_containers() {
     kit::na(
@@ -160,7 +160,7 @@ fn nested_tables_keep_their_copy_containers() {
     );
 }
 
-// ORACLE transcript_view/markdown_copy_tests.rs:635 selected_hard_breaks_survive_surrounding_blocks kind=ui owner=chat-live
+// ORACLE transcript_view/markdown_copy_tests.rs:637 selected_hard_breaks_survive_surrounding_blocks kind=ui owner=chat-live
 #[test]
 fn selected_hard_breaks_survive_surrounding_blocks() {
     kit::na(
@@ -169,7 +169,7 @@ fn selected_hard_breaks_survive_surrounding_blocks() {
     );
 }
 
-// ORACLE transcript_view/markdown_copy_tests.rs:674 selected_open_code_fence_keeps_streamed_rows_in_one_block kind=snap owner=chat-live
+// ORACLE transcript_view/markdown_copy_tests.rs:676 selected_open_code_fence_keeps_streamed_rows_in_one_block kind=snap owner=chat-live
 #[test]
 fn selected_open_code_fence_keeps_streamed_rows_in_one_block() {
     kit::na(
@@ -178,7 +178,7 @@ fn selected_open_code_fence_keeps_streamed_rows_in_one_block() {
     );
 }
 
-// ORACLE transcript_view/markdown_copy_tests.rs:717 cross_cell_selection_keeps_boundary_breaks kind=ui owner=chat-live
+// ORACLE transcript_view/markdown_copy_tests.rs:719 cross_cell_selection_keeps_boundary_breaks kind=ui owner=chat-live
 #[test]
 fn cross_cell_selection_keeps_boundary_breaks() {
     kit::na(
@@ -187,7 +187,7 @@ fn cross_cell_selection_keeps_boundary_breaks() {
     );
 }
 
-// ORACLE transcript_view/markdown_copy_tests.rs:741 adjacent_top_level_code_blocks_keep_blank_lines_and_boundaries kind=snap owner=chat-live snap=codex_tui__transcript_view__markdown_copy_tests__adjacent_top_level_code_blocks_keep_blank_lines_and_boundaries
+// ORACLE transcript_view/markdown_copy_tests.rs:743 adjacent_top_level_code_blocks_keep_blank_lines_and_boundaries kind=snap owner=chat-live snap=codex_tui__transcript_view__markdown_copy_tests__adjacent_top_level_code_blocks_keep_blank_lines_and_boundaries
 #[test]
 fn adjacent_top_level_code_blocks_keep_blank_lines_and_boundaries() {
     kit::na(
@@ -196,7 +196,7 @@ fn adjacent_top_level_code_blocks_keep_blank_lines_and_boundaries() {
     );
 }
 
-// ORACLE transcript_view/markdown_copy_tests.rs:754 adjacent_code_containers_remain_separate kind=ui owner=chat-live
+// ORACLE transcript_view/markdown_copy_tests.rs:756 adjacent_code_containers_remain_separate kind=ui owner=chat-live
 #[test]
 fn adjacent_code_containers_remain_separate() {
     kit::na(
@@ -205,7 +205,7 @@ fn adjacent_code_containers_remain_separate() {
     );
 }
 
-// ORACLE transcript_view/markdown_copy_tests.rs:780 selected_list_and_code_containers_keep_their_structure kind=ui owner=chat-live
+// ORACLE transcript_view/markdown_copy_tests.rs:782 selected_list_and_code_containers_keep_their_structure kind=ui owner=chat-live
 #[test]
 fn selected_list_and_code_containers_keep_their_structure() {
     kit::na(

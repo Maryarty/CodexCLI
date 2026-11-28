@@ -362,8 +362,8 @@ fn reset_confirmation_keeps_both_choices_at_wrap_boundary() {
     );
 }
 
-// ---- oracle: bottom_pane/shortcut_overlay_tests.rs (2 screen-level tests here; 0 state tests left to dialogs-pane)
-// ORACLE bottom_pane/shortcut_overlay_tests.rs:71 shortcut_overlay_uses_runtime_bindings_and_wsl_paste kind=snap owner=dialogs-pane snap=shortcut_overlay_customized_wsl
+// ---- oracle: bottom_pane/shortcut_overlay_tests.rs (6 screen-level tests here; 0 state tests left to dialogs-pane)
+// ORACLE bottom_pane/shortcut_overlay_tests.rs:75 shortcut_overlay_uses_runtime_bindings_and_wsl_paste kind=snap owner=dialogs-pane snap=shortcut_overlay_customized_wsl
 #[test]
 fn shortcut_overlay_uses_runtime_bindings_and_wsl_paste() {
     kit::pending(
@@ -377,7 +377,7 @@ fn shortcut_overlay_uses_runtime_bindings_and_wsl_paste() {
     s.assert_snap("shortcut_overlay_customized_wsl");
 }
 
-// ORACLE bottom_pane/shortcut_overlay_tests.rs:96 shortcut_overlay_clipping_preserves_customization_in_small_areas kind=snap owner=dialogs-pane snap=shortcut_overlay_customize_only
+// ORACLE bottom_pane/shortcut_overlay_tests.rs:233 shortcut_overlay_clipping_preserves_customization_in_small_areas kind=snap owner=dialogs-pane snap=shortcut_overlay_customize_only
 #[test]
 fn shortcut_overlay_clipping_preserves_customization_in_small_areas() {
     kit::pending(
@@ -389,6 +389,42 @@ fn shortcut_overlay_clipping_preserves_customization_in_small_areas() {
         .entry("dialogs", "shortcut_overlay_footer_small")
         .open();
     s.assert_snap("shortcut_overlay_customize_only");
+}
+
+// ORACLE bottom_pane/shortcut_overlay_tests.rs:100 shortcut_overlay_leaves_remapped_tab_and_function_keys_available kind=ui owner=dialogs-pane
+#[test]
+fn shortcut_overlay_leaves_remapped_tab_and_function_keys_available() {
+    kit::pending(
+        kit::Owner::DialogsPane,
+        "oracle 0.172 (new test, the re-pin carries no feature work): the shortcut overlay draws a base keyboard diagram (falls back to the list, adapts to a probed or unknown terminal palette, keeps the diagram for keys outside the US layout, leaves remapped tab and function keys)",
+    );
+}
+
+// ORACLE bottom_pane/shortcut_overlay_tests.rs:125 shortcut_overlay_draws_base_keyboard_and_falls_back_to_the_list kind=snap owner=dialogs-pane snap=shortcut_keyboard_base snap=shortcut_keyboard_roomy
+#[test]
+fn shortcut_overlay_draws_base_keyboard_and_falls_back_to_the_list() {
+    kit::pending(
+        kit::Owner::DialogsPane,
+        "oracle 0.172 (new test, the re-pin carries no feature work): the shortcut overlay draws a base keyboard diagram (falls back to the list, adapts to a probed or unknown terminal palette, keeps the diagram for keys outside the US layout, leaves remapped tab and function keys)",
+    );
+}
+
+// ORACLE bottom_pane/shortcut_overlay_tests.rs:155 shortcut_keyboard_adapts_to_probed_and_unknown_terminal_colors kind=ui owner=dialogs-pane
+#[test]
+fn shortcut_keyboard_adapts_to_probed_and_unknown_terminal_colors() {
+    kit::pending(
+        kit::Owner::DialogsPane,
+        "oracle 0.172 (new test, the re-pin carries no feature work): the shortcut overlay draws a base keyboard diagram (falls back to the list, adapts to a probed or unknown terminal palette, keeps the diagram for keys outside the US layout, leaves remapped tab and function keys)",
+    );
+}
+
+// ORACLE bottom_pane/shortcut_overlay_tests.rs:198 shortcut_keyboard_keeps_diagram_for_keys_outside_us_layout kind=snap owner=dialogs-pane snap=shortcut_keyboard_off_diagram_keys
+#[test]
+fn shortcut_keyboard_keeps_diagram_for_keys_outside_us_layout() {
+    kit::pending(
+        kit::Owner::DialogsPane,
+        "oracle 0.172 (new test, the re-pin carries no feature work): the shortcut overlay draws a base keyboard diagram (falls back to the list, adapts to a probed or unknown terminal palette, keeps the diagram for keys outside the US layout, leaves remapped tab and function keys)",
+    );
 }
 
 // ---- oracle: bottom_pane/skills_toggle_view.rs (5 screen-level tests here; 1 state tests left to dialogs-pane)
@@ -454,8 +490,8 @@ fn footer_hint_uses_list_keymap_accept_and_cancel() {
     s.assert_absent("esc");
 }
 
-// ---- oracle: bottom_pane/status_line_setup.rs (4 screen-level tests here; 12 state tests left to dialogs-pane)
-// ORACLE bottom_pane/status_line_setup.rs:701 picker_previews_the_pr_link_and_preserves_the_color_preference kind=ui owner=dialogs-pane
+// ---- oracle: bottom_pane/status_line_setup.rs (4 screen-level tests here; 13 state tests left to dialogs-pane)
+// ORACLE bottom_pane/status_line_setup.rs:738 picker_previews_the_pr_link_and_preserves_the_color_preference kind=ui owner=dialogs-pane
 #[test]
 fn picker_previews_the_pr_link_and_preserves_the_color_preference() {
     let url = "https://example.com/pr/42";
@@ -553,7 +589,7 @@ fn picker_previews_the_pr_link_and_preserves_the_color_preference() {
     }
 }
 
-// ORACLE bottom_pane/status_line_setup.rs:728 setup_view_snapshot_uses_runtime_preview_values kind=snap owner=dialogs-pane snap=setup_view_snapshot_uses_runtime_preview_values
+// ORACLE bottom_pane/status_line_setup.rs:766 setup_view_snapshot_uses_runtime_preview_values kind=snap owner=dialogs-pane snap=setup_view_snapshot_uses_runtime_preview_values
 #[test]
 fn setup_view_snapshot_uses_runtime_preview_values() {
     let s = Screen::build(Owner::DialogsPane)
@@ -563,7 +599,7 @@ fn setup_view_snapshot_uses_runtime_preview_values() {
     s.assert_snap("setup_view_snapshot_uses_runtime_preview_values");
 }
 
-// ORACLE bottom_pane/status_line_setup.rs:763 setup_view_snapshot_includes_thread_usage_items kind=snap owner=dialogs-pane snap=setup_view_snapshot_includes_thread_usage_items
+// ORACLE bottom_pane/status_line_setup.rs:802 setup_view_snapshot_includes_thread_usage_items kind=snap owner=dialogs-pane snap=setup_view_snapshot_includes_thread_usage_items
 #[test]
 fn setup_view_snapshot_includes_thread_usage_items() {
     let s = Screen::build(Owner::DialogsPane)
@@ -573,7 +609,7 @@ fn setup_view_snapshot_includes_thread_usage_items() {
     s.assert_snap("setup_view_snapshot_includes_thread_usage_items");
 }
 
-// ORACLE bottom_pane/status_line_setup.rs:789 setup_view_snapshot_includes_hostname kind=snap owner=dialogs-pane snap=setup_view_snapshot_includes_hostname
+// ORACLE bottom_pane/status_line_setup.rs:829 setup_view_snapshot_includes_hostname kind=snap owner=dialogs-pane snap=setup_view_snapshot_includes_hostname
 #[test]
 fn setup_view_snapshot_includes_hostname() {
     let s = Screen::build(Owner::DialogsPane)
@@ -584,7 +620,7 @@ fn setup_view_snapshot_includes_hostname() {
 }
 
 // ---- oracle: bottom_pane/title_setup.rs (1 screen-level tests here; 11 state tests left to dialogs-pane)
-// ORACLE bottom_pane/title_setup.rs:433 renders_title_setup_popup kind=snap owner=dialogs-pane snap=terminal_title_setup_basic
+// ORACLE bottom_pane/title_setup.rs:313 renders_title_setup_popup kind=snap owner=dialogs-pane snap=terminal_title_setup_basic
 #[test]
 fn renders_title_setup_popup() {
     let s = Screen::build(Owner::DialogsPane)
