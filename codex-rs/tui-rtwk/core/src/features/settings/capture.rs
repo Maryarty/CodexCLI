@@ -5,7 +5,7 @@
 //! the `KeymapSpec` the host read; the write is the feature's (`Edit::KeymapBound`).
 
 use super::keymap;
-use crate::keymap::{Keymap, KeymapSpec};
+use crate::keymap::{Keymap, KeymapError, KeymapSpec};
 
 /// What the captured key is for (`KeymapEditIntent`).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -39,8 +39,8 @@ pub enum Failure {
     /// `` `{context}.{action}` no longer uses `{old_key}`. Reopen /keymap and choose a binding
     /// again.``
     NoLongerUses { old_key: String },
-    /// The keymap with the key does not resolve: the resolver's words (the conflict sheet).
-    Conflict(String),
+    /// The keymap with the key does not resolve: why (the conflict sheet words it).
+    Conflict(KeymapError),
 }
 
 /// What the capture comes to.
@@ -119,7 +119,7 @@ pub fn captured(
     }
     let refs: Vec<&str> = next.iter().map(String::as_str).collect();
     let edited = spec.clone().with(context, action, &refs);
-    Keymap::resolve(&edited).map_err(|error| Failure::Conflict(error.message()))?;
+    Keymap::resolve(&edited).map_err(Failure::Conflict)?;
     Ok(Outcome::Updated {
         spec: edited,
         keys: next,

@@ -13,6 +13,7 @@
 //! of a terminal (`ctrl+j` arriving as Enter) are rtwk's, in one place.
 
 pub mod press;
+pub mod strings;
 
 use std::rc::Rc;
 

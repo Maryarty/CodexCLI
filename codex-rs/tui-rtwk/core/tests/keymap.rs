@@ -12,7 +12,9 @@ use codex_tui_core::keymap::actions::{
     LIST_MOVE_RIGHT, LIST_MOVE_UP, PAGER_CLOSE, PAGER_FIND, VIM_NORMAL_JUMP_TOP,
 };
 use codex_tui_core::keymap::catalogue::ROWS;
-use codex_tui_core::keymap::{Binding, Context, Keymap, KeymapSpec, Stroke};
+use codex_tui_core::keymap::{
+    ActionId, Binding, Context, Keymap, KeymapError, KeymapSpec, Shape, Stroke,
+};
 use serde_json::json;
 
 fn stroke(spec: &str) -> Stroke {
@@ -23,10 +25,10 @@ fn resolve(spec: KeymapSpec) -> Keymap {
     Keymap::resolve(&spec).expect("a valid keymap")
 }
 
-fn error_of(spec: KeymapSpec) -> String {
+fn error_of(spec: KeymapSpec) -> KeymapError {
     match Keymap::resolve(&spec) {
         Ok(_) => panic!("the spec should conflict: {spec:?}"),
-        Err(error) => error.message(),
+        Err(error) => error,
     }
 }
 
@@ -267,60 +269,69 @@ fn a_pane_shortcut_is_ignored_without_panes() {
     assert_eq!(keymap.singles(GLOBAL_OPEN_TRANSCRIPT), [stroke("ctrl-t")]);
 }
 
-// Conflicts and reserved keys, with the oracle's texts
+// Conflicts and reserved keys: the cause is typed (`KeymapError`); the oracle's words of each are
+// the view's (`tests/app/keymap_errors.rs`)
 
 #[test]
 fn a_spec_that_is_no_key_is_an_error() {
-    assert_eq!(
-        error_of(KeymapSpec::default().with("list", "accept", &["bogus"])),
-        "Invalid `tui.keymap.list.accept` = `bogus`. Use values like `ctrl-a`, `shift-enter`, or \
-`page-down`. See the Codex keymap documentation for supported actions and examples."
-    );
-    assert_eq!(
-        error_of(KeymapSpec::default().with("list", "accept", &["a b c"])),
-        "Invalid `tui.keymap.list.accept` = `a b c`. Use a single key such as `ctrl-a` or a \
-two-stroke chord such as `ctrl-x ctrl-t`."
-    );
-    assert_eq!(
-        error_of(KeymapSpec::default().with("list", "accept", &["leader"])),
-        "Invalid `tui.keymap.list.accept` = `leader`. Use values like `ctrl-a`, `shift-enter`, or \
-`page-down`. See the Codex keymap documentation for supported actions and examples."
-    );
-    assert!(
-        error_of(KeymapSpec::default().with("list", "accept", &["leader a b"]))
-            .contains("`leader a b`. Use `leader` followed by one key")
-    );
-    assert!(
-        error_of(KeymapSpec::default().with("list", "accept", &["leader bogus"]))
-            .contains("Use `leader` followed by one key")
-    );
+    let invalid = |raw: &str, shape| KeymapError::Invalid {
+        id: ActionId::new(Context::List, "accept"),
+        given: raw.to_owned(),
+        shape,
+    };
+    for (raw, shape) in [
+        ("bogus", Shape::Single),
+        ("a b c", Shape::Chord),
+        ("leader", Shape::Single),
+        ("leader a b", Shape::Leader),
+        ("leader bogus", Shape::Leader),
+    ] {
+        assert_eq!(
+            error_of(KeymapSpec::default().with("list", "accept", &[raw])),
+            invalid(raw, shape),
+            "{raw}"
+        );
+    }
 }
 
 #[test]
 fn one_key_may_not_be_two_actions_of_a_context() {
     // list.move_down's default holds `down`.
-    let message = error_of(KeymapSpec::default().with("list", "move_up", &["down"]));
-    assert!(
-        message.starts_with(
-            "Ambiguous `tui.keymap.list` bindings: `move_up` and `move_down` use the same key."
-        ),
-        "{message}"
+    let error = error_of(KeymapSpec::default().with("list", "move_up", &["down"]));
+    assert_eq!(
+        error,
+        KeymapError::Ambiguous {
+            scope: "list",
+            bare: true,
+            shadows: false,
+            first: LIST_MOVE_UP,
+            second: LIST_MOVE_DOWN,
+        }
     );
 }
 
 #[test]
 fn one_key_may_not_be_two_actions_that_are_active_together() {
     // ctrl-t opens the transcript before the composer's editor reads a key.
-    let message = error_of(KeymapSpec::default().with("editor", "move_word_left", &["ctrl-t"]));
+    let error = error_of(KeymapSpec::default().with("editor", "move_word_left", &["ctrl-t"]));
     assert!(
-        message.contains("`open_transcript` shadows `editor.move_word_left`"),
-        "{message}"
+        matches!(
+            error,
+            KeymapError::Ambiguous { shadows: true, first, second, .. }
+                if first == GLOBAL_OPEN_TRANSCRIPT
+                    && second == ActionId::new(Context::Editor, "move_word_left")
+        ),
+        "{error:?}"
     );
     // The app's keys run before an approval or list overlay reads a key.
-    let message = error_of(KeymapSpec::default().with("list", "accept", &["ctrl-t"]));
+    let error = error_of(KeymapSpec::default().with("list", "accept", &["ctrl-t"]));
     assert!(
-        message.contains("`open_transcript` shadows `list.accept`"),
-        "{message}"
+        matches!(
+            error,
+            KeymapError::Ambiguous { shadows: true, first, second, .. }
+                if first == GLOBAL_OPEN_TRANSCRIPT && second == LIST_ACCEPT
+        ),
+        "{error:?}"
     );
     // ... except the pair the oracle allows: ctrl-l clears the terminal and moves a list.
     let keymap = Keymap::defaults();
@@ -339,10 +350,14 @@ fn contexts_that_are_never_active_together_may_share_a_key() {
 
 #[test]
 fn a_reserved_key_stays_reserved() {
-    let message = error_of(KeymapSpec::default().with("composer", "submit", &["ctrl-c"]));
+    let error = error_of(KeymapSpec::default().with("composer", "submit", &["ctrl-c"]));
     assert!(
-        message.contains("`composer.submit` uses a key reserved by `fixed.interrupt_or_quit`"),
-        "{message}"
+        matches!(
+            error,
+            KeymapError::ReservedKey { id, reserved: "fixed.interrupt_or_quit", .. }
+                if id == COMPOSER_SUBMIT
+        ),
+        "{error:?}"
     );
     // interrupt_turn may keep esc, the one allowed overlap.
     resolve(KeymapSpec::default().with("chat", "interrupt_turn", &["esc"]));
@@ -352,7 +367,7 @@ fn a_reserved_key_stays_reserved() {
 fn a_printable_key_is_text_input() {
     assert_eq!(
         error_of(KeymapSpec::default().with("global", "change_host", &["x"])),
-        "tui.keymap.global.change_host: printable keys are reserved for text input"
+        KeymapError::PrintableReserved(GLOBAL_CHANGE_HOST)
     );
 }
 
@@ -360,26 +375,42 @@ fn a_printable_key_is_text_input() {
 fn ctrl_z_suspends_the_terminal() {
     assert_eq!(
         error_of(KeymapSpec::default().with("global", "open_agents", &["ctrl-z"])),
-        "tui.keymap.global.open_agents: ctrl-z is reserved for suspend"
+        KeymapError::CtrlZReserved(GLOBAL_OPEN_AGENTS)
     );
 }
 
 #[test]
 fn a_chord_prefix_may_not_hide_a_key() {
     // ctrl-t is global.open_transcript; as a prefix it would swallow it.
-    let message = error_of(KeymapSpec::default().with("composer", "queue", &["ctrl-t enter"]));
-    assert!(
-        message.contains("its prefix shadows `tui.keymap.global.open_transcript`"),
-        "{message}"
+    let error = error_of(KeymapSpec::default().with("composer", "queue", &["ctrl-t enter"]));
+    assert_eq!(
+        error,
+        KeymapError::ChordShadows {
+            id: COMPOSER_QUEUE,
+            text: "ctrl-t enter".to_owned(),
+            shadowed: GLOBAL_OPEN_TRANSCRIPT,
+        }
     );
 }
 
 #[test]
 fn a_chord_may_not_use_esc_or_a_plain_character_prefix() {
-    let message = error_of(KeymapSpec::default().with("global", "open_agents", &["f10 esc"]));
-    assert!(message.contains("plain `esc` is reserved for cancelling a pending chord"));
-    let message = error_of(KeymapSpec::default().with("global", "open_agents", &["a b"]));
-    assert!(message.contains("a chord prefix outside Vim or the command center must use ctrl"));
+    let error = error_of(KeymapSpec::default().with("global", "open_agents", &["f10 esc"]));
+    assert_eq!(
+        error,
+        KeymapError::ChordEsc {
+            id: GLOBAL_OPEN_AGENTS,
+            text: "f10 esc".to_owned(),
+        }
+    );
+    let error = error_of(KeymapSpec::default().with("global", "open_agents", &["a b"]));
+    assert_eq!(
+        error,
+        KeymapError::ChordPlainPrefix {
+            id: GLOBAL_OPEN_AGENTS,
+            text: "a b".to_owned(),
+        }
+    );
     // Vim may.
     resolve(KeymapSpec::default().with("vim_normal", "move_left", &["a b"]));
 }
@@ -389,10 +420,10 @@ fn the_same_chord_may_not_be_two_actions() {
     let spec = KeymapSpec::default()
         .with("global", "open_agents", &["f10 b"])
         .with("global", "open_transcript", &["f10 b"]);
-    let message = error_of(spec);
+    let error = error_of(spec);
     assert!(
-        message.contains("the same chord is already assigned to"),
-        "{message}"
+        matches!(&error, KeymapError::ChordTaken { text, .. } if text == "f10 b"),
+        "{error:?}"
     );
 }
 
@@ -400,20 +431,23 @@ fn the_same_chord_may_not_be_two_actions() {
 fn the_leader_is_a_prefix_key_that_text_input_does_not_need() {
     assert_eq!(
         error_of(KeymapSpec::default().with("global", "leader", &["ctrl-a b"])),
-        "Invalid `tui.keymap.global.leader`: use a single prefix key."
+        KeymapError::LeaderNotSingle
     );
-    assert!(
-        error_of(KeymapSpec::default().with("global", "leader", &["x"]))
-            .contains("use ctrl, alt, super, or a non-character key")
-    );
-    assert!(
-        error_of(KeymapSpec::default().with("global", "leader", &["ctrl-z"]))
-            .contains("ctrl-z is reserved for suspending the terminal on Unix")
-    );
-    assert!(
-        error_of(KeymapSpec::default().with("global", "leader", &["ctrl-c"]))
-            .contains("this key is reserved by `fixed.interrupt_or_quit`")
-    );
+    assert!(matches!(
+        error_of(KeymapSpec::default().with("global", "leader", &["x"])),
+        KeymapError::LeaderPlainText { .. }
+    ));
+    assert!(matches!(
+        error_of(KeymapSpec::default().with("global", "leader", &["ctrl-z"])),
+        KeymapError::LeaderCtrlZ { .. }
+    ));
+    assert!(matches!(
+        error_of(KeymapSpec::default().with("global", "leader", &["ctrl-c"])),
+        KeymapError::LeaderReserved {
+            reserved: "fixed.interrupt_or_quit",
+            ..
+        }
+    ));
 }
 
 #[test]
@@ -421,10 +455,10 @@ fn repeating_the_leader_cancels() {
     let spec = KeymapSpec::default()
         .with("global", "leader", &["f10"])
         .with("global", "open_agents", &["f10 f10"]);
-    let message = error_of(spec);
+    let error = error_of(spec);
     assert!(
-        message.contains("repeating the leader is reserved for cancellation"),
-        "{message}"
+        matches!(error, KeymapError::ChordLeaderRepeat { id, .. } if id == GLOBAL_OPEN_AGENTS),
+        "{error:?}"
     );
 }
 
@@ -441,7 +475,10 @@ fn too_many_leader_combinations_are_refused() {
         spec = spec.with(row.id.context.config_name(), row.id.name, &["leader a"]);
     }
     // 45 actions x 24 leader keys = 1080, over the 1024 the oracle allows.
-    assert!(error_of(spec).starts_with("Too many leader shortcut combinations (maximum 1024)."));
+    assert_eq!(
+        error_of(spec),
+        KeymapError::TooManyLeaderChords { max: 1024 }
+    );
 }
 
 // The unchecked resolve the kit uses
@@ -461,14 +498,13 @@ fn the_unchecked_resolve_keeps_what_validation_would_refuse() {
 
 #[test]
 fn a_refusal_names_its_cause() {
-    use codex_tui_core::keymap::{ActionId, KeymapError, Shape};
     let error = |spec: KeymapSpec| Keymap::resolve(&spec).expect_err("the spec is refused");
     let accept = ActionId::new(Context::List, "accept");
     assert_eq!(
         error(KeymapSpec::default().with("list", "accept", &["bogus"])),
         KeymapError::Invalid {
             id: accept,
-            raw: "bogus".to_owned(),
+            given: "bogus".to_owned(),
             shape: Shape::Single,
         }
     );
@@ -476,13 +512,17 @@ fn a_refusal_names_its_cause() {
         error(KeymapSpec::default().with("list", "accept", &["a b c"])),
         KeymapError::Invalid {
             id: accept,
-            raw: "a b c".to_owned(),
+            given: "a b c".to_owned(),
             shape: Shape::Chord,
         }
     );
     assert!(matches!(
         error(KeymapSpec::default().with("list", "move_up", &["down"])),
-        KeymapError::Ambiguous { scope: "list", shadows: false, .. }
+        KeymapError::Ambiguous {
+            scope: "list",
+            shadows: false,
+            ..
+        }
     ));
     assert!(matches!(
         error(KeymapSpec::default().with("global", "leader", &["a b"])),

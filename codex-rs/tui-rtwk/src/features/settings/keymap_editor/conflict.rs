@@ -11,6 +11,7 @@ use rtwk::{AnyWidget, Cx, Rebuild, State, StatefulWidget, impl_widget};
 use codex_tui_core::features::settings::Intent;
 use codex_tui_core::features::settings::capture::Intent as EditIntent;
 use codex_tui_core::features::settings::keymap;
+use codex_tui_core::keymap::KeymapError;
 
 use super::capture::{Capture, Done, Mode};
 use super::{lists, strings};
@@ -18,14 +19,14 @@ use crate::features::verb;
 use crate::keymap::keymap as live_keymap;
 use crate::widgets::picker::{Event, Picker};
 
-/// The conflict sheet: the action, the key that did not fit, the resolver's words.
+/// The conflict sheet: the action, the key that did not fit, why the resolver refused it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ConflictSheet {
     pub context: String,
     pub action: String,
     pub key: String,
     pub intent: EditIntent,
-    pub error: String,
+    pub error: KeymapError,
 }
 
 pub struct ConflictState;
@@ -73,7 +74,8 @@ impl State for ConflictState {
     }
 
     fn build(&self, w: &ConflictSheet, cx: &mut Cx<'_, Self>) -> AnyWidget {
-        let list = lists::conflict(&w.context, &w.action, &w.key, &w.error, strings::of(cx));
+        let error = crate::keymap::strings::of(cx).error(&w.error);
+        let list = lists::conflict(&w.context, &w.action, &w.key, &error, strings::of(cx));
         Picker::new(Rc::new(list), cx.map(Msg::Picked)).into()
     }
 }

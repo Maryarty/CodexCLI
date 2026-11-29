@@ -115,7 +115,7 @@ pub enum Wish {
         action: String,
         key: String,
         intent: capture::Intent,
-        error: String,
+        error: crate::keymap::KeymapError,
     },
 }
 

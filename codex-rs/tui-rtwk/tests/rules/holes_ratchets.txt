@@ -14,7 +14,6 @@ ratchet holes_core_prose core/src/features/mod.rs 1
 ratchet holes_core_prose core/src/features/plugins/catalog.rs 1
 ratchet holes_core_prose core/src/features/settings/keymap.rs 1
 ratchet holes_core_prose core/src/fixtures/script.rs 2
-ratchet holes_core_prose core/src/keymap/resolve.rs 29
 ratchet holes_core_prose core/src/kit/mentions/session.rs 1
 ratchet holes_core_prose core/src/protocol/agents.rs 3
 ratchet holes_core_prose core/src/threads/asks.rs 1

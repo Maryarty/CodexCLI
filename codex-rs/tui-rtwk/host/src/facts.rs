@@ -18,12 +18,13 @@ use codex_config::ConfigLayerSource;
 use codex_config::types::{NotificationCondition, Notifications, TuiKeymap};
 use codex_core::config::Config;
 use codex_tui_core::app::AppEv;
+use codex_tui_core::app::effects::ConfigEdit;
 use codex_tui_core::app::facts::DaybreakConfig;
-use codex_tui_core::keymap::{Keymap, KeymapSpec};
+use codex_tui_core::keymap::{Keymap, KeymapError, KeymapSpec};
 use codex_tui_core::rpc::ServerError;
 use codex_tui_core::screens::ScreenEv;
 use codex_tui_core::screens::chat::{NotificationPolicy, StatusFacts};
-use codex_tui_core::screens::dialogs::Warning;
+use codex_tui_core::screens::dialogs::{Ev as DialogsEv, Warning};
 use codex_tui_core::screens::select::permissions::{Facts, Limit, Limits};
 use codex_tui_core::screens::status::{
     Account as CardAccount, Approval, CardFacts, CatalogModel, Ev as StatusEv,
@@ -424,9 +425,10 @@ pub fn warnings(config: &Config) -> Vec<Warning> {
 }
 
 /// `tui.keymap.*`: the bindings the user set, resolved over the built-in
-/// defaults (`RuntimeKeymap::from_config`). An error is the oracle's text,
-/// naming the config path; the app then keeps the defaults.
-pub fn keymap(config: &Config, alternate_screen: bool) -> Result<Keymap, String> {
+/// defaults (`RuntimeKeymap::from_config`). A config the oracle refuses is the typed
+/// [`KeymapError`] (the view words it, `codex_tui_rtwk::keymap::strings`); the app then keeps the
+/// defaults.
+pub fn keymap(config: &Config, alternate_screen: bool) -> Result<Keymap, KeymapError> {
     let tui = crate::terminal_mode::tui_settings(config, alternate_screen);
     keymap_of(
         &config.tui_keymap,
@@ -434,10 +436,45 @@ pub fn keymap(config: &Config, alternate_screen: bool) -> Result<Keymap, String>
     )
 }
 
-fn keymap_of(config: &TuiKeymap, workspace: bool) -> Result<Keymap, String> {
-    let value = serde_json::to_value(config).map_err(|error| error.to_string())?;
+/// The warning a refused `tui.keymap` is: the view's words of the typed error
+/// (`codex_tui_rtwk::keymap::strings`), in the viewer's `Keymap` source.
+pub fn keymap_warning(error: &KeymapError) -> Warning {
+    let words = codex_tui_rtwk::keymap::strings::for_lang(codex_tui_rtwk::l10n::Lang::from_env());
+    Warning {
+        source: "Keymap".to_string(),
+        details: words.error(error),
+    }
+}
+
+/// What a write of the config file leaves of the live keymap: the keymap the file now makes when
+/// `edits` set or clear a `tui.keymap.*` binding (what `/keymap` writes), the oracle's swap of
+/// `App::keymap` after `apply_keymap_capture` and `apply_keymap_clear`; nothing for another
+/// write (the file is not watched, an edit by hand is read at the next start). A file that holds
+/// more than the edit (another hand wrote a conflict) leaves the keymap in force, and the
+/// viewer says why.
+pub fn keymap_after_write(
+    edits: &[ConfigEdit],
+    config: &Config,
+    alternate_screen: bool,
+) -> Option<AppEv> {
+    if !edits
+        .iter()
+        .any(|edit| edit.key_path.starts_with("tui.keymap."))
+    {
+        return None;
+    }
+    Some(match keymap(config, alternate_screen) {
+        Ok(keymap) => AppEv::Keymap(Box::new(keymap)),
+        Err(error) => AppEv::Screen(ScreenEv::Dialogs(DialogsEv::Retained(vec![
+            keymap_warning(&error),
+        ]))),
+    })
+}
+
+fn keymap_of(config: &TuiKeymap, workspace: bool) -> Result<Keymap, KeymapError> {
+    // A table `serde` cannot write as JSON holds no binding.
+    let value = serde_json::to_value(config).unwrap_or_default();
     Keymap::resolve_for_workspace(&KeymapSpec::from_json(&value), workspace)
-        .map_err(|error| error.to_string())
 }
 
 /// What the config says of cyber access programs (oracle `daybreak_feature_enabled` and the
@@ -608,10 +645,87 @@ mod tests {
             "list": { "move_up": "down" },
         }))
         .expect("a keymap table");
-        let message = keymap_of(&config, false).expect_err("a conflict");
+        let error = keymap_of(&config, false).expect_err("a conflict");
         assert!(
-            message.starts_with("Ambiguous `tui.keymap.list` bindings:"),
-            "{message}"
+            matches!(
+                error,
+                KeymapError::Ambiguous {
+                    scope: "list",
+                    shadows: false,
+                    ..
+                }
+            ),
+            "{error:?}"
+        );
+        // The warning is the view's words of it, in the viewer's `Keymap` source.
+        let warning = keymap_warning(&error);
+        assert_eq!(warning.source, "Keymap");
+        assert!(
+            warning
+                .details
+                .starts_with("Ambiguous `tui.keymap.list` bindings: `move_up` and `move_down`"),
+            "{}",
+            warning.details
+        );
+    }
+
+    async fn config_of(keymap: serde_json::Value) -> Config {
+        let dir = tempfile::tempdir().expect("a directory");
+        let mut config = codex_core::config::ConfigBuilder::default()
+            .codex_home(dir.path().to_path_buf())
+            .fallback_cwd(Some(dir.path().to_path_buf()))
+            .build()
+            .await
+            .expect("a config");
+        config.tui_keymap = serde_json::from_value(keymap).expect("a keymap table");
+        config
+    }
+
+    fn edit(key_path: &str) -> ConfigEdit {
+        ConfigEdit {
+            key_path: key_path.to_string(),
+            value: serde_json::Value::Null,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_written_binding_is_the_live_keymap_and_no_other_write_is() {
+        use codex_tui_core::keymap::Stroke;
+        use codex_tui_core::keymap::actions::LIST_ACCEPT;
+        let config = config_of(serde_json::json!({ "list": { "accept": "ctrl-y" } })).await;
+        let after = keymap_after_write(
+            &[edit("tui.theme"), edit("tui.keymap.list.accept")],
+            &config,
+            false,
+        );
+        let Some(AppEv::Keymap(keymap)) = after else {
+            panic!("the keymap follows the write: {after:?}");
+        };
+        assert_eq!(
+            keymap.singles(LIST_ACCEPT),
+            [Stroke::parse("ctrl-y").expect("a stroke")]
+        );
+        // A write of anything else, or of the table as a whole, reads no keymap.
+        assert!(keymap_after_write(&[edit("tui.theme")], &config, false).is_none());
+        assert!(keymap_after_write(&[edit("tui.keymap")], &config, false).is_none());
+        assert!(keymap_after_write(&[], &config, false).is_none());
+    }
+
+    #[tokio::test]
+    async fn a_file_that_conflicts_after_a_write_keeps_the_keymap_and_warns() {
+        let config = config_of(serde_json::json!({ "list": { "move_up": "down" } })).await;
+        let after = keymap_after_write(&[edit("tui.keymap.list.accept")], &config, false);
+        let Some(AppEv::Screen(ScreenEv::Dialogs(DialogsEv::Retained(warnings)))) = after else {
+            panic!("a warning follows: {after:?}");
+        };
+        assert_eq!(warnings.len(), 1);
+        assert_eq!(warnings[0].source, "Keymap");
+        assert!(
+            warnings[0]
+                .details
+                .starts_with("Ambiguous `tui.keymap.list` bindings:"),
+            "{}",
+            warnings[0].details
         );
     }
 

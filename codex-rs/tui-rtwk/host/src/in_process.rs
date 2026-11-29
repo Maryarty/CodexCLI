@@ -492,11 +492,8 @@ async fn run(
     // defaults stay.
     let keymap = match crate::facts::keymap(&config, alternate_screen) {
         Ok(keymap) => Some(keymap),
-        Err(details) => {
-            warnings.push(Warning {
-                source: "Keymap".to_string(),
-                details,
-            });
+        Err(error) => {
+            warnings.push(crate::facts::keymap_warning(&error));
             None
         }
     };
@@ -1073,8 +1070,13 @@ pub(crate) async fn config_write(
     }: &crate::effects::Link,
 ) -> codex_tui_core::app::effects::Done {
     let (ingress, epoch) = (ingress.clone(), *epoch);
-    let written = crate::settings::write(edits, startup, ids, sender(handle.clone())).await;
+    let written = crate::settings::write(edits.clone(), startup, ids, sender(handle.clone())).await;
     if let Some(config) = &written.config {
+        // A binding `/keymap` wrote is in force at once (no other write reads the keymap again).
+        if let Some(ev) = crate::facts::keymap_after_write(&edits, config, startup.alternate_screen)
+        {
+            emit(&ingress, epoch, ev);
+        }
         let status = crate::facts::status(config).await;
         emit(
             &ingress,

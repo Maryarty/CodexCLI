@@ -332,7 +332,9 @@ pub enum AppEv {
         result: effects::Verified,
     },
     /// The keymap the config makes (`tui.keymap.*`), sent by the host once
-    /// the config is read; until then the built-in defaults hold.
+    /// the config is read, and again once a write of a `/keymap` binding is in the file (the
+    /// oracle swaps `App::keymap` then, not on a changed file); until the first the built-in
+    /// defaults hold.
     Keymap(Box<Keymap>),
     /// A notice for the open conversation (a newer release, the server's other version): it
     /// goes into the history of the shown thread, or of the first one when none is open yet.

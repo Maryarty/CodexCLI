@@ -4,7 +4,7 @@
 //!
 //! The oracle (`tui/src/keymap.rs`, `keymap/chords.rs`, `keymap/leader.rs`)
 //! writes each of these passes once per context by hand; here the passes run
-//! over the catalogue's rows, with the same rules and the same error texts.
+//! over the catalogue's rows, with the same rules; the error texts are the view's (`keymap::strings`).
 
 use std::collections::HashMap;
 use std::fmt;
@@ -25,8 +25,6 @@ const MAX_LEADER_CHORDS: usize = 1024;
 /// The config's keyword for a leader chord: `leader c`.
 const LEADER: &str = "leader ";
 
-const DOCS: &str = "See the Codex keymap documentation for supported actions and examples.";
-
 /// What was wrong with a binding written in the config.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shape {
@@ -38,21 +36,21 @@ pub enum Shape {
     Single,
 }
 
-/// Why a config does not make a keymap; [`Display`](fmt::Display) names the config path and
-/// the next step, as the oracle's text does. The variants carry what the text is made of (the
-/// action, the key, the action that holds it) so a caller can tell the causes apart.
+/// Why a config does not make a keymap. The variants carry what the oracle's text is made of (the
+/// action, the key, the action that holds it, the reserved set), so a caller tells the causes
+/// apart; the words are the view's (`keymap::strings`, ADR-010), core holds none.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum KeymapError {
     /// A binding that does not parse (`parse_configured`).
     Invalid {
         id: ActionId,
-        raw: String,
+        given: String,
         shape: Shape,
     },
     /// `tui.keymap.global.leader` with more than one key.
     LeaderNotSingle,
     /// A leader that does not parse.
-    LeaderInvalid { raw: String },
+    LeaderInvalid { given: String },
     /// A leader that would take plain text input.
     LeaderPlainText { label: String },
     /// A leader of ctrl-z.
@@ -62,8 +60,8 @@ pub enum KeymapError {
         label: String,
         reserved: &'static str,
     },
-    /// More leader chords than `MAX_LEADER_CHORDS`.
-    TooManyLeaderChords,
+    /// More leader chords than `MAX_LEADER_CHORDS`: that is `max`.
+    TooManyLeaderChords { max: usize },
     /// A printable key on an action that sits where text is typed.
     PrintableReserved(ActionId),
     /// Ctrl-z on an action, which suspends the terminal.
@@ -74,9 +72,11 @@ pub enum KeymapError {
     AgentsEditing { name: &'static str },
     /// Ctrl-z on an action of the agents list.
     AgentsCtrlZ { name: &'static str },
-    /// A key the app or the transcript takes for itself.
+    /// A key the app or the transcript takes for itself (`bare`: the scope names its actions
+    /// without their context, as `Ambiguous` does).
     ReservedKey {
         scope: &'static str,
+        bare: bool,
         id: ActionId,
         reserved: &'static str,
     },
@@ -120,182 +120,13 @@ pub enum KeymapError {
     },
 }
 
-impl KeymapError {
-    /// The text the user is shown.
-    pub fn message(&self) -> String {
-        self.to_string()
-    }
-}
-
+/// The cause as code, for a log or a panic (`{error}`): core holds no words, the text the user
+/// reads is the view's (`keymap::strings`).
 impl fmt::Display for KeymapError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            KeymapError::Invalid { id, raw, shape } => {
-                let path = id.config_path();
-                match shape {
-                    Shape::Leader => write!(
-                        f,
-                        "Invalid `{path}` = `{raw}`. Use `leader` followed by one key, such as \
-`leader c`."
-                    ),
-                    Shape::Chord => write!(
-                        f,
-                        "Invalid `{path}` = `{raw}`. Use a single key such as `ctrl-a` or a \
-two-stroke chord such as `ctrl-x ctrl-t`."
-                    ),
-                    Shape::Single => write!(
-                        f,
-                        "Invalid `{path}` = `{raw}`. Use values like `ctrl-a`, `shift-enter`, \
-or `page-down`. {DOCS}"
-                    ),
-                }
-            }
-            KeymapError::LeaderNotSingle => {
-                f.write_str("Invalid `tui.keymap.global.leader`: use a single prefix key.")
-            }
-            KeymapError::LeaderInvalid { raw } => write!(
-                f,
-                "Invalid `tui.keymap.global.leader` = `{raw}`. Use values like \
-`ctrl-a`, `shift-enter`, or `page-down`. {DOCS}"
-            ),
-            KeymapError::LeaderPlainText { label } => write!(
-                f,
-                "Invalid `tui.keymap.global.leader` = `{label}`: use ctrl, alt, super, or a \
-non-character key so ordinary text input is not intercepted. Ctrl-alt characters may be AltGr \
-input on Windows."
-            ),
-            KeymapError::LeaderCtrlZ { label } => write!(
-                f,
-                "Invalid `tui.keymap.global.leader` = `{label}`: ctrl-z is reserved for \
-suspending the terminal on Unix."
-            ),
-            KeymapError::LeaderReserved { label, reserved } => write!(
-                f,
-                "Invalid `tui.keymap.global.leader` = `{label}`: this key is reserved by \
-`{reserved}`."
-            ),
-            KeymapError::TooManyLeaderChords => write!(
-                f,
-                "Too many leader shortcut combinations (maximum {MAX_LEADER_CHORDS}). \
-Reduce `tui.keymap.global.leader` alternatives or `leader ...` bindings."
-            ),
-            KeymapError::PrintableReserved(id) => write!(
-                f,
-                "{}: printable keys are reserved for text input",
-                id.config_path()
-            ),
-            KeymapError::CtrlZReserved(id) => {
-                write!(f, "{}: ctrl-z is reserved for suspend", id.config_path())
-            }
-            KeymapError::OpenAgentsAltGr => f.write_str(
-                "tui.keymap.global.open_agents: AltGr characters are reserved for text input",
-            ),
-            KeymapError::AgentsEditing { name } => write!(
-                f,
-                "tui.keymap.agents.{name}: AltGr and backspace are reserved for editing"
-            ),
-            KeymapError::AgentsCtrlZ { name } => write!(
-                f,
-                "tui.keymap.agents.{name}: ctrl-z is reserved for suspend"
-            ),
-            KeymapError::ReservedKey {
-                scope,
-                id,
-                reserved,
-            } => write!(
-                f,
-                "Ambiguous `tui.keymap.{scope}` bindings: `{}` uses a key reserved by \
-`{reserved}`. Set a different key in `~/.codex/config.toml` and retry. {DOCS}",
-                if *scope == "agents" || *scope == "pager" {
-                    id.name.to_owned()
-                } else {
-                    short_name(*id)
-                }
-            ),
-            KeymapError::Ambiguous {
-                scope,
-                bare,
-                shadows,
-                first,
-                second,
-            } => {
-                let name = |id: ActionId| {
-                    if *bare {
-                        id.name.to_owned()
-                    } else {
-                        short_name(id)
-                    }
-                };
-                let (first, second) = (name(*first), name(*second));
-                write!(f, "Ambiguous `tui.keymap.{scope}` bindings: ")?;
-                if *shadows {
-                    write!(f, "`{first}` shadows `{second}` with the same key")?;
-                } else {
-                    write!(f, "`{first}` and `{second}` use the same key")?;
-                }
-                write!(
-                    f,
-                    ". Set unique keys in `~/.codex/config.toml` and retry. {DOCS}"
-                )
-            }
-            KeymapError::ChordAltGr { id, text } => write!(
-                f,
-                "Invalid `{}` = `{text}`: a ctrl-alt character prefix may be AltGr text \
-input on Windows. Choose a different chord and retry.",
-                id.config_path()
-            ),
-            KeymapError::ChordPlainPrefix { id, text } => write!(
-                f,
-                "Invalid `{}` = `{text}`: a chord prefix outside Vim or the command center \
-must use ctrl, alt, super, or a non-character key so ordinary text input is not intercepted.",
-                id.config_path()
-            ),
-            KeymapError::ChordEsc { id, text } => write!(
-                f,
-                "Ambiguous `{}` = `{text}`: plain `esc` is reserved for cancelling a pending chord.",
-                id.config_path()
-            ),
-            KeymapError::ChordBackspace { id, text } => write!(
-                f,
-                "Invalid `{}` = `{text}`: `backspace` is reserved for editing task input.",
-                id.config_path()
-            ),
-            KeymapError::ChordCtrlZ { id, text } => write!(
-                f,
-                "Ambiguous `{}` = `{text}`: `ctrl-z` is reserved for suspending the terminal \
-on Unix. Choose a different chord and retry.",
-                id.config_path()
-            ),
-            KeymapError::ChordReserved { id, text, reserved } => write!(
-                f,
-                "Ambiguous `{}` = `{text}`: the chord uses the key reserved by \
-`{reserved}`. Choose a different chord and retry.",
-                id.config_path()
-            ),
-            KeymapError::ChordLeaderRepeat { id, text } => write!(
-                f,
-                "Ambiguous `{}` = `{text}`: repeating the leader is reserved for cancellation.",
-                id.config_path()
-            ),
-            KeymapError::ChordShadows { id, text, shadowed } => write!(
-                f,
-                "Ambiguous `{}` = `{text}`: its prefix shadows `{}`. Unbind or remap the \
-existing shortcut before using it as a chord prefix.",
-                id.config_path(),
-                shadowed.config_path()
-            ),
-            KeymapError::ChordTaken { id, text, previous } => write!(
-                f,
-                "Ambiguous `{}` = `{text}`: the same chord is already assigned to \
-`{}`. Choose a unique chord and retry.",
-                id.config_path(),
-                previous.config_path()
-            ),
-        }
+        write!(f, "{self:?}")
     }
 }
-
-impl std::error::Error for KeymapError {}
 
 /// One resolved binding and the text it was written as (`leader c`, `g g`).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -349,7 +180,7 @@ impl Keymap {
     pub fn defaults() -> Keymap {
         match Keymap::resolve(&KeymapSpec::default()) {
             Ok(keymap) => keymap,
-            Err(error) => panic!("built-in keymap defaults must be valid: {error}"),
+            Err(error) => panic!("built-in keymap defaults must be valid: {error:?}"),
         }
     }
 
@@ -547,7 +378,9 @@ impl Keymap {
             .collect();
         let leaders = resolve_leaders(spec, &explicit_prefixes, strict)?;
         if leader_items.len().saturating_mul(leaders.len()) > MAX_LEADER_CHORDS {
-            return Err(KeymapError::TooManyLeaderChords);
+            return Err(KeymapError::TooManyLeaderChords {
+                max: MAX_LEADER_CHORDS,
+            });
         }
         for (row, completion, text) in leader_items {
             for prefix in &leaders {
@@ -753,6 +586,7 @@ impl Keymap {
                 if !allowed {
                     return Err(KeymapError::ReservedKey {
                         scope,
+                        bare: matches!(scope, "agents" | "pager"),
                         id,
                         reserved: reserved_action,
                     });
@@ -922,15 +756,6 @@ impl Keymap {
     }
 }
 
-/// How an action is named in an error of the app scope: global actions bare.
-fn short_name(id: ActionId) -> String {
-    if id.context == Context::Global {
-        id.name.to_owned()
-    } else {
-        format!("{}.{}", id.context.config_name(), id.name)
-    }
-}
-
 fn ambiguous(scope: &Scope, first: ActionId, second: ActionId) -> KeymapError {
     KeymapError::Ambiguous {
         scope: scope.name,
@@ -1003,7 +828,7 @@ fn parse_configured(spec: &KeymapSpec, strict: bool) -> Result<Vec<Parsed>, Keym
                 Err(_) => {
                     return Err(KeymapError::Invalid {
                         id: entry.id,
-                        raw: raw.clone(),
+                        given: raw.clone(),
                         shape: if raw.starts_with(LEADER) {
                             Shape::Leader
                         } else if raw.contains(' ') {
@@ -1039,7 +864,7 @@ fn resolve_leaders(
             for raw in specs {
                 let Some(stroke) = Stroke::parse(raw) else {
                     if strict {
-                        return Err(KeymapError::LeaderInvalid { raw: raw.clone() });
+                        return Err(KeymapError::LeaderInvalid { given: raw.clone() });
                     }
                     continue;
                 };

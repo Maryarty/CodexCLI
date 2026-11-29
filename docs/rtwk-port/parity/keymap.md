@@ -88,15 +88,21 @@ their markers stay, with the reasons rewritten to what is left (`chat_commands_1
 
 ## Departures and debt
 
-- Config diagnostics (`KeymapError`) are the oracle's English text carried into core (23 messages, tested by
-  `core/tests/keymap.rs`). The layers and ADR-010 rules scan single-line `format!` literals, which caught three
-  sites (config path, leader keyword, ambiguity relation: fixed without words in a `format!`); the rest is the same
-  prose in a multi-line `format!` the scanner does not see. Debt: a typed `KeymapError` (variants with the action,
-  key and scope) and its text in a strings table of the host (a task to create: "keymap-error-typed"; this agent
-  has no tm create call).
+- Config diagnostics: `KeymapError` is typed (core holds no text; ADR-010) and the view's table
+  `src/keymap/strings.rs` words each of the 23 causes as the oracle does, byte for byte
+  (`tests/app/keymap_errors.rs`); the host words the startup warning through it
+  (`facts::keymap_warning`), the conflict sheet of `/keymap` through `of(cx)`. Paid (keymap-debt).
 - Scopes are data (a table of what is active together), not per-context hand validation; side-pane actions are
   ignored (the port has no panes).
-- `startup.rs` `ReloadConfig` does not send the keymap again (a changed `tui.keymap` needs a restart).
+- A changed `tui.keymap` (paid, keymap-debt). The oracle does not watch the file: it swaps `App::keymap`
+  once `/keymap` has written a binding (`apply_keymap_capture`, `apply_keymap_clear`), on `/cd`
+  (the working directory's own config) and, for the chat's and the composer's keys only, when a new
+  chat widget is built from the reloaded config (`/new`, `/resume`). Here the host sends `AppEv::Keymap` again
+  after a write of `tui.keymap.*` (`facts::keymap_after_write`, from `in_process::config_write`), the
+  pages follow at once (`tests/app/keymap_live.rs`); a file edited by hand is read at the next start,
+  as the oracle's is. Not done: `/cd` and `/new` do not read the keymap again (the port's config is the
+  session's, one `Keymap` serves the chat and the app, `ReloadConfig` is the onboarding's).
+  `startup.rs` `ReloadConfig` is not a keymap read in the oracle either.
 - Shift on a non-cased character is dropped when naming an rtwk key (`shift+?` is `?`).
 - Labels use the shipped platform form (`stroke_label`); core's `Stroke::label` is the `cfg(test)` glyph form.
 - The rename line binds the list's accept key not at all (the field's own submit takes Enter; a configured other accept key does nothing there) and no chord with a plain prefix (G77 family).

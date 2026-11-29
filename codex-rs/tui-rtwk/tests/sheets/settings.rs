@@ -1291,6 +1291,8 @@ fn keymap_capturing_a_taken_key_opens_the_conflict_sheet() {
         screen.contains("global.open_transcript cannot use `ctrl-l`."),
         "{screen}"
     );
+    // The resolver's reason, in the view's words of the typed error (`keymap::strings`).
+    assert!(screen.contains("Ambiguous `tui.keymap."), "{screen}");
     assert!(screen.contains("Pick another key"), "{screen}");
     assert_eq!(edits(&h), vec![]);
     h.press("enter");
