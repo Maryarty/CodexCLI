@@ -298,11 +298,10 @@ pub(super) fn register_queue_modal(
         None => return None,
     };
     let operation = ModalOperation::new(kind, operation);
-    let address = modal_address(app, thread);
     queue_event(
         app,
         thread,
-        QueueEvent::opening_modal(operation.clone(), address),
+        QueueEvent::opening_modal(operation.clone()),
         fx,
     );
     if active {
@@ -401,6 +400,8 @@ pub(super) fn finish_queue_modal(
                     return Ok(());
                 }
             }
+            // the name is the dialog's own intent (`Naming(Rename)`): nothing to apply here
+            ModalReceipt::Rename(..) => {}
             ModalReceipt::Copy(..) | ModalReceipt::StatusLine(..) => {
                 run(app, fx, |states, cx| {
                     features::apply_modal_choice(states, thread, &mut receipt, cx);

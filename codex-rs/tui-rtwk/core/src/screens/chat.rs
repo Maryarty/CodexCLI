@@ -920,7 +920,7 @@ pub enum ThreadIntent {
     /// `/review <text>` and the review popup's pick: `review/start` inline on
     /// this thread (the oracle's `AppCommand::review`).
     Review(crate::threads::ReviewTarget),
-    /// `/rename`: a name prompt came or went, a name was chosen, the model's title came
+    /// `/rename`: the name dialog asks for a title, a name was chosen, the model's title came
     /// (`threads::naming`, the thread's: `threads::apply` takes it, the screen keeps nothing).
     Naming(crate::threads::naming::Step),
     /// `!cmd` from the composer: a user shell command (the oracle's
@@ -1447,11 +1447,8 @@ pub fn apply_reply(
             part.plan_override.clone_from(session_override);
         }
     }
-    // a steer's and a rename's reply are read by `threads::apply`, never here
-    if !matches!(
-        ctx,
-        Ctx::Steer { .. } | Ctx::ListTerminals { .. } | Ctx::Rename { .. }
-    ) {
+    // a steer's reply is read by `threads::apply`, never here
+    if !matches!(ctx, Ctx::Steer { .. } | Ctx::ListTerminals { .. }) {
         part.error = result.err();
     }
 }

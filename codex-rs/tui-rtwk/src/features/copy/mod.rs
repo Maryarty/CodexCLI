@@ -128,7 +128,9 @@ pub fn supersede_status_copy<S: 'static>(
 
     let supersedes = match outcome {
         Outcome::Open(_) | Outcome::Tier(_) | Outcome::Insert(_) | Outcome::Quit => true,
-        Outcome::Session { intent, .. } => matches!(intent, SessionIntent::Vim),
+        Outcome::Session { intent, .. } => {
+            matches!(intent, SessionIntent::Vim | SessionIntent::Rename { .. })
+        }
         Outcome::Notice(notice) => {
             notice.is_recalled()
                 && !matches!(

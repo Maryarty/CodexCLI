@@ -1069,11 +1069,11 @@ impl Strings {
         match notice {
             Notice::Unrecognized(name) => text(self.unrecognized, name),
             Notice::DisabledDuringTask(c) => text(self.disabled_during_task, c.command()),
+            Notice::UnavailableInSide(SlashCommand::Rename) => self.side_rename.to_string(),
             Notice::UnavailableInSide(c) => text(self.unavailable_in_side, c.command()),
             Notice::TierUnavailableInSide(name) => text(self.unavailable_in_side, name),
             Notice::UnavailableInReview(c) => text(self.unavailable_in_review, c.command()),
             Notice::SessionStarting(c) => text(self.session_starting, c.command()),
-            Notice::RenameInSide => self.side_rename.to_string(),
             Notice::NotAvailable(c) => text(self.not_available, c.command()),
             Notice::ModelStartup => self.model_startup.to_string(),
             Notice::ShellHelp => self.shell_help.to_string(),

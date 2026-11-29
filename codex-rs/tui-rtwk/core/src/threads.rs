@@ -1877,7 +1877,7 @@ impl ThreadCore {
         self.naming.name()
     }
 
-    /// What `/rename` keeps: the prompts, the title suggested, the rename in flight.
+    /// What `/rename` keeps: the title suggested, the rename in flight.
     pub fn naming(&self) -> &naming::Naming {
         &self.naming
     }
@@ -2739,13 +2739,7 @@ pub(crate) fn apply_with_receipt(
     receipt: SubmitReceipt,
 ) {
     let before = model.last_submit;
-    // what holds the queue for a name (a prompt, a rename the server has not said): when the step
-    // lets go of it the queue goes on
-    let naming_held = model.naming.holds_queue();
     apply_ev(model, ev, fx);
-    if naming_held && !model.naming.holds_queue() && !model.busy() {
-        send_next(model, fx);
-    }
     if receipt == SubmitReceipt::Composer && before != model.last_submit {
         model.composer_submit = model.last_submit;
     }
@@ -2784,7 +2778,6 @@ fn apply_ev(model: &mut ThreadModel, ev: ThreadEv, fx: &mut ThreadFx<'_>) {
             safety::SafetyEv::RetryLifecycle(safety::RetryLifecycle::RetireOffer),
             fx,
         );
-        naming::connection_lost(model);
         model.slots.voice.retire(fx);
         model.core.transcript.voice_replay = Rc::default();
     }

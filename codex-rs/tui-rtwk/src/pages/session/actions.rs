@@ -336,9 +336,9 @@ pub(super) fn run(
         }
         Outcome::Session {
             command,
-            intent: SessionIntent::Rename { name: None },
+            intent: SessionIntent::Rename { name },
         } => {
-            *ran = Some(super::rename::open(cx, &thread, command));
+            *ran = super::rename::run(cx, hs, &thread, name, command, deferred);
             record(cx);
             clear_sent(&w.ui);
         }

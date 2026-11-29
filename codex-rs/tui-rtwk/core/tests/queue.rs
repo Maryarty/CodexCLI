@@ -663,6 +663,61 @@ fn an_unopened_modal_releases_its_queue_without_applying_a_selection() {
     );
 }
 
+/// A queued bare `/rename` (oracle `queued_bare_rename_drains_next_input_after_name_update`): the
+/// queue waits while the name dialog is open and goes on when it closes, as for every queued modal.
+/// The page says the dialog opens with the hold the queue issued (`DueCommand::rename_hold`) and
+/// finishes it when the dialog is gone.
+#[test]
+fn a_queued_bare_rename_holds_the_queue_until_its_dialog_closes() {
+    let mut app = running();
+    tab(&mut app, "/rename", false);
+    tab(&mut app, "after rename", false);
+    assert!(started_texts(&notify(&mut app, turn_completed(T, "turn-1"))).is_empty());
+    let hold = thread(&app)
+        .due_command()
+        .expect("the queued rename is due")
+        .rename_hold();
+    assert!(matches!(hold, ModalOperation::Rename(_)));
+    modal_receipt(&mut app, T, QueueEvent::opening_modal(hold.clone()));
+    assert!(thread(&app).due_command().is_none(), "the opening took it");
+    assert!(started_texts(&intent(&mut app, chat::ThreadIntent::QueueResume)).is_empty());
+
+    let closed = modal_receipt(
+        &mut app,
+        T,
+        QueueEvent::ModalFinished(hold.clone().cancelled()),
+    );
+    assert_eq!(started_texts(&closed), ["after rename"]);
+    assert!(
+        modal_receipt(&mut app, T, QueueEvent::ModalFinished(hold.cancelled()))
+            .commands()
+            .is_empty(),
+        "a hold is finished once"
+    );
+}
+
+/// The conversation on show changes while the name dialog is open: the dialog still closes the
+/// hold it was given, and only that.
+#[test]
+fn a_rename_dialog_left_open_by_a_thread_switch_still_releases_its_queue() {
+    let mut app = running();
+    tab(&mut app, "/rename", false);
+    tab(&mut app, "after switching", false);
+    notify(&mut app, turn_completed(T, "turn-1"));
+    let hold = thread(&app).due_command().expect("due").rename_hold();
+    modal_receipt(&mut app, T, QueueEvent::opening_modal(hold.clone()));
+
+    open_listed_thread(&mut app, "thread-2");
+    run(
+        &mut app,
+        AppEv::Intent(Intent::OpenThread(ThreadId::new(T))),
+    );
+    assert!(started_texts(&intent(&mut app, chat::ThreadIntent::QueueResume)).is_empty());
+
+    let closed = modal_receipt(&mut app, T, QueueEvent::ModalFinished(hold.cancelled()));
+    assert_eq!(started_texts(&closed), ["after switching"]);
+}
+
 #[test]
 fn a_modal_result_only_settles_the_queue_of_its_original_thread() {
     const B: &str = "thread-2";

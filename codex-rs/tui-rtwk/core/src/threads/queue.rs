@@ -173,11 +173,10 @@ pub enum QueueEvent {
     ModalAcknowledged(ModalAcknowledged),
 }
 
-/// Issued only by the queue owner before asking the UI to show a modal.
+/// The queue owner (or the page that runs the command it issued) says a modal opens.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ModalOpening {
     operation: ModalOperation,
-    address: Address,
 }
 
 /// The app observed the displayed conversation change.
@@ -193,8 +192,9 @@ pub struct ModalApplying(ModalOperation);
 pub struct ModalAcknowledged(ModalOperation);
 
 impl QueueEvent {
-    pub(crate) fn opening_modal(operation: ModalOperation, address: Address) -> Self {
-        Self::ModalOpening(ModalOpening { operation, address })
+    /// The modal of `operation` is opening: the queue holds until it is finished.
+    pub fn opening_modal(operation: ModalOperation) -> Self {
+        Self::ModalOpening(ModalOpening { operation })
     }
 
     pub(crate) fn modal_owner_left() -> Self {
@@ -338,6 +338,13 @@ impl DueCommand {
         })
     }
 
+    /// The queued `/rename` opens its name dialog: the hold the queue keeps until the dialog
+    /// closes (`ModalKind::Rename`, the protocol of every queued modal). A typed `/rename` has
+    /// none (oracle: only the queue's drain looks at an open popup).
+    pub fn rename_hold(&self) -> ModalOperation {
+        ModalOperation::new(ModalKind::Rename, self.operation.clone())
+    }
+
     pub(crate) fn opening_model_picker(&self) -> QueueEvent {
         QueueEvent::Ran(QueueRan {
             operation: self.operation.clone(),
@@ -445,8 +452,8 @@ pub(super) fn apply(
         // The screen ran the queued command it was handed: the rule of the next item reads what
         // it opened (`submit_queued_slash_prompt`).
         Chat::QueueEvent(event) => match event {
-            QueueEvent::ModalOpening(ModalOpening { operation, address }) => {
-                let kind = operation.kind();
+            QueueEvent::ModalOpening(ModalOpening { operation }) => {
+                let (kind, address) = (operation.kind(), fx.address());
                 let operation = operation.operation();
                 if model.id() == operation.thread() {
                     model
@@ -634,7 +641,6 @@ pub(super) fn send_next(model: &mut ThreadModel, fx: &mut ThreadFx<'_>) {
         || model.recovered
         || model.due.is_some()
         || !model.queue_modals.is_empty()
-        || model.naming.holds_queue()
         || model.slots.chat.is_compacting()
     {
         return;

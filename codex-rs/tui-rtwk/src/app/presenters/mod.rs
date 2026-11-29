@@ -350,6 +350,8 @@ fn show_queue_modal(
             options,
             move |app, answer, _| finish_queue_modal(app, ModalReceipt::Preset(token, answer)),
         )),
+        // the chat page shows the name dialog of `/rename` and finishes its hold itself
+        ModalOperation::Rename(_) => return,
     };
     if dialog.retain(true) {
         app.ui

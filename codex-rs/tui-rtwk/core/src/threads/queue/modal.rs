@@ -62,6 +62,8 @@ pub(crate) enum ModalKind {
     Permissions,
     Apps,
     Preset,
+    /// The name dialog of a queued `/rename`: it takes no choice, the dialog's close is its end.
+    Rename,
 }
 
 /// An operation issued by the queue owner. `C` fixes the result type of the native dialog.
@@ -92,6 +94,7 @@ pub enum ModalOperation {
     Permissions(ModalToken<permissions::Selection>),
     Apps(ModalToken<apps::ModalChoice>),
     Preset(ModalToken<quick_dials::Write>),
+    Rename(ModalToken<()>),
 }
 
 impl ModalOperation {
@@ -102,6 +105,7 @@ impl ModalOperation {
             ModalKind::Permissions => Self::Permissions(ModalToken::new(operation)),
             ModalKind::Apps => Self::Apps(ModalToken::new(operation)),
             ModalKind::Preset => Self::Preset(ModalToken::new(operation)),
+            ModalKind::Rename => Self::Rename(ModalToken::new(operation)),
         }
     }
 
@@ -116,6 +120,7 @@ impl ModalOperation {
             Self::Permissions(token) => ModalReceipt::Permissions(token, None),
             Self::Apps(token) => ModalReceipt::Apps(token, None),
             Self::Preset(token) => ModalReceipt::Preset(token, None),
+            Self::Rename(token) => ModalReceipt::Rename(token, None),
         }
     }
 
@@ -126,6 +131,7 @@ impl ModalOperation {
             Self::Permissions(token) => &token.operation,
             Self::Apps(token) => &token.operation,
             Self::Preset(token) => &token.operation,
+            Self::Rename(token) => &token.operation,
         }
     }
 
@@ -136,6 +142,7 @@ impl ModalOperation {
             Self::Permissions(_) => ModalKind::Permissions,
             Self::Apps(_) => ModalKind::Apps,
             Self::Preset(_) => ModalKind::Preset,
+            Self::Rename(_) => ModalKind::Rename,
         }
     }
 }
@@ -151,6 +158,7 @@ pub enum ModalReceipt {
     ),
     Apps(ModalToken<apps::ModalChoice>, Option<apps::ModalChoice>),
     Preset(ModalToken<quick_dials::Write>, Option<quick_dials::Write>),
+    Rename(ModalToken<()>, Option<()>),
 }
 
 impl ModalReceipt {
@@ -161,6 +169,7 @@ impl ModalReceipt {
             Self::Permissions(token, _) => ModalOperation::Permissions(token.clone()),
             Self::Apps(token, _) => ModalOperation::Apps(token.clone()),
             Self::Preset(token, _) => ModalOperation::Preset(token.clone()),
+            Self::Rename(token, _) => ModalOperation::Rename(token.clone()),
         }
     }
 
@@ -175,6 +184,7 @@ impl ModalReceipt {
             Self::Permissions(token, _) => &token.operation,
             Self::Apps(token, _) => &token.operation,
             Self::Preset(token, _) => &token.operation,
+            Self::Rename(token, _) => &token.operation,
         }
     }
 
@@ -185,6 +195,7 @@ impl ModalReceipt {
             Self::Permissions(..) => ModalKind::Permissions,
             Self::Apps(..) => ModalKind::Apps,
             Self::Preset(..) => ModalKind::Preset,
+            Self::Rename(..) => ModalKind::Rename,
         }
     }
 }

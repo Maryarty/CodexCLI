@@ -1,9 +1,10 @@
 //! The thread's name and `/rename` (oracle `chatwidget/interaction.rs` `show_rename_prompt`,
 //! `app/thread_title.rs`). The name is a fact of the conversation, so the thread keeps it, not a
 //! screen. ADR-013: the dialog, its field and its words are the UI's (`pages/session/rename`);
-//! the thread keeps what IO needs of them: that a name prompt is open (the queue waits), the
-//! title the model suggested for the newest prompt, and the rename in flight (the queue waits for
-//! the server to say the name; only the newest rename names the thread).
+//! the thread keeps what IO needs of them: the title the model suggested for the newest ask (a
+//! request record, `Remote`, under its ask number) and the rename in flight (only the newest
+//! rename names the thread). What waits for the dialog is not here: a queued `/rename` holds the
+//! queue as every queued modal does (`queue::ModalKind::Rename`).
 //!
 //! The one writer is `threads::apply`: the chat's event door carries the server's name
 //! (`chat::ThreadEv::Metadata`, `Name`: taken here before the screen sees them) and the chat's
@@ -12,45 +13,42 @@
 pub mod title;
 
 use super::{Failure, ThreadEv, ThreadFx, ThreadModel};
+use crate::features::Remote;
 use crate::rpc::RpcError;
 use crate::screens::{ScreenThreadEv, ScreenThreadIntent, chat};
 
 /// What the thread is told of naming.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Step {
-    /// A name prompt opened: it holds the queue and the model is asked for a title.
-    Open,
-    /// A name prompt closed, submitted or not.
-    Close,
-    /// The name chosen (`/rename <name>`, a prompt's Enter): the server is told.
+    /// The name dialog is about to show: the model is asked for a title.
+    Suggest,
+    /// The name chosen (`/rename <name>`, the dialog's Enter): the server is told.
     Rename(String),
-    /// The model's title for the prompt of `epoch`; none when nothing came out of it.
+    /// The model's title for the ask of `epoch`; none when nothing came out of it.
     Suggested { epoch: u64, title: Option<String> },
 }
 
-/// What the newest prompt shows of its title suggestion.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub enum Suggestion {
-    /// The model has not answered.
-    #[default]
-    Waiting,
-    /// The answer: the title, or nothing.
-    Said(Option<String>),
-}
-
 /// The thread's name and what naming it keeps.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Naming {
     name: Option<String>,
-    /// The name prompts that are open: while there is one the queue waits.
-    prompts: u32,
-    /// The newest prompt: a title asked for an earlier one is not for this one.
+    /// The newest ask for a title: an answer to an earlier one is not for this one.
     epoch: u64,
-    suggestion: Suggestion,
-    /// The rename a prompt submitted: the queue waits until the server says its name or answers.
-    awaited: Option<(u64, String)>,
+    /// The title of the newest ask: loading until the model answers, then the title or none.
+    title: Remote<Option<String>>,
     /// The renames asked so far: only the newest one names the thread.
     requests: u64,
+}
+
+impl Default for Naming {
+    fn default() -> Self {
+        Self {
+            name: None,
+            epoch: 0,
+            title: Remote::loading(),
+            requests: 0,
+        }
+    }
 }
 
 impl Naming {
@@ -58,17 +56,14 @@ impl Naming {
         self.name.as_deref()
     }
 
-    pub fn holds_queue(&self) -> bool {
-        self.prompts > 0 || self.awaited.is_some()
-    }
-
-    /// The newest prompt (the title the app asks for is told it).
+    /// The newest ask for a title (the title the app asks for is told it).
     pub fn epoch(&self) -> u64 {
         self.epoch
     }
 
-    pub fn suggestion(&self) -> &Suggestion {
-        &self.suggestion
+    /// The title the model suggested for the newest ask.
+    pub fn title(&self) -> &Remote<Option<String>> {
+        &self.title
     }
 }
 
@@ -77,33 +72,19 @@ pub fn normalize(name: &str) -> Option<String> {
     Some(name.trim().to_owned()).filter(|name| !name.is_empty())
 }
 
-/// The names the server says: the thread's opening and `thread/name/updated`. The server saying
-/// the name a prompt submitted is the end of the queue's wait for it.
+/// The names the server says: the thread's opening and `thread/name/updated`.
 pub(super) fn observe(model: &mut ThreadModel, ev: &ThreadEv) {
-    let ThreadEv::Screen(ScreenThreadEv::Chat(ev)) = ev else {
-        return;
-    };
-    let naming = &mut model.core.naming;
-    match ev {
-        chat::ThreadEv::Metadata { name, .. } => naming.name.clone_from(name),
-        chat::ThreadEv::Name(name) => {
-            naming
-                .awaited
-                .take_if(|(_, asked)| Some(asked.as_str()) == name.as_deref());
-            naming.name.clone_from(name);
-        }
-        _ => {}
+    if let ThreadEv::Screen(ScreenThreadEv::Chat(
+        chat::ThreadEv::Metadata { name, .. } | chat::ThreadEv::Name(name),
+    )) = ev
+    {
+        model.core.naming.name.clone_from(name);
     }
 }
 
-/// The transport is gone: what was asked of it will not be answered.
-pub(super) fn connection_lost(model: &mut ThreadModel) {
-    model.core.naming.awaited = None;
-}
-
 /// The naming steps of the chat's intents; the caller receives every other intent untouched
-/// (ADR-012). A prompt that comes and goes lets the queue go even where another process writes
-/// the thread; a rename is the writer's.
+/// (ADR-012). A title is asked for wherever another process writes the thread; a rename is the
+/// writer's.
 pub(super) fn take(
     model: &mut ThreadModel,
     intent: ScreenThreadIntent,
@@ -121,15 +102,13 @@ pub(super) fn take(
 fn apply(model: &mut ThreadModel, step: Step, fx: &mut ThreadFx<'_>) {
     let naming = &mut model.core.naming;
     match step {
-        Step::Open => {
-            naming.prompts += 1;
+        Step::Suggest => {
             naming.epoch += 1;
-            naming.suggestion = Suggestion::Waiting;
+            naming.title = Remote::loading();
         }
-        Step::Close => naming.prompts = naming.prompts.saturating_sub(1),
         Step::Suggested { epoch, title } => {
-            if naming.prompts > 0 && epoch == naming.epoch {
-                naming.suggestion = Suggestion::Said(title);
+            if epoch == naming.epoch {
+                naming.title = Remote::Ready(title);
             }
         }
         Step::Rename(name) => {
@@ -137,12 +116,8 @@ fn apply(model: &mut ThreadModel, step: Step, fx: &mut ThreadFx<'_>) {
                 return;
             };
             naming.requests += 1;
-            let request = naming.requests;
-            if naming.prompts > 0 {
-                naming.awaited = Some((request, name.clone()));
-            }
             let ctx = chat::Ctx::Rename {
-                request,
+                request: naming.requests,
                 name: name.clone(),
             };
             fx.request(ctx, chat::Command::Rename(name));
@@ -150,8 +125,8 @@ fn apply(model: &mut ThreadModel, step: Step, fx: &mut ThreadFx<'_>) {
     }
 }
 
-/// `thread/name/set` was answered: the queue stops waiting for it, and the thread has the name
-/// when the server took it and no newer rename was asked since; a refusal is the thread's failure.
+/// `thread/name/set` was answered: the thread has the name when the server took it and no newer
+/// rename was asked since; a refusal is the thread's failure. The one place the reply is read.
 pub(super) fn answered(
     model: &mut ThreadModel,
     request: u64,
@@ -159,7 +134,6 @@ pub(super) fn answered(
     result: Result<(), RpcError>,
 ) {
     let naming = &mut model.core.naming;
-    naming.awaited.take_if(|(asked, _)| *asked == request);
     match result {
         Ok(()) if naming.requests == request => naming.name = Some(name),
         Ok(()) => {}

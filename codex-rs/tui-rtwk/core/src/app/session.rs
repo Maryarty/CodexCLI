@@ -393,13 +393,8 @@ pub(super) fn session_intent(
             super::select::intent(app, Intent::PermissionsArgs { args, current }, fx);
         }
         // `/vim`: modal editing of the draft is UI state (the page toggles it and says so).
-        S::Vim => {}
-        // `/rename <name>`; a bare `/rename` is the page's name prompt
-        S::Rename { name } => {
-            if let (Some(name), Some(thread)) = (name, source) {
-                super::naming::rename(app, &thread, name, fx);
-            }
-        }
+        // `/rename`: the page decides between its dialog and the name given, and tells the thread.
+        S::Vim | S::Rename { .. } => {}
         // `/worktree`: the sheet of the worktree pickers (`show_managed_worktree_picker`), over
         // the thread's working directory. A local Git repository is what the host knows (the
         // flag that lists the command stands for it until the host says).

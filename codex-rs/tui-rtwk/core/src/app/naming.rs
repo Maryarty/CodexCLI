@@ -1,7 +1,7 @@
-//! `/rename`'s title suggestion (oracle `app/thread_title.rs` `suggest_thread_name`): a name prompt
-//! opened is applied to the thread (`threads::naming`), and the model is asked for a title from the
-//! thread's recent messages in one structured turn; the answer is a step of the same thread. The
-//! prompt itself, its field and what the user typed are the UI's.
+//! `/rename`'s title suggestion (oracle `app/thread_title.rs` `suggest_thread_name`): the name
+//! dialog asks (`Step::Suggest`, applied to the thread by `threads::naming`) and the model is
+//! asked for a title from the thread's recent messages in one structured turn; the answer is a
+//! step of the same thread. The dialog itself, its field and what the user typed are the UI's.
 
 use super::structured::{self, Owner};
 use super::{AppFx, CodexApp, apply_thread};
@@ -12,9 +12,9 @@ use crate::threads::structured::{Kind, StructuredTurn};
 use crate::threads::{Item, MessagePhase, ThreadEv};
 use codex_protocol::openai_models::ReasoningEffort;
 
-/// A name prompt opened on `thread`: it holds the queue and its title is asked for.
-pub(super) fn open(app: &mut CodexApp, thread: &ThreadId, fx: &mut AppFx) {
-    step(app, thread, Step::Open, fx);
+/// The name dialog of `thread` asks for a title.
+pub(super) fn suggest(app: &mut CodexApp, thread: &ThreadId, fx: &mut AppFx) {
+    step(app, thread, Step::Suggest, fx);
     let Some(held) = app.threads.get(thread) else {
         return;
     };
@@ -47,8 +47,7 @@ pub(super) fn title_done(
     step(app, thread, Step::Suggested { epoch, title }, fx);
 }
 
-/// `/rename <name>`, a submitted prompt, `/new <name>` once the thread started: the name is
-/// chosen.
+/// `/new <name>` once the thread started: the name is chosen (`/rename` is the page's).
 pub(super) fn rename(app: &mut CodexApp, thread: &ThreadId, name: String, fx: &mut AppFx) {
     step(app, thread, Step::Rename(name), fx);
 }

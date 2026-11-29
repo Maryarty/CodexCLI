@@ -330,9 +330,10 @@ fn queued_bare_rename_drains_next_input_after_name_update() {
         } else {
             s.paste("Queued rename").keys("enter");
             s.assert_set_names(&["Queued rename"]);
-            s.assert_no_turn();
+            // the dialog is gone: the queue goes on (`on_modal_or_popup_closed`), the oracle does
+            // not wait for the server to say the name
+            s.assert_turn_texts(&["hello after rename"]);
             s.feed(r#"{"step":"notify","message":{"method":"thread/name/updated","params":{"threadId":"thread-1","threadName":"Earlier suggestion"}}}"#);
-            s.assert_no_turn();
 
             let request = s.asked_rename("Queued rename").expect("the rename request");
             match settlement {

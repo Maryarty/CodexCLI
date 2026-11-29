@@ -3570,8 +3570,8 @@ fn apply_intent(app: &mut CodexApp, intent: Intent, fx: &mut AppFx) {
         Intent::ThreadScreen {
             thread,
             intent:
-                ScreenThreadIntent::Chat(chat::ThreadIntent::Naming(threads::naming::Step::Open)),
-        } => naming::open(app, &thread, fx),
+                ScreenThreadIntent::Chat(chat::ThreadIntent::Naming(threads::naming::Step::Suggest)),
+        } => naming::suggest(app, &thread, fx),
         Intent::ThreadScreen { thread, intent } => {
             if let Err(intent) = features::finish_queue_modal(app, &thread, intent, fx) {
                 apply_thread(app, &thread, ThreadEv::ScreenIntent(intent), fx);

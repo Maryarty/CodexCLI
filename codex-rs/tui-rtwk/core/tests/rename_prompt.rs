@@ -1,11 +1,12 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 //! `/rename` (oracle `chatwidget/interaction.rs` `show_rename_prompt`, `app/thread_title.rs`): an
-//! ordinary typed action of the thread (`threads::naming`), not a feature slice. The prompt is the
-//! UI's (its field, its prefill and whether the user typed are its own); it tells the thread when
-//! it is open (the queue waits and the model is asked for a title), when it is gone, and the name
-//! chosen. A name renames through `thread/name/set`, a refusal is the thread's failure, and a side
-//! conversation cannot be renamed (the dispatch says so). The words are the view's: these tests
+//! ordinary typed action of the thread (`threads::naming`), not a feature slice. The dialog is the
+//! UI's (its field, its prefill and whether the user typed are its own); it asks the thread for a
+//! title when it shows and tells it the name chosen (the page decides between the dialog and a
+//! name given: `/rename` is no app intent). A name renames through `thread/name/set`, a refusal
+//! is the thread's failure, and a side conversation cannot be renamed (the dispatch says so). What
+//! a queued `/rename` holds is the queue's (`queue.rs`). The words are the view's: these tests
 //! read the data.
 
 use codex_app_server_protocol::{ServerNotification, ThreadNameUpdatedNotification};
@@ -15,13 +16,14 @@ use codex_tui_core::app::{
 use codex_tui_core::commands::{
     DispatchCx, Notice, Outcome, SessionIntent, SlashCommand, dispatch_command,
 };
+use codex_tui_core::features::Remote;
 use codex_tui_core::ids::{ThreadId, Ticket};
 use codex_tui_core::protocol::reply_from_server;
 use codex_tui_core::rpc::{Address, Reply};
 use codex_tui_core::screens::{ScreenCommand, ScreenEv, ScreenIntent, ScreenThreadIntent, chat};
-use codex_tui_core::threads::naming::{Step, Suggestion};
+use codex_tui_core::threads::naming::Step;
 use codex_tui_core::threads::structured::Kind;
-use codex_tui_core::threads::{Failure, ThreadAsk, UserMessage};
+use codex_tui_core::threads::{Failure, ThreadAsk};
 use pretty_assertions::assert_eq;
 use serde_json::json;
 
@@ -64,21 +66,12 @@ fn named(app: &mut CodexApp, name: &str) {
     run(app, AppEv::Backend(BackendEv::Notification(Box::new(note))));
 }
 
-/// `/rename <name>` typed in the thread.
+/// `/rename <name>` typed in the thread: the page tells the thread the name.
 fn rename(app: &mut CodexApp, name: &str) -> AppFx {
-    run(
-        app,
-        AppEv::Intent(Intent::Screen(ScreenIntent::Chat(chat::Intent::Session {
-            thread: Some(ThreadId::new(T)),
-            command: SlashCommand::Rename,
-            intent: SessionIntent::Rename {
-                name: Some(name.to_owned()),
-            },
-        }))),
-    )
+    tell(app, T, Step::Rename(name.to_owned()))
 }
 
-/// What the name prompt of the UI tells the thread.
+/// What the name dialog of the UI tells the thread.
 fn tell(app: &mut CodexApp, thread: &str, step: Step) -> AppFx {
     run(
         app,
@@ -89,29 +82,26 @@ fn tell(app: &mut CodexApp, thread: &str, step: Step) -> AppFx {
     )
 }
 
-/// The prompt is up: the thread holds its queue and the model is asked for a title.
+/// The dialog shows: the model is asked for a title.
 fn open_prompt(app: &mut CodexApp) -> AppFx {
-    tell(app, T, Step::Open)
+    tell(app, T, Step::Suggest)
 }
 
-fn close_prompt(app: &mut CodexApp) {
-    tell(app, T, Step::Close);
+/// What the thread keeps of the title for the newest ask.
+fn suggestion(app: &CodexApp) -> Remote<Option<String>> {
+    app.active_thread().naming().title().clone()
 }
 
-/// The user submits the prompt: the name, then the prompt is gone.
-fn submit(app: &mut CodexApp, name: &str) -> AppFx {
-    let fx = tell(app, T, Step::Rename(name.to_owned()));
-    close_prompt(app);
-    fx
+fn said(title: &str) -> Remote<Option<String>> {
+    Remote::Ready(Some(title.to_owned()))
 }
 
-/// What the thread keeps of the suggestion for the newest prompt.
-fn suggestion(app: &CodexApp) -> Suggestion {
-    app.active_thread().naming().suggestion().clone()
+fn waiting() -> Remote<Option<String>> {
+    Remote::loading()
 }
 
-fn said(title: &str) -> Suggestion {
-    Suggestion::Said(Some(title.to_owned()))
+fn nothing() -> Remote<Option<String>> {
+    Remote::Ready(None)
 }
 
 /// A conversation to name the thread by: one exchange.
@@ -182,15 +172,14 @@ fn thread_name<'a>(app: &'a CodexApp, id: &str) -> Option<&'a str> {
 }
 
 #[test]
-fn the_prompt_being_up_asks_for_a_suggestion_and_holds_the_queue() {
+fn the_dialog_showing_asks_for_a_suggestion() {
     let (app, fx) = prompted();
     assert!(
         matches!(the_ask(&fx).1, ThreadAsk::McpServers { .. }),
         "{:?}",
         fx.commands()
     );
-    assert_eq!(suggestion(&app), Suggestion::Waiting);
-    assert!(app.active_thread().naming().holds_queue());
+    assert_eq!(suggestion(&app), waiting());
 }
 
 #[test]
@@ -302,17 +291,17 @@ fn a_generator_with_nothing_to_say_is_an_answer_without_a_title() {
     ] {
         let (mut app, fx) = prompted();
         suggested(&mut app, &fx, answer);
-        assert_eq!(suggestion(&app), Suggestion::Said(None), "{answer}");
+        assert_eq!(suggestion(&app), nothing(), "{answer}");
     }
     let (mut app, fx) = prompted();
     walk(&mut app, &fx, json!({}));
     let fx = ends(&mut app, "failed");
     assert_eq!(unsubscribes(&fx), [TEMP]);
-    assert_eq!(suggestion(&app), Suggestion::Said(None));
+    assert_eq!(suggestion(&app), nothing());
     let (mut app, fx) = prompted();
     let (ticket, _) = the_ask(&fx);
     crate::structured_turn::refuse(&mut app, ticket, "no server");
-    assert_eq!(suggestion(&app), Suggestion::Said(None));
+    assert_eq!(suggestion(&app), nothing());
 }
 
 /// `suggest_thread_name`: a conversation with nothing to name it by has no suggestion, and the
@@ -322,7 +311,7 @@ fn a_conversation_with_nothing_to_name_it_by_has_no_suggestion() {
     let mut app = ready();
     let fx = open_prompt(&mut app);
     assert_eq!(thread_asks(&fx), vec![]);
-    assert_eq!(suggestion(&app), Suggestion::Said(None));
+    assert_eq!(suggestion(&app), nothing());
     // commentary is not a substantive message
     stream(
         &mut app,
@@ -330,10 +319,9 @@ fn a_conversation_with_nothing_to_name_it_by_has_no_suggestion() {
         "completedAtMs": 0, "startedAtMs": 0,
         "item": {"type": "agentMessage", "id": "c1", "text": "thinking", "phase": "commentary"}}}),
     );
-    close_prompt(&mut app);
     let fx = open_prompt(&mut app);
     assert_eq!(thread_asks(&fx), vec![]);
-    assert_eq!(suggestion(&app), Suggestion::Said(None));
+    assert_eq!(suggestion(&app), nothing());
 }
 
 /// `cloud_conversations_skip_tui_generated_titles`: the cloud owns the name of its conversations.
@@ -372,30 +360,14 @@ fn a_cloud_conversation_has_no_suggestion() {
         AppEv::Backend(BackendEv::Notification(Box::new(note))),
         &mut fx,
     );
-    let fx = tell(&mut app, "cloud-1", Step::Open);
+    let fx = tell(&mut app, "cloud-1", Step::Suggest);
     assert_eq!(
         thread_asks(&fx),
         vec![],
         "the cloud names its own conversations"
     );
     let cloud = app.thread(&ThreadId::new("cloud-1")).expect("the thread");
-    assert_eq!(cloud.naming().suggestion(), &Suggestion::Said(None));
-}
-
-#[test]
-fn a_late_answer_after_the_prompt_closed_goes_nowhere() {
-    let (mut app, fx) = prompted();
-    walk(&mut app, &fx, json!({}));
-    close_prompt(&mut app);
-    assert!(!app.active_thread().naming().holds_queue());
-    says(&mut app, r#"{"title": "Late"}"#);
-    let fx = ends(&mut app, "completed");
-    assert_eq!(suggestion(&app), Suggestion::Waiting);
-    assert_eq!(
-        unsubscribes(&fx),
-        [TEMP],
-        "the temporary thread is let go all the same"
-    );
+    assert_eq!(cloud.naming().title(), &nothing());
 }
 
 /// O4: the answer of the first request is told from the second's by its epoch: a prompt closed and
@@ -404,37 +376,21 @@ fn a_late_answer_after_the_prompt_closed_goes_nowhere() {
 fn a_prompt_opened_again_does_not_take_the_earlier_answer() {
     let (mut app, first) = prompted();
     walk_in(&mut app, &first, json!({}), "temp-a", "turn-a");
-    close_prompt(&mut app);
     let second = open_title(&mut app);
     walk_in(&mut app, &second, json!({}), "temp-b", "turn-b");
     says_in(&mut app, "temp-a", "turn-a", r#"{"title": "Stale"}"#);
     ends_in(&mut app, "temp-a", "turn-a", "completed");
-    assert_eq!(suggestion(&app), Suggestion::Waiting);
+    assert_eq!(suggestion(&app), waiting());
     says_in(&mut app, "temp-b", "turn-b", r#"{"title": "Fresh"}"#);
     ends_in(&mut app, "temp-b", "turn-b", "completed");
     assert_eq!(suggestion(&app), said("Fresh"));
 }
 
 #[test]
-fn closing_an_earlier_prompt_does_not_cancel_its_replacement() {
-    let mut app = ready();
-    open_prompt(&mut app);
-    open_prompt(&mut app);
-    close_prompt(&mut app);
-    assert!(
-        app.active_thread().naming().holds_queue(),
-        "the replacement is still open"
-    );
-    assert_eq!(suggestion(&app), Suggestion::Said(None));
-    let fx = submit(&mut app, "New name");
-    assert_eq!(renamed_to(&fx), Some("New name".to_owned()));
-}
-
-#[test]
 fn a_submit_renames_the_thread_with_the_trimmed_name() {
     let mut app = ready();
     open_prompt(&mut app);
-    let fx = submit(&mut app, "  Fresh name \n");
+    let fx = rename(&mut app, "  Fresh name \n");
     assert_eq!(renamed_to(&fx), Some("Fresh name".to_owned()));
 }
 
@@ -442,9 +398,8 @@ fn a_submit_renames_the_thread_with_the_trimmed_name() {
 fn a_blank_name_renames_nothing() {
     let mut app = ready();
     open_prompt(&mut app);
-    let fx = submit(&mut app, "   ");
+    let fx = rename(&mut app, "   ");
     assert_eq!(renamed_to(&fx), None);
-    assert!(!app.active_thread().naming().holds_queue());
 }
 
 #[test]
@@ -457,7 +412,7 @@ fn a_side_conversation_cannot_be_renamed() {
     for args in ["", "Name"] {
         assert_eq!(
             dispatch_command(SlashCommand::Rename, args, &cx),
-            Outcome::Notice(Notice::RenameInSide),
+            Outcome::Notice(Notice::UnavailableInSide(SlashCommand::Rename)),
             "{args:?}"
         );
     }
@@ -477,7 +432,6 @@ fn a_rename_with_a_name_still_renames_directly() {
     let mut app = ready();
     let fx = rename(&mut app, "Direct");
     assert_eq!(renamed_to(&fx), Some("Direct".to_owned()));
-    assert!(!app.active_thread().naming().holds_queue());
 }
 
 fn new_conversation(app: &mut CodexApp, thread: &str, name: Option<&str>) -> AppFx {
@@ -624,49 +578,4 @@ fn a_matching_notification_does_not_retire_the_pending_rename() {
     let ack = wire_ack(&app, command, address);
     assert!(app.ingest(ack).is_some());
     assert_eq!(thread_name(&app, T), Some("Confirmed"));
-}
-
-#[test]
-fn a_direct_ack_preserves_a_prompts_queue_hold() {
-    let mut app = ready();
-    named(&mut app, "Initial");
-    open_prompt(&mut app);
-    let prompted = tell(&mut app, T, Step::Rename("From prompt".to_owned()));
-    close_prompt(&mut app);
-    let direct = rename(&mut app, "Direct");
-    let (prompted, prompt_address) = dispatched_rename(&app, &prompted);
-    let (direct, direct_address) = dispatched_rename(&app, &direct);
-
-    let queued = run(
-        &mut app,
-        AppEv::Intent(Intent::ThreadScreen {
-            thread: ThreadId::new(T),
-            intent: ScreenThreadIntent::Chat(chat::ThreadIntent::Queue(
-                UserMessage::text("Queued while renaming").into(),
-            )),
-        }),
-    );
-    assert!(!queued.commands().iter().any(is_start_turn));
-
-    let direct_ack = wire_ack(&app, direct, direct_address);
-    let settled = app.ingest(direct_ack).expect("direct reply");
-    assert!(!settled.commands().iter().any(is_start_turn));
-    assert_eq!(thread_name(&app, T), Some("Direct"));
-
-    let prompt_ack = wire_ack(&app, prompted, prompt_address);
-    let settled = app.ingest(prompt_ack).expect("prompt reply");
-    assert_eq!(
-        settled
-            .commands()
-            .iter()
-            .filter(|command| is_start_turn(command))
-            .count(),
-        1
-    );
-    assert_eq!(thread_name(&app, T), Some("Direct"));
-    app.assert_consistent();
-}
-
-fn is_start_turn(command: &Command) -> bool {
-    matches!(command, Command::StartTurn { .. })
 }

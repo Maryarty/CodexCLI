@@ -110,7 +110,8 @@ pub enum Notice {
     Unrecognized(String),
     /// `'/cmd' is disabled while a task is in progress.`
     DisabledDuringTask(SlashCommand),
-    /// `'/cmd' is unavailable in side conversations.`
+    /// `'/cmd' is unavailable in side conversations.` (`/rename` is listed there and refused:
+    /// `ensure_thread_rename_allowed`.)
     UnavailableInSide(SlashCommand),
     /// The same for a service-tier command (`/fast`): its name.
     TierUnavailableInSide(String),
@@ -118,8 +119,6 @@ pub enum Notice {
     UnavailableInReview(SlashCommand),
     /// `Session is still starting; try /cmd again in a moment.`
     SessionStarting(SlashCommand),
-    /// `Side conversations cannot be renamed.` (`ensure_thread_rename_allowed`)
-    RenameInSide,
     /// `Model selection is disabled until startup completes.` (an info line,
     /// `model_popups.rs:19-24`: `/model` before the thread exists).
     ModelStartup,
@@ -436,7 +435,9 @@ fn some(args: &str) -> Option<String> {
 
 /// Dispatches a recognized command with the text after its name.
 pub fn dispatch_command(command: SlashCommand, args: &str, cx: &DispatchCx) -> Outcome {
-    if cx.side_conversation && !command.available_in_side_conversation() {
+    if cx.side_conversation
+        && (!command.available_in_side_conversation() || command == SlashCommand::Rename)
+    {
         return Outcome::Notice(Notice::UnavailableInSide(command));
     }
     let rule = command_rule(command);
@@ -510,7 +511,6 @@ fn dispatch_bare(command: SlashCommand, cx: &DispatchCx, rule: Option<&CommandRu
             },
         ),
         Pwd => session(command, SessionIntent::Pwd),
-        Rename if cx.side_conversation => Outcome::Notice(Notice::RenameInSide),
         Rename if !cx.thread_started => Outcome::Notice(Notice::SessionStarting(command)),
         Rename => session(command, SessionIntent::Rename { name: None }),
         Vim => session(command, SessionIntent::Vim),
@@ -549,7 +549,6 @@ fn dispatch_with_args(
             },
         ),
         Pets => open(Target::Pets, command, args),
-        Rename if cx.side_conversation => Outcome::Notice(Notice::RenameInSide),
         Rename => session(command, SessionIntent::Rename { name: some(args) }),
         Pwd => Outcome::Notice(Notice::Usage(UsageKey::Pwd)),
         Voice => match args.to_ascii_lowercase().as_str() {
