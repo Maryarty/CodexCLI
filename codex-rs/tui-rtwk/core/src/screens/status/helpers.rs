@@ -1,59 +1,8 @@
-//! The pure helpers of the `/status` card, carried from the oracle's
-//! `status/helpers.rs` as small functions of their own (reuse-map.md rows for
-//! `status/`). Every word the card shows is the view's string table's: these
-//! return typed values (a plan, a reset time) or the data of the session (a
-//! path), and take `now`, the time zone and the home directory as facts.
-
-use std::path::Path;
+//! The pure helpers of the `/status` facts, carried from the oracle's `status/helpers.rs`: a
+//! reset time in the local zone, the credits and dollars of a thread's usage. They return values,
+//! never words; `now` and the time zone are facts passed in.
 
 use codex_protocol::account::PlanType;
-
-/// The label a subscription plan shows under (oracle `plan_type_display_name`,
-/// `subscription.rs` `SubscriptionDisplay::Status`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PlanLabel {
-    Free,
-    Go,
-    Plus,
-    Pro200,
-    Pro100,
-    Pro500,
-    Business,
-    BusinessPremium,
-    Enterprise,
-    EnterpriseAutomation,
-    Edu,
-    EduPlus,
-    EduPro,
-    AcademicResearchers,
-    AcademicResearchersPlus,
-    Unknown,
-}
-
-// oracle: ../status/helpers.rs fn plan_type_display_name (adapted: typed, no prose)
-pub fn plan_label(plan: PlanType) -> PlanLabel {
-    match plan {
-        PlanType::Free => PlanLabel::Free,
-        PlanType::Go => PlanLabel::Go,
-        PlanType::Plus => PlanLabel::Plus,
-        PlanType::Pro => PlanLabel::Pro200,
-        PlanType::ProLite => PlanLabel::Pro100,
-        PlanType::ProMax => PlanLabel::Pro500,
-        PlanType::Team | PlanType::SelfServeBusinessUsageBased => PlanLabel::Business,
-        PlanType::Business
-        | PlanType::Enterprise
-        | PlanType::Ent26
-        | PlanType::EnterpriseCbpUsageBased => PlanLabel::Enterprise,
-        PlanType::SelfServeBusinessProLite => PlanLabel::BusinessPremium,
-        PlanType::EnterpriseCbpAutomation => PlanLabel::EnterpriseAutomation,
-        PlanType::Edu => PlanLabel::Edu,
-        PlanType::EduPlus => PlanLabel::EduPlus,
-        PlanType::EduPro => PlanLabel::EduPro,
-        PlanType::Sci => PlanLabel::AcademicResearchers,
-        PlanType::SciPlus => PlanLabel::AcademicResearchersPlus,
-        PlanType::Unknown => PlanLabel::Unknown,
-    }
-}
 
 /// An instruction file (`AGENTS.md`) the session loaded: a path of this
 /// machine, or the display text of a path that belongs to another system
@@ -63,67 +12,6 @@ pub fn plan_label(plan: PlanType) -> PlanLabel {
 pub enum AgentsSource {
     Native(String),
     Foreign(String),
-}
-
-// oracle: ../status/helpers.rs fn format_directory_display (the card never
-// passes a `max_width`: the cut belongs to rtwk's `Text`, G44 for kana)
-pub fn format_directory_display(directory: &str, home: Option<&str>) -> String {
-    let separator = std::path::MAIN_SEPARATOR;
-    match home.and_then(|home| Path::new(directory).strip_prefix(home).ok()) {
-        Some(rel) if rel.as_os_str().is_empty() => "~".to_string(),
-        Some(rel) => format!("~{separator}{}", rel.display()),
-        None => directory.to_string(),
-    }
-}
-
-// oracle: ../status/helpers.rs fn compose_agents_summary; the sources are the
-// loaded files, `cwd` the session directory. Empty when none was loaded (the
-// view says `<none>`).
-pub fn compose_agents_summary(
-    cwd: &str,
-    home: Option<&str>,
-    sources: &[AgentsSource],
-) -> Vec<String> {
-    let cwd = Path::new(cwd);
-    let normalize = |path: &Path| format_directory_display(&path.display().to_string(), home);
-    sources
-        .iter()
-        .map(|source| {
-            let path = match source {
-                AgentsSource::Foreign(text) => return text.clone(),
-                AgentsSource::Native(path) => Path::new(path),
-            };
-            let file_name = path.file_name().map_or_else(
-                || "<unknown>".to_string(),
-                |name| name.to_string_lossy().to_string(),
-            );
-            let Some(parent) = path.parent() else {
-                return normalize(path);
-            };
-            if parent == cwd {
-                return file_name;
-            }
-            let mut current = cwd;
-            let mut ups = 0usize;
-            let mut reached = false;
-            while let Some(above) = current.parent() {
-                if current == parent {
-                    reached = true;
-                    break;
-                }
-                current = above;
-                ups += 1;
-            }
-            if reached {
-                let up = format!("..{}", std::path::MAIN_SEPARATOR);
-                format!("{}{file_name}", up.repeat(ups))
-            } else if let Ok(stripped) = path.strip_prefix(cwd) {
-                normalize(stripped)
-            } else {
-                normalize(path)
-            }
-        })
-        .collect()
 }
 
 /// A day of the calendar and its month (1 to 12): the date a reset falls on

@@ -36,7 +36,7 @@ pub use crate::features::{FeatureInterest, InterestStep};
 pub mod worktree;
 
 use session::{
-    active_backend, card_limits, confirmed, refresh_rates, removed, session_intent, session_note,
+    active_backend, confirmed, refresh_rates, removed, session_intent, session_note, status_limits,
 };
 
 use crate::threads::{ThreadAsk, ThreadReply};
@@ -2678,11 +2678,14 @@ fn apply_event(
                     apply_thread(app, &ThreadId::new(thread), ev, fx);
                 }
                 // A card a script seeds is an entry of the shown thread, as `/status` makes it.
-                ScreenEv::Status(status::Ev::Card(card)) => {
+                ScreenEv::Status(status::Ev::Card {
+                    snapshot,
+                    refreshing,
+                }) => {
                     if let Some(thread) = app.session.active.clone() {
                         let item = threads::Item::Status {
-                            card: std::sync::Arc::new((**card).clone()),
-                            request: None,
+                            snapshot: Rc::new((**snapshot).clone()),
+                            request: refreshing.then_some(snapshot.number),
                         };
                         apply_thread(app, &thread, ThreadEv::Appended { turn: None, item }, fx);
                     }
@@ -3784,7 +3787,7 @@ fn finish_status_cells(
     request: Option<u64>,
     fx: &mut AppFx,
 ) {
-    let limits = card_limits(app, backend, false);
+    let limits = status_limits(app, backend);
     let waiting: Vec<(ThreadId, u64)> = app
         .threads
         .iter()
@@ -3803,10 +3806,7 @@ fn finish_status_cells(
         apply_thread(
             app,
             &thread,
-            ThreadEv::Screen(ScreenThreadEv::from(status::ThreadEv::Refreshed {
-                request,
-                limits,
-            })),
+            ThreadEv::StatusRefreshed { request, limits },
             fx,
         );
     }

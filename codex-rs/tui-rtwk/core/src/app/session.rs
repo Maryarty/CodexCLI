@@ -1,7 +1,6 @@
 //! App-scoped session commands and account status.
 
 use std::rc::Rc;
-use std::sync::Arc;
 
 use super::{AppCtx, AppFx, CodexApp, Command, apply_thread};
 use crate::commands::VoiceControl;
@@ -77,10 +76,8 @@ fn status_command(app: &mut CodexApp, source: Option<ThreadId>, fx: &mut AppFx) 
     // every card has a number; a card that refreshes limits has it as the request's
     let number = Rc::make_mut(&mut app.screens).status.take_request();
     let request = prefetch.then_some(number);
-    let mut card = status_card(app, &thread, backend, request.is_some());
-    card.number = number;
     let item = Item::Status {
-        card: Arc::new(card),
+        snapshot: Rc::new(status_snapshot(app, &thread, backend, number)),
         request,
     };
     apply_thread(app, &id, ThreadEv::Appended { turn: None, item }, fx);
@@ -91,7 +88,7 @@ fn status_command(app: &mut CodexApp, source: Option<ThreadId>, fx: &mut AppFx) 
 
 /// The limits a card shows for `backend`: what the app has read of its
 /// account, at the clock the shell last moved.
-pub(super) fn card_limits(app: &CodexApp, backend: BackendId, refreshing: bool) -> status::Limits {
+pub(super) fn status_limits(app: &CodexApp, backend: BackendId) -> status::Limits {
     status::Limits {
         snapshots: app
             .session
@@ -101,50 +98,119 @@ pub(super) fn card_limits(app: &CodexApp, backend: BackendId, refreshing: bool) 
             .unwrap_or_default(),
         now: app.now.secs(),
         utc_offset_secs: app.now.utc_offset_secs(),
-        refreshing,
     }
 }
 
-/// The card of a `/status` that runs now, from the facts the app holds: the
-/// loaded config, the account and catalog the host read, the thread's own facts
-/// and the limits last read for its backend.
-fn status_card(
+/// The provider id of the built-in first-party provider.
+const OPENAI_PROVIDER_ID: &str = "openai";
+
+/// The facts of a `/status` that runs now, read from the places that own them: the loaded config
+/// and the facts the host read, the account and the catalog, the thread's own slots and the
+/// limits last read for its backend. Data only; the card's words are the view's.
+fn status_snapshot(
     app: &CodexApp,
     thread: &ThreadModel,
     backend: BackendId,
-    refreshing: bool,
-) -> status::StatusCard {
+    number: u64,
+) -> status::StatusSnapshot {
     let facts = &app.screens.chat.status;
     let screen = &app.screens.status;
+    let config = &facts.card;
     let slots = thread.screen_slots();
     let (chat, own) = (&slots.chat, &slots.status);
-    status::StatusCard::compose(status::Inputs {
+    let remote = screen.remote.as_ref();
+    let model = chat
+        .model
+        .as_deref()
+        .or(facts.model.as_deref())
+        .filter(|model| !model.is_empty());
+    let preset = model.and_then(|model| screen.catalog.iter().find(|preset| preset.model == model));
+    let provider = chat
+        .provider
+        .as_deref()
+        .or(facts.provider.as_deref())
+        .filter(|id| !id.trim().is_empty());
+    // A connected server owns the provider definitions; only the built-in id is certain.
+    let workspace_shown = if remote.is_some() {
+        provider.is_none_or(|provider| provider == OPENAI_PROVIDER_ID)
+    } else {
+        config.first_party_provider
+    };
+    let account = screen.account.clone().map(|account| match account {
+        status::Account::ChatGpt {
+            email,
+            plan,
+            workspace,
+        } => status::Account::ChatGpt {
+            email,
+            plan,
+            workspace: workspace.filter(|_| workspace_shown),
+        },
+        other => other,
+    });
+    status::StatusSnapshot {
         version: facts
             .version
+            .clone()
+            .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_owned()),
+        remote: remote.cloned(),
+        model: model.map(|model| {
+            preset
+                .map_or(model, |preset| &preset.display_name)
+                .to_owned()
+        }),
+        model_id: model.map(str::to_owned),
+        reasoning: config.reasoning.then(|| status::Reasoning {
+            effort: chat
+                .effort
+                .as_deref()
+                .or(facts.effort.as_deref())
+                .or(preset.and_then(|preset| preset.default_effort.as_deref()))
+                .unwrap_or("none")
+                .to_owned(),
+            summary: remote.is_none().then(|| {
+                config
+                    .reasoning_summary
+                    .clone()
+                    .unwrap_or_else(|| "auto".to_owned())
+            }),
+        }),
+        provider: provider.map(str::to_owned),
+        directory: chat
+            .cwd
             .as_deref()
-            .unwrap_or(env!("CARGO_PKG_VERSION")),
-        config: &facts.card,
-        model: chat.model.as_deref().or(facts.model.as_deref()),
-        effort: chat.effort.as_deref().or(facts.effort.as_deref()),
-        provider: chat.provider.as_deref().or(facts.provider.as_deref()),
-        requires_openai_auth: facts.account_usage,
-        auto_review: facts.auto_review,
-        home: facts.home_directory.as_deref(),
-        catalog: &screen.catalog,
-        account: screen.account.as_ref(),
-        remote: screen.remote.as_ref(),
-        thread: status::ThreadFacts {
-            id: Some(thread.id().as_str()),
-            name: thread.name(),
-            cwd: chat.cwd.as_deref(),
-            forked_from: chat.forked_from.as_deref(),
-            collaboration_mode: collaboration_mode_label(app, chat),
-            agents: &own.agents,
-            tokens: own.tokens,
-            context: own.context,
+            .filter(|cwd| !cwd.is_empty())
+            .unwrap_or(&config.cwd)
+            .to_owned(),
+        home: facts.home_directory.clone(),
+        permissions: status::Permissions {
+            profile: config.profile.clone(),
+            sandbox: config.sandbox,
+            network: config.network,
+            disabled: config.disabled,
+            approval: config.approval,
+            auto_review: facts.auto_review,
+            extra_roots: config.extra_roots.clone(),
         },
-        limits: card_limits(app, backend, refreshing),
-    })
+        agents: own.agents.clone(),
+        account,
+        thread_name: thread.name().map(str::to_owned),
+        session_id: Some(thread.id().as_str().to_owned()),
+        forked_from: chat.forked_from.clone(),
+        collaboration_mode: collaboration_mode_label(app, chat).map(str::to_owned),
+        usage_link: facts.account_usage,
+        tokens: own.tokens,
+        context: own.context.or_else(|| {
+            config.context_window.map(|window| status::Context {
+                window,
+                used: 0,
+                percent_left: 100,
+            })
+        }),
+        limits: status_limits(app, backend),
+        hour24: false,
+        number,
+    }
 }
 
 /// `collaboration_mode_label`: the mode's name, when the modes are on and the mode is one the

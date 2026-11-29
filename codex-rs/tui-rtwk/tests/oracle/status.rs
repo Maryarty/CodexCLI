@@ -12,7 +12,7 @@ use crate::kit::{self, Owner, Screen};
 fn plan_type_display_name_remaps_display_labels() {
     kit::na(
         Owner::DialogsPane,
-        "asserts plan_type_display_name's return values (inline snapshots of a helper), not rows; a state test, carried in core/tests/status.rs `plan_type_display_name_remaps_display_labels`",
+        "asserts plan_type_display_name's return values (inline snapshots of a helper), not rows; a test of the words the card names the facts with, carried in tests/pages/status_card.rs `plan_type_display_name_remaps_display_labels`",
     );
 }
 
@@ -30,7 +30,7 @@ fn format_directory_display_truncates_halfwidth_sound_marks() {
 fn compose_agents_summary_collapses_home_and_preserves_project_relative_paths() {
     kit::na(
         Owner::DialogsPane,
-        "asserts compose_agents_summary's return (an inline snapshot of a helper), not rows; a state test, carried in core/tests/status.rs `compose_agents_summary_collapses_home_and_preserves_project_relative_paths`",
+        "asserts compose_agents_summary's return (an inline snapshot of a helper), not rows; a test of the words the card names the facts with, carried in tests/pages/status_card.rs `compose_agents_summary_collapses_home_and_preserves_project_relative_paths`",
     );
 }
 
@@ -39,7 +39,7 @@ fn compose_agents_summary_collapses_home_and_preserves_project_relative_paths() 
 fn compose_agents_summary_shows_relative_native_and_full_foreign_paths() {
     kit::na(
         Owner::DialogsPane,
-        "asserts compose_agents_summary's return (an inline snapshot of a helper), not rows; a state test, carried in core/tests/status.rs `compose_agents_summary_shows_relative_native_and_full_foreign_paths`",
+        "asserts compose_agents_summary's return (an inline snapshot of a helper), not rows; a test of the words the card names the facts with, carried in tests/pages/status_card.rs `compose_agents_summary_shows_relative_native_and_full_foreign_paths`",
     );
 }
 
@@ -49,7 +49,7 @@ fn compose_agents_summary_shows_relative_native_and_full_foreign_paths() {
 fn non_codex_single_limit_renders_combined_row() {
     kit::na(
         Owner::DialogsPane,
-        "asserts the row labels of compose_rate_limit_data_many's return (an equality check on a helper), not rows; a state test, carried in core/tests/status.rs `non_codex_single_limit_renders_combined_row`",
+        "asserts the row labels of compose_rate_limit_data_many's return (an equality check on a helper), not rows; a test of the words the card names the facts with, carried in tests/pages/status_card.rs `non_codex_single_limit_renders_combined_row`",
     );
 }
 
@@ -418,7 +418,7 @@ fn status_context_window_uses_last_usage() {
 fn status_permissions_include_executor_profile_root() {
     kit::na(
         Owner::DialogsPane,
-        "asserts permissions_text_for_width's return (an inline snapshot of a helper, not a card row), not rows; a state test, carried in core/tests/status.rs `status_permissions_include_executor_profile_root`",
+        "asserts permissions_text_for_width's return (an inline snapshot of a helper, not a card row), not rows; a test of the words the card names the facts with, carried in tests/pages/status_card.rs `status_permissions_include_executor_profile_root`",
     );
 }
 

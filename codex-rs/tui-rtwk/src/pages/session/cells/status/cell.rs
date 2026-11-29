@@ -9,7 +9,7 @@
 //! no room is left for a value), measured with the tree's segmenter, as
 //! `widgets/dots.rs` does for its cut.
 
-use std::sync::Arc;
+use std::rc::Rc;
 
 use rtwk::layout::{
     Column, CrossAxisAlignment, EdgeInsets, Grid, GridPlacement, GridTrack, MainAxisSize, Padding,
@@ -23,14 +23,12 @@ use rtwk::{AnyWidget, Cx, LayoutBuilder, StatelessWidget, impl_widget};
 
 use codex_tui_core::features::FeatureStates;
 use codex_tui_core::format::{TextLine, format_tokens_compact, text_table};
-use codex_tui_core::screens::status::{
-    Account, Figure, LimitData, LimitRow, RowValue, StatusCard, UsageInterest,
-};
+use codex_tui_core::screens::status::{Account, Figure, StatusSnapshot, UsageInterest};
 
 use super::super::text::{Part, Room};
 use super::bar::{self, BAR_CELLS, bar};
 use super::strings::{self, Strings};
-use super::usage;
+use super::{facts, limits, usage};
 use crate::app::theme::Tokens;
 use crate::widgets::interest::Interest;
 use crate::widgets::measure::{self, Measure};
@@ -41,7 +39,9 @@ const GAP: i32 = 2;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct StatusCell {
-    pub card: Arc<StatusCard>,
+    pub snapshot: Rc<StatusSnapshot>,
+    /// The limits are being read again: the rows that wait for them say so.
+    pub refreshing: bool,
 }
 
 impl_widget!(stateless eq StatusCell);
@@ -55,16 +55,18 @@ impl StatelessWidget for StatusCell {
             accent: tokens.accent(),
             bold: tokens.bold(),
         };
-        let card = self.card.clone();
+        let snapshot = self.snapshot.clone();
+        let refreshing = self.refreshing;
         // what this card holds of the thread's usage, by the number of the `/status` that made it
-        let number = card.number;
+        let number = snapshot.number;
         let held = select::<FeatureStates, Option<Option<Figure>>, _>(cx, move |features| {
             features.thread_usage.card_figure(number)
         });
         let sheet = LayoutBuilder::new(move |cx, constraints| -> AnyWidget {
             let width = i32::max(constraints.max_width, 0);
             sheet(
-                &card,
+                &snapshot,
+                refreshing,
                 held.as_ref().map(Option::as_ref),
                 &look,
                 segmenter_of(cx),
@@ -117,14 +119,15 @@ fn indented(indent: i32, child: impl Into<AnyWidget>) -> AnyWidget {
 }
 
 fn sheet(
-    card: &StatusCard,
+    snapshot: &StatusSnapshot,
+    refreshing: bool,
     held: Option<Option<&Figure>>,
     look: &Look,
     seg: Measure,
     width: i32,
 ) -> AnyWidget {
     let s = look.s;
-    let entries = entries(card, held, look);
+    let entries = entries(snapshot, refreshing, held, look);
     let (indent, room) = tracks(&entries, seg, width);
     let mut column = Column::new()
         .main_axis_size(MainAxisSize::Min)
@@ -140,13 +143,13 @@ fn sheet(
                 Span::styled(s.title_mark, look.accent.clone()),
                 Span::styled(s.title_name, look.bold.clone()),
                 Span::styled(
-                    s.title_version(&card.version).to_string(),
+                    s.title_version(&snapshot.version).to_string(),
                     look.faint.clone(),
                 ),
             ]),
         ))
         .child(blank());
-    if card.usage_link {
+    if snapshot.usage_link {
         let accent = look.accent.clone();
         column = column
             .child(indented(
@@ -194,7 +197,11 @@ fn tracks(entries: &[Entry], seg: Measure, width: i32) -> (i32, i32) {
 
 impl StatusCell {
     /// The status card's plain contents before terminal wrapping, for the copy picker.
-    pub(crate) fn export_text<S: 'static>(card: &StatusCard, cx: &mut Cx<'_, S>) -> String {
+    pub(crate) fn export_text<S: 'static>(
+        snapshot: &StatusSnapshot,
+        refreshing: bool,
+        cx: &mut Cx<'_, S>,
+    ) -> String {
         let s = strings::of(cx);
         let look = Look {
             s,
@@ -204,18 +211,18 @@ impl StatusCell {
         };
         let figure = read::<FeatureStates, _>(cx)
             .thread_usage
-            .card_figure(card.number);
+            .card_figure(snapshot.number);
         let seg = segmenter_of(cx);
         let mut lines = vec![
             TextLine::Heading(format!(
                 "{}{}{}",
                 s.title_mark,
                 s.title_name,
-                s.title_version(&card.version)
+                s.title_version(&snapshot.version)
             )),
             TextLine::Blank,
         ];
-        if card.usage_link {
+        if snapshot.usage_link {
             lines.extend([
                 TextLine::Paragraph(format!("{}{}{}", s.usage_visit, s.usage_url, s.usage_for)),
                 TextLine::Paragraph(s.usage_info.to_owned()),
@@ -223,38 +230,43 @@ impl StatusCell {
             ]);
         }
         lines.extend(
-            entries(card, figure.as_ref().map(Option::as_ref), &look)
-                .into_iter()
-                .map(|entry| match entry {
-                    Entry::Blank => TextLine::Blank,
-                    Entry::Reserve(label) => TextLine::Reserve(label),
-                    Entry::Row { label, value } => {
-                        let values = match value {
-                            Value::Spans(spans) => vec![span_text(&spans)],
-                            Value::Window {
+            entries(
+                snapshot,
+                refreshing,
+                figure.as_ref().map(Option::as_ref),
+                &look,
+            )
+            .into_iter()
+            .map(|entry| match entry {
+                Entry::Blank => TextLine::Blank,
+                Entry::Reserve(label) => TextLine::Reserve(label),
+                Entry::Row { label, value } => {
+                    let values = match value {
+                        Value::Spans(spans) => vec![span_text(&spans)],
+                        Value::Window {
+                            percent_left,
+                            reset,
+                            details,
+                        } => {
+                            let (with_bar, spans) = window_spans(
                                 percent_left,
-                                reset,
-                                details,
-                            } => {
-                                let (with_bar, spans) = window_spans(
-                                    percent_left,
-                                    reset.as_deref(),
-                                    details.as_deref(),
-                                    &look,
-                                    seg,
-                                    i32::MAX,
-                                );
-                                let mut values: Vec<_> =
-                                    spans.iter().map(|spans| span_text(spans)).collect();
-                                if with_bar && let Some(first) = values.first_mut() {
-                                    first.insert_str(0, &bar::text(i64::from(percent_left)));
-                                }
-                                values
+                                reset.as_deref(),
+                                details.as_deref(),
+                                &look,
+                                seg,
+                                i32::MAX,
+                            );
+                            let mut values: Vec<_> =
+                                spans.iter().map(|spans| span_text(spans)).collect();
+                            if with_bar && let Some(first) = values.first_mut() {
+                                first.insert_str(0, &bar::text(i64::from(percent_left)));
                             }
-                        };
-                        TextLine::Row { label, values }
-                    }
-                }),
+                            values
+                        }
+                    };
+                    TextLine::Row { label, values }
+                }
+            }),
         );
         text_table(lines, INDENT as usize, GAP as usize, |label| {
             seg.width(label)
@@ -264,7 +276,8 @@ impl StatusCell {
     /// The status card's text nodes at the mounted width. The usage bar paints
     /// cells directly and contributes no selectable text.
     pub(crate) fn texts(
-        card: &StatusCard,
+        snapshot: &StatusSnapshot,
+        refreshing: bool,
         held: Option<Option<&Figure>>,
         strings: &'static Strings,
         room: Room,
@@ -275,7 +288,7 @@ impl StatusCell {
             accent: Style::default(),
             bold: Style::default(),
         };
-        let entries = entries(card, held, &look);
+        let entries = entries(snapshot, refreshing, held, &look);
         let (_, value_room) = tracks(&entries, room.segmenter, room.width);
         let mut parts = vec![
             Part::text(strings.command),
@@ -283,10 +296,10 @@ impl StatusCell {
                 "{}{}{}",
                 strings.title_mark,
                 strings.title_name,
-                strings.title_version(&card.version)
+                strings.title_version(&snapshot.version)
             )),
         ];
-        if card.usage_link {
+        if snapshot.usage_link {
             parts.push(Part::text(format!(
                 "{}{}{}",
                 strings.usage_visit, strings.usage_url, strings.usage_for
@@ -503,19 +516,20 @@ fn plain(text: impl Into<String>) -> Value {
     Value::Spans(vec![Span::new(text.into())])
 }
 
-fn faint(look: &Look, text: impl Into<String>) -> Value {
-    Value::Spans(vec![Span::styled(text.into(), look.faint.clone())])
-}
-
 /// The rows of the card in the oracle's order.
-fn entries(card: &StatusCard, held: Option<Option<&Figure>>, look: &Look) -> Vec<Entry> {
+fn entries(
+    snapshot: &StatusSnapshot,
+    refreshing: bool,
+    held: Option<Option<&Figure>>,
+    look: &Look,
+) -> Vec<Entry> {
     let s = look.s;
     let row = |label: &str, value: Value| Entry::Row {
         label: label.to_string(),
         value,
     };
     let mut entries = Vec::new();
-    if let Some(remote) = &card.remote {
+    if let Some(remote) = &snapshot.remote {
         let value = if remote.local_daemon {
             plain(s.server_local)
         } else {
@@ -530,12 +544,18 @@ fn entries(card: &StatusCard, held: Option<Option<&Figure>>, look: &Look) -> Vec
         entries.push(row(s.server, value));
         entries.push(Entry::Blank);
     }
-    let mut model = vec![Span::new(card.model.clone())];
-    let details: Vec<String> = card
-        .model_details()
-        .iter()
-        .map(|detail| s.model_detail(detail))
-        .collect();
+    let mut model = vec![Span::new(
+        snapshot
+            .model
+            .as_deref()
+            .unwrap_or(s.model_loading)
+            .to_owned(),
+    )];
+    let details = snapshot
+        .reasoning
+        .as_ref()
+        .map(|reasoning| facts::model_details(s, reasoning))
+        .unwrap_or_default();
     if !details.is_empty() {
         model.push(Span::styled(
             s.parenthesised(&details.join(s.details_separator))
@@ -544,15 +564,19 @@ fn entries(card: &StatusCard, held: Option<Option<&Figure>>, look: &Look) -> Vec
         ));
     }
     entries.push(row(s.model, Value::Spans(model)));
-    if let Some(provider) = &card.provider {
+    if let Some(provider) = &snapshot.provider {
         entries.push(row(s.model_provider, plain(provider.clone())));
     }
-    entries.push(row(s.directory, plain(card.directory_text())));
+    let home = snapshot.home.as_deref();
+    entries.push(row(
+        s.directory,
+        plain(facts::directory(&snapshot.directory, home)),
+    ));
     entries.push(row(
         s.permissions,
-        plain(s.permissions_text(&card.permissions.label())),
+        plain(facts::permissions(s, &snapshot.permissions)),
     ));
-    let agents = card.agents_summary();
+    let agents = facts::agents(&snapshot.directory, home, &snapshot.agents);
     entries.push(row(
         s.agents,
         plain(if agents.is_empty() {
@@ -561,8 +585,8 @@ fn entries(card: &StatusCard, held: Option<Option<&Figure>>, look: &Look) -> Vec
             agents.join(s.details_separator)
         }),
     ));
-    if let Some(account) = &card.account {
-        entries.push(row(s.account, plain(s.account_text(account))));
+    if let Some(account) = &snapshot.account {
+        entries.push(row(s.account, plain(facts::account(s, account))));
         if let Account::ChatGpt {
             workspace: Some(workspace),
             ..
@@ -571,21 +595,27 @@ fn entries(card: &StatusCard, held: Option<Option<&Figure>>, look: &Look) -> Vec
             entries.push(row(s.workspace, plain(workspace.clone())));
         }
     }
-    if let Some(name) = card.thread_name() {
+    if let Some(name) = snapshot
+        .thread_name
+        .as_deref()
+        .filter(|name| !name.is_empty())
+    {
         entries.push(row(s.thread_name, plain(name)));
     }
-    if let Some(mode) = &card.collaboration_mode {
+    if let Some(mode) = &snapshot.collaboration_mode {
         entries.push(row(s.collaboration_mode, plain(mode.clone())));
     }
-    if let Some(session) = &card.session_id {
+    if let Some(session) = &snapshot.session_id {
         entries.push(row(s.session, plain(session.clone())));
-    }
-    if let Some(forked) = card.forked_from() {
-        entries.push(row(s.forked_from, plain(forked)));
+        // the `Forked from` row needs the session's own id to stand beside
+        if let Some(forked) = &snapshot.forked_from {
+            entries.push(row(s.forked_from, plain(forked.clone())));
+        }
     }
     entries.push(Entry::Blank);
-    if card.shows_token_usage() {
-        let tokens = &card.tokens;
+    // the token counters are hidden for ChatGPT subscribers
+    if !matches!(snapshot.account, Some(Account::ChatGpt { .. })) {
+        let tokens = &snapshot.tokens;
         entries.push(row(
             s.token_usage,
             Value::Spans(vec![
@@ -604,7 +634,7 @@ fn entries(card: &StatusCard, held: Option<Option<&Figure>>, look: &Look) -> Vec
             ]),
         ));
     }
-    if let Some(context) = &card.context {
+    if let Some(context) = &snapshot.context {
         entries.push(row(
             s.context_window,
             Value::Spans(vec![
@@ -620,60 +650,7 @@ fn entries(card: &StatusCard, held: Option<Option<&Figure>>, look: &Look) -> Vec
             ]),
         ));
     }
-    let refreshing = card.limits.refreshing;
-    match card.limit_data() {
-        LimitData::Available(rows) => entries.extend(limit_rows(rows, card, look)),
-        LimitData::Stale(rows) => {
-            entries.extend(limit_rows(rows, card, look));
-            entries.push(row(
-                s.warning,
-                faint(
-                    look,
-                    if refreshing {
-                        s.limits_stale_refreshing
-                    } else {
-                        s.limits_stale
-                    },
-                ),
-            ));
-        }
-        LimitData::Unavailable => entries.push(row(s.limits, faint(look, s.limits_unavailable))),
-        LimitData::Missing => entries.push(row(
-            s.limits,
-            faint(
-                look,
-                if refreshing {
-                    s.limits_missing_refreshing
-                } else {
-                    s.limits_missing
-                },
-            ),
-        )),
-    }
-    entries.extend(usage::entries(card, held, look));
+    entries.extend(limits::entries(snapshot, refreshing, look));
+    entries.extend(usage::entries(snapshot, held, look));
     entries
-}
-
-fn limit_rows(rows: Vec<LimitRow>, card: &StatusCard, look: &Look) -> Vec<Entry> {
-    let s = look.s;
-    rows.into_iter()
-        .map(|row| Entry::Row {
-            label: s.row_label(&row.label),
-            value: match &row.value {
-                RowValue::Window {
-                    percent_used,
-                    resets_at,
-                    details,
-                } => Value::Window {
-                    percent_left: 100 - (*percent_used).clamp(0, 100),
-                    reset: resets_at.map(|at| s.reset(&at, card.hour24)),
-                    details: details
-                        .as_ref()
-                        .map(|spend| s.spend_used(&spend.used, &spend.limit)),
-                },
-                RowValue::Empty => Value::Spans(Vec::new()),
-                RowValue::Credits(text) => plain(s.credits_text(text)),
-            },
-        })
-        .collect()
 }

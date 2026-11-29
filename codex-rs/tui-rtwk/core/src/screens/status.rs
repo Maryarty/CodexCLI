@@ -14,36 +14,29 @@ use crate::screens::Kind;
 use crate::threads::ThreadFx;
 
 mod billing;
-mod card;
-mod compose;
 mod helpers;
 mod limits;
 mod rates;
+mod snapshot;
 mod warnings;
 
 pub use billing::{
-    Billing, BilledTokens, Effort, Figure, Share, Slot, Speed, Usage, slots as billing_slots, usage as billing_usage,
-};
-pub use card::{
-    Account, ApprovalLabel, ModelDetail, Permissions, PermissionsLabel, Reasoning, Remote,
-    SandboxKind, SandboxText, StatusCard, model_details,
+    BilledTokens, Billing, Effort, Figure, Share, Slot, Speed, Usage, slots as billing_slots,
+    usage as billing_usage,
 };
 pub use helpers::{
-    AgentsSource, PlanLabel, ResetDate, ResetTime, compose_agents_summary, format_credit_micros,
-    format_directory_display, format_estimated_usd_micros, plan_label, reset_time,
-    thread_cost_micros,
+    AgentsSource, ResetDate, ResetTime, format_credit_micros, format_estimated_usd_micros,
+    reset_time, thread_cost_micros,
 };
 pub use limits::{
-    Credits, CreditsText, Data as LimitData, Limits, Row as LimitRow, RowLabel, RowValue,
-    Snapshot, SpendLimit, SpendUsed, Window, WindowName, window_name,
+    Credits, Limits, STALE_AFTER_SECS, Snapshot, SpendLimit, Window, WindowName, window_name,
 };
-
-pub use warnings::{Limits as WarningLimits, Sample, Source, Used, Warning, warning_threshold};
-pub use compose::{CardFacts, CatalogModel, Inputs, ThreadFacts};
 pub use rates::{
     Bucket, CreditStatus, RateLimitOrigin, RateLimitStore, RateRead, ResetCredit, ResetCredits,
     ResetKind,
 };
+pub use snapshot::{Account, Permissions, Reasoning, Remote, SandboxKind, StatusSnapshot};
+pub use warnings::{Limits as WarningLimits, Sample, Source, Used, Warning, warning_threshold};
 
 /// What a surface can be interested in of the thread's estimated cost (ADR-013 И): the widget
 /// that shows the figure raises it while it is drawn, the thread-usage feature asks the server
@@ -109,6 +102,62 @@ pub struct Context {
     pub percent_left: i64,
 }
 
+/// What the host reads of the loaded config for the card (the part of
+/// `StatusFacts` the status line has no use for).
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
+#[serde(default)]
+pub struct CardFacts {
+    /// The working directory, as the config has it.
+    pub cwd: String,
+    /// The id of the active permission profile (`:workspace`, a user's own).
+    pub profile: Option<String>,
+    pub sandbox: SandboxKind,
+    /// The sandbox lets the network through.
+    pub network: bool,
+    /// The profile is the disabled one (no sandbox at all).
+    pub disabled: bool,
+    /// Workspace roots other than the directory.
+    pub extra_roots: Vec<String>,
+    pub approval: Approval,
+    /// The model's wire protocol has reasoning settings (`WireApi::Responses`).
+    pub reasoning: bool,
+    /// `model_reasoning_summary`; none reads `auto`.
+    pub reasoning_summary: Option<String>,
+    /// The configured provider uses the first-party auth path: only then is
+    /// the account's workspace shown.
+    pub first_party_provider: bool,
+    /// `model_context_window`, the window before any usage is known.
+    pub context_window: Option<i64>,
+}
+
+impl Default for CardFacts {
+    fn default() -> Self {
+        Self {
+            cwd: String::new(),
+            profile: None,
+            sandbox: SandboxKind::Workspace,
+            network: false,
+            disabled: false,
+            extra_roots: Vec::new(),
+            approval: Approval::OnRequest,
+            reasoning: true,
+            reasoning_summary: None,
+            first_party_provider: true,
+            context_window: None,
+        }
+    }
+}
+
+/// One model of the server's catalog (oracle `ModelPreset`): its name as shown
+/// and the reasoning it runs with when nothing says otherwise.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
+pub struct CatalogModel {
+    pub model: String,
+    pub display_name: String,
+    #[serde(default)]
+    pub default_effort: Option<String>,
+}
+
 /// The app-scoped model state of this screen, changed only by `apply`: the
 /// facts a `/status` card is made of that no thread owns. The cards themselves
 /// are items of a thread's transcript (`Item::Status`, ADR-003).
@@ -149,8 +198,12 @@ impl Model {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Ev {
     /// A card a script seeds (`{"kind":"status_card", ..}`): the app puts it
-    /// into the shown thread's transcript as `/status` does.
-    Card(Box<StatusCard>),
+    /// into the shown thread's transcript as `/status` does; `refreshing` makes it wait for
+    /// limits as a card with a request does.
+    Card {
+        snapshot: Box<StatusSnapshot>,
+        refreshing: bool,
+    },
     /// The account the server is signed in to, as the host read it.
     Account(Option<Account>),
     /// The models the server offers.
@@ -168,7 +221,7 @@ pub fn apply(model: &mut Model, ev: Ev, fx: &mut AppFx) {
     let _ = fx;
     match ev {
         // The thread's: the app routes it (`app::apply_event`).
-        Ev::Card(_) => {}
+        Ev::Card { .. } => {}
         Ev::Account(account) => model.account = account,
         Ev::Catalog(catalog) => model.catalog = catalog,
         Ev::Connection(remote) => model.remote = remote,
@@ -195,23 +248,26 @@ pub struct ThreadPart {
 /// An event of one thread for this screen; a variant of `ThreadEv::Screen`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ThreadEv {
-    TokenUsage { tokens: Tokens, context: Option<Context> },
+    TokenUsage {
+        tokens: Tokens,
+        context: Option<Context>,
+    },
     /// The instruction files of the session, from the start that opened the
     /// thread.
     InstructionSources(Vec<AgentsSource>),
-    /// A refresh of the rate limits ended: the transcript's `/status` cell that asked for it
-    /// (`request`) takes `limits`, the cells of other requests wait on (the thread's transcript
-    /// owns the cells: `threads.rs` applies it there).
-    Refreshed { request: u64, limits: Limits },
 }
 
 pub(crate) fn project(
     notification: &codex_app_server_protocol::ServerNotification,
 ) -> Option<(ThreadId, ThreadEv)> {
-    let codex_app_server_protocol::ServerNotification::ThreadTokenUsageUpdated(note) = notification else {
+    let codex_app_server_protocol::ServerNotification::ThreadTokenUsageUpdated(note) = notification
+    else {
         return None;
     };
-    Some((ThreadId::new(&note.thread_id), token_usage(&note.token_usage)))
+    Some((
+        ThreadId::new(&note.thread_id),
+        token_usage(&note.token_usage),
+    ))
 }
 
 /// The account an `account/updated` notification names (oracle
@@ -245,11 +301,21 @@ fn token_usage(usage: &codex_app_server_protocol::ThreadTokenUsage) -> ThreadEv 
         total: total.total_tokens,
     };
     // Match the oracle's effective context window, reserved baseline included.
-    let context = usage.model_context_window.filter(|window| *window > 0).map(|window| {
-        let used = usage.last.total_tokens.max(0);
-        let usage = codex_protocol::protocol::TokenUsage { total_tokens: used, ..Default::default() };
-        Context { window, used, percent_left: usage.percent_of_context_window_remaining(window) }
-    });
+    let context = usage
+        .model_context_window
+        .filter(|window| *window > 0)
+        .map(|window| {
+            let used = usage.last.total_tokens.max(0);
+            let usage = codex_protocol::protocol::TokenUsage {
+                total_tokens: used,
+                ..Default::default()
+            };
+            Context {
+                window,
+                used,
+                percent_left: usage.percent_of_context_window_remaining(window),
+            }
+        });
     ThreadEv::TokenUsage { tokens, context }
 }
 
@@ -273,7 +339,10 @@ impl From<codex_app_server_protocol::RateLimitSnapshot> for RateLimits {
             used_percent: w.used_percent,
             resets_at: w.resets_at,
         };
-        Self { primary: snapshot.primary.map(window), secondary: snapshot.secondary.map(window) }
+        Self {
+            primary: snapshot.primary.map(window),
+            secondary: snapshot.secondary.map(window),
+        }
     }
 }
 
@@ -299,8 +368,6 @@ pub fn apply_thread(part: &mut ThreadPart, ev: ThreadEv, fx: &mut ThreadFx<'_>) 
             part.context = context;
         }
         ThreadEv::InstructionSources(agents) => part.agents = agents,
-        // The transcript's: `threads::apply_ev` finishes the cell.
-        ThreadEv::Refreshed { .. } => {}
     }
 }
 
@@ -326,13 +393,18 @@ pub fn decode(command: &Command, result: serde_json::Value) -> Result<Reply, Rpc
     match *command {}
 }
 
-/// The seed forms: `{"kind":"status_card", ..the fields of `StatusCard`..}`,
+/// The seed forms: `{"kind":"status_card", ..the fields of `StatusSnapshot`.., "refreshing": bool}`,
 /// `{"kind":"account","account":{..}|null}`, `{"kind":"catalog","models":[..]}`
 /// and `{"kind":"connection","remote":{..}|null}`.
 #[derive(Clone, Debug, serde::Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum SeedEv {
-    StatusCard(Box<StatusCard>),
+    StatusCard {
+        #[serde(flatten)]
+        snapshot: Box<StatusSnapshot>,
+        #[serde(default)]
+        refreshing: bool,
+    },
     Account {
         #[serde(default)]
         account: Option<Account>,
@@ -351,7 +423,13 @@ pub fn seed(value: serde_json::Value) -> Result<Ev, crate::screens::SeedError> {
     let seed: SeedEv = serde_json::from_value(value)
         .map_err(|err| crate::screens::SeedError::Bad(err.to_string()))?;
     Ok(match seed {
-        SeedEv::StatusCard(card) => Ev::Card(card),
+        SeedEv::StatusCard {
+            snapshot,
+            refreshing,
+        } => Ev::Card {
+            snapshot,
+            refreshing,
+        },
         SeedEv::Account { account } => Ev::Account(account),
         SeedEv::Catalog { models } => Ev::Catalog(models),
         SeedEv::Connection { remote } => Ev::Connection(remote),
