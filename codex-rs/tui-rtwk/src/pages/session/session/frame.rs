@@ -10,6 +10,7 @@ use rtwk::provider::{read, select, watch};
 
 use codex_protocol::account::PlanType;
 use codex_tui_core::app::{ConnectionState, SessionSlice};
+use codex_tui_core::commands::{CommandFlags, ServiceTierCommand};
 use codex_tui_core::features::FeatureStates;
 use codex_tui_core::keymap::Keymap;
 use codex_tui_core::kit::history::SearchStatus;
@@ -151,32 +152,37 @@ impl Frame {
     }
 }
 
-impl ChatState {
-    /// What the build tells the cells the key handler and the sparkle read between builds: the
-    /// keymap, whether the backend control's chord is live (it is while the control shows), and
-    /// what the sparkle needs to tell a command being typed from a message.
-    pub(super) fn tell(&self, w: &Chat, frame: &Frame) {
-        *self.keymap.borrow_mut() = frame.keymap.clone();
-        let drawn = &frame.drawn;
-        self.control.set(
-            frame
-                .session
-                .cycle_label(&frame.thread, drawn.offer)
-                .is_some()
-                && !w.ui.draft.searching(),
-        );
-        let slots = frame.thread.screen_slots();
+impl Frame {
+    /// What the sparkle needs to tell a command being typed from a message: the gates of the
+    /// slash commands and the tiers the model adds. The page hands them to the widget; the
+    /// widget's `State` tells its controller when they change.
+    pub(super) fn commands(&self) -> (CommandFlags, Vec<ServiceTierCommand>) {
+        let drawn = &self.drawn;
         let tiers = chat::facts::tier_commands(
             &drawn.status,
-            slots.chat.model.as_deref(),
+            self.thread.screen_slots().chat.model.as_deref(),
             &drawn.catalog,
             &drawn.tiers,
         );
-        let mut command_flags = drawn.flags;
-        command_flags.service_tier_commands_enabled = !tiers.is_empty();
-        command_flags.daybreak_command_description =
-            frame.daybreak.map(crate::features::daybreak_row);
-        w.ui.sparkle.know(command_flags, tiers, self.draft_shell);
+        let mut flags = drawn.flags;
+        flags.service_tier_commands_enabled = !tiers.is_empty();
+        flags.daybreak_command_description = self.daybreak.map(crate::features::daybreak_row);
+        (flags, tiers)
+    }
+}
+
+impl ChatState {
+    /// What the build tells the cells the key handler reads between builds: the keymap and
+    /// whether the backend control's chord is live (it is while the control shows).
+    pub(super) fn tell(&self, w: &Chat, frame: &Frame) {
+        *self.keymap.borrow_mut() = frame.keymap.clone();
+        self.control.set(
+            frame
+                .session
+                .cycle_label(&frame.thread, frame.drawn.offer)
+                .is_some()
+                && !w.ui.draft.searching(),
+        );
     }
 }
 

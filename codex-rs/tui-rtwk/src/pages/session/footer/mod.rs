@@ -14,7 +14,7 @@
 
 mod effort;
 mod effort_frames;
-pub use effort::{Aura, Prompt};
+pub use effort::{Aura, Effort, Prompt};
 pub mod entries;
 mod flash;
 pub use flash::{Flash, Timed, Tone};

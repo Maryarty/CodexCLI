@@ -21,7 +21,7 @@ use rtwk::{AnyWidget, Cx, LayoutBuilder, StatelessWidget, impl_widget};
 
 use crate::widgets::measure;
 
-use super::effort::StatusLine;
+use super::effort::{self, StatusLine};
 use super::{Footer, Line};
 
 /// Cells the line starts in (`inset_footer_hint_area`).
@@ -74,6 +74,7 @@ fn allocate(
 impl StatelessWidget for StatusRows {
     fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
         let hints = self.hints.clone();
+        let play = effort::play_of(cx);
         // the hints are measured by the same footer widget that draws them
         let spec = hints
             .as_ref()
@@ -86,6 +87,7 @@ impl StatelessWidget for StatusRows {
         let composer = self.composer.clone();
         let draft = composer.clone();
         ListenableBuilder::new(draft.listenable(), move |_, _| {
+            let play = play.clone();
             let footer = footer.clone();
             let spec = spec.clone();
             let spans = spans.clone();
@@ -115,6 +117,7 @@ impl StatelessWidget for StatusRows {
                                 StatusLine {
                                     spans: spans.clone(),
                                     rows,
+                                    play: play.clone(),
                                 },
                             )),
                     );

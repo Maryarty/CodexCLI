@@ -5,26 +5,27 @@
 //! line fades in) and over the composer (a band of colour sweeps its rows), and
 //! the prompt keeps the tier's glyph and accent while the tier lasts.
 //!
-//! Flutter writes each as an `AnimationController` its `State` starts when the
-//! value it watches changes, an `AnimatedBuilder` over it, and the phases as
-//! `Interval`s of one run. So here: `Watch` is the part of a `State` that
-//! decides, from what the thread says its effort is, whether a change starts a
-//! run (a baseline - the first value seen, or the thread's own start - never
-//! does); `StatusTransition`, `Aura` and `Prompt` are the three widgets with a
-//! clock of their own; the frames are pure functions of the elapsed time, so
+//! Flutter writes it as one `AnimationController` that the `State` owning the
+//! run starts when the value it is given changes (`didUpdateWidget`), and the
+//! parts as `AnimatedBuilder`s over it. So here: `Effort` is that owner (over
+//! the bottom pane); `seen` decides, from the effort before and after,
+//! whether the change starts a run (a baseline - the first value seen, or the
+//! thread's own start - never does); it tells what runs, and the clock that
+//! plays it, by a `Provider`. `StatusLine`, `Aura` and `Prompt` are the three
+//! parts that read it; the frames are pure functions of the elapsed time, so
 //! the oracle's snapshots check them without a screen.
 
-use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 use std::time::Duration;
 
-use rtwk::animation::{AnimatedBuilder, AnimationController, AnimationStatus};
+use rtwk::animation::{AnimatedBuilder, AnimationController};
 use rtwk::layout::{CellPainter, CustomPaint, SizedBox};
 use rtwk::layout::{EdgeInsets, Padding};
-use rtwk::provider::select;
+use rtwk::provider::{Provider, select};
 use rtwk::style::{Attrs, Span, Style};
 use rtwk::text::{TextOverflow, segmenter_of};
 use rtwk::widgets::Text;
-use rtwk::{AnyWidget, Cx, Handler, LayoutBuilder, Rebuild, State, StatefulWidget, impl_widget};
+use rtwk::{AnyWidget, Cx, LayoutBuilder, State, StatefulWidget, StatelessWidget, impl_widget};
 use rtwk_core::canvas::Canvas;
 use rtwk_core::style::ColorMode;
 
@@ -75,7 +76,7 @@ pub(crate) fn signal<S>(cx: &mut Cx<'_, S>) -> Signal {
     }
 }
 
-/// What a `Watch` makes of the signal it is given.
+/// What a change of the signal makes of the run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Seen {
     /// The tier did not change.
@@ -87,97 +88,121 @@ pub(crate) enum Seen {
     Start(Grade),
 }
 
-/// The decision of `set_active_reasoning_effort`: kept in a `State`, asked at
-/// each build. The first value seen is the baseline, and so is the first one
-/// after the thread told its settings (a restored thread plays nothing).
-#[derive(Default)]
-pub(crate) struct Watch {
-    seen: Cell<bool>,
-    known: Cell<bool>,
-    tier: Cell<Option<Grade>>,
-}
-
-impl Watch {
-    pub(crate) fn observe(&self, signal: &Signal) -> Seen {
-        let tier = Grade::from_effort(signal.effort.as_deref());
-        let baseline = !self.seen.get() || (signal.known && !self.known.get());
-        self.seen.set(true);
-        self.known.set(signal.known);
-        let before = self.tier.replace(tier);
-        if baseline {
-            return Seen::Rest;
-        }
-        if before == tier {
-            return Seen::Same;
-        }
-        match tier {
-            Some(tier) if signal.animations => Seen::Start(tier),
-            _ => Seen::Rest,
-        }
+/// The decision of `set_active_reasoning_effort`, a function of the signal before and after.
+/// The first value the owner sees is the baseline (`init_state` decides nothing), and so is
+/// the first one after the thread told its settings (a restored thread plays nothing).
+pub(crate) fn seen(old: &Signal, new: &Signal) -> Seen {
+    let tier = Grade::from_effort(new.effort.as_deref());
+    if new.known && !old.known {
+        return Seen::Rest;
+    }
+    if Grade::from_effort(old.effort.as_deref()) == tier {
+        return Seen::Same;
+    }
+    match tier {
+        Some(tier) if new.animations => Seen::Start(tier),
+        _ => Seen::Rest,
     }
 }
 
-/// The status line while a transition plays: one row (`status_surface_height`
-/// caps the line at one row), starting its clock when it is first built (the
-/// oracle starts it at the first rendered frame), and telling `on_done` after
-/// its last frame so the line wraps again.
+/// A run of the ignition: the number of its start (a part that keeps something of the line
+/// before a run tells a new one by it) and the look its band plays.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Run {
+    id: u32,
+    look: Look,
+}
+
+/// What the owner tells the parts: the tier the effort has, the run its last change started
+/// (none when that started nothing, or stopped it), and the clock that plays the run. Every
+/// part draws the frame the clock is at (`elapsed`).
 #[derive(Clone, PartialEq)]
-pub struct StatusTransition {
-    pub tier: Grade,
-    pub previous: Vec<Span>,
-    pub current: Vec<Span>,
-    pub on_done: Option<Handler<()>>,
+pub(crate) struct Play {
+    tier: Option<Grade>,
+    run: Option<Run>,
+    clock: AnimationController,
 }
 
-impl_widget!(stateful eq StatusTransition);
+/// What the owner tells, if there is one above (a part drawn alone shows no run).
+pub(crate) fn play_of<S>(cx: &mut Cx<'_, S>) -> Option<Rc<Play>> {
+    Provider::<Play>::maybe_of(cx, true)
+}
+
+/// The time into the run the clock is at: the longest run (the status line's) is the clock's
+/// whole length, and each part is over at its own end.
+fn elapsed(clock: &AnimationController) -> Duration {
+    TRANSITION.mul_f64(clock.value())
+}
+
+/// The colours the terminal shows, as the app told its tree (the theme reads it the same way).
+fn color_mode_of<S>(cx: &mut Cx<'_, S>) -> ColorMode {
+    Provider::<ColorMode>::maybe_of(cx, true).map_or(ColorMode::TrueColor, |mode| *mode)
+}
+
+/// The owner of the run, over the bottom pane: what the thread says of its effort comes in
+/// as `signal`, and a change of it starts, or stops, the one clock that the status line, the
+/// composer's band and its prompt are played by.
+#[derive(Clone, PartialEq)]
+pub struct Effort {
+    pub signal: Signal,
+    pub child: AnyWidget,
+}
+
+impl_widget!(stateful eq Effort);
+
+impl Effort {
+    /// The owner over `child`, given what the thread says of its effort now.
+    pub fn over<S>(cx: &mut Cx<'_, S>, child: AnyWidget) -> Effort {
+        Effort {
+            signal: signal(cx),
+            child,
+        }
+    }
+}
 
 #[derive(Default)]
-pub struct StatusTransitionState {
+pub struct EffortState {
     clock: Option<AnimationController>,
+    run: Option<Run>,
+    runs: u32,
+    last: Option<Look>,
 }
 
-#[derive(Clone, Copy, PartialEq)]
-pub enum TransitionMsg {
-    Done,
-}
+impl StatefulWidget for Effort {
+    type State = EffortState;
 
-impl StatefulWidget for StatusTransition {
-    type State = StatusTransitionState;
-
-    fn create_state(&self) -> StatusTransitionState {
-        StatusTransitionState::default()
+    fn create_state(&self) -> EffortState {
+        EffortState::default()
     }
 }
 
-impl State for StatusTransitionState {
-    type Widget = StatusTransition;
-    type Msg = TransitionMsg;
+impl State for EffortState {
+    type Widget = Effort;
+    type Msg = ();
 
-    fn init_state(&mut self, _w: &StatusTransition, cx: &mut Cx<'_, Self>) {
-        let clock = AnimationController::new(cx).with_duration(TRANSITION);
-        clock.add_status_listener(cx.map(|status: AnimationStatus| {
-            let _ = status;
-            TransitionMsg::Done
-        }));
-        clock.forward(Some(0.0), cx);
-        self.clock = Some(clock);
+    fn init_state(&mut self, _w: &Effort, cx: &mut Cx<'_, Self>) {
+        self.clock = Some(AnimationController::new(cx).with_duration(TRANSITION));
     }
 
-    fn update(
-        &mut self,
-        TransitionMsg::Done: TransitionMsg,
-        w: &StatusTransition,
-        cx: &mut Cx<'_, Self>,
-    ) -> Rebuild {
-        if self
-            .clock
-            .as_ref()
-            .is_some_and(AnimationController::is_completed)
-            && let Some(done) = &w.on_done
-        {
-            cx.emit(done, ());
+    fn did_update_widget(&mut self, old: &Effort, w: &Effort, cx: &mut Cx<'_, Self>) {
+        let Some(clock) = &self.clock else { return };
+        match seen(&old.signal, &w.signal) {
+            Seen::Same => {}
+            Seen::Rest => {
+                self.run = None;
+                clock.stop();
+            }
+            Seen::Start(_) => {
+                let look = Look::random(self.last);
+                self.last = Some(look);
+                self.runs += 1;
+                self.run = Some(Run {
+                    id: self.runs,
+                    look,
+                });
+                clock.forward(Some(0.0), cx);
+            }
         }
-        Rebuild::No
     }
 
     fn dispose(&mut self) {
@@ -186,23 +211,17 @@ impl State for StatusTransitionState {
         }
     }
 
-    fn build(&self, w: &StatusTransition, cx: &mut Cx<'_, Self>) -> AnyWidget {
+    fn build(&self, w: &Effort, _cx: &mut Cx<'_, Self>) -> AnyWidget {
         let Some(clock) = self.clock.clone() else {
-            return AnyWidget::default();
+            return w.child.clone();
         };
-        let own = strings::of(cx);
-        let colors = Colors::of(cx);
-        let (tier, previous, current) = (w.tier, w.previous.clone(), w.current.clone());
-        AnimatedBuilder::new(clock, move |clock, _| {
-            frame_row(
-                own,
-                colors,
-                tier,
-                previous.clone(),
-                current.clone(),
-                TRANSITION.mul_f64(clock.value()),
-            )
+        Provider::value(Play {
+            tier: Grade::from_effort(w.signal.effort.as_deref()),
+            run: self.run,
+            clock,
         })
+        .update_should_notify(|old, new| old != new)
+        .child(w.child.clone())
         .into()
     }
 }
@@ -248,28 +267,33 @@ fn frame_row(
 /// The spans of one status line.
 type Strip = Vec<Span>;
 
-/// The status line's leaf: the configured items wrapped over `rows`, or the
-/// transition of a genuine change to Max or Ultra (one row, whatever `rows`
-/// says: the oracle's `status_surface_height` caps the line while it plays, and
-/// it wraps again after the last frame).
+/// The status line wrapped over `rows`.
+fn wrapped(spans: Strip, rows: usize) -> AnyWidget {
+    Text::rich(spans)
+        .max_lines(Some(rows))
+        .overflow(TextOverflow::Ellipsis)
+        .into()
+}
+
+/// The status line's leaf: the configured items wrapped over `rows`, or the transition of a
+/// genuine change to Max or Ultra (one row, whatever `rows` says: the oracle's
+/// `status_surface_height` caps the line while it plays, and it wraps again after the last
+/// frame).
 #[derive(Clone, PartialEq)]
 pub struct StatusLine {
-    pub spans: Vec<Span>,
+    pub spans: Strip,
     pub rows: usize,
+    /// What the owner of the run tells (`play_of`).
+    pub play: Option<Rc<Play>>,
 }
 
 impl_widget!(stateful eq StatusLine);
 
 #[derive(Default)]
 pub struct StatusLineState {
-    watch: Watch,
-    last: RefCell<Strip>,
-    play: RefCell<Option<(Grade, Strip)>>,
-}
-
-#[derive(Clone, Copy, PartialEq)]
-pub enum LineMsg {
-    Done,
+    /// The line as it was when the run that plays now began: what the transition scrolls out.
+    /// Like `AnimatedSwitcher`'s old child, it is taken from the widget that is replaced.
+    previous: Option<Strip>,
 }
 
 impl StatefulWidget for StatusLine {
@@ -282,47 +306,43 @@ impl StatefulWidget for StatusLine {
 
 impl State for StatusLineState {
     type Widget = StatusLine;
-    type Msg = LineMsg;
+    type Msg = ();
 
-    fn update(
-        &mut self,
-        LineMsg::Done: LineMsg,
-        _w: &StatusLine,
-        _cx: &mut Cx<'_, Self>,
-    ) -> Rebuild {
-        *self.play.borrow_mut() = None;
-        Rebuild::Yes
+    fn did_update_widget(&mut self, old: &StatusLine, w: &StatusLine, _cx: &mut Cx<'_, Self>) {
+        let run = |line: &StatusLine| line.play.as_ref().and_then(|play| play.run);
+        if run(w) != run(old) {
+            self.previous = run(w).map(|_| old.spans.clone());
+        }
     }
 
     fn build(&self, w: &StatusLine, cx: &mut Cx<'_, Self>) -> AnyWidget {
-        match self.watch.observe(&signal(cx)) {
-            Seen::Same => {}
-            Seen::Rest => *self.play.borrow_mut() = None,
-            Seen::Start(tier) => {
-                *self.play.borrow_mut() = Some((tier, self.last.borrow().clone()));
+        let (Some(play), Some(previous)) = (&w.play, &self.previous) else {
+            return wrapped(w.spans.clone(), w.rows);
+        };
+        let (Some(tier), Some(_)) = (play.tier, play.run) else {
+            return wrapped(w.spans.clone(), w.rows);
+        };
+        let (own, colors) = (strings::of(cx), Colors::of(cx));
+        let (previous, current, rows) = (previous.clone(), w.spans.clone(), w.rows);
+        AnimatedBuilder::new(play.clock.clone(), move |clock, _| {
+            let elapsed = elapsed(clock);
+            if elapsed >= TRANSITION {
+                return wrapped(current.clone(), rows);
             }
-        }
-        *self.last.borrow_mut() = w.spans.clone();
-        match self.play.borrow().as_ref() {
-            Some((tier, previous)) => StatusTransition {
-                tier: *tier,
-                previous: previous.clone(),
-                current: w.spans.clone(),
-                on_done: Some(cx.map(|(): ()| LineMsg::Done)),
-            }
-            .into(),
-            None => Text::rich(w.spans.clone())
-                .max_lines(Some(w.rows))
-                .overflow(TextOverflow::Ellipsis)
-                .into(),
-        }
+            frame_row(
+                own,
+                colors,
+                tier,
+                previous.clone(),
+                current.clone(),
+                elapsed,
+            )
+        })
+        .into()
     }
 }
 
 // ---- the ignition over the composer
-
-/// A run of the ignition: the tier and the look it plays.
-type Flight = (Grade, Look);
 
 const WAVE_HALF_WIDTH: f32 = 9.0;
 const PULSE_HALF_WIDTH: f32 = 4.5;
@@ -581,74 +601,28 @@ impl CellPainter for IgnitionPaint {
     }
 }
 
-/// The composer's aura: always wraps `child` (so the draft keeps its element
-/// and focus), paints the ignition band under it while a run plays.
+/// The composer's aura: always wraps `child` (so the draft keeps its element and focus),
+/// paints the ignition band under it while the run plays.
 #[derive(Clone, PartialEq)]
 pub struct Aura {
     pub child: AnyWidget,
 }
 
-impl_widget!(stateful eq Aura);
+impl_widget!(stateless eq Aura);
 
-#[derive(Default)]
-pub struct AuraState {
-    clock: Option<AnimationController>,
-    watch: Watch,
-    play: Cell<Option<Flight>>,
-    last: Cell<Option<Look>>,
-}
-
-impl StatefulWidget for Aura {
-    type State = AuraState;
-
-    fn create_state(&self) -> AuraState {
-        AuraState::default()
-    }
-}
-
-impl State for AuraState {
-    type Widget = Aura;
-    type Msg = ();
-
-    fn init_state(&mut self, _w: &Aura, cx: &mut Cx<'_, Self>) {
-        self.clock = Some(AnimationController::new(cx).with_duration(Duration::from_secs(2)));
-    }
-
-    fn dispose(&mut self) {
-        if let Some(clock) = self.clock.take() {
-            clock.dispose();
-        }
-    }
-
-    fn build(&self, w: &Aura, cx: &mut Cx<'_, Self>) -> AnyWidget {
-        let Some(clock) = self.clock.clone() else {
-            return w.child.clone();
+impl StatelessWidget for Aura {
+    fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
+        let Some(play) = play_of(cx) else {
+            return CustomPaint::new().child(self.child.clone()).into();
         };
-        let signal = signal(cx);
-        match self.watch.observe(&signal) {
-            Seen::Same => {}
-            Seen::Rest => {
-                self.play.set(None);
-                clock.stop();
-            }
-            Seen::Start(tier) => {
-                let look = Look::random(self.last.get());
-                self.last.set(Some(look));
-                self.play.set(Some((tier, look)));
-                clock.set_duration(Some(look.total(tier)));
-                clock.forward(Some(0.0), cx);
-            }
-        }
         // the band blends over the surface; a terminal with no known
         // background plays nothing (`default_bg()` is none: cancelled)
-        let tokens = Tokens::of(cx);
-        let band = channels(tokens.prompt_surface(cx, false).bg);
-        let play = self.play.get();
-        let child = w.child.clone();
-        AnimatedBuilder::new(clock, move |clock, child| {
-            let painter = match (play, band, clock.duration()) {
-                (Some((tier, look)), Some(band), Some(duration)) => {
-                    let elapsed = duration.mul_f64(clock.value());
+        let band = channels(Tokens::of(cx).prompt_surface(cx, false).bg);
+        let (tier, run) = (play.tier, play.run);
+        AnimatedBuilder::new(play.clock.clone(), move |clock, child| {
+            let painter = match (tier, run, band) {
+                (Some(tier), Some(Run { look, .. }), Some(band)) => {
+                    let elapsed = elapsed(clock);
                     (elapsed < look.total(tier)).then_some(IgnitionPaint {
                         tier,
                         look,
@@ -669,51 +643,44 @@ impl State for AuraState {
                 None => paint.into(),
             }
         })
-        .child(child)
+        .child(self.child.clone())
         .into()
     }
 }
 
 // ---- the prompt
 
-/// The tier's glyph in its accent, one cell: painted rather than written as
-/// text, because the colour depends on the colours the terminal shows (the
-/// accent as it is on a true-colour or 256-colour terminal, the tier's own
-/// yellow or magenta on 16 colours, none on a terminal without colour).
-#[derive(Debug, PartialEq)]
-struct GlyphPaint {
+/// The tier's glyph in its accent: plain text, whose colour is chosen by the colours the
+/// terminal shows (`glyph_style`: the accent as it is on a true-colour or 256-colour terminal,
+/// the tier's own yellow or magenta on 16 colours, none on a terminal without colour).
+fn tier_glyph(
     tier: Grade,
-    glyph: char,
+    own: &'static strings::Strings,
     charge: f32,
     colors: Colors,
-}
-
-impl CellPainter for GlyphPaint {
-    fn paint(&self, canvas: &mut Canvas<'_>, width: i32, height: i32) {
-        if width < 1 || height < 1 {
-            return;
-        }
-        let mode = canvas.styles_mut().color_mode();
-        let style = glyph_style(self.tier, self.charge, self.colors, mode);
-        let pen = style.pen_in(canvas.styles_mut());
-        canvas.fill_char(0, 0, 1, 1, pen, self.glyph);
-    }
-
-    fn should_repaint(&self, old: &dyn CellPainter) -> bool {
-        old.downcast_ref::<Self>().is_none_or(|old| old != self)
-    }
+    mode: ColorMode,
+) -> Text {
+    let glyph = match tier {
+        Grade::Max => own.prompt_max,
+        Grade::Ultra => own.prompt_ultra,
+    };
+    Text::rich(vec![Span::styled(
+        glyph.chars().take(1).collect::<String>(),
+        glyph_style(tier, charge, colors, mode),
+    )])
 }
 
 /// The prompt cell of `tier` at `charge`, and the one blank after it.
-fn tier_prompt(tier: Grade, glyph: &str, charge: f32, colors: Colors) -> AnyWidget {
+fn tier_prompt(
+    tier: Grade,
+    own: &'static strings::Strings,
+    charge: f32,
+    colors: Colors,
+    mode: ColorMode,
+) -> AnyWidget {
     Padding::new(
         EdgeInsets::only(0, 0, 1, 0),
-        CustomPaint::new().size(1, 1).painter(GlyphPaint {
-            tier,
-            glyph: glyph.chars().next().unwrap_or(' '),
-            charge,
-            colors,
-        }),
+        tier_glyph(tier, own, charge, colors, mode),
     )
     .into()
 }
@@ -726,65 +693,22 @@ pub struct Prompt {
     pub style: Style,
 }
 
-impl_widget!(stateful eq Prompt);
+impl_widget!(stateless eq Prompt);
 
-#[derive(Default)]
-pub struct PromptState {
-    clock: Option<AnimationController>,
-    watch: Watch,
-    charging: Cell<bool>,
-}
-
-impl StatefulWidget for Prompt {
-    type State = PromptState;
-
-    fn create_state(&self) -> PromptState {
-        PromptState::default()
-    }
-}
-
-impl State for PromptState {
-    type Widget = Prompt;
-    type Msg = ();
-
-    fn init_state(&mut self, _w: &Prompt, cx: &mut Cx<'_, Self>) {
-        self.clock = Some(AnimationController::new(cx).with_duration(CHARGE));
-    }
-
-    fn dispose(&mut self) {
-        if let Some(clock) = self.clock.take() {
-            clock.dispose();
-        }
-    }
-
-    fn build(&self, w: &Prompt, cx: &mut Cx<'_, Self>) -> AnyWidget {
-        let Some(clock) = self.clock.clone() else {
-            return prompt(w.label, w.style.clone());
+impl StatelessWidget for Prompt {
+    fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
+        let Some((play, tier)) = play_of(cx).and_then(|play| Some((play.clone(), play.tier?)))
+        else {
+            return prompt(self.label, self.style.clone());
         };
-        let signal = signal(cx);
-        let tier = Grade::from_effort(signal.effort.as_deref());
-        match self.watch.observe(&signal) {
-            Seen::Same => {}
-            Seen::Rest => self.charging.set(false),
-            Seen::Start(_) => {
-                self.charging.set(true);
-                clock.forward(Some(0.0), cx);
-            }
+        let (own, colors, mode) = (strings::of(cx), Colors::of(cx), color_mode_of(cx));
+        // the glyph takes its accent over the first 150 ms of a run
+        if play.run.is_none() {
+            return tier_prompt(tier, own, 1.0, colors, mode);
         }
-        let own = strings::of(cx);
-        let colors = Colors::of(cx);
-        let (label, style) = (w.label, w.style.clone());
-        let charging = self.charging.get();
-        AnimatedBuilder::new(clock, move |clock, _| {
-            let Some(tier) = tier else {
-                return prompt(label, style.clone());
-            };
-            let charge = if charging { clock.value() as f32 } else { 1.0 };
-            let glyph = match tier {
-                Grade::Max => own.prompt_max,
-                Grade::Ultra => own.prompt_ultra,
-            };
-            tier_prompt(tier, glyph, charge, colors)
+        AnimatedBuilder::new(play.clock.clone(), move |clock, _| {
+            let charge = (elapsed(clock).as_secs_f32() / CHARGE.as_secs_f32()).min(1.0);
+            tier_prompt(tier, own, charge, colors, mode)
         })
         .into()
     }
@@ -809,26 +733,22 @@ mod entries {
 
     const IDLE: &str = include_str!("fixtures/footer_idle.jsonl");
 
+    fn ignition(tier: Grade, look: Look) -> AnyWidget {
+        Demo(Show::Ignition(tier, look)).into()
+    }
+
     /// The status line of the oracle's snapshots at `effort`.
     fn line(effort: &str) -> Vec<Span> {
         sample_line(&format!("{} {effort}", sample::MODEL))
     }
 
     fn transition(tier: Grade, previous: Vec<Span>, current: Vec<Span>) -> AnyWidget {
-        StatusTransition {
+        Demo(Show::Transition {
             tier,
             previous,
             current,
-            on_done: None,
-        }
+        })
         .into()
-    }
-
-    /// The prompt at the oracle's one cell: the glyph of `tier`, charged.
-    fn prompt_of(tier: Grade) -> AnyWidget {
-        // the real `Prompt` reads the thread; this draws what it draws once
-        // charged, from the same function
-        super::entry_prompt(tier)
     }
 
     pub(crate) fn debug_entries() -> Vec<DebugEntry> {
@@ -837,37 +757,37 @@ mod entries {
                 name: "effort_prompt_max",
                 description: "the Max prompt glyph at full charge",
                 script: IDLE,
-                open: EntryOpen::Route(|_| prompt_of(Grade::Max)),
+                open: EntryOpen::Route(|_| entry_prompt(Grade::Max)),
             },
             DebugEntry {
                 name: "effort_prompt_ultra",
                 description: "the Ultra prompt glyph at full charge",
                 script: IDLE,
-                open: EntryOpen::Route(|_| prompt_of(Grade::Ultra)),
+                open: EntryOpen::Route(|_| entry_prompt(Grade::Ultra)),
             },
             DebugEntry {
                 name: "effort_ignition_ultra",
                 description: "the Ultra wave over a composer holding a draft",
                 script: IDLE,
-                open: EntryOpen::Route(|_| super::entry_ignition(Grade::Ultra, Look::Wave)),
+                open: EntryOpen::Route(|_| ignition(Grade::Ultra, Look::Wave)),
             },
             DebugEntry {
                 name: "effort_ignition_ultra_aurora",
                 description: "the Ultra aurora over a composer holding a draft",
                 script: IDLE,
-                open: EntryOpen::Route(|_| super::entry_ignition(Grade::Ultra, Look::Aurora)),
+                open: EntryOpen::Route(|_| ignition(Grade::Ultra, Look::Aurora)),
             },
             DebugEntry {
                 name: "effort_ignition_ultra_pulse",
                 description: "the Ultra pulse over a composer holding a draft",
                 script: IDLE,
-                open: EntryOpen::Route(|_| super::entry_ignition(Grade::Ultra, Look::Pulse)),
+                open: EntryOpen::Route(|_| ignition(Grade::Ultra, Look::Pulse)),
             },
             DebugEntry {
                 name: "effort_ignition_max_wave",
                 description: "the Max wave over a composer holding a draft",
                 script: IDLE,
-                open: EntryOpen::Route(|_| super::entry_ignition(Grade::Max, Look::Wave)),
+                open: EntryOpen::Route(|_| ignition(Grade::Max, Look::Wave)),
             },
             DebugEntry {
                 name: "effort_transition_high_to_ultra",
@@ -912,74 +832,110 @@ mod entries {
     }
 }
 
-/// The prompt of `tier` as the oracle's test draws it: one glyph, charged.
+/// The prompt of `tier` as the oracle's test draws it: one glyph, charged (an entry has no
+/// thread to read; it is the glyph the real `Prompt` draws once charged, from the same function).
 fn entry_prompt(tier: Grade) -> AnyWidget {
-    // an entry has no thread to read: the accent from the terminal's colours
     #[derive(Clone, PartialEq)]
-    struct ChargedPrompt(Grade);
-    impl_widget!(stateless eq ChargedPrompt);
-    impl rtwk::StatelessWidget for ChargedPrompt {
+    struct Charged(Grade);
+    impl_widget!(stateless eq Charged);
+    impl StatelessWidget for Charged {
         fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
-            let own = strings::of(cx);
-            let glyph = match self.0 {
-                Grade::Max => own.prompt_max,
-                Grade::Ultra => own.prompt_ultra,
-            };
-            CustomPaint::new()
-                .size(1, 1)
-                .painter(GlyphPaint {
-                    tier: self.0,
-                    glyph: glyph.chars().next().unwrap_or(' '),
-                    charge: 1.0,
-                    colors: Colors::of(cx),
-                })
-                .into()
-        }
-    }
-    ChargedPrompt(tier).into()
-}
-
-/// The ignition over a three-row composer holding the oracle's draft.
-fn entry_ignition(tier: Grade, look: Look) -> AnyWidget {
-    #[derive(Clone, PartialEq)]
-    struct Demo(Grade, Look);
-    impl_widget!(stateful eq Demo);
-    #[derive(Default)]
-    struct DemoState {
-        clock: Option<AnimationController>,
-    }
-    impl StatefulWidget for Demo {
-        type State = DemoState;
-        fn create_state(&self) -> DemoState {
-            DemoState::default()
-        }
-    }
-    impl State for DemoState {
-        type Widget = Demo;
-        type Msg = ();
-        fn init_state(&mut self, w: &Demo, cx: &mut Cx<'_, Self>) {
-            let clock = AnimationController::new(cx).with_duration(w.1.total(w.0));
-            clock.forward(Some(0.0), cx);
-            self.clock = Some(clock);
-        }
-        fn dispose(&mut self) {
-            if let Some(clock) = self.clock.take() {
-                clock.dispose();
-            }
-        }
-        fn build(&self, w: &Demo, cx: &mut Cx<'_, Self>) -> AnyWidget {
-            let Some(clock) = self.clock.clone() else {
-                return AnyWidget::default();
-            };
-            let band = channels(Tokens::of(cx).prompt_surface(cx, false).bg);
-            let (tier, look) = (w.0, w.1);
-            AnimatedBuilder::new(clock, move |clock, _| {
-                ignition_block(band, tier, look, look.total(tier).mul_f64(clock.value()))
-            })
+            tier_glyph(
+                self.0,
+                strings::of(cx),
+                1.0,
+                Colors::of(cx),
+                color_mode_of(cx),
+            )
             .into()
         }
     }
-    Demo(tier, look).into()
+    Charged(tier).into()
+}
+
+/// What an entry plays on its own clock, from its start.
+#[derive(Clone, PartialEq)]
+enum Show {
+    /// The status line going from `previous` to `current`.
+    Transition {
+        tier: Grade,
+        previous: Strip,
+        current: Strip,
+    },
+    /// The ignition of `look` over a three-row composer holding the oracle's draft.
+    Ignition(Grade, Look),
+}
+
+impl Show {
+    fn duration(&self) -> Duration {
+        match self {
+            Show::Transition { .. } => TRANSITION,
+            Show::Ignition(tier, look) => look.total(*tier),
+        }
+    }
+}
+
+#[derive(Clone, PartialEq)]
+struct Demo(Show);
+
+impl_widget!(stateful eq Demo);
+
+#[derive(Default)]
+struct DemoState {
+    clock: Option<AnimationController>,
+}
+
+impl StatefulWidget for Demo {
+    type State = DemoState;
+
+    fn create_state(&self) -> DemoState {
+        DemoState::default()
+    }
+}
+
+impl State for DemoState {
+    type Widget = Demo;
+    type Msg = ();
+
+    fn init_state(&mut self, w: &Demo, cx: &mut Cx<'_, Self>) {
+        let clock = AnimationController::new(cx).with_duration(w.0.duration());
+        clock.forward(Some(0.0), cx);
+        self.clock = Some(clock);
+    }
+
+    fn dispose(&mut self) {
+        if let Some(clock) = self.clock.take() {
+            clock.dispose();
+        }
+    }
+
+    fn build(&self, w: &Demo, cx: &mut Cx<'_, Self>) -> AnyWidget {
+        let Some(clock) = self.clock.clone() else {
+            return AnyWidget::default();
+        };
+        let (own, colors) = (strings::of(cx), Colors::of(cx));
+        let band = channels(Tokens::of(cx).prompt_surface(cx, false).bg);
+        let show = w.0.clone();
+        AnimatedBuilder::new(clock, move |clock, _| {
+            let elapsed = show.duration().mul_f64(clock.value());
+            match &show {
+                Show::Transition {
+                    tier,
+                    previous,
+                    current,
+                } => frame_row(
+                    own,
+                    colors,
+                    *tier,
+                    previous.clone(),
+                    current.clone(),
+                    elapsed,
+                ),
+                Show::Ignition(tier, look) => ignition_block(band, *tier, *look, elapsed),
+            }
+        })
+        .into()
+    }
 }
 
 /// The three-row composer holding the oracle's draft, `elapsed` into the run of `look`: the
@@ -1095,19 +1051,21 @@ mod tests {
     }
 
     // oracle chat_composer_effort_tests.rs `effort_composer_baseline_repeat_and_lowering_do_not_replay`
+    // (the first value seen is the baseline: the owner decides nothing in `init_state`)
     #[test]
-    fn a_baseline_a_repeat_and_a_lowering_do_not_replay() {
-        let watch = Watch::default();
+    fn a_repeat_and_a_lowering_do_not_replay() {
         let ultra = signal(Some("ultra"), true, true);
-        assert_eq!(watch.observe(&ultra), Seen::Rest);
-        assert_eq!(watch.observe(&ultra), Seen::Same);
+        assert_eq!(seen(&ultra, &ultra), Seen::Same);
         assert_eq!(
-            watch.observe(&signal(Some("max"), true, true)),
+            seen(&ultra, &signal(Some("max"), true, true)),
             Seen::Start(Grade::Max)
         );
-        assert_eq!(watch.observe(&ultra), Seen::Start(Grade::Ultra));
         assert_eq!(
-            watch.observe(&signal(Some("medium"), true, true)),
+            seen(&signal(Some("max"), true, true), &ultra),
+            Seen::Start(Grade::Ultra)
+        );
+        assert_eq!(
+            seen(&ultra, &signal(Some("medium"), true, true)),
             Seen::Rest
         );
     }
@@ -1115,19 +1073,21 @@ mod tests {
     // oracle chat_composer_effort_tests.rs `effort_composer_restored_baseline_and_reduced_motion_do_not_start`
     #[test]
     fn a_restored_thread_and_reduced_motion_start_nothing() {
-        let watch = Watch::default();
-        // the first values seen before the thread has told its settings, then the thread's own
-        assert_eq!(watch.observe(&signal(None, false, true)), Seen::Rest);
+        // the values seen before the thread has told its settings, then the thread's own
         assert_eq!(
-            watch.observe(&signal(Some("ultra"), true, true)),
+            seen(
+                &signal(None, false, true),
+                &signal(Some("ultra"), true, true)
+            ),
             Seen::Rest,
             "the thread's start is a baseline"
         );
         // reduced motion: the change is kept, nothing plays
-        let quiet = Watch::default();
-        quiet.observe(&signal(Some("high"), true, false));
         assert_eq!(
-            quiet.observe(&signal(Some("ultra"), true, false)),
+            seen(
+                &signal(Some("high"), true, false),
+                &signal(Some("ultra"), true, false)
+            ),
             Seen::Rest
         );
     }
