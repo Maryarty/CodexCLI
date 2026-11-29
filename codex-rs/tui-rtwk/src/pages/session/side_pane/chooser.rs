@@ -11,7 +11,7 @@ use rtwk::prelude::HitTestBehavior;
 use rtwk::widgets::Text;
 use rtwk::{AnyWidget, Cx, Handler, Str};
 
-use crate::features::SavedChats;
+use crate::features::{self, SavedChats};
 use crate::keymap::press::{PaneActivationGuard, PaneActivationKey};
 
 use super::{Dock, DockState, Msg};
@@ -20,7 +20,7 @@ use super::{Dock, DockState, Msg};
 pub enum SideChoice {
     Create,
     Open(ThreadId),
-    File(Box<codex_tui_core::features::documents::File>),
+    File(Box<features::DocumentFile>),
     Retry,
 }
 
@@ -137,15 +137,8 @@ impl ChooserControls {
                 );
             }
         }
-        let files = crate::features::documents::inventory(&w.parent.model, &w.cwd);
-        for file in files {
-            let name = codex_tui_core::features::documents::File::name(&file.path);
-            let folder = file
-                .path
-                .strip_suffix(name)
-                .unwrap_or_default()
-                .trim_end_matches('/');
-            let label = Str::from(crate::features::documents::strings::file_row(name, folder));
+        for file in features::document_files(&w.parent.model, &w.cwd) {
+            let label = Str::from(features::document_row(&file));
             rows.push(Row::new(cx, SideChoice::File(Box::new(file)), label));
         }
         let rows: Rc<[Row]> = rows.into();

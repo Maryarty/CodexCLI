@@ -361,6 +361,15 @@ pub fn open_safety_feedback<S: 'static>(cx: &mut Cx<'_, S>, thread: ThreadId, tu
     verb(cx, Intent::OpenForSafety(SafetySubject { thread, turn }));
 }
 
+pub(crate) use documents::File as DocumentFile;
+/// The side dock's reader of a file (oracle `sidebar_document.rs`): what it holds, what a tab
+/// shows and the files a conversation names. The dock names these, not the feature.
+pub(crate) use documents::file_label as document_row;
+pub(crate) use documents::inventory as document_files;
+pub(crate) use documents::reader::{
+    Open as DocumentOpen, Tab as DocumentTab, view as document_view,
+};
+
 /// The browser action of a clicked link in a particular transcript.
 pub fn open_transcript_link<S: 'static>(cx: &mut Cx<'_, S>, thread: ThreadId, url: String) {
     if crate::pages::session::open_document(cx, thread.clone(), &url) {

@@ -53,12 +53,27 @@ pub enum Load {
     Image { path: String, bytes: Arc<[u8]> },
 }
 
-/// Why a file did not open.
+/// Why a file did not open. The words are the UI's; `Server` carries the ones the server gave.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Fail {
     NotFound,
     Denied,
-    Other(String),
+    /// The server's own message of a refusal.
+    Server(String),
+    /// The thread has no workspace on the server's own host (none, or a remote one).
+    NoWorkspace,
+    /// The workspace is on a Windows host.
+    WindowsHost,
+    /// The path the conversation wrote does not resolve on the host.
+    NoHostPath,
+    /// The workspace moved while the file was being read.
+    Changed,
+    /// The connection the read was asked of went.
+    Connection,
+    /// The server answered another request than the one asked.
+    Mismatch,
+    NotUtf8,
+    NotText,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -162,7 +177,8 @@ fn bytes_of(result: serde_json::Value) -> Result<Arc<[u8]>, RpcError> {
         serde_json::from_value(result).map_err(|error| RpcError::Malformed(error.to_string()))?;
     base64(&body.data_base64)
         .map(Arc::from)
-        .ok_or_else(|| RpcError::Malformed("fs/readFile returned invalid base64 data".to_owned()))
+        // The field that is not base64, as serde names a field of an answer that does not parse.
+        .ok_or_else(|| RpcError::Malformed("dataBase64".to_owned()))
 }
 
 /// Standard base64 with padding, as `fs/readFile` answers.
@@ -196,7 +212,7 @@ fn base64(text: &str) -> Option<Vec<u8>> {
         }
     }
     match (count, padding) {
-        (0, 0 | 1 | 2) => {}
+        (0, 0..=2) => {}
         (2, 0 | 2) => out.push((bits >> 4) as u8),
         (3, 0 | 1) => out.extend([(bits >> 10) as u8, (bits >> 2) as u8]),
         _ => return None,
@@ -222,20 +238,25 @@ crate::rpc_list! {
         -> Arc<[u8]> as bytes_of, |bytes| Reply::Bytes(bytes);
 }
 
-fn words(error: &RpcError) -> String {
+/// A refusal as a failure: the server's message, or the mismatch of an answer.
+fn refusal(error: &RpcError) -> Fail {
     match error {
+        // the answer the app writes for a request of the connection that went
+        RpcError::Remote(message) if message == crate::app::CONNECTION_LOST => Fail::Connection,
         RpcError::Remote(message) | RpcError::Malformed(message) | RpcError::Prepare(message) => {
-            message.clone()
+            Fail::Server(message.clone())
         }
-        RpcError::Mismatch => "The server answered another request.".to_owned(),
-        RpcError::Provider(error) => format!("{error:?}"),
+        RpcError::Mismatch => Fail::Mismatch,
+        RpcError::Provider(error) => Fail::Server(format!("{error:?}")),
     }
 }
 
 /// How the server's refusal of `fs/readFile` reads (oracle `open_error::lines`): the OS message
 /// without its `(os error N)` tail.
 fn read_failure(error: &RpcError) -> Fail {
-    let message = words(error);
+    let Fail::Server(message) = refusal(error) else {
+        return refusal(error);
+    };
     let reason = message
         .split_once(" (os error ")
         .map_or(message.as_str(), |(reason, _)| reason);
@@ -244,22 +265,18 @@ fn read_failure(error: &RpcError) -> Fail {
         | "The system cannot find the file specified."
         | "The system cannot find the path specified." => Fail::NotFound,
         "Permission denied" | "Operation not permitted" | "Access is denied." => Fail::Denied,
-        _ => Fail::Other(message),
+        _ => Fail::Server(message),
     }
 }
 
-const CHANGED: &str = "Workspace changed. Reopen the file to try again.";
-const CONNECTION: &str = "Connection changed. Reopen this file to try again.";
-
 /// Text a preview shows (oracle `preview_text`).
 fn text_of(bytes: &[u8]) -> Result<Arc<str>, Fail> {
-    let text =
-        std::str::from_utf8(bytes).map_err(|_| Fail::Other("Not a UTF-8 text file".to_owned()))?;
+    let text = std::str::from_utf8(bytes).map_err(|_| Fail::NotUtf8)?;
     if text
         .chars()
         .any(|ch| ch.is_control() && !matches!(ch, '\t' | '\n' | '\r'))
     {
-        return Err(Fail::Other("Not a text file".to_owned()));
+        return Err(Fail::NotText);
     }
     Ok(Arc::from(text))
 }
@@ -338,7 +355,7 @@ feature! {
                 }
                 for entry in state.reads.values_mut() {
                     if entry.load == Load::Loading {
-                        failed(entry, None, Fail::Other(CONNECTION.to_owned()));
+                        failed(entry, None, Fail::Connection);
                     }
                 }
             }
@@ -364,9 +381,9 @@ feature! {
                         let (path, fail) = match &step {
                             Step::Read { resolved, .. } => (Some(resolved.clone()), read_failure(&error)),
                             Step::Verify { resolved, .. } | Step::Recheck { resolved, .. } => {
-                                (Some(resolved.clone()), Fail::Other(words(&error)))
+                                (Some(resolved.clone()), refusal(&error))
                             }
-                            Step::Resolve => (None, Fail::Other(words(&error))),
+                            Step::Resolve => (None, refusal(&error)),
                         };
                         failed(entry, path, fail);
                         return;
@@ -375,18 +392,15 @@ feature! {
                 match (step, reply) {
                     (Step::Resolve, Reply::Workspace(workspace)) => {
                         let Some(cwd) = workspace else {
-                            let message = "File previews require a workspace on the app-server host";
-                            failed(entry, None, Fail::Other(message.to_owned()));
+                            failed(entry, None, Fail::NoWorkspace);
                             return;
                         };
                         if !cwd.starts_with('/') {
-                            let message = "File previews on Windows hosts are unavailable";
-                            failed(entry, None, Fail::Other(message.to_owned()));
+                            failed(entry, None, Fail::WindowsHost);
                             return;
                         }
                         let Some(resolved) = absolute(&source.path, &cwd) else {
-                            let message = "File previews require a path on the app-server host";
-                            failed(entry, None, Fail::Other(message.to_owned()));
+                            failed(entry, None, Fail::NoHostPath);
                             return;
                         };
                         ask(Command::Workspace, &source, generation, Step::Verify { resolved, cwd }, cx);
@@ -394,12 +408,11 @@ feature! {
                     (Step::Verify { resolved, cwd }, Reply::Workspace(workspace)) => {
                         let now = workspace.filter(|now| *now == cwd);
                         if now.is_none() || absolute(&source.path, &cwd).as_deref() != Some(resolved.as_str()) {
-                            failed(entry, Some(resolved), Fail::Other(CHANGED.to_owned()));
+                            failed(entry, Some(resolved), Fail::Changed);
                             return;
                         }
                         let Some(params) = file_params(&resolved) else {
-                            let message = "File previews require a path on the app-server host";
-                            failed(entry, Some(resolved), Fail::Other(message.to_owned()));
+                            failed(entry, Some(resolved), Fail::NoHostPath);
                             return;
                         };
                         ask(Command::Read(params), &source, generation, Step::Read { resolved, cwd }, cx);
@@ -417,10 +430,10 @@ feature! {
                         entry.load = if workspace.as_deref() == Some(cwd.as_str()) {
                             loaded(&source, resolved, bytes)
                         } else {
-                            Load::Failed { path: Some(resolved), fail: Fail::Other(CHANGED.to_owned()) }
+                            Load::Failed { path: Some(resolved), fail: Fail::Changed }
                         };
                     }
-                    (_, _) => failed(entry, None, Fail::Other(words(&RpcError::Mismatch))),
+                    (_, _) => failed(entry, None, Fail::Mismatch),
                 }
             }
 
@@ -475,7 +488,7 @@ mod tests {
         );
         assert_eq!(
             read_failure(&remote("boom")),
-            Fail::Other("boom".to_owned())
+            Fail::Server("boom".to_owned())
         );
     }
 

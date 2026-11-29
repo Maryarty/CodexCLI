@@ -1,22 +1,23 @@
 //! The file reader of the side dock (oracle `app/sidebar_document.rs`, `sidebar_files.rs`): the
 //! feature's UI half. The reading is the core feature's (`codex_tui_core::features::documents`);
-//! what a read draws is `pages::session::side_pane::document`. Here: the files a conversation
-//! names, in the order it names them.
+//! what a read draws is `reader`, the document tab the side dock holds. Here: the files a
+//! conversation names, in the order it names them.
 
 use std::collections::HashSet;
 
-use codex_tui_core::features::documents::{Documents, File, absolute};
+use codex_tui_core::features::documents::{Documents, absolute};
 use codex_tui_core::features::{Feature, FeatureStates};
 use codex_tui_core::threads::{Item, ThreadModel};
 use rtwk::provider::select;
 use rtwk::{AnyWidget, Cx};
 
-pub(crate) use codex_tui_core::features::documents::{Fail, Load, Source};
+pub(crate) use codex_tui_core::features::documents::{Fail, File, Load, Source};
 
 use super::FeatureView;
 use crate::pages::session::strings::Strings;
 use crate::widgets::interest::Interest;
 
+pub(crate) mod reader;
 pub(crate) mod strings;
 
 impl FeatureView for Documents {
@@ -78,6 +79,17 @@ pub(crate) fn inventory(thread: &ThreadModel, cwd: &str) -> Vec<File> {
     files
 }
 
+/// The row of `file` in the chooser: its name, and the folder it is in.
+pub(crate) fn file_label(file: &File) -> String {
+    let name = File::name(&file.path);
+    let folder = file
+        .path
+        .strip_suffix(name)
+        .unwrap_or_default()
+        .trim_end_matches('/');
+    strings::file_row(name, folder)
+}
+
 /// The destinations of the inline links `[label](destination)` in Markdown `text`, outside
 /// fenced code and code spans, in order.
 fn link_destinations(text: &str) -> Vec<String> {
@@ -95,11 +107,10 @@ fn link_destinations(text: &str) -> Vec<String> {
         let mut code = false;
         let mut rest = line;
         while let Some(at) = rest.find(['`', ']']) {
-            let (before, after) = rest.split_at(at);
-            let _ = before;
-            if after.starts_with('`') {
+            let after = &rest[at..];
+            if let Some(stripped) = after.strip_prefix('`') {
                 code = !code;
-                rest = &after[1..];
+                rest = stripped;
                 continue;
             }
             rest = &after[1..];

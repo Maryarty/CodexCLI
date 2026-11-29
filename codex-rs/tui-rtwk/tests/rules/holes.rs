@@ -452,7 +452,7 @@ const THREAD_RPCS: &[(&str, &[&str])] = &[
     ("ThreadResume", CORE_THREAD),
     ("ThreadFork", CORE_THREAD),
     ("ThreadStart", CORE_THREAD),
-    ("ThreadRead", CORE_THREAD),
+    ("ThreadRead", SLICE),
     ("ThreadTurnsList", CORE_THREAD),
     ("ThreadItemsList", CORE_THREAD),
     ("ThreadUnsubscribe", CORE_THREAD),
