@@ -363,6 +363,9 @@ pub fn open_safety_feedback<S: 'static>(cx: &mut Cx<'_, S>, thread: ThreadId, tu
 
 /// The browser action of a clicked link in a particular transcript.
 pub fn open_transcript_link<S: 'static>(cx: &mut Cx<'_, S>, thread: ThreadId, url: String) {
+    if crate::pages::session::open_document(cx, thread.clone(), &url) {
+        return;
+    }
     if url.starts_with("file://") {
         use codex_tui_core::features::images::{Intent, Open};
         verb(cx, Intent::Open(Open { thread, url }));

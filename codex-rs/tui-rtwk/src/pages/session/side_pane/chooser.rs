@@ -20,6 +20,7 @@ use super::{Dock, DockState, Msg};
 pub enum SideChoice {
     Create,
     Open(ThreadId),
+    File(Box<codex_tui_core::features::documents::File>),
     Retry,
 }
 
@@ -135,6 +136,17 @@ impl ChooserControls {
                         }),
                 );
             }
+        }
+        let files = crate::features::documents::inventory(&w.parent.model, &w.cwd);
+        for file in files {
+            let name = codex_tui_core::features::documents::File::name(&file.path);
+            let folder = file
+                .path
+                .strip_suffix(name)
+                .unwrap_or_default()
+                .trim_end_matches('/');
+            let label = Str::from(crate::features::documents::strings::file_row(name, folder));
+            rows.push(Row::new(cx, SideChoice::File(Box::new(file)), label));
         }
         let rows: Rc<[Row]> = rows.into();
         let list = SelectionList::of(
