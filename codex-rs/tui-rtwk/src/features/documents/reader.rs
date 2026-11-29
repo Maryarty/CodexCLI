@@ -11,12 +11,13 @@ use codex_tui_core::ids::ThreadId;
 use rtwk::binding::AppBinding;
 use rtwk::focus::{Focus, FocusNode, KeyEventResult};
 use rtwk::gestures::SelectionArea;
-use rtwk::layout::{Column, CrossAxisAlignment, EdgeInsets, Expanded, Padding};
+use rtwk::foundation::{ListenableBuilder, ValueNotifier};
+use rtwk::layout::{Column, CrossAxisAlignment, EdgeInsets, Expanded, Padding, Row, SizedBox};
 use rtwk::provider::Provider;
-use rtwk::scroll::{ScrollController, SingleChildScrollView};
+use rtwk::scroll::{ScrollController, ScrollNotification, SingleChildScrollView};
 use rtwk::style::{Style, Theme};
 use rtwk::widgets::Text;
-use rtwk::{AnyWidget, Cx, Rebuild, State, Str};
+use rtwk::{AnyWidget, Cx, NotificationListener, Rebuild, State, Str};
 use rtwk_rich::highlight::{CodeView, CodeViewController, language_named};
 use rtwk_rich::image::Image;
 use rtwk_rich::markdown::MarkdownLinkTap;
@@ -60,6 +61,9 @@ pub(crate) struct Tab {
     /// the next one a controller that starts where this one stood.
     scroll: Rc<RefCell<ScrollController>>,
     pub controller: CodeViewController,
+    /// Whether text lies above and below the window of the reader (what the arrows are drawn
+    /// from).
+    reach: Rc<ValueNotifier<(bool, bool)>>,
     /// The tab's own node, there from the first frame (waiting, failure and picture have no
     /// reader): the dock gives it the focus when the tab opens, and Esc closes from it.
     pub focus: FocusNode,
@@ -86,6 +90,7 @@ impl Tab {
             name: Str::copy(File::name(&open.file.path)),
             scroll: Rc::new(RefCell::new(ScrollController::new())),
             controller: CodeViewController::new(),
+            reach: Rc::new(ValueNotifier::new((false, false))),
             focus: FocusNode::new(),
             reader: FocusNode::new(),
             goto: Rc::new(Cell::new(None)),
@@ -135,16 +140,40 @@ impl Tab {
     }
 
     /// The reader is there: the focus the dock put on the tab's node goes to it, once, when
-    /// nothing took it meanwhile.
-    fn settle<S: State>(&self, cx: &mut Cx<'_, S>) {
+    /// nothing took it meanwhile, and the arrows learn where the reader stands (its first layout
+    /// sends no scroll notification). `lines` is the number of lines of a source reader.
+    fn settle<S: State>(&self, cx: &mut Cx<'_, S>, lines: Option<i64>) {
         if self.settled.replace(true) {
             return;
         }
         let (home, reader) = (self.focus.clone(), self.reader.clone());
+        let (scroll, controller, reach) = (
+            self.scroll.borrow().clone(),
+            self.controller.clone(),
+            self.reach.clone(),
+        );
         if let Some(binding) = AppBinding::maybe_of(cx) {
             binding.add_post_frame_callback(cx.callback_with(move |_, _, _| {
                 if home.has_primary_focus() {
                     reader.request_focus();
+                }
+                let reached = match lines {
+                    None => scroll
+                        .try_position()
+                        .ok()
+                        .filter(|position| position.has_extents())
+                        .map(|position| {
+                            (
+                                position.pixels() > 0,
+                                position.pixels() < position.max_scroll_extent(),
+                            )
+                        }),
+                    Some(lines) => controller
+                        .lines_in_view()
+                        .map(|(first, last)| (first > 1, last < lines)),
+                };
+                if let Some(reached) = reached {
+                    reach.set_value(reached);
                 }
                 Rebuild::No
             }));
@@ -202,6 +231,45 @@ const SOURCE_LINES: usize = 10_000;
 
 fn failed<S: State>(cx: &mut Cx<'_, S>, path: &str, detail: &str) -> AnyWidget {
     failed_lines(cx, strings::COULD_NOT_OPEN, None, path, detail)
+}
+
+/// The reader and, in the column the oracle keeps free at its right, the arrows of
+/// `paint_document_scroll_indicators`: "↑" on the first row while text lies above, "↓" on the
+/// last while text lies below. `reach` holds which, as the reader's own scroll notifications
+/// tell it (the first layout sends none: `Tab::settle` seeds it).
+fn with_arrows<S: State>(
+    cx: &mut Cx<'_, S>,
+    reader: AnyWidget,
+    reach: Rc<ValueNotifier<(bool, bool)>>,
+) -> AnyWidget {
+    let muted = Theme::of(cx).muted.clone();
+    let (tell, read) = (reach.clone(), reach.clone());
+    let reader = NotificationListener::<ScrollNotification>::new(reader).on_notification(
+        move |note| {
+            tell.set_value((
+                note.metrics.pixels > 0,
+                note.metrics.pixels < note.metrics.max_scroll_extent,
+            ));
+            false
+        },
+    );
+    let arrows = ListenableBuilder::new(reach, move |_, _| {
+        let (above, below) = read.value();
+        let arrow = |shown: bool, glyph: &'static str| -> AnyWidget {
+            Text::line(if shown { glyph } else { " " })
+                .style(muted.clone())
+                .into()
+        };
+        Column::new()
+            .child(arrow(above, "↑"))
+            .child(Expanded::new(1, SizedBox::shrink()))
+            .child(arrow(below, "↓"))
+            .into()
+    });
+    Row::new()
+        .child(Expanded::new(1, reader))
+        .child(SizedBox::new(Some(1), None, Some(arrows.into())))
+        .into()
 }
 
 fn source_view(tab: &Tab, path: &str, text: Rc<str>) -> AnyWidget {
@@ -265,24 +333,31 @@ fn body<S: State>(
                 let view = markdown::themed(markdown::view_in(&text, Some(cwd), math), theme);
                 let taps =
                     cx.map(move |tap: MarkdownLinkTap| link(thread.clone(), tap.destination));
-                tab.settle(cx);
+                tab.settle(cx, None);
                 let scroll = SingleChildScrollView::new(view)
                     .controller(tab.scroll.borrow().clone())
                     .focus_node(tab.reader.clone());
                 let reader = SelectionArea::new(scroll);
-                (
+                let reader = with_arrows(
+                    cx,
                     Provider::value(LinkTaps(taps)).child(reader).into(),
-                    Some(strings::HINT_READ),
-                )
+                    tab.reach.clone(),
+                );
+                (reader, Some(strings::HINT_READ))
             } else {
                 if let Some(line) = tab.goto.take() {
                     tab.controller.scroll_to_line(line, Some(0.0));
                 }
-                tab.settle(cx);
-                (
+                tab.settle(
+                    cx,
+                    Some(i64::try_from(text.lines().count()).unwrap_or(i64::MAX)),
+                );
+                let reader = with_arrows(
+                    cx,
                     source_view(tab, &path, Rc::from(&*text)),
-                    Some(strings::HINT_READ),
-                )
+                    tab.reach.clone(),
+                );
+                (reader, Some(strings::HINT_READ))
             }
         }
     }

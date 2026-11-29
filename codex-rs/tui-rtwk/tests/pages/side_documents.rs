@@ -378,3 +378,44 @@ fn a_tab_selected_again_keeps_its_file_and_where_it_was_read() {
     assert_eq!(methods(&h).len(), asked, "no read again: {screen}");
     assert_eq!(reads(&h), 2, "{screen}");
 }
+
+/// The rightmost cell of the dock's reader rows, which carry the oracle's scroll arrows.
+fn arrows(h: &Harness) -> (bool, bool) {
+    let lines = h.t.lines();
+    let column = |glyph: char| {
+        lines
+            .iter()
+            .any(|line| line.trim_end().ends_with(glyph) && line.chars().count() > 60)
+    };
+    (column('\u{2191}'), column('\u{2193}'))
+}
+
+#[test]
+fn a_long_document_shows_arrows_where_there_is_more_to_read() {
+    let mut h = workspace(Ok(json!({"dataBase64": LONG})), "/w", "local");
+    click_label(&mut h, "the guide");
+    h.advance(300);
+    assert_eq!(arrows(&h), (false, true), "{}", h.t.screen());
+    for _ in 0..2 {
+        h.press("pagedown");
+        h.advance(60);
+    }
+    assert_eq!(arrows(&h), (true, true), "{}", h.t.screen());
+    for _ in 0..30 {
+        h.press("pagedown");
+        h.advance(30);
+    }
+    assert_eq!(arrows(&h), (true, false), "{}", h.t.screen());
+}
+
+#[test]
+fn a_source_document_shows_arrows_the_same_way() {
+    let mut h = workspace(Ok(json!({"dataBase64": GUIDE})), "/w", "local");
+    click_label(&mut h, "the code");
+    h.advance(300);
+    // line 50 of 60 is shown with the end of the file below it in the window
+    assert_eq!(arrows(&h), (true, false), "{}", h.t.screen());
+    h.press("home");
+    h.advance(100);
+    assert_eq!(arrows(&h), (false, true), "{}", h.t.screen());
+}

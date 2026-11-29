@@ -452,7 +452,11 @@ const THREAD_RPCS: &[(&str, &[&str])] = &[
     ("ThreadResume", CORE_THREAD),
     ("ThreadFork", CORE_THREAD),
     ("ThreadStart", CORE_THREAD),
-    ("ThreadRead", SLICE),
+    // the thread's own, and the file reader's (the workspace a file is read under)
+    (
+        "ThreadRead",
+        &[THREAD_CATALOG, "core/src/features/documents/"],
+    ),
     ("ThreadTurnsList", CORE_THREAD),
     ("ThreadItemsList", CORE_THREAD),
     ("ThreadUnsubscribe", CORE_THREAD),

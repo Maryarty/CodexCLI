@@ -19,6 +19,8 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use codex_app_server_protocol::{ClientRequest, FsReadFileParams, RequestId, ThreadReadParams};
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use serde::Deserialize;
 
 use super::{AppCx, Connection};
@@ -181,43 +183,9 @@ fn bytes_of(result: serde_json::Value) -> Result<Arc<[u8]>, RpcError> {
         .ok_or_else(|| RpcError::Malformed("dataBase64".to_owned()))
 }
 
-/// Standard base64 with padding, as `fs/readFile` answers.
+/// Standard base64 with padding, as `fs/readFile` answers (the oracle's `STANDARD` engine).
 fn base64(text: &str) -> Option<Vec<u8>> {
-    let mut out = Vec::with_capacity(text.len() / 4 * 3);
-    let mut bits = 0u32;
-    let mut count = 0u8;
-    let mut padding = 0usize;
-    for byte in text.bytes() {
-        let value = match byte {
-            b'A'..=b'Z' => byte - b'A',
-            b'a'..=b'z' => byte - b'a' + 26,
-            b'0'..=b'9' => byte - b'0' + 52,
-            b'+' => 62,
-            b'/' => 63,
-            b'=' => {
-                padding += 1;
-                continue;
-            }
-            _ => return None,
-        };
-        if padding > 0 {
-            return None;
-        }
-        bits = (bits << 6) | u32::from(value);
-        count += 1;
-        if count == 4 {
-            out.extend([(bits >> 16) as u8, (bits >> 8) as u8, bits as u8]);
-            bits = 0;
-            count = 0;
-        }
-    }
-    match (count, padding) {
-        (0, 0..=2) => {}
-        (2, 0 | 2) => out.push((bits >> 4) as u8),
-        (3, 0 | 1) => out.extend([(bits >> 10) as u8, (bits >> 2) as u8]),
-        _ => return None,
-    }
-    Some(out)
+    STANDARD.decode(text).ok()
 }
 
 /// The path of a request, as the protocol takes it: an absolute one.
@@ -247,7 +215,7 @@ fn refusal(error: &RpcError) -> Fail {
             Fail::Server(message.clone())
         }
         RpcError::Mismatch => Fail::Mismatch,
-        RpcError::Provider(error) => Fail::Server(format!("{error:?}")),
+        RpcError::Provider(error) => Fail::Server(error.to_string()),
     }
 }
 
@@ -461,6 +429,7 @@ mod tests {
         assert_eq!(base64("a").as_deref(), None);
         assert_eq!(base64("a=GV").as_deref(), None);
         assert_eq!(base64("aG!k").as_deref(), None);
+        assert_eq!(base64("aGk").as_deref(), None);
     }
 
     #[test]
