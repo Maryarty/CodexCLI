@@ -263,6 +263,12 @@ fn the_document_and_the_side_chat_are_tabs_of_their_own_and_each_returns_as_it_w
     let screen = h.t.screen();
     assert!(screen.contains("hello document"), "{screen}");
     assert!(!screen.contains("side draft"), "{screen}");
+    assert!(!screen.contains("Opening"), "{screen}");
+    assert_eq!(
+        methods(&h),
+        ["thread/read", "thread/read", "fs/readFile", "thread/read"],
+        "the tab selected again is not read again: {screen}"
+    );
 
     h.press("escape");
     h.advance(150);
