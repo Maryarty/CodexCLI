@@ -316,7 +316,7 @@ fn queued_bare_rename_drains_next_input_after_name_update() {
         s.assert_no_turn();
         s.feed(DONE);
         s.assert_contains("Name thread");
-        // the drain stops at the dialog (oracle slash_commands.rs:545)
+        // the drain stops at the dialog (oracle slash_commands.rs:542)
         s.assert_no_turn();
         // port-added: the unsubmitted dialog survives a gap and stream recovery. The dialog
         // does not hold the queue (a weak kind: oracle `show_rename_prompt` does not suppress
