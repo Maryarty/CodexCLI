@@ -63,6 +63,35 @@ A feature is not considered successfully ported merely because its oracle tests 
   rtwk-native after the refactor — by production LOC, number of state owners, coupling of
   components, number of changes for the same new function, performance, behaviour parity.
 
+### Diagnosis and target properties (person 2026-11-29, after Session design v2)
+Codex is a stress test of rtwk's architecture, not just another app on it. Where the port took
+rtwk's mechanism the code is much smaller (Markdown/Diff renderers 23 % of the oracle, text
+editor 35 %); where it built its own layers it is not. The port grew two frameworks of its own on
+top of rtwk — an application UI infrastructure (ChatState, input routing, controller registries,
+manual synchronization) and a core feature framework (Intent, Wish, Fact, Target, Note, Reply,
+Command) — and they eat rtwk's gain. Removing them, not adding new abstractions, is the main
+reserve. Size path as hypotheses, not quotas: today 88 % → local refactor ~75 % → system review
+of the architecture (Session AND the application core) ~50 % → ambitious ~30 %.
+
+Target properties (judged when reading the code, not by LOC):
+| What | Target |
+|---|---|
+| New screen | a plain composition of widgets |
+| New indicator | one component and one subscription |
+| New dialog | minimal app logic |
+| New command | a short action and the one core call it needs |
+| New mode | a local change of interaction |
+| Reading code | needs no knowledge of the whole app |
+| Changing a component | no edits in many unrelated files |
+| Function | full parity with the oracle |
+| Tests | isolated components and oracle tests |
+
+Agent behaviour to stop (every review checks for it): fixing symptoms instead of causes; new
+abstractions instead of deleting needless ones; passing tests at any cost; declaring existing
+complexity "Codex semantics" without proof; hiding complexity behind macros and layers; moving
+app code into rtwk for a nicer LOC count. Success is not declared early: the port is done when
+rtwk's advantage is obvious from reading the sources.
+
 ## 0. Direction and decisions
 
 **Screen first.** We build the screens of the screen map (§1) as a native
