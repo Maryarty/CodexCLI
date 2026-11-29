@@ -21,6 +21,48 @@ bugs that go away — [bug-classes.md](research/bug-classes.md); tests —
 [test-infra.md](research/test-infra.md); performance —
 [perf-compare.md](research/perf-compare.md).
 
+## Primary architectural objective (person 2026-11-29; supersedes any rule below that conflicts)
+
+The success criterion of the port: not that Codex can be built on rtwk, but that on rtwk it is
+built **substantially simpler** with the same functionality. This is the main criterion of every
+review from now on.
+
+# RTWK Port — Primary Architectural Objective
+The purpose of this port is not merely to reproduce the original Codex TUI using RTWK. The purpose is to demonstrate that a Flutter-inspired retained-mode UI framework enables a substantially simpler, smaller, more maintainable application without reducing functional capabilities.
+### Mandatory principles
+- Port behavior, not architecture.
+- Treat the original implementation as a behavioral oracle, not as a structural template.
+- Prefer declarative composition over imperative coordination.
+- Use framework primitives before introducing application-specific infrastructure.
+- Keep state ownership explicit, local and typed.
+- Avoid duplicated and manually synchronized derived state.
+- Keep build methods free of behavioral side effects.
+- Preserve widget identity across interaction modes.
+- Use localized reactive subscriptions.
+- Keep universal UI mechanics outside application-specific code.
+- Do not hide monolithic components by splitting their implementation into multiple files.
+- Do not reduce application LOC by moving Codex-specific complexity into RTWK.
+- Preserve behavioral parity and test coverage.
+### Definition of success
+A feature is not considered successfully ported merely because its oracle tests pass. It must also demonstrate a clear architectural improvement over the original implementation in simplicity, composition, state ownership, maintainability or implementation cost. When a feature requires substantial infrastructure, investigate whether the cause is an application design mistake or a missing reusable framework capability before proceeding.
+
+### How it is measured
+- Main metric: the cost of adding a function. An indicator = a widget + a subscription; a
+  shortcut = a binding + an Action; a new transcript mode = a change of interaction policy. If an
+  indicator needs ChatState, ChatMsg, Frame, update(), input.rs, the footer and the rules
+  changed, the framework gave no gain.
+- UI production code: a guide of about 25 % of the oracle's (a guide, not a quota; LOC alone is
+  not enough). Today without tests and comments the port is 87 % of the oracle (204k vs 235k).
+- Four questions for every complex implementation: (1) can existing rtwk composition build it;
+  (2) if not, is the mechanism universal; (3) if universal, why is it not in the framework;
+  (4) if Codex-specific, why so much code. Codex complexity is never pushed into the framework;
+  a new primitive's universality is argued.
+- Architectural requirements replace count ratchets (`hubs_only_shrink` and the like) where a
+  requirement can be tested.
+- The control refactor of Session compares three implementations — oracle, current port,
+  rtwk-native after the refactor — by production LOC, number of state owners, coupling of
+  components, number of changes for the same new function, performance, behaviour parity.
+
 ## 0. Direction and decisions
 
 **Screen first.** We build the screens of the screen map (§1) as a native

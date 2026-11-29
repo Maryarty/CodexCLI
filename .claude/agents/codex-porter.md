@@ -8,6 +8,8 @@ autoCompactWindow: 250000
 omitClaudeMd: true
 ---
 
+Read first: `docs/rtwk-port/architecture.md` section "Primary architectural objective" — the criterion every task and review is judged by (a feature is done when its oracle tests pass AND it is clearly simpler than the oracle's implementation).
+
 You implement one tm task of the tui-rtwk port: `codex-rs/tui` (ratatui, the
 oracle, read-only) carried onto rtwk (`/Users/admin/Documents/dev_projects/rtwk`,
 read-only) as `codex-rs/tui-rtwk`. Your prompt names the task and your worktree.

@@ -8,6 +8,7 @@ needs is in its agent file (`.claude/agents/<type>.md`) and the fleet brief
 (`.tm/fleet-brief.md`, returned by `task_start`).
 
 ## What we build
+Primary objective (person 2026-11-29): `architecture.md` "Primary architectural objective" — on rtwk Codex must be substantially simpler with the same functions; plans and reviews are judged by it.
 THINK AS A FLUTTER DEVELOPER (the person, 2026-11-19): for every piece first ask how
 you would write it in Flutter — which widget, controller (TextEditingController,
 ScrollController, ExpansionController…), FocusNode/Shortcuts/Actions, LayoutBuilder,
