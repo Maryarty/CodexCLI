@@ -5,14 +5,13 @@
 //! Flutter's `showModalBottomSheet` over a list of options.
 
 use std::rc::Rc;
-use std::sync::Arc;
 
 use rtwk::overlay::close_dialog;
 use rtwk::{AnyWidget, Cx, Handler, Rebuild, State, StatefulWidget, impl_widget};
 use rtwk_core::unicode::grapheme_boundaries;
 
 use codex_tui_core::features::copy::{Response, strip_line_directives};
-use codex_tui_core::screens::status::StatusCard;
+use codex_tui_core::screens::status::StatusSnapshot;
 use codex_tui_core::threads::queue::CopyChoice;
 
 use super::strings::{
@@ -20,7 +19,7 @@ use super::strings::{
     STATUS_THREAD_NAME, WHOLE_RESPONSE, WHOLE_STATUS, code_in,
 };
 use super::targets::{self, Target};
-use crate::pages::session::cells::status::StatusCell;
+use crate::pages::session::cells::status::{StatusCell, strings};
 use crate::widgets::picker::list::{Columns, Item, List};
 use crate::widgets::picker::{Event, Picker};
 
@@ -30,7 +29,10 @@ const PREVIEW_GRAPHEMES: usize = 72;
 #[derive(Clone, Debug, PartialEq)]
 pub enum Source {
     Response(Response),
-    Status(Arc<StatusCard>),
+    Status {
+        snapshot: Rc<StatusSnapshot>,
+        refreshing: bool,
+    },
 }
 
 /// The picker over the copy source selected by the thread.
@@ -90,19 +92,31 @@ fn response_choices(response: &Response) -> Vec<Choice> {
 }
 
 fn choices(source: &Source, cx: &mut Cx<'_, PickerState>) -> Vec<Choice> {
-    let card = match source {
-        Source::Status(card) => card,
+    let (card, refreshing) = match source {
+        Source::Status {
+            snapshot,
+            refreshing,
+        } => (snapshot, *refreshing),
         Source::Response(response) => return response_choices(response),
     };
-    let whole = StatusCell::export_text(card, cx);
+    let whole = StatusCell::export_text(card, refreshing, cx);
+    let loading = strings::of(cx).model_loading;
     [
         (WHOLE_STATUS, Some(whole.as_str())),
         (
             STATUS_MODEL,
-            Some(card.model_id.as_deref().unwrap_or(&card.model)),
+            Some(
+                card.model_id
+                    .as_deref()
+                    .or(card.model.as_deref())
+                    .unwrap_or(loading),
+            ),
         ),
         (STATUS_DIRECTORY, Some(card.directory.as_str())),
-        (STATUS_THREAD_NAME, card.thread_name()),
+        (
+            STATUS_THREAD_NAME,
+            card.thread_name.as_deref().filter(|name| !name.is_empty()),
+        ),
         (
             STATUS_SESSION_ID,
             card.session_id.as_deref().filter(|id| !id.is_empty()),

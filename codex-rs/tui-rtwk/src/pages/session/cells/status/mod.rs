@@ -9,6 +9,8 @@
 
 mod bar;
 mod cell;
+mod facts;
+mod limits;
 mod usage;
 
 pub use cell::StatusCell;
@@ -29,7 +31,11 @@ pub mod strings;
 fn cell(seeded: &Seeded<'_>) -> AnyWidget {
     let thread = seeded.core.active_thread();
     match thread.transcript().last_status() {
-        Some(card) => StatusCell { card: card.clone() }.into(),
+        Some((snapshot, request)) => StatusCell {
+            snapshot: snapshot.clone(),
+            refreshing: request.is_some(),
+        }
+        .into(),
         None => AnyWidget::default(),
     }
 }
@@ -161,8 +167,12 @@ pub fn open_empty() -> DebugOpen {
 /// The card of `/status`.
 /// The cell of `item` when it is this file's (`cell_list!`).
 pub fn view(item: &Item, _env: &CellEnv<'_>, place: &Place) -> AnyWidget {
-    let Item::Status { card, .. } = item else {
+    let Item::Status { snapshot, request } = item else {
         return AnyWidget::default();
     };
-    below(place.separator, StatusCell { card: card.clone() }.into())
+    let cell = StatusCell {
+        snapshot: snapshot.clone(),
+        refreshing: request.is_some(),
+    };
+    below(place.separator, cell.into())
 }

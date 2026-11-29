@@ -167,6 +167,95 @@ fn core_sources_hold_no_user_visible_prose() {
     assert!(found.is_empty(), "prose in core: {found:#?}");
 }
 
+/// The words a type or a field is named with when it holds what a view says: a label, a row, a line
+/// of text. Core hands over facts (a number, a flag, an enum of the domain); what the card calls
+/// them, in which row and in which spelling is the view's (S3, `/status`).
+const VIEW_TYPE_SUFFIXES: [&str; 8] = [
+    "Label", "Text", "Detail", "Row", "Line", "Caption", "Heading", "Prose",
+];
+const VIEW_FIELDS: [&str; 6] = ["label", "text", "caption", "heading", "details", "rows"];
+
+/// `path:line: item` of every type of `files` whose name or fields are view text.
+fn label_types(files: &[(String, String)]) -> Vec<String> {
+    let mut found = Vec::new();
+    for (name, text) in files {
+        for (index, line) in code_lines(text) {
+            let line = line.trim();
+            let declared = line
+                .split_once("struct ")
+                .or_else(|| line.split_once("enum "))
+                .filter(|(before, _)| {
+                    before.is_empty() || before.ends_with(' ') || before.starts_with("pub")
+                })
+                .and_then(|(_, rest)| {
+                    rest.split(|c: char| !c.is_alphanumeric() && c != '_')
+                        .next()
+                })
+                .filter(|ident| !ident.is_empty());
+            let viewy_type = declared.is_some_and(|ident| {
+                ident.contains("Label") || VIEW_TYPE_SUFFIXES.iter().any(|s| ident.ends_with(s))
+            });
+            let field = line
+                .trim_start_matches("pub ")
+                .trim_start_matches("pub(crate) ");
+            let viewy_field = VIEW_FIELDS.iter().any(|word| {
+                field
+                    .strip_prefix(word)
+                    .is_some_and(|rest| rest.starts_with(':') || rest.starts_with(" :"))
+            });
+            if viewy_type || viewy_field {
+                found.push(format!("{name}:{}: {line}", index + 1));
+            }
+        }
+    }
+    found
+}
+
+/// `core/src/screens/status*`: the card's facts and the owners of its data, no label type.
+fn core_status_sources() -> Vec<(String, String)> {
+    sources_of("core/src/screens")
+        .into_iter()
+        .filter(|(name, _)| name.starts_with("core/src/screens/status"))
+        .collect()
+}
+
+#[test]
+fn core_has_no_label_type() {
+    let files = core_status_sources();
+    assert!(
+        files.len() >= 6,
+        "the scan reads the status files: {:?}",
+        files.iter().map(|(name, _)| name).collect::<Vec<_>>()
+    );
+    let found = label_types(&files);
+    assert!(
+        found.is_empty(),
+        "core names facts, the view names them (S3): label types in core: {found:#?}"
+    );
+}
+
+#[test]
+fn the_label_type_scan_bites() {
+    let file = |text: &str| vec![("core/src/screens/status/x.rs".to_string(), text.to_string())];
+    for bad in [
+        "pub enum PermissionsLabel {\n    FullAccess,\n}",
+        "pub struct LimitRow {\n    pub value: u8,\n}",
+        "pub struct Card {\n    pub label: String,\n}",
+        "struct Cell {\n    rows: Vec<u8>,\n}",
+        "pub enum CreditsText { Unlimited }",
+    ] {
+        assert_eq!(label_types(&file(bad)).len(), 1, "{bad}");
+    }
+    for good in [
+        "pub struct StatusSnapshot {\n    pub model: Option<String>,\n}",
+        "pub enum SandboxKind { ReadOnly }",
+        "// pub enum NoteLabel {}",
+        "let label = 1;",
+    ] {
+        assert!(label_types(&file(good)).is_empty(), "{good}");
+    }
+}
+
 #[test]
 fn views_never_name_protocol_shell_tokio_or_io() {
     let found = scan(
@@ -1565,12 +1654,9 @@ fn hub_enum_findings(
 fn hub_enums_stay_decomposed() {
     let lines = budget_lines("enum");
     assert!(lines.len() >= 15, "the budget lists the hub enums");
-    let found = hub_enum_findings(
-        &lines,
-        read,
-        &sources_of("core/src"),
-        |path| !crate_dir().join(path).exists(),
-    );
+    let found = hub_enum_findings(&lines, read, &sources_of("core/src"), |path| {
+        !crate_dir().join(path).exists()
+    });
     assert!(found.is_empty(), "{found:#?}");
 }
 

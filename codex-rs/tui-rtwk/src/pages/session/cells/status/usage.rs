@@ -7,7 +7,7 @@
 use rtwk::style::Span;
 
 use codex_tui_core::screens::status::{
-    Account, Figure, StatusCard, Usage, billing_slots, billing_usage,
+    Account, Figure, StatusSnapshot, Usage, billing_slots, billing_usage,
 };
 
 use super::cell::{Entry, Look, Value};
@@ -15,7 +15,7 @@ use super::cell::{Entry, Look, Value};
 /// The label column's reservations and the rows of `held`: what the card shows of the usage.
 /// `held` is none for a card whose account has no thread usage, else the figure the card holds.
 pub(super) fn entries(
-    card: &StatusCard,
+    snapshot: &StatusSnapshot,
     held: Option<Option<&Figure>>,
     look: &Look,
 ) -> Vec<Entry> {
@@ -29,7 +29,7 @@ pub(super) fn entries(
         .into_iter()
         .map(|slot| Entry::Reserve(s.slot(slot).to_string()))
         .collect();
-    let plan = match &card.account {
+    let plan = match &snapshot.account {
         Some(Account::ChatGpt { plan, .. }) => *plan,
         Some(Account::ApiKey) | None => None,
     };
@@ -42,7 +42,9 @@ pub(super) fn entries(
     };
     entries.push(Entry::Blank);
     match usage {
-        Usage::Native(cost) => entries.push(row(s.thread_usage, Value::Spans(vec![Span::new(cost)]))),
+        Usage::Native(cost) => {
+            entries.push(row(s.thread_usage, Value::Spans(vec![Span::new(cost)])))
+        }
         Usage::Credits(billing) => {
             let mut head = vec![Span::new(s.usage_credits(&billing.credits))];
             if let Some(cost) = billing.cost {
@@ -60,23 +62,27 @@ pub(super) fn entries(
             if !billing.reasoning.is_empty() {
                 entries.push(row(
                     s.usage_reasoning,
-                    shares(s.shares(
-                        billing
-                            .reasoning
-                            .into_iter()
-                            .map(|x| (s.effort(&x.name), x.percent)),
-                    )),
+                    shares(
+                        s.shares(
+                            billing
+                                .reasoning
+                                .into_iter()
+                                .map(|x| (s.effort(&x.name), x.percent)),
+                        ),
+                    ),
                 ));
             }
             if !billing.speed.is_empty() {
                 entries.push(row(
                     s.usage_speed,
-                    shares(s.shares(
-                        billing
-                            .speed
-                            .into_iter()
-                            .map(|x| (s.speed(&x.name), x.percent)),
-                    )),
+                    shares(
+                        s.shares(
+                            billing
+                                .speed
+                                .into_iter()
+                                .map(|x| (s.speed(&x.name), x.percent)),
+                        ),
+                    ),
                 ));
             }
             if let Some(tokens) = billing.tokens {

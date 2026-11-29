@@ -13,10 +13,11 @@ use rtwk::l10n::Msg;
 use rtwk::l10n::NumSyms;
 use rtwk::l10n::msg;
 
+use codex_protocol::account::PlanType;
+
 use codex_tui_core::format::format_tokens_compact;
 use codex_tui_core::screens::status::{
-    Account, Approval, ApprovalLabel, CreditsText, Effort, ModelDetail, PermissionsLabel,
-    PlanLabel, ResetTime, RowLabel, SandboxKind, SandboxText, Slot, Speed, BilledTokens, WindowName, window_name,
+    BilledTokens, Effort, ResetTime, Slot, Speed, WindowName, window_name,
 };
 
 use crate::l10n::Lang;
@@ -32,6 +33,8 @@ pub struct Strings {
     /// The command the card answers, the dialog's title.
     pub command: &'static str,
     pub model: &'static str,
+    /// The model row before the thread names one.
+    pub model_loading: &'static str,
     pub directory: &'static str,
     pub permissions: &'static str,
     pub agents: &'static str,
@@ -67,6 +70,8 @@ pub struct Strings {
     pub limits: &'static str,
     pub warning: &'static str,
     pub credits: &'static str,
+    /// The name the `gpt-reserve` bucket goes by.
+    pub bucket_reserve: &'static str,
     pub monthly_credit_limit: &'static str,
     pub summaries_off: &'static str,
     pub tokens_head: Msg<1>,
@@ -170,6 +175,7 @@ pub const EN: Strings = Strings {
     num: NumSyms::ENGLISH,
     command: "/status",
     model: "Model:",
+    model_loading: "loading",
     directory: "Directory:",
     permissions: "Permissions:",
     agents: "Agents.md:",
@@ -203,6 +209,7 @@ pub const EN: Strings = Strings {
     limits: "Limits:",
     warning: "Warning:",
     credits: "Credits:",
+    bucket_reserve: "Luna Reserve",
     monthly_credit_limit: "Monthly credit limit:",
     summaries_off: "summaries off",
     tokens_head: msg!("{0} total "),
@@ -417,47 +424,6 @@ impl Strings {
         }
     }
 
-    /// The label of a limit row, its colon included.
-    pub fn row_label(&self, label: &RowLabel) -> String {
-        let one = |msg: Msg<1>, text: &str| Fmt::new(msg, [Arg::Text(text)], &self.num).to_string();
-        match label {
-            RowLabel::Bucket(bucket) => one(self.limit_label, bucket),
-            RowLabel::Window { bucket: None, name } => {
-                one(self.limit_label, self.window_name(*name))
-            }
-            RowLabel::Window {
-                bucket: Some(bucket),
-                name,
-            } => Fmt::new(
-                self.bucket_limit_label,
-                [Arg::Text(bucket), Arg::Text(self.window_name(*name))],
-                &self.num,
-            )
-            .to_string(),
-            RowLabel::Credits => self.credits.to_string(),
-            RowLabel::MonthlyCreditLimit => self.monthly_credit_limit.to_string(),
-        }
-    }
-
-    pub fn credits_text(&self, text: &CreditsText) -> String {
-        match text {
-            CreditsText::Unlimited => self.credits_unlimited.to_string(),
-            CreditsText::Balance(balance) => {
-                Fmt::new(self.credits_balance, [Arg::Text(balance)], &self.num).to_string()
-            }
-            CreditsText::Available => self.credits_available.to_string(),
-        }
-    }
-
-    pub fn spend_used(&self, used: &str, limit: &str) -> String {
-        Fmt::new(
-            self.spend_used,
-            [Arg::Text(used), Arg::Text(limit)],
-            &self.num,
-        )
-        .to_string()
-    }
-
     /// `(resets 3:14 AM)`: the time in the user's clock, with its day when it
     /// is not the day the limits were read.
     pub fn reset(&self, at: &ResetTime, hour24: bool) -> String {
@@ -599,121 +565,29 @@ impl Strings {
         parts.join(self.space)
     }
 
-    pub fn plan(&self, plan: PlanLabel) -> &'static str {
-        self.plans[plan as usize]
-    }
-
-    /// The account row's value.
-    pub fn account_text(&self, account: &Account) -> String {
-        let plan = account.plan_label().map(|plan| self.plan(plan));
-        match account {
-            Account::ChatGpt { email, .. } => match (email, plan) {
-                (Some(email), Some(plan)) => Fmt::new(
-                    self.account_with_plan,
-                    [Arg::Text(email), Arg::Text(plan)],
-                    &self.num,
-                )
-                .to_string(),
-                (Some(email), None) => email.clone(),
-                (None, Some(plan)) => plan.to_string(),
-                (None, None) => self.account_chatgpt.to_string(),
-            },
-            Account::ApiKey => self.account_api_key.to_string(),
-        }
-    }
-
-    pub fn model_detail(&self, detail: &ModelDetail) -> String {
-        match detail {
-            ModelDetail::Reasoning(effort) => self.reasoning(effort).to_string(),
-            ModelDetail::SummariesOff => self.summaries_off.to_string(),
-            ModelDetail::Summaries(summary) => self.summaries(summary).to_string(),
-        }
-    }
-
-    fn approval(&self, approval: ApprovalLabel) -> &'static str {
-        match approval {
-            ApprovalLabel::ApproveForMe => self.approval_auto,
-            ApprovalLabel::Ask => self.approval_ask,
-            ApprovalLabel::Policy(Approval::Never) => self.policy_never,
-            ApprovalLabel::Policy(Approval::OnFailure) => self.policy_on_failure,
-            ApprovalLabel::Policy(Approval::UnlessTrusted) => self.policy_untrusted,
-            ApprovalLabel::Policy(Approval::Granular) => self.policy_granular,
-            ApprovalLabel::Policy(Approval::OnRequest) => self.policy_on_request,
-        }
-    }
-
-    fn roots_suffix(&self, roots: &[String]) -> String {
-        if roots.is_empty() {
-            return String::new();
-        }
-        let joined = roots.join(self.roots_separator);
-        Fmt::new(self.roots, [Arg::Text(&joined)], &self.num).to_string()
-    }
-
-    fn sandbox_text(&self, sandbox: &SandboxText) -> String {
-        let name = match (sandbox.sandbox, sandbox.network) {
-            (SandboxKind::ReadOnly, false) => self.sandbox_read_only,
-            (SandboxKind::ReadOnly, true) => self.sandbox_read_only_network,
-            (SandboxKind::Workspace, false) => self.sandbox_workspace,
-            (SandboxKind::Workspace, true) => self.sandbox_workspace_network,
-            (SandboxKind::Custom, false) => self.sandbox_custom,
-            (SandboxKind::Custom, true) => self.sandbox_custom_network,
-            (SandboxKind::DangerFullAccess, _) => self.sandbox_danger,
-            (SandboxKind::ExternalSandbox, _) => self.sandbox_external,
-        };
-        [name, &self.roots_suffix(&sandbox.roots)].concat()
-    }
-
-    /// The permissions row's value.
-    pub fn permissions_text(&self, label: &PermissionsLabel) -> String {
-        let one = |msg: Msg<1>, a: &str| Fmt::new(msg, [Arg::Text(a)], &self.num).to_string();
-        let two = |msg: Msg<2>, a: &str, b: &str| {
-            Fmt::new(msg, [Arg::Text(a), Arg::Text(b)], &self.num).to_string()
-        };
-        match label {
-            PermissionsLabel::ReadOnly { network, approval } => {
-                let msg = if *network {
-                    self.permissions_read_only_network
-                } else {
-                    self.permissions_read_only
-                };
-                one(msg, self.approval(*approval))
-            }
-            PermissionsLabel::Workspace {
-                network,
-                roots,
-                approval,
-            } => {
-                let msg = if *network {
-                    self.permissions_workspace_network
-                } else {
-                    self.permissions_workspace
-                };
-                two(msg, &self.roots_suffix(roots), self.approval(*approval))
-            }
-            PermissionsLabel::FullAccess => self.permissions_full_access.to_string(),
-            PermissionsLabel::NoSandbox { approval } => {
-                one(self.permissions_no_sandbox, self.approval(*approval))
-            }
-            PermissionsLabel::Profile {
-                id,
-                sandbox,
-                approval,
-            } => Fmt::new(
-                self.permissions_profile,
-                [
-                    Arg::Text(id),
-                    Arg::Text(&self.sandbox_text(sandbox)),
-                    Arg::Text(self.approval(*approval)),
-                ],
-                &self.num,
-            )
-            .to_string(),
-            PermissionsLabel::Custom { sandbox, approval } => two(
-                self.permissions_custom,
-                &self.sandbox_text(sandbox),
-                self.approval(*approval),
-            ),
-        }
+    /// The plan's name on the account row (oracle `plan_type_display_name`: the business plans
+    /// and the enterprise ones share names, `Pro` is the 200 one); the order of `plans`.
+    pub fn plan(&self, plan: PlanType) -> &'static str {
+        self.plans[match plan {
+            PlanType::Free => 0,
+            PlanType::Go => 1,
+            PlanType::Plus => 2,
+            PlanType::Pro => 3,
+            PlanType::ProLite => 4,
+            PlanType::ProMax => 5,
+            PlanType::Team | PlanType::SelfServeBusinessUsageBased => 6,
+            PlanType::SelfServeBusinessProLite => 7,
+            PlanType::Business
+            | PlanType::Enterprise
+            | PlanType::Ent26
+            | PlanType::EnterpriseCbpUsageBased => 8,
+            PlanType::EnterpriseCbpAutomation => 9,
+            PlanType::Edu => 10,
+            PlanType::EduPlus => 11,
+            PlanType::EduPro => 12,
+            PlanType::Sci => 13,
+            PlanType::SciPlus => 14,
+            PlanType::Unknown => 15,
+        }]
     }
 }

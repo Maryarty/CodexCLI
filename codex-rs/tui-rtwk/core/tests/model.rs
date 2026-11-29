@@ -120,12 +120,13 @@ fn status_command(app: &mut CodexApp) -> AppFx {
 
 /// The newest status card of the shown thread's transcript.
 #[allow(clippy::expect_used)]
-fn status_card(app: &CodexApp) -> std::sync::Arc<codex_tui_core::screens::status::StatusCard> {
-    thread(app)
+fn status_card(app: &CodexApp) -> std::rc::Rc<codex_tui_core::screens::status::StatusSnapshot> {
+    let thread = thread(app);
+    let (snapshot, _) = thread
         .transcript()
         .last_status()
-        .expect("a status card in the transcript")
-        .clone()
+        .expect("a status card in the transcript");
+    snapshot.clone()
 }
 
 fn key(item: &str) -> ItemKey {

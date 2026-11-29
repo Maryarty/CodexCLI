@@ -81,7 +81,14 @@ impl FeatureView for Copier {
     fn shown(wish: &Wish, _scope: &Scope) -> Option<Shown> {
         let source = match wish.clone() {
             Wish::Picker { response, .. } => picker::Source::Response(response),
-            Wish::Status { card, .. } => picker::Source::Status(card),
+            Wish::Status {
+                snapshot,
+                refreshing,
+                ..
+            } => picker::Source::Status {
+                snapshot,
+                refreshing,
+            },
             Wish::Mode { .. } => return None,
         };
         Some(Shown {

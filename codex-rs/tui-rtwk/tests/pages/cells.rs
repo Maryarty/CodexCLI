@@ -3581,9 +3581,9 @@ mod text_contract {
                 .find(|line| line.contains("status_card"))
                 .expect("status card");
         let value: serde_json::Value = serde_json::from_str(status_event).expect("status fixture");
-        let card = serde_json::from_value(value["ev"].clone()).expect("card");
+        let snapshot = serde_json::from_value(value["ev"].clone()).expect("snapshot");
         let status = Item::Status {
-            card: Arc::new(card),
+            snapshot: std::rc::Rc::new(snapshot),
             request: None,
         };
         let items = [

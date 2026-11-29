@@ -13,13 +13,13 @@
 
 mod visible;
 
-use std::sync::Arc;
+use std::rc::Rc;
 
 use super::{AppCx, AppView, Slash, ThreadView};
 use crate::app::effects::{Ask, CopyDestination, CopyFormat, CopyStatus, Done};
 use crate::commands::SlashCommand;
 use crate::ids::ThreadId;
-use crate::screens::status::StatusCard;
+use crate::screens::status::StatusSnapshot;
 use crate::threads::queue::{CopyChoice, ModalKind};
 use crate::threads::{Item, ItemKey, Tone};
 
@@ -99,7 +99,9 @@ pub enum Wish {
     },
     Status {
         thread: ThreadId,
-        card: Arc<StatusCard>,
+        snapshot: Rc<StatusSnapshot>,
+        /// The card still waits for its limits.
+        refreshing: bool,
     },
     /// Copy mode over the chat's own transcript (`show_copy_picker` where the transcript is
     /// owned and no status is copyable): there is no sheet, and no response is needed, a user
@@ -173,9 +175,10 @@ pub(super) fn choose(thread: ThreadId, choice: CopyChoice, cx: &mut AppCx<'_>) {
     copy(cx, Some(thread), choice.text, choice.label, choice.format);
 }
 
-fn status_source(view: ThreadView<'_>) -> Option<Arc<StatusCard>> {
+fn status_source(view: ThreadView<'_>) -> Option<(Rc<StatusSnapshot>, bool)> {
     let key = view.parts()?.copy.status.as_ref()?;
-    view.core().transcript().status_at(key).cloned()
+    let (snapshot, request) = view.core().transcript().status_at(key)?;
+    Some((snapshot.clone(), request.is_some()))
 }
 
 feature! {
@@ -208,8 +211,8 @@ feature! {
                         }) else {
                             return cx.note(None, Note::NoResponse);
                         };
-                        if let Some(card) = status_source(view) {
-                            return cx.wish_for_queue(thread.clone(), ModalKind::Copy, Wish::Status { thread, card });
+                        if let Some((snapshot, refreshing)) = status_source(view) {
+                            return cx.wish_for_queue(thread.clone(), ModalKind::Copy, Wish::Status { thread, snapshot, refreshing });
                         }
                         if cx.view().facts().tui().transcript_owned {
                             return cx.wish(thread.clone(), Wish::Mode { thread });

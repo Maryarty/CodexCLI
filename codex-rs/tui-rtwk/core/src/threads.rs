@@ -185,10 +185,11 @@ pub enum Item {
     Decision(screens::approvals::decided::Decided),
     /// A line `/auto-review` or the reviewer's paths added.
     Review(ReviewLine),
-    /// The card of a `/status` command (oracle `StatusHistoryCell`). `request`
-    /// is the refresh of the rate limits the card still waits for.
+    /// The card of a `/status` command (oracle `StatusHistoryCell`): the facts of the moment.
+    /// `request` is the refresh of the rate limits the card still waits for, the card says it is
+    /// refreshing for as long as there is one.
     Status {
-        card: Arc<screens::status::StatusCard>,
+        snapshot: Rc<screens::status::StatusSnapshot>,
         request: Option<u64>,
     },
 }
@@ -1215,6 +1216,12 @@ pub enum ThreadEv {
     },
     /// The app server's event stream lagged (`BackendEv::Lagged`).
     McpLagged,
+    /// A read of the rate limits ended: the `/status` card that waits for `request` takes
+    /// `limits` and stops refreshing (oracle `finish_status_rate_limit_refresh`).
+    StatusRefreshed {
+        request: u64,
+        limits: screens::status::Limits,
+    },
 }
 
 impl From<voice_transcript::ThreadEvent> for ThreadEv {
@@ -2797,6 +2804,9 @@ fn apply_ev(model: &mut ThreadModel, ev: ThreadEv, fx: &mut ThreadFx<'_>) {
             let warnings = model.slots.chat.mcp.finish_after_lag();
             add_startup_warnings(model, warnings, fx);
         }
+        ThreadEv::StatusRefreshed { request, limits } => {
+            model.transcript.finish_status(request, limits);
+        }
         ThreadEv::Deferred(Deferred::Submit(queued)) => {
             model.queue.push(queued);
             model.last_submit = Some(fx.mint());
@@ -3428,14 +3438,6 @@ fn apply_ev(model: &mut ThreadModel, ev: ThreadEv, fx: &mut ThreadFx<'_>) {
                 && model.completed_items.contains(&reasoning.key())
             {
                 return;
-            }
-            // The card of a `/status` is a cell of the transcript: its refresh ends there.
-            if let ScreenThreadEv::Status(screens::status::ThreadEv::Refreshed {
-                request,
-                limits,
-            }) = &ev
-            {
-                model.transcript.finish_status(*request, limits.clone());
             }
             screens::apply_thread_ev(&mut model.slots, ev, fx);
             append_history(model);

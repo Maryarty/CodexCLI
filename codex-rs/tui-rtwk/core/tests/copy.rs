@@ -251,10 +251,17 @@ fn a_new_picker_reads_the_refreshed_status_while_the_old_wish_keeps_its_snapshot
         .expect("refresh for this Status card");
     command(&mut app);
     let old = wishes(&app);
-    let [FeatureWish::Copier(Wish::Status { card: before, .. })] = old.as_slice() else {
+    let [
+        FeatureWish::Copier(Wish::Status {
+            snapshot: before,
+            refreshing: before_waits,
+            ..
+        }),
+    ] = old.as_slice()
+    else {
         panic!("a Status picker was expected, got {old:?}");
     };
-    assert!(before.limits.refreshing);
+    assert!(*before_waits);
 
     let (ticket, reply) = codex_tui_core::protocol::reply(
         read,
@@ -264,11 +271,16 @@ fn a_new_picker_reads_the_refreshed_status_while_the_old_wish_keeps_its_snapshot
     run(&mut app, AppEv::Reply(ticket, reply));
     command(&mut app);
     let current = wishes(&app);
-    let Some(FeatureWish::Copier(Wish::Status { card: after, .. })) = current.last() else {
+    let Some(FeatureWish::Copier(Wish::Status {
+        snapshot: after,
+        refreshing: after_waits,
+        ..
+    })) = current.last()
+    else {
         panic!("the refreshed Status card should still be copyable, got {current:?}");
     };
-    assert!(before.limits.refreshing);
-    assert!(!after.limits.refreshing);
+    assert!(*before_waits);
+    assert!(!*after_waits);
     assert_eq!(after.number, before.number);
     assert_eq!(after.limits.snapshots.len(), 1);
 }
