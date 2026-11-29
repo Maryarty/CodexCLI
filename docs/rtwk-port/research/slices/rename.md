@@ -4,7 +4,11 @@ Assignment: rewrite `/rename` (name prompt with a model-suggested title, the `th
 RPC, the queue hold, the cut-off of stale answers) as natively on rtwk as it goes, and measure it
 against the oracle and against the port as it was. Hypothesis: loc `rename` <= 350.
 
-**Result: 520 production lines, not <= 350. The hypothesis is not confirmed. The review's target
+**Update (tm `rename-native`, section 7): the second experiment, without `impl Feature`, is built.
+Sections 1 to 6 are the first slice as it was handed in (the `Feature` version) and are kept as the
+record; sections 4 and 5 are superseded by section 7.**
+
+**Result of the first slice: 520 production lines, not <= 350. The hypothesis is not confirmed. The review's target
 (a UI-owned dialog, `Action::RenameThread`, no `Wish`/`Interest`) was assessed and NOT built:
 it needs hub doors the ratchets refuse (section 4).** What is built is a lean `Feature` slice, 18 %
 smaller than the old one, with every acceptance test green.
@@ -135,3 +139,101 @@ Next step, in order, each a hand-in of its own:
   `cells_1::ui_snapshot_apply_update_with_rename_block`,
   `chat_status_2::renamed_thread_footer_title_snapshot`.
 - `-p codex-tui-core --test all` `rename_prompt::`, `slash_door::`, `queue::`: 82 pass.
+
+## 7. Native: `/rename` without `impl Feature` (tm `rename-native`)
+
+What was built, from the rules up. The rules first: `hub_enums_only_shrink` is
+`hub_enums_stay_decomposed` (a hub enum that must carry one verb says which deleted path pays for it,
+`grew 1 by core/src/features/rename`; no unlisted enum over 30 variants) and the registry accepts a core
+module that is not a `Feature`. Then the feature:
+
+- **Domain, `core/src/threads/naming.rs` (120):** the thread's name and what naming keeps of it are a fact
+  of the conversation: `ThreadCore.naming` (`name`, open `prompts`, newest `epoch`, the title `suggestion`,
+  the `awaited` rename, the `requests` count), next to `compaction` and `safety`. One writer, `threads::apply`:
+  its `ScreenIntent` arm offers the intent to `naming::take` (the same shape as `queue::apply`: it returns what
+  is not its own) and `naming::observe` reads the server's name from the chat's events (`Metadata`, `Name`)
+  before the screen sees them. One typed intent, `chat::ThreadIntent::Naming(Step)` with
+  `Step::{Open, Close, Rename(String), Suggested{epoch, title}}`. The RPC is `chat::Command::Rename` -> the
+  existing `ThreadRpc::Rename`, correlated by `ThreadFx::request` and `chat::Ctx::Rename{request, name}`; its
+  reply is read in `apply_ev`'s `Reply` arm (`naming::answered`).
+- **App, `core/src/app/naming.rs` (87):** the title run only (it needs the transcript and the account): `open`
+  begins a structured turn with `Owner::Title{thread, epoch}` (`structured::Runs`, the `Owner` enum replaces the
+  feature-only context), `title_done` tells the thread `Step::Suggested`; `rename` is the typed intent for
+  `/rename <name>` and the session-start name.
+- **UI, `src/pages/session/rename.rs` (96):** the dialog and its draft are UI state (ADR-013): `RenameDialog` is
+  a `StatefulWidget` over the shared `TextPrompt`; `did_change_dependencies` tells the thread `Open`,
+  `update` tells it `Rename(name)`, `dispose_with` tells it `Close` (the thread counts open prompts, so an
+  unmount from any cause lets the queue go); `build` only reads the thread's `suggestion` with
+  `select::<ThreadModel, Suggest, _>`. No `Wish`, no `Interest`, no feature registration. The page intercepts
+  a bare `/rename` like `/vim` (8 lines in `actions.rs`, the opener returns `queue::opened_by`).
+- **Dispatch:** `SessionIntent::Rename{name: Option<String>}` and `Notice::RenameInSide` (`Side conversations
+  cannot be renamed.`) in the command dispatch; `/rename x` before the session exists names it at start.
+- **Gone:** `core/src/features/rename/`, `src/features/rename/`, the `FeatureInterest::Rename` owner, `Wish`,
+  `publish_name`/`published_name`, `resume_after_rename`, `ThreadPart.name` (the chat screen no longer owns
+  the name), `thread_name_empty`.
+
+### The four columns
+
+`python3 -I tools/rtwk-port/loc/loc.py --files rename` from the worktree root (comments stripped). The port
+side of the `rename` boundary in `features.spec` is now the files the rename owns; what it added to shared
+files is counted by `git diff -U0 6ce766995 HEAD` over production files (code lines, comments and blanks left
+out), because a native feature has no directory.
+
+| | Original (oracle) | Port before (first port) | First slice (`Feature`) | Native (`rename-native`) |
+|---|---|---|---|---|
+| production LOC, own files | 300 (188 `thread_title.rs`) | 637 | 520 | **435** (title 132, naming 120, UI 96, app 87) |
+| plus what it added in shared files | -- (in the same widgets) | not counted | 78 lines of plumbing in shared files (the lines this task replaced) | **121** (threads.rs 33, structured.rs 18, chat.rs 16, dispatch.rs 9, actions.rs 8, session.rs 7, app.rs 7, strings 7, rest 16) |
+| total, everything the rename needs | 300 | 637+ | ~598 | **~556** (without the title generator: oracle 112, native 424) |
+| types of the feature | 1 struct + 2 variants + 1 field | 16 | 15 | **5** new (`Step`, `Suggestion`, `Naming`, `RenameDialog`, `RenameState`) + `Owner` + 5 variants of hub enums (`ThreadIntent::Naming`, `Command::Rename`, `Ctx::Rename`, `SessionIntent::Rename`, `Notice::RenameInSide`); no `Wish`, `Interest`, `Intent`, `Reply`, `Note` entry |
+| routing steps, Enter to RPC | 5 | 11 | 9 | **6**: `TextPrompt` submit, `RenameState::update`, `apply_ev` -> `naming::take`, `naming::apply`, `ThreadFx::request` + `chat::thread_ask`, RPC |
+| state owners | 3 | 5 | 5 | **3**: the dialog (UI, its draft in `TextPrompt`), `ThreadCore.naming` (the one writer is `threads::apply`), the app's structured `Runs` (the title turn) |
+| files touched (production) | 5 files of 4 modules | 5 | 4 | 4 own (`threads/naming.rs`, `threads/naming/title.rs`, `app/naming.rs`, `pages/session/rename.rs`) + 22 shared files with a few lines each (14 core, 8 UI), 3 files deleted |
+| entries in the `Feature` hubs (`FeatureIntent`, `FeatureWish`, `FeatureInterest`, `FeatureCtx`, `FeatureCommand`, `FeatureNote`, ...) | -- | 8 | 8 | **0** (no `impl Feature`) |
+| guarantees kept | -- | 7 acceptance tests | 7 + 82 core | 7 acceptance + 21 `rename_prompt` core + `slash_door`, `adr003`, `queue`; same behaviour, see below |
+
+### Why 556 and not 350
+
+The hypothesis is not confirmed (and the original's 300 is itself 188 of title generation that the port
+needs unchanged: 132 in `title.rs`). Without the title generator the native version is 424 against 112
+(the oracle writes the closure of the prompt, an `AppEvent` and a `thread_set_name`, and mutates widget fields
+directly). The 424 are four pieces:
+
+- **The typed door instead of a closure (121, in shared files):** `Step`'s door in `apply_ev`, the `Owner` of
+  structured turns (18), `Command::Rename`, `Ctx::Rename`, `ThreadIntent::Naming`, the `thread_ask` arm (16 in
+  `chat.rs`), the dispatch arms and `Notice::RenameInSide` (9), the strings (7), the UI interception (8): the
+  port's layers (UI crate, serializable core events, one writer) need a type at each border; the oracle has
+  none.
+- **The thread's facts (120, `threads/naming.rs`):** `Naming` with `prompts`, `epoch`, `awaited`, `requests` and
+  its `observe`/`take`/`apply`/`answered`/`connection_lost`: the guarantees that the oracle gets from a single
+  thread of control (the queue waits while a prompt is open or the rename is unconfirmed; only the newest title
+  and the newest rename count; a lost connection forgets the wait; a refused rename is the thread's failure).
+- **The title run (87, `app/naming.rs`):** the run reads the transcript and the account, so it cannot be the
+  thread's; it is begun, answered and cut off by the epoch.
+- **The dialog (96, `pages/session/rename.rs`):** a stateful widget that tells the thread when it opened,
+  submitted and went (the mount/unmount edges that the oracle's view stack gives for free).
+
+None of it is a framework: no new universal mechanism, no macro; each piece is a plain module of the layer it
+belongs to. The gain is not the line count (about 7 % under the first slice, 4x the oracle's non-title
+lines) but the shape: three owners and one writer instead of five, no entry in any `Feature` hub enum
+(the rules that refused this in the first round now say what a hub enum may grow by), the name a fact of the
+conversation instead of the chat screen's, and the UI crate holding only the dialog.
+
+### Guarantees kept (pinned by the tests named in section 6)
+
+The queue waits while a name prompt is open and until the server says the submitted name or answers
+(`queued_bare_rename_drains_next_input_after_name_update`, six settlements: notify, acknowledge, refuse,
+cancel, restore-prompt, restore-submitted); only the newest title and the newest rename count (`epoch`,
+`requests`); a connection loss ends the wait; the refusal of a rename is the thread's error; `/rename x`
+renames at once, in a side conversation it says `Side conversations cannot be renamed.`; a bare `/rename`
+before the session exists says so; the footer and the window title follow the name
+(`chat_live_1::live_app_server_manual_thread_name_*`, `chat_status_2::renamed_thread_footer_title_snapshot`).
+
+### Known debt, outside this task
+
+`name` is now in `ThreadCore.naming` (a property of the conversation, as the review asked). `cwd`, `model`,
+`provider`, `forked_from`, `path`, `daybreak` are the same kind of fact and still sit in `chat::ThreadPart`
+(the chat screen's slot); moving them is the same change as `name` was (an `observe` in `ThreadCore` over the
+chat's `Metadata`/`Settings` events, and the readers in the UI and the status card) and is not done here.
+A second oddity found on the way: `thread_shape` in `pages/session/session/frame.rs` lists by hand the
+parts of the thread the page rebuilds on (a 12-tuple, the limit of tuple equality); the name had to be added to
+it. A page that read the thread through `select` at each use would not need the list.

@@ -1567,7 +1567,7 @@ fn hub_enums_stay_decomposed() {
     assert!(lines.len() >= 15, "the budget lists the hub enums");
     let found = hub_enum_findings(
         &lines,
-        |file| read(file),
+        read,
         &sources_of("core/src"),
         |path| !crate_dir().join(path).exists(),
     );
