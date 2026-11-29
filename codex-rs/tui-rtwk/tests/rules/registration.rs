@@ -130,7 +130,8 @@ fn put(dir: &Path, rel: &str, text: &str) {
 }
 
 /// A new slice is a directory: the registry finds its marker and whether it opens a sheet, and
-/// lists the slices by name; a directory without an `impl Feature for` is an error, not a gap.
+/// lists the slices by name; a directory without an `impl Feature for` is a plain module (its
+/// `pub mod` line, no entry in `feature_list!`): a core module is never forced into the slice shape.
 #[test]
 fn the_feature_scan_bites() {
     let dir = tempfile::tempdir().expect("a temp dir");
@@ -162,8 +163,18 @@ fn the_feature_scan_bites() {
         text.contains("            alpha => Alpha;\n            zeta => Zeta;\n"),
         "{text}"
     );
-    put(root, "orphan/mod.rs", "pub struct Nothing;\n");
-    assert!(registry::core_features(root).is_err());
+    put(root, "plain/mod.rs", "pub struct Nothing;\n");
+    let again = registry::core_features(root).expect("a plain module is no error");
+    assert_eq!(again, slices, "a plain module is no slice");
+    let text = registry::core_features_text(root, &again);
+    assert!(text.contains("pub mod plain;"), "{text}");
+    assert!(!text.contains("plain =>"), "{text}");
+    put(root, "twice/mod.rs", "impl Feature for A {}\n");
+    put(root, "twice/more.rs", "impl Feature for B {}\n");
+    assert!(
+        registry::core_features(root).is_err(),
+        "two markers are an error"
+    );
 }
 
 /// The cell head line is read from the first lines only; an action file and a mode file are found

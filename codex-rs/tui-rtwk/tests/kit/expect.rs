@@ -1146,15 +1146,33 @@ impl Screen {
 
     /// The names the app asked the server to give the thread (`Op::SetThreadName`) are `names`.
     pub fn assert_set_names(&self, names: &[&str]) {
-        let got: Vec<String> = self
-            .commands_named("Feature")
-            .iter()
-            .filter_map(|command| {
-                let rest = command.split("SetName(\"").nth(1)?;
-                Some(rest.split("\")").next()?.to_owned())
-            })
-            .collect();
+        let got: Vec<String> = self.renames().into_iter().map(|(_, name)| name).collect();
         pretty_assertions::assert_eq!(got, names);
+    }
+
+    /// The ask for the server to give the thread `name`, the one the answers of a test settle.
+    pub fn asked_rename(&self, name: &str) -> Option<Command> {
+        let (command, _) = self
+            .renames()
+            .into_iter()
+            .find(|(_, asked)| asked == name)?;
+        Some(command)
+    }
+
+    fn renames(&self) -> Vec<(Command, String)> {
+        self.commands()
+            .into_iter()
+            .filter_map(|command| match &command {
+                Command::Screen {
+                    command: ScreenCommand::Chat(chat::Command::Rename(name)),
+                    ..
+                } => {
+                    let name = name.clone();
+                    Some((command, name))
+                }
+                _ => None,
+            })
+            .collect()
     }
 
     // ---- the composer ------------------------------------------------------------------

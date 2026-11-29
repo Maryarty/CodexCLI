@@ -118,6 +118,8 @@ pub enum Notice {
     UnavailableInReview(SlashCommand),
     /// `Session is still starting; try /cmd again in a moment.`
     SessionStarting(SlashCommand),
+    /// `Side conversations cannot be renamed.` (`ensure_thread_rename_allowed`)
+    RenameInSide,
     /// `Model selection is disabled until startup completes.` (an info line,
     /// `model_popups.rs:19-24`: `/model` before the thread exists).
     ModelStartup,
@@ -183,6 +185,10 @@ pub enum SessionIntent {
         name: Option<String>,
     },
     Compact,
+    /// `/rename` (`name` when given: `/rename <name>`; bare: the name prompt, the page's).
+    Rename {
+        name: Option<String>,
+    },
     /// `/status`: a card in the thread's transcript.
     Status,
     Init,
@@ -504,6 +510,9 @@ fn dispatch_bare(command: SlashCommand, cx: &DispatchCx, rule: Option<&CommandRu
             },
         ),
         Pwd => session(command, SessionIntent::Pwd),
+        Rename if cx.side_conversation => Outcome::Notice(Notice::RenameInSide),
+        Rename if !cx.thread_started => Outcome::Notice(Notice::SessionStarting(command)),
+        Rename => session(command, SessionIntent::Rename { name: None }),
         Vim => session(command, SessionIntent::Vim),
         Stop => session(command, SessionIntent::Stop),
         Rollout => session(command, SessionIntent::Rollout),
@@ -540,6 +549,8 @@ fn dispatch_with_args(
             },
         ),
         Pets => open(Target::Pets, command, args),
+        Rename if cx.side_conversation => Outcome::Notice(Notice::RenameInSide),
+        Rename => session(command, SessionIntent::Rename { name: some(args) }),
         Pwd => Outcome::Notice(Notice::Usage(UsageKey::Pwd)),
         Voice => match args.to_ascii_lowercase().as_str() {
             "settings" => open(Target::Voice, command, "settings"),

@@ -1,6 +1,7 @@
 //! Writes `features.rs` (OUT_DIR): the `pub mod` line of every slice of `src/features/` and
 //! `feature_list!`, from the directories (`test-mods/registry.rs`, fw-hubs-c5). A slice is a
 //! directory with a `mod.rs` that holds an `impl Feature for <Marker>`; nothing else registers it.
+//! A directory without it is a plain module: its `pub mod` line, and no entry in `feature_list!`.
 //! The hub `src/features/mod.rs` `include!`s the file. It watches `src/features` only (the sources
 //! of this crate anyway), never a test file.
 

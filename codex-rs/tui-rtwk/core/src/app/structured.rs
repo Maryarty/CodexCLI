@@ -17,7 +17,7 @@ use std::rc::Rc;
 
 use codex_app_server_protocol::{ServerNotification, ThreadItemPayload, TurnStatus};
 
-use super::{AppCtx, AppFx, CodexApp, Command, Now, TurnOperation, features};
+use super::{AppCtx, AppFx, CodexApp, Command, Now, TurnOperation, features, naming};
 use crate::features::FeatureCtx;
 use crate::ids::{BackendId, ThreadId};
 use crate::rpc::{Answer, RpcError};
@@ -34,10 +34,19 @@ pub(super) struct Runs {
     runs: BTreeMap<u64, Run>,
 }
 
+/// Who asked for a run, and so who is told how it ended.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Owner {
+    /// A feature slice (`Feature::structured_done`).
+    Feature(FeatureCtx),
+    /// The name prompt `epoch` of `thread` (`naming`): its title.
+    Title { thread: ThreadId, epoch: u64 },
+}
+
 /// One run: what was asked, who asked, and where it is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Run {
-    ctx: FeatureCtx,
+    owner: Owner,
     turn: StructuredTurn,
     /// The backend of the thread the request is about: every RPC of the run goes there.
     backend: BackendId,
@@ -102,7 +111,7 @@ impl Runs {
 }
 
 /// A feature asked for a structured turn: the first RPC goes out.
-pub(super) fn begin(app: &mut CodexApp, turn: StructuredTurn, ctx: FeatureCtx, fx: &mut AppFx) {
+pub(super) fn begin(app: &mut CodexApp, turn: StructuredTurn, owner: Owner, fx: &mut AppFx) {
     let backend = app.screens.agents.owner_of(turn.source.as_str());
     let cwd = directory(app, &turn.source);
     let id = app.structured.next;
@@ -110,7 +119,7 @@ pub(super) fn begin(app: &mut CodexApp, turn: StructuredTurn, ctx: FeatureCtx, f
     app.structured.runs.insert(
         id,
         Run {
-            ctx,
+            owner,
             turn,
             backend,
             phase: Phase::Config,
@@ -237,7 +246,11 @@ fn started(app: &mut CodexApp, id: u64, thread: String, as_asked: bool, fx: &mut
         return finish(app, id, Err(Why::NotReadOnly), fx);
     }
     // The feature may have gone stale while the thread started: the turn never starts.
-    if !features::structured_wanted(app, &run.ctx) {
+    let wanted = match &run.owner {
+        Owner::Feature(ctx) => features::structured_wanted(app, ctx),
+        Owner::Title { .. } => true,
+    };
+    if !wanted {
         tell(app, backend, ThreadAsk::Unsubscribe { thread }, fx);
         return finish(app, id, Err(Why::Unwanted), fx);
     }
@@ -359,7 +372,10 @@ fn finish(app: &mut CodexApp, id: u64, result: Result<String, Why>, fx: &mut App
         };
         tell(app, run.backend, unsubscribe, fx);
     }
-    features::structured_done(app, run.ctx, result, fx);
+    match run.owner {
+        Owner::Feature(ctx) => features::structured_done(app, ctx, result, fx),
+        Owner::Title { thread, epoch } => naming::title_done(app, &thread, epoch, result.ok(), fx),
+    }
 }
 
 /// The clock reached the deadline of a run: it ends, as a phase that took longer than the

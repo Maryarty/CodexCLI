@@ -589,11 +589,9 @@ fn chat_facts(state: &State, view: AppView<'_>) -> ChatFacts {
         let parent_label = parent_view
             .map(|parent| {
                 parent
-                    .slots()
-                    .chat
-                    .name
-                    .clone()
-                    .unwrap_or_else(|| parent.id().to_string())
+                    .core()
+                    .name()
+                    .map_or_else(|| parent.id().to_string(), str::to_owned)
             })
             .unwrap_or_default();
         let switch = view.facts().key_label(GLOBAL_TOGGLE_SIDE_CONVERSATION);

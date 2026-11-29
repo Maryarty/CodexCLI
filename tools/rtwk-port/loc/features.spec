@@ -107,8 +107,11 @@ port   tui-rtwk/src/pages/session/session/** tui-rtwk/src/pages/session/session_
 
 # /rename: the prompt, the set, the guard, the suggested title. The oracle's app/thread_title.rs
 # also generates the automatic title of a new thread, which the port does not have: only the
-# suggestion's functions count (the port's features/rename/title.rs has the same five), with the
+# suggestion's functions count (the port's threads/naming/title.rs has the same five), with the
 # set request and the name update (the `SetThreadName` match arm, ~10 lines, is not a fn: uncounted).
+# The port side is the files the rename owns (`rename-native`: no `impl Feature`: the thread's
+# naming, the app's title run, the UI dialog); what it added to shared files (a variant, an arm, a
+# field) is counted by the diff, see docs/rtwk-port/research/slices/rename.md.
 [rename]
 oracle tui/src/chatwidget/interaction.rs::show_rename_prompt
        tui/src/chatwidget/interaction.rs::ensure_thread_rename_allowed
@@ -119,7 +122,8 @@ oracle tui/src/chatwidget/interaction.rs::show_rename_prompt
        tui/src/app/thread_title.rs::recent_conversation_thread_title_prompt
        tui/src/app/thread_title.rs::parse_thread_title tui/src/app_server_session.rs::thread_set_name
        tui/src/chatwidget/session_flow.rs::on_thread_name_updated tui/src/chatwidget/session_flow.rs::display_thread_name
-port   tui-rtwk/core/src/features/rename/** tui-rtwk/src/features/rename/**
+port   tui-rtwk/core/src/threads/naming.rs tui-rtwk/core/src/threads/naming/** tui-rtwk/core/src/app/naming.rs
+       tui-rtwk/src/pages/session/rename.rs
 
 # /status: the status card.
 [status]

@@ -25,6 +25,7 @@ pub mod inline_vis;
 mod live_output;
 pub mod local_links;
 mod message;
+pub mod naming;
 mod note;
 pub mod processes;
 pub mod queue;
@@ -1400,6 +1401,8 @@ pub struct ThreadCore {
     compaction: compaction::Compaction,
     /// Safety buffering, recourse and the misalignment stop.
     safety: safety::Safety,
+    /// The thread's name and what `/rename` keeps of it.
+    naming: naming::Naming,
     /// The thread's event stream was lost and has not come back (`ThreadEv::StreamLost`): what
     /// the user sends waits in the queue (oracle `thread_stream_disconnected`).
     stream_lost: bool,
@@ -1600,6 +1603,7 @@ impl ThreadModel {
                 goal: None,
                 compaction: compaction::Compaction::default(),
                 safety: safety::Safety::default(),
+                naming: naming::Naming::default(),
                 stream_lost: false,
                 history_may_be_incomplete: false,
                 reconciling_submissions: false,
@@ -1861,6 +1865,16 @@ impl ThreadCore {
         &self.compaction
     }
 
+    /// The thread's name, when it has one.
+    pub fn name(&self) -> Option<&str> {
+        self.naming.name()
+    }
+
+    /// What `/rename` keeps: the prompts, the title suggested, the rename in flight.
+    pub fn naming(&self) -> &naming::Naming {
+        &self.naming
+    }
+
     /// The thread's safety facts: buffering, recourse and the misalignment stop.
     pub fn safety(&self) -> &safety::Safety {
         &self.safety
@@ -1915,7 +1929,6 @@ pub struct ThreadFx<'a> {
     out: &'a mut AppFx,
     mint: &'a mut TicketMint,
     registered: Vec<(Ticket, ThreadCtx)>,
-    published_name: Option<String>,
     voice_failure: Option<Failure>,
     voice_note: Option<screens::voice::Note>,
     ordered_legacy_voice: bool,
@@ -1947,7 +1960,6 @@ impl<'a> ThreadFx<'a> {
             out,
             mint,
             registered: Vec::new(),
-            published_name: None,
             voice_failure: None,
             voice_note: None,
             ordered_legacy_voice: false,
@@ -2206,10 +2218,6 @@ impl<'a> ThreadFx<'a> {
 
     pub(crate) fn voice_note(&mut self, note: screens::voice::Note) {
         self.voice_note = Some(note);
-    }
-
-    pub(crate) fn publish_name(&mut self, name: String) {
-        self.published_name = Some(name);
     }
 
     /// An RPC of a feature slice: `ctx` is kept with the ticket and comes back with the
@@ -2724,7 +2732,13 @@ pub(crate) fn apply_with_receipt(
     receipt: SubmitReceipt,
 ) {
     let before = model.last_submit;
+    // what holds the queue for a name (a prompt, a rename the server has not said): when the step
+    // lets go of it the queue goes on
+    let naming_held = model.naming.holds_queue();
     apply_ev(model, ev, fx);
+    if naming_held && !model.naming.holds_queue() && !model.busy() {
+        send_next(model, fx);
+    }
     if receipt == SubmitReceipt::Composer && before != model.last_submit {
         model.composer_submit = model.last_submit;
     }
@@ -2756,13 +2770,14 @@ fn apply_ev(model: &mut ThreadModel, ev: ThreadEv, fx: &mut ThreadFx<'_>) {
         model.slots.chat.clear_retry();
     }
     safety::observe(model, &ev);
+    naming::observe(model, &ev);
     if matches!(ev, ThreadEv::ConnectionLost | ThreadEv::StreamLost) {
         safety::apply(
             model,
             safety::SafetyEv::RetryLifecycle(safety::RetryLifecycle::RetireOffer),
             fx,
         );
-        model.features.rename.connection_lost();
+        naming::connection_lost(model);
         model.slots.voice.retire(fx);
         model.core.transcript.voice_replay = Rc::default();
     }
@@ -3115,6 +3130,20 @@ fn apply_ev(model: &mut ThreadModel, ev: ThreadEv, fx: &mut ThreadFx<'_>) {
                     })),
                     answer,
                 ) => restore_reply(model, restore, pages, listed, answer, fx),
+                // the server took the name or refused it (the thread's failure)
+                (
+                    ThreadCtx::Screen(ScreenCtx::Chat(screens::chat::Ctx::Rename {
+                        request,
+                        name,
+                    })),
+                    answer,
+                ) => {
+                    let result = match answer {
+                        Answer::Failed(error) => Err(error),
+                        _ => Ok(()),
+                    };
+                    naming::answered(model, request, name, result);
+                }
                 // The fresh thread has the approved plan: its prompt starts the work.
                 (
                     ThreadCtx::Screen(ScreenCtx::Chat(screens::chat::Ctx::ApprovePlan)),
@@ -3338,23 +3367,22 @@ fn apply_ev(model: &mut ThreadModel, ev: ThreadEv, fx: &mut ThreadFx<'_>) {
         ))) => give_back(model, vec![UserMessage::text(text)], true),
         ThreadEv::QuietInterrupts(quiet) => model.quiet_interrupts = quiet,
         ThreadEv::FeatureIntent(intent) => {
-            let rename_held_queue = model.features.rename.holds_queue();
             with_features(model, fx, |parts, cx| {
                 features::apply_thread_intent(parts, intent, cx);
             });
-            resume_after_rename(model, fx, rename_held_queue);
         }
-        // The model picker can settle a command already issued while its writer is detached.
-        // The queue gate waits for the writer before it sends the next line.
-        ThreadEv::ScreenIntent(intent)
-            if model.has_writer() || queue::is_queue_settlement(&intent) =>
-        {
-            if let Err(intent) = queue::apply(model, intent, fx) {
+        // The thread's own doors take their intents first: the name, then the queue. The model
+        // picker can settle a command already issued while its writer is detached; the queue
+        // gate waits for the writer before it sends the next line.
+        ThreadEv::ScreenIntent(intent) => {
+            if let Err(intent) = naming::take(model, intent, fx)
+                && (model.has_writer() || queue::is_queue_settlement(&intent))
+                && let Err(intent) = queue::apply(model, intent, fx)
+            {
                 let busy = model.is_running() || model.outgoing.any(is_start_turn);
                 screens::apply_thread_intent(&mut model.slots, intent, busy, fx);
             }
         }
-        ThreadEv::ScreenIntent(_) => {}
         ThreadEv::Preview(texts) => {
             model.pending_steers = texts
                 .steers
@@ -3409,16 +3437,8 @@ fn apply_ev(model: &mut ThreadModel, ev: ThreadEv, fx: &mut ThreadFx<'_>) {
             {
                 model.transcript.finish_status(*request, limits.clone());
             }
-            let named = if let ScreenThreadEv::Chat(screens::chat::ThreadEv::Name(name)) = &ev {
-                model.features.rename.name_updated(name.as_deref())
-            } else {
-                false
-            };
             screens::apply_thread_ev(&mut model.slots, ev, fx);
             append_history(model);
-            if named && !model.busy() {
-                send_next(model, fx);
-            }
         }
         ThreadEv::TurnError { turn, fault } => {
             // A refusal that alternatives are prepared for waits for the turn's own end.
@@ -3685,17 +3705,9 @@ fn feature_reply(
     if let Err(error) = &result {
         model.last_error = Some(Failure::from(error.clone()));
     }
-    let rename_held_queue = model.features.rename.holds_queue();
     with_features(model, fx, |parts, cx| {
         features::apply_thread_reply(parts, ctx, result, cx);
     });
-    resume_after_rename(model, fx, rename_held_queue);
-}
-
-fn resume_after_rename(model: &mut ThreadModel, fx: &mut ThreadFx<'_>, held: bool) {
-    if held && !model.features.rename.holds_queue() && !model.busy() {
-        send_next(model, fx);
-    }
 }
 
 /// The lifecycle hooks of the features (ADR-012), in list order, after the thread's own
@@ -3720,13 +3732,6 @@ fn with_features(
 ) {
     let (parts, view) = model.split_features();
     step(parts, &mut ThreadCx::new(view, fx));
-    if let Some(name) = fx.published_name.take() {
-        screens::apply_thread_ev(
-            &mut model.slots,
-            ScreenThreadEv::Chat(screens::chat::ThreadEv::Name(Some(name))),
-            fx,
-        );
-    }
 }
 
 /// A live completion the server timed only in part (oracle `FinalMessageSeparator::from_turn_once`):

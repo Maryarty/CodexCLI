@@ -71,7 +71,7 @@ Remove, in this order (the compiler leads): the variant, its arms (`choose`, `wi
 variant used, the re-exports in `threads.rs` / `screens/select.rs`, the strings of the feature
 in `pages/session/strings.rs` and its `NoteKey` arm. Then
 `slice-codemod.py budget` lowers `tests/rules/hub_budget.txt` to what the code has. A
-number that did not go down is a variant still there. `hub_enums_only_shrink` also fails
+number that did not go down is a variant still there. `hub_enums_stay_decomposed` also fails
 when a count *fell* without the file being lowered, which is the point: the ratchet is only
 ever tightened.
 

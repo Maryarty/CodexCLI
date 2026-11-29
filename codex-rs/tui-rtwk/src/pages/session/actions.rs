@@ -334,6 +334,14 @@ pub(super) fn run(
             w.ui.draft.set_vim_enabled(on);
             say(cx, Note::from(NoteKey::Toggled(Toggle::Vim, on)));
         }
+        Outcome::Session {
+            command,
+            intent: SessionIntent::Rename { name: None },
+        } => {
+            *ran = Some(super::rename::open(cx, &thread, command));
+            record(cx);
+            clear_sent(&w.ui);
+        }
         Outcome::Session { command, intent } => {
             *ran = Some(queue::session_ran(command));
             record(cx);

@@ -635,7 +635,7 @@ pub(super) fn send_next(model: &mut ThreadModel, fx: &mut ThreadFx<'_>) {
         || model.recovered
         || model.due.is_some()
         || !model.queue_modals.is_empty()
-        || model.features.rename.holds_queue()
+        || model.naming.holds_queue()
         || model.slots.chat.is_compacting()
     {
         return;

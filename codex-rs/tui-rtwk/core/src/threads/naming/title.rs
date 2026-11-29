@@ -1,7 +1,7 @@
 //! What the title suggestion of the name prompt asks the model and reads of its answer (oracle
 //! `app/thread_title.rs`): the schema, the prompt built from the recent messages of the
 //! conversation, and the normalization of the generated title. Pure: the request itself is the
-//! structured turn of `AppCx::structured_turn`.
+//! structured turn of `app::naming` (`threads::structured`).
 
 use serde_json::{Value, json};
 

@@ -128,7 +128,7 @@ reference. The backend is reused as it is (`codex-app-server-client`,
 | ADR-009 | migration | foundation → main chat screen → screen slices in parallel → inline mode and rtwk gaps |
 | ADR-010 | localization | the app's strings are typed `const` tables (rtwk-l10n's form), one `strings.rs` per screen directory plus `src/l10n/`; English is the oracle's text byte for byte; the locale is negotiated once and reaches the tree as rtwk's `TwkLocalizations`; a rules test bans user-visible literals in widget code |
 | ADR-011 | mouse | mouse support is added though codex-tui has none (the person, 2026-11-18): capture on, wheel scrolls, click selects, click on the selected row or double click accepts, tabs and buttons clickable; tested with rtwk_test mouse events |
-| ADR-012 | core feature slices | a feature of the core that is a flow, not a screen (`/goal`, `/export`, `/rename`, `/plugins`) is a slice (thread lifecycle state, the queue and the turn starts, stays the thread's own): `core/src/features/<f>/` and `src/features/<f>/`, registered by one line in `feature_list!`, which generates the root enums and their dispatch as `screen_list!` does for screens; it reads the app through `AppView` / `ThreadView` and acts through an `AppCx` outbox, never names `CodexApp` or `ThreadModel`; hooks run in list order; the hub enums only shrink (ratchet) |
+| ADR-012 | core feature slices | a feature of the core that is a flow, not a screen (`/goal`, `/export`, `/rename`, `/plugins`) is a slice (thread lifecycle state, the queue and the turn starts, stays the thread's own): `core/src/features/<f>/` and `src/features/<f>/`, registered by one line in `feature_list!`, which generates the root enums and their dispatch as `screen_list!` does for screens; it reads the app through `AppView` / `ThreadView` and acts through an `AppCx` outbox, never names `CodexApp` or `ThreadModel`; hooks run in list order; a hub enum is as big as `hub_budget.txt` says and may grow only when the change removes more than it adds (`hub_enums_stay_decomposed`); a flow that needs none of the slice machinery is an ordinary typed action, not a slice (note 2026-11-29) |
 | ADR-013 | core/UI boundary | accepted 2026-11-23 (option C): a value lives in core only if IO needs it — server/host facts (Д), request records and op status by domain key (З), lifecycle and one-shot domain signals (Ж), interest counters (И); everything drawn (cursor, tab, sheet page stack, expanded, density, open, field text) is UI state (Н) in `State`/`ThreadUi`; `Feature` loses `Menu/Pick/Prompt`; supersedes ADR-002 amendment 2026-11-18 (core view stack) |
 
 ## 1. What we build (facts and the screen map)
@@ -1015,7 +1015,7 @@ subscriptions` with default no-ops.
   moment, `tick` the intent) waits for its slice: it declares `thread_wake_at` over `next_due`.
 
 **Enforced** (`tests/rules/layers.rs`, each with a test that bites on a synthetic source):
-`hub_enums_only_shrink` (ratchet of the hub enums' variants, `tests/rules/hub_budget.txt`),
+`hub_enums_stay_decomposed` (the hub enums' variants against `tests/rules/hub_budget.txt`, growth only with a `grew <k> by <deleted path>` entry, no unlisted enum of more than 30 variants in core),
 `threads_apply_matches_no_screen_or_feature_intent` (the arms of `threads::apply_ev` that name
 a screen's thread intent by name: 9 now, to 0 as they move behind `chat::apply_thread_intent`
 or into `threads/queue.rs`; a feature's: always 0), `the_feature_trait_has_the_hooks_the_budget_says`
@@ -1236,7 +1236,7 @@ the directory => the marker type of its `impl Feature`). It generates `FeatureSt
 `FeatureReply`, `FeatureCtx`, `FeatureMenu`, `FeaturePick`, `FeaturePrompt`, `FeatureNote`,
 their `From` impls and the dispatch, in core and in the UI. No other hub file changes for the
 feature. A variant added to `Menu`, `NoteKey`, `PromptKind`, `ThreadEv`, `Command`... fails
-`hub_enums_only_shrink`: the case is a variant of your own type.
+`hub_enums_stay_decomposed`: the case is a variant of your own type.
 
 **The trait.** `impl Feature for Goal`: `const NAME`; types `State` (app-scoped, a field of
 `CodexApp`, yours alone), `ThreadPart` (per thread, a field of `ThreadModel`; `()` if none),
@@ -1307,6 +1307,23 @@ their own: dispatch to the feature's own state, an answer of another shape is
 oracle's tests do: apply the intent, read the `AppFx` commands and the outbox's result (a
 menu on the select screen, a prompt in the dialogs, a note in the thread), feed the reply,
 check the state. `acargo nextest run -p codex-tui-core`, the `rules` root, your oracle shard.
+
+**Note 2026-11-29: a slice is not mandatory (second experiment, `/rename`).** The slice shape
+(`impl Feature`, the hub's generic `Feature` variants, `Wish`/`Interest`) is one way to carry a
+flow, and for a flow that is a dialog and one RPC it costs more than the flow (`research/slices/rename.md`:
+the first slice of `/rename`, 379 lines of core in `feature!{}`, against the native one). Two requirements
+replace two rules of this section:
+1. `hub_enums_only_shrink` (the hub enums never grow) becomes `hub_enums_stay_decomposed`: the counts in
+   `hub_budget.txt` are exact, a hub enum may grow when the change removes more infrastructure than it
+   adds, written as `grew <k> by <deleted path>` on its line (the test checks that the path is gone; the
+   review and the LOC table of the port judge that it was more than `k` variants of machinery), and no
+   enum of core may exceed 30 variants without its own line (a new monolith fails; the scan reads all of
+   `core/src`, its synthetic test is `the_hub_budget_bites`). No exception names a feature.
+2. A directory of `core/src/features/` without `impl Feature` is a plain module (the registry writes its
+   `pub mod` line and no `feature_list!` entry; `the_feature_scan_bites`): a core module is never forced
+   into the slice shape. The default for a flow without app-wide state is an ordinary typed action through
+   the reducers (`ThreadIntent` into the thread's part, its RPC through `ThreadFx::request`, its words in
+   the UI) with the dialog and its draft in the UI (ADR-013).
 
 ## ADR-013 — The core/UI boundary by the IO test
 

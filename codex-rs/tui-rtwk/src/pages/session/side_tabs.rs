@@ -35,7 +35,7 @@ pub(super) fn tab_name(thread: &ThreadModel, ui: &ThreadUi) -> Option<Str> {
             .find(|line| !line.is_empty())
             .map(Str::copy)
     };
-    if let Some(name) = thread.screen_slots().chat.name.as_deref().and_then(line) {
+    if let Some(name) = thread.name().and_then(line) {
         return Some(name);
     }
     let cached = ui.held(FirstPrompt::default);
