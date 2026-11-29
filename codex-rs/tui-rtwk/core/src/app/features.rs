@@ -482,7 +482,7 @@ pub(super) fn reconnected(app: &mut CodexApp, backend: BackendId, fx: &mut AppFx
         let agents = &app.screens.agents;
         let owner = match &interest {
             FeatureInterest::Providers(_) => BackendId::default(),
-            FeatureInterest::Rename(interest) => agents.owner_of(interest.thread().as_str()),
+            FeatureInterest::Rename(interest) => agents.owner_of(interest.thread.as_str()),
             FeatureInterest::Images(interest) => agents.owner_of(interest.source.thread.as_str()),
             _ => agents.displayed,
         };
