@@ -267,8 +267,8 @@ fn frame_row(
 /// The spans of one status line.
 type Strip = Vec<Span>;
 
-/// The status line wrapped over `rows`.
-fn wrapped(spans: Strip, rows: usize) -> AnyWidget {
+/// The status line's items, over `rows`.
+fn items(spans: Strip, rows: usize) -> AnyWidget {
     Text::rich(spans)
         .max_lines(Some(rows))
         .overflow(TextOverflow::Ellipsis)
@@ -317,17 +317,17 @@ impl State for StatusLineState {
 
     fn build(&self, w: &StatusLine, cx: &mut Cx<'_, Self>) -> AnyWidget {
         let (Some(play), Some(previous)) = (&w.play, &self.previous) else {
-            return wrapped(w.spans.clone(), w.rows);
+            return items(w.spans.clone(), w.rows);
         };
         let (Some(tier), Some(_)) = (play.tier, play.run) else {
-            return wrapped(w.spans.clone(), w.rows);
+            return items(w.spans.clone(), w.rows);
         };
         let (own, colors) = (strings::of(cx), Colors::of(cx));
         let (previous, current, rows) = (previous.clone(), w.spans.clone(), w.rows);
         AnimatedBuilder::new(play.clock.clone(), move |clock, _| {
             let elapsed = elapsed(clock);
             if elapsed >= TRANSITION {
-                return wrapped(current.clone(), rows);
+                return items(current.clone(), rows);
             }
             frame_row(
                 own,
