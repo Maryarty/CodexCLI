@@ -91,19 +91,8 @@ fn permission_catalog_current(app: &CodexApp, request: u64) -> bool {
 
 /// An intent of the select screen, and the asks it left open.
 pub(super) fn intent(app: &mut CodexApp, mut intent: select::Intent, fx: &mut AppFx) {
-    if let select::Intent::ActInApps { token, action } = intent {
-        let operation = token.map(ModalOperation::Apps);
-        if operation
-            .as_ref()
-            .is_none_or(|operation| queue_modal_is_current(app, operation))
-        {
-            act_in_apps(
-                app,
-                operation.as_ref().map(ModalOperation::thread),
-                action,
-                fx,
-            );
-        }
+    if let select::Intent::ActInApps(action) = intent {
+        act_in_apps(app, action, fx);
         return;
     }
     if let select::Intent::RetryOwnedPermissions(token) = intent {
@@ -194,7 +183,6 @@ pub(super) fn intent(app: &mut CodexApp, mut intent: select::Intent, fx: &mut Ap
     let modal = if let select::Intent::OpenQueueDialog(open) = &intent {
         let kind = match open.dialog {
             select::QueueDialog::Permissions(_) => ModalKind::Permissions,
-            select::QueueDialog::Apps { .. } => ModalKind::Apps,
             select::QueueDialog::Preset { .. } => ModalKind::Preset,
         };
         let Some(operation) =
@@ -279,30 +267,19 @@ pub(super) fn intent(app: &mut CodexApp, mut intent: select::Intent, fx: &mut Ap
     }
 }
 
-fn set_app(
-    app: &mut CodexApp,
-    id: String,
-    enabled: bool,
-    owner: Option<apps::ModalWriteOwner>,
-    fx: &mut AppFx,
-) {
+fn set_app(app: &mut CodexApp, id: String, enabled: bool, fx: &mut AppFx) {
     ask(
         app,
         select::Command::SetApp {
             id: id.clone(),
             enabled,
         },
-        select::Ctx::App { id, enabled, owner },
+        select::Ctx::App { id, enabled },
         fx,
     );
 }
 
-fn act_in_apps(
-    app: &mut CodexApp,
-    thread: Option<&ThreadId>,
-    action: apps::ModalAction,
-    fx: &mut AppFx,
-) {
+fn act_in_apps(app: &mut CodexApp, action: apps::ModalAction, fx: &mut AppFx) {
     match action {
         apps::ModalAction::Retry => intent(app, select::Intent::RefreshApps, fx),
         apps::ModalAction::Visit(id) => {
@@ -316,29 +293,12 @@ fn act_in_apps(
                 fx.host(crate::app::effects::Ask::open_url_or_report(url));
             }
         }
-        apps::ModalAction::Enable { id, enabled } => {
-            if thread.is_some() && !app.screens.select.app_installed(&id) {
-                return;
-            }
-            let owner = thread.map(|thread| apps::ModalWriteOwner {
-                thread: thread.clone(),
-                scope: app.screens.select.apps.scope(),
-            });
-            set_app(app, id, enabled, owner, fx);
-        }
+        apps::ModalAction::Enable { id, enabled } => set_app(app, id, enabled, fx),
         apps::ModalAction::Unlinked(id) => {
             Rc::make_mut(&mut app.screens).select.app_unlinked(&id);
             drain(app, fx);
         }
     }
-}
-
-pub(super) fn finish_owned_apps(app: &mut CodexApp, choice: apps::ModalChoice, fx: &mut AppFx) {
-    let action = match choice {
-        apps::ModalChoice::Unlinked(id) => apps::ModalAction::Unlinked(id),
-        apps::ModalChoice::RefreshAfterVisit => apps::ModalAction::Retry,
-    };
-    act_in_apps(app, None, action, fx);
 }
 
 fn live_current(app: &CodexApp, asked: &Current) -> Option<Current> {
@@ -1442,9 +1402,6 @@ pub(in crate::app) fn ask(
         select::Ctx::PlanWrite(write) => write.thread.clone(),
         select::Ctx::OwnedPermissionWrite { token, .. } => token.thread().clone(),
         select::Ctx::OwnedPreset { token, .. } => token.thread().clone(),
-        select::Ctx::App {
-            owner: Some(owner), ..
-        } => owner.thread.clone(),
         _ => ThreadId::default(),
     };
     fx.ask(app, AppCtx::Select(ctx), |_, ticket| Command::Screen {
@@ -1552,26 +1509,17 @@ fn answered(app: &mut CodexApp, ctx: select::Ctx, answer: Answer, fx: &mut AppFx
         }
         // `SetAppEnabled`: the directory takes the switch once the config has it; a refused
         // write leaves it as it was.
-        (select::Ctx::App { id, enabled, owner }, Ok(select::Reply::Written { .. })) => {
-            if owner.is_none_or(|owner| {
-                app.session.active.as_ref() == Some(&owner.thread)
-                    && app.screens.select.apps.scope() == owner.scope
-            }) {
-                event(app, select::Ev::AppSwitched { id, enabled }, fx);
-            }
+        (select::Ctx::App { id, enabled }, Ok(select::Reply::Written { .. })) => {
+            event(app, select::Ev::AppSwitched { id, enabled }, fx);
         }
         // `SetAppEnabled` refused: said as an error line; the dialog keeps its switch (the oracle's
         // view does too).
-        (select::Ctx::App { id, owner, .. }, Err(error)) => {
+        (select::Ctx::App { id, .. }, Err(error)) => {
             let note = select::Note::SaveFailed {
                 setting: select::Setting::App(id),
                 error: text(error),
             };
-            if let Some(owner) = owner {
-                show_owned_note(app, owner.thread, note, fx);
-            } else {
-                notes(app, [note]);
-            }
+            notes(app, [note]);
         }
         (select::Ctx::App { .. }, Ok(_)) => {}
         // `save_quick_dial`: the slot follows a saved write; a refused one is said, with the

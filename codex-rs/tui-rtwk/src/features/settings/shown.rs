@@ -54,8 +54,6 @@ pub struct Screen {
     /// The setups preview what the chat shows now (a command opened them); a debug entry's
     /// preview is what its script made.
     pub live: bool,
-    /// The native dialog returns its edit to the queued command's owner.
-    pub queued: bool,
 }
 
 /// Widget state: whether the feature offers the dialog yet.
@@ -90,7 +88,6 @@ impl State for ScreenState {
             Some(Shown::Setup(which)) => setup::SetupSheet {
                 which,
                 live: w.live,
-                queued: w.queued,
             }
             .into(),
             Some(Shown::Theme) => theme::ThemeSheet.into(),

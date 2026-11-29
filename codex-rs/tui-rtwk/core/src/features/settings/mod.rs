@@ -41,7 +41,6 @@ use crate::ids::ThreadId;
 use crate::rpc::RpcError;
 use crate::screens::SeedError;
 use crate::threads::Tone;
-use crate::threads::queue::{ModalKind, QueueOperation, StatusLineChoice};
 
 pub use catalog::*;
 pub use persist::Setting;
@@ -72,8 +71,6 @@ pub enum Intent {
     /// The dialog of this kind is opened: its catalogue is built from the facts the app holds
     /// (a kind the server or the host offers has none to build and keeps what it was given).
     Open(Which),
-    /// The status editor opened while the thread drains this queued command.
-    OpenQueuedStatusLine(QueueOperation),
     /// `/keymap debug`: the keymap editor opens on the keypress inspector.
     Inspect,
     /// The syntax theme in force (the picker's preview, and the restore on cancel: none is the
@@ -106,7 +103,6 @@ pub enum Wish {
     Show {
         which: Which,
         inspect: bool,
-        queued: bool,
     },
     /// The captured key cannot be bound: the keymap with it does not resolve (the conflict
     /// sheet: pick another key, or cancel).
@@ -474,36 +470,7 @@ impl State {
         let scope = cx.view().active().cloned().unwrap_or_default();
         cx.wish(
             scope,
-            Wish::Show {
-                which,
-                inspect,
-                queued: false,
-            },
-        );
-    }
-
-    fn open_queued_status_line(&mut self, operation: QueueOperation, cx: &mut AppCx<'_>) {
-        let which = Which::StatusLine;
-        let wish = Wish::Show {
-            which,
-            inspect: false,
-            queued: true,
-        };
-        if cx.wish_for_queued_operation(operation, ModalKind::StatusLine, wish) {
-            self.offer(Offer::Setup(items::status_line(
-                &cx.view().screens().chat.status,
-            )));
-        }
-    }
-
-    pub(super) fn save_status_line(&mut self, choice: StatusLineChoice, cx: &mut AppCx<'_>) {
-        self.request(
-            Edit::SetupSaved {
-                kind: SetupKind::StatusLine,
-                items: choice.items,
-                use_theme_colors: choice.use_theme_colors,
-            },
-            cx,
+            Wish::Show { which, inspect },
         );
     }
 
@@ -1168,7 +1135,6 @@ impl super::Feature for Settings {
     fn intent(state: &mut State, intent: Intent, cx: &mut AppCx<'_>) {
         match intent {
             Intent::Open(which) => state.open(which, false, cx),
-            Intent::OpenQueuedStatusLine(operation) => state.open_queued_status_line(operation, cx),
             Intent::Inspect => state.open(Which::Keymap, true, cx),
             Intent::SyntaxTheme(theme) => {
                 state.syntax_theme = theme.or_else(|| state.facts.syntax_theme.clone());

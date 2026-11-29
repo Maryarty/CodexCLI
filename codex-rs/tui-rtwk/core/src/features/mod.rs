@@ -39,7 +39,7 @@ use crate::ids::{BackendId, ThreadId};
 use crate::rpc::{RpcError, ServerError};
 use crate::screens::SeedError;
 use crate::screens::status::RateRead;
-use crate::threads::queue::ModalReceipt;
+use crate::threads::queue::CopyChoice;
 use crate::threads::{LiveThreadEvent, Tone, TurnEnd};
 
 mod cx;
@@ -1235,29 +1235,9 @@ pub(crate) use rate_limit_prompt::{
     revalidate as revalidate_rate_offer, rolling as rolling_rate_limits,
 };
 
-/// Applies the value returned by a dialog whose hold the app has verified.
-pub(crate) fn apply_modal_choice(
-    states: &mut FeatureStates,
-    thread: &ThreadId,
-    receipt: &mut ModalReceipt,
-    cx: &mut AppCx<'_>,
-) {
-    match receipt {
-        ModalReceipt::Copy(_, choice) => {
-            if let Some(choice) = choice.take() {
-                copy::choose(thread.clone(), choice, cx);
-            }
-        }
-        ModalReceipt::StatusLine(_, choice) => {
-            if let Some(choice) = choice.take() {
-                states.settings.save_status_line(choice, cx);
-            }
-        }
-        ModalReceipt::Permissions(..)
-        | ModalReceipt::Apps(..)
-        | ModalReceipt::Preset(..)
-        | ModalReceipt::Rename(..) => {}
-    }
+/// Copies the value a copy dialog returned, whose hold the app has verified.
+pub(crate) fn apply_copy_choice(thread: &ThreadId, choice: CopyChoice, cx: &mut AppCx<'_>) {
+    copy::choose(thread.clone(), choice, cx);
 }
 
 pub(crate) fn remember_copy_status(parts: &mut FeatureThreadParts, key: crate::threads::ItemKey) {

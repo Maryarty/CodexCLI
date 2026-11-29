@@ -3,7 +3,7 @@
 
 use rtwk::Cx;
 
-use codex_tui_core::commands::{Open, SlashCommand};
+use codex_tui_core::commands::SlashCommand;
 use codex_tui_core::ids::ThreadId;
 use codex_tui_core::question_reply::Intent as QuestionIntent;
 use codex_tui_core::screens::{
@@ -130,9 +130,6 @@ pub(in crate::pages::session) fn scope_select(
             return select::Intent::OpenModels(request);
         }
         select::Intent::OpenPermissions(current) => select::QueueDialog::Permissions(current),
-        select::Intent::OpenApps { enabled } if issued.is_some() => {
-            select::QueueDialog::Apps { enabled }
-        }
         other => return other,
     };
     // The owner consumes the issued command before asking the presenter to mount its dialog.
@@ -142,23 +139,6 @@ pub(in crate::pages::session) fn scope_select(
         issued: issued.cloned(),
         dialog,
     }))
-}
-
-/// The queued status editor takes the issued operation before mounting its dialog.
-pub(in crate::pages::session) fn open_settings(
-    cx: &mut Cx<'_, ChatState>,
-    opened: &Open,
-    deferred: Option<DeferredLine<'_>>,
-    ran: &mut Option<Ran>,
-) {
-    if opened.command == SlashCommand::Statusline
-        && let Some(DeferredLine::Due(due)) = deferred
-    {
-        *ran = None;
-        features::open_queued_status_line(cx, due.operation().clone());
-    } else {
-        features::open_settings(cx, opened.command, &opened.args);
-    }
 }
 
 /// The queued command that is due runs through the dispatch a typed line does

@@ -96,13 +96,6 @@ impl App {
     }
 }
 
-/// The last action of an owned Apps dialog. A bare dismissal has no choice.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ModalChoice {
-    Unlinked(String),
-    RefreshAfterVisit,
-}
-
 /// An Apps directory or link action.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ModalAction {
@@ -110,13 +103,6 @@ pub enum ModalAction {
     Visit(String),
     Enable { id: String, enabled: bool },
     Unlinked(String),
-}
-
-/// The directory and thread whose config the switch update was sent to.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ModalWriteOwner {
-    pub thread: crate::ids::ThreadId,
-    pub scope: u64,
 }
 
 /// What the directory holds (`ConnectorsCacheState`).

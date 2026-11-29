@@ -241,7 +241,7 @@ pub(super) fn run(
             // The settings dialog is opened by the kind the command names (`open_settings`):
             // the feature builds its catalogue from its facts.
             if opened.target == Target::Settings {
-                queue::open_settings(cx, &opened, deferred, ran);
+                features::open_settings(cx, opened.command, &opened.args);
             }
             // The confirmation of `/archive` and `/delete` is the model's
             // question (is a turn running?), then the select sheet shows it.
@@ -338,7 +338,7 @@ pub(super) fn run(
             command,
             intent: SessionIntent::Rename { name },
         } => {
-            *ran = super::rename::run(cx, hs, &thread, name, command, deferred);
+            *ran = super::rename::run(cx, hs, &thread, name, command);
             record(cx);
             clear_sent(&w.ui);
         }

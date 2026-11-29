@@ -18,7 +18,7 @@ use crate::screens::chat::{facts, plan_mode::PromptPriority};
 use crate::screens::status::RateRead;
 use crate::screens::{ScreenThreadIntent, chat};
 use crate::threads::queue::{
-    self, ModalKind, ModalOperation, ModalReceipt, QueueEvent, QueueOperation,
+    self, ModalKind, ModalOperation, QueueEvent, QueueOperation,
 };
 use crate::threads::{Note, NoteKey, ThreadEv};
 use codex_app_server_protocol::{ErrorNotification, ServerNotification, ServerRequest};
@@ -225,13 +225,11 @@ fn carry(app: &mut CodexApp, out: Out, fx: &mut AppFx) {
             wish,
             queue_modal,
         } => {
-            let queue_operation = if let Some(modal) = queue_modal {
+            let queue_operation = if let Some(kind) = queue_modal {
                 let Scope::Thread(thread) = &scope else {
                     return;
                 };
-                let Some(operation) =
-                    register_queue_modal(app, thread, modal.operation, modal.kind, fx)
-                else {
+                let Some(operation) = register_queue_modal(app, thread, None, kind, fx) else {
                     return;
                 };
                 Some(operation)
@@ -314,12 +312,7 @@ pub(super) fn register_queue_modal(
 
 pub(super) fn cancel_queue_modal(app: &mut CodexApp, operation: ModalOperation, fx: &mut AppFx) {
     let thread = operation.thread().clone();
-    queue_event(
-        app,
-        &thread,
-        QueueEvent::ModalFinished(operation.cancelled()),
-        fx,
-    );
+    queue_event(app, &thread, QueueEvent::ModalFinished(operation), fx);
 }
 
 pub(super) fn queue_modal_is_current(app: &CodexApp, operation: &ModalOperation) -> bool {
@@ -370,46 +363,48 @@ pub(super) fn finish_queue_modal(
     fx: &mut AppFx,
 ) -> Result<(), ScreenThreadIntent> {
     let ScreenThreadIntent::Chat(chat::ThreadIntent::QueueEvent(QueueEvent::ModalFinished(
-        mut receipt,
+        finished,
     ))) = message
     else {
         return Err(message);
     };
-    if receipt.thread() != thread {
+    if finished.thread() != thread {
         return Ok(());
     }
-    let operation = receipt.modal();
-    if queue_modal_is_current(app, &operation) {
-        match &mut receipt {
-            ModalReceipt::Permissions(token, choice) => {
-                if let Some(selection) = choice.take() {
-                    queue_event(app, thread, QueueEvent::applying_modal(operation), fx);
-                    super::select::apply_owned_permissions(app, token.clone(), selection, fx);
-                    return Ok(());
-                }
-            }
-            ModalReceipt::Apps(_, choice) => {
-                if let Some(choice) = choice.take() {
-                    super::select::finish_owned_apps(app, choice, fx);
-                }
-            }
-            ModalReceipt::Preset(token, choice) => {
-                if let Some(write) = choice.take() {
-                    queue_event(app, thread, QueueEvent::applying_modal(operation), fx);
-                    super::select::presets::apply(app, token.clone(), write, fx);
-                    return Ok(());
-                }
-            }
-            // the name is the dialog's own intent (`Naming(Rename)`): nothing to apply here
-            ModalReceipt::Rename(..) => {}
-            ModalReceipt::Copy(..) | ModalReceipt::StatusLine(..) => {
-                run(app, fx, |states, cx| {
-                    features::apply_modal_choice(states, thread, &mut receipt, cx);
+    let current = queue_modal_is_current(app, &finished);
+    // the choice is the dialog's answer; the queue hears of the operation as it was issued
+    let operation = match finished {
+        ModalOperation::Copy(token) => {
+            let (token, choice) = token.into_choice();
+            if let (true, Some(choice)) = (current, choice) {
+                run(app, fx, |_, cx| {
+                    features::apply_copy_choice(thread, choice, cx);
                 });
             }
+            ModalOperation::Copy(token)
         }
-    }
-    queue_event(app, thread, QueueEvent::ModalFinished(receipt), fx);
+        ModalOperation::Permissions(token) => {
+            let (token, choice) = token.into_choice();
+            if let (true, Some(selection)) = (current, choice) {
+                let operation = ModalOperation::Permissions(token.clone());
+                queue_event(app, thread, QueueEvent::applying_modal(operation), fx);
+                super::select::apply_owned_permissions(app, token, selection, fx);
+                return Ok(());
+            }
+            ModalOperation::Permissions(token)
+        }
+        ModalOperation::Preset(token) => {
+            let (token, choice) = token.into_choice();
+            if let (true, Some(write)) = (current, choice) {
+                let operation = ModalOperation::Preset(token.clone());
+                queue_event(app, thread, QueueEvent::applying_modal(operation), fx);
+                super::select::presets::apply(app, token, write, fx);
+                return Ok(());
+            }
+            ModalOperation::Preset(token)
+        }
+    };
+    queue_event(app, thread, QueueEvent::ModalFinished(operation), fx);
     Ok(())
 }
 

@@ -375,7 +375,7 @@ pub struct Model {
 impl Model {
     /// `/apps` (`add_connectors_output`): the directory is asked for again,
     /// and what it held before decides what the user sees: the sheet, or a note.
-    fn open_apps(&mut self, enabled: bool, modal: Option<ModalOperation>) {
+    fn open_apps(&mut self, enabled: bool) {
         if !enabled {
             self.notes.push(Note::AppsDisabled);
             return;
@@ -385,7 +385,7 @@ impl Model {
         match held {
             apps::Cache::Ready(apps) if apps.is_empty() => self.notes.push(Note::NoApps),
             apps::Cache::Failed(error) => self.notes.push(Note::AppsFailed(error)),
-            _ => self.shows.push_modal(Opening::Apps, modal),
+            _ => self.shows.push(Opening::Apps),
         }
     }
 
@@ -632,7 +632,6 @@ impl Model {
             QueueDialog::Permissions(current) => {
                 self.open_permissions_modal(current, Some(operation))
             }
-            QueueDialog::Apps { enabled } => self.open_apps(enabled, Some(operation)),
             QueueDialog::Preset { gate, open } => self.open_quick(gate, open, Some(operation)),
         }
     }
@@ -820,9 +819,6 @@ impl QueuedModelWrite {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum QueueDialog {
     Permissions(permissions::Current),
-    Apps {
-        enabled: bool,
-    },
     Preset {
         gate: quick_dials::Gate,
         open: quick_dials::Open,
@@ -886,11 +882,8 @@ pub enum Intent {
     OpenQueueDialog(Box<QueueOpen>),
     /// A still-open permissions dialog refreshes its own catalog.
     RetryOwnedPermissions(ModalToken<permissions::Selection>),
-    /// A still-open Apps directory or link acts on its own connection.
-    ActInApps {
-        token: Option<ModalToken<apps::ModalChoice>>,
-        action: apps::ModalAction,
-    },
+    /// The Apps directory or a link dialog acts on the connection.
+    ActInApps(apps::ModalAction),
     /// `/review`: the presets menu; the git lists are asked in `cwd`.
     OpenReview { cwd: String },
     /// `/new` or `/fork` (`mode`) in `cwd`: where it runs is asked when a local repository
@@ -949,10 +942,7 @@ pub enum Intent {
 
 impl Intent {
     pub fn app_action(action: apps::ModalAction) -> Self {
-        Self::ActInApps {
-            token: None,
-            action,
-        }
+        Self::ActInApps(action)
     }
 
     pub fn open_models(current: Current) -> Self {
@@ -1118,7 +1108,7 @@ pub fn apply_intent(model: &mut Model, intent: Intent, fx: &mut AppFx) {
             }
             reasoning::Outcome::Say(note) => model.notes.push(note),
         },
-        Intent::OpenApps { enabled } => model.open_apps(enabled, None),
+        Intent::OpenApps { enabled } => model.open_apps(enabled),
         // `/review`: the presets, over the session's working directory.
         Intent::OpenReview { cwd } => {
             model.review.open(cwd);
@@ -1304,11 +1294,7 @@ pub enum Ctx {
     },
     PlanWrite(Box<collaboration::PlanWrite>),
     /// The write of an app's switch: the directory takes it once it is saved.
-    App {
-        id: String,
-        enabled: bool,
-        owner: Option<apps::ModalWriteOwner>,
-    },
+    App { id: String, enabled: bool },
     /// The write of a preset: the slot follows once it is saved.
     Preset {
         slot: u8,

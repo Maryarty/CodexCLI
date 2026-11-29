@@ -19,8 +19,7 @@ use crate::threads::UserMessage;
 
 mod modal;
 
-pub(crate) use modal::ModalKind;
-pub use modal::{CopyChoice, ModalOperation, ModalReceipt, ModalToken, StatusLineChoice};
+pub use modal::{CopyChoice, ModalKind, ModalOperation, ModalToken};
 
 /// A line of the queue.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -168,12 +167,12 @@ pub enum QueueEvent {
     ModalOpening(ModalOpening),
     ModalOwnerLeft(ModalOwnerLeft),
     ModalOpened(ModalOperation),
-    ModalFinished(ModalReceipt),
+    ModalFinished(ModalOperation),
     ModalApplying(ModalApplying),
     ModalAcknowledged(ModalAcknowledged),
 }
 
-/// The queue owner (or the page that runs the command it issued) says a modal opens.
+/// Issued only by the queue owner before asking the UI to show a modal.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ModalOpening {
     operation: ModalOperation,
@@ -192,8 +191,7 @@ pub struct ModalApplying(ModalOperation);
 pub struct ModalAcknowledged(ModalOperation);
 
 impl QueueEvent {
-    /// The modal of `operation` is opening: the queue holds until it is finished.
-    pub fn opening_modal(operation: ModalOperation) -> Self {
+    pub(crate) fn opening_modal(operation: ModalOperation) -> Self {
         Self::ModalOpening(ModalOpening { operation })
     }
 
@@ -338,13 +336,6 @@ impl DueCommand {
         })
     }
 
-    /// The queued `/rename` opens its name dialog: the hold the queue keeps until the dialog
-    /// closes (`ModalKind::Rename`, the protocol of every queued modal). A typed `/rename` has
-    /// none (oracle: only the queue's drain looks at an open popup).
-    pub fn rename_hold(&self) -> ModalOperation {
-        ModalOperation::new(ModalKind::Rename, self.operation.clone())
-    }
-
     pub(crate) fn opening_model_picker(&self) -> QueueEvent {
         QueueEvent::Ran(QueueRan {
             operation: self.operation.clone(),
@@ -486,11 +477,11 @@ pub(super) fn apply(
                     }
                 }
             }
-            QueueEvent::ModalFinished(receipt) => {
-                let seq = receipt.operation().seq;
-                if model.id() == receipt.thread()
+            QueueEvent::ModalFinished(operation) => {
+                let seq = operation.operation().seq;
+                if model.id() == operation.thread()
                     && model.queue_modals.get(&seq).is_some_and(|phase| {
-                        matches!(phase, ModalPhase::Opening(_, kind) | ModalPhase::Open(_, kind) if *kind == receipt.kind())
+                        matches!(phase, ModalPhase::Opening(_, kind) | ModalPhase::Open(_, kind) if *kind == operation.kind())
                             || matches!(phase, ModalPhase::OwnerLeft)
                     })
                 {
