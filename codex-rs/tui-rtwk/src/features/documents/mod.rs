@@ -5,7 +5,7 @@
 
 use std::collections::HashSet;
 
-use codex_tui_core::features::documents::{Documents, absolute};
+use codex_tui_core::features::documents::{Documents, absolute, is_markdown};
 use codex_tui_core::features::{Feature, FeatureStates};
 use codex_tui_core::threads::{Item, ThreadModel};
 use rtwk::layout::SizedBox;
@@ -89,15 +89,30 @@ pub(crate) fn inventory(thread: &ThreadModel, cwd: &str) -> Vec<File> {
     files
 }
 
-/// The row of `file` in the chooser: its name, and the folder it is in.
-pub(crate) fn file_label(file: &File) -> String {
-    let name = File::name(&file.path);
-    let folder = file
-        .path
+/// The row of `file` in the chooser: its name, and the folder it is in under the workspace `cwd`
+/// ("Project root" for a file at the top; the folder as it is for a file outside the workspace).
+pub(crate) fn file_label(file: &File, cwd: &str) -> String {
+    let resolved = absolute(&file.path, cwd).unwrap_or_else(|| file.path.clone());
+    let relative = resolved
+        .strip_prefix(cwd.trim_end_matches('/'))
+        .and_then(|rest| rest.strip_prefix('/'))
+        .unwrap_or(&resolved);
+    let name = File::name(relative);
+    let folder = relative
         .strip_suffix(name)
         .unwrap_or_default()
         .trim_end_matches('/');
-    strings::file_row(name, folder)
+    strings::file_row(name, if folder.is_empty() { strings::PROJECT_ROOT } else { folder })
+}
+
+/// The heading over the files of the chooser: how many, and whether they are all Markdown.
+pub(crate) fn files_heading(files: &[File]) -> String {
+    let group = if files.iter().all(|file| is_markdown(&file.path)) {
+        strings::MARKDOWN_FILES
+    } else {
+        strings::FILES
+    };
+    strings::files_heading(group, files.len())
 }
 
 /// The destinations of the inline links `[label](destination)` in Markdown `text`, outside
@@ -166,7 +181,28 @@ fn link_destinations(text: &str) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::link_destinations;
+    use super::{File, file_label, files_heading, link_destinations};
+
+    #[test]
+    fn the_files_heading_says_markdown_when_every_file_is() {
+        let files = |paths: &[&str]| -> Vec<File> {
+            paths.iter().filter_map(|path| File::literal(path)).collect()
+        };
+        assert_eq!(
+            files_heading(&files(&["/w/a.md", "/w/b.markdown"])),
+            "Markdown files  2"
+        );
+        assert_eq!(files_heading(&files(&["/w/a.md", "/w/b.rs"])), "Files  2");
+    }
+
+    #[test]
+    fn a_file_row_is_its_name_and_its_folder_under_the_workspace() {
+        let row = |path: &str| file_label(&File::literal(path).unwrap_or_else(|| panic!()), "/w");
+        assert_eq!(row("/w/README.md"), "· README.md  Project root");
+        assert_eq!(row("src/lib.rs"), "· lib.rs  src");
+        assert_eq!(row("/w/docs/a/b.md"), "· b.md  docs/a");
+        assert_eq!(row("/elsewhere/x.md"), "· x.md  /elsewhere");
+    }
 
     #[test]
     fn links_are_read_in_order_outside_code() {

@@ -365,6 +365,7 @@ pub(crate) use documents::File as DocumentFile;
 /// The side dock's reader of a file (oracle `sidebar_document.rs`): what it holds, what a tab
 /// shows and the files a conversation names. The dock names these, not the feature.
 pub(crate) use documents::file_label as document_row;
+pub(crate) use documents::files_heading as document_heading;
 pub(crate) use documents::inventory as document_files;
 pub(crate) use documents::{failed as document_failed, watch as document_watch};
 pub(crate) use documents::reader::{

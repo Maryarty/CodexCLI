@@ -736,6 +736,7 @@ impl State for DockState {
                 self.chooser = None;
                 Self::focus(cx, w.child.as_ref().unwrap_or(&w.parent), &w.active);
             }
+            Msg::Choose(chooser::SideChoice::Files, _) => return Rebuild::No,
             Msg::Choose(chooser::SideChoice::File(file), keyboard) if self.chooser.is_some() => {
                 if keyboard {
                     read::<PaneActivationGuard, _>(cx).arm(PaneActivationKey::Enter);
@@ -762,7 +763,9 @@ impl State for DockState {
                         features::open_saved_side(cx, parent, child);
                     }
                     chooser::SideChoice::Retry => features::refresh_saved_side(cx, parent),
-                    chooser::SideChoice::Open(_) | chooser::SideChoice::File(_) => {
+                    chooser::SideChoice::Open(_)
+                    | chooser::SideChoice::File(_)
+                    | chooser::SideChoice::Files => {
                         return Rebuild::No;
                     }
                 }

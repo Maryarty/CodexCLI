@@ -101,7 +101,7 @@ fn methods(h: &Harness) -> Vec<String> {
 fn open_guide(h: &mut Harness) {
     h.press("f12 t");
     h.advance(150);
-    click_label(h, "Files · guide.md");
+    click_label(h, "· guide.md");
     h.advance(300);
 }
 
@@ -336,7 +336,7 @@ fn the_chooser_opens_a_file_where_it_begins_whatever_position_a_link_gave() {
     let mut h = workspace(Ok(json!({"dataBase64": GUIDE})), "/w", "local");
     h.press("f12 t");
     h.advance(150);
-    click_label(&mut h, "Files · lib.rs");
+    click_label(&mut h, "· lib.rs");
     h.advance(300);
     let screen = h.t.screen();
     assert!(screen.contains("fn line01() {}"), "{screen}");
@@ -418,4 +418,16 @@ fn a_source_document_shows_arrows_the_same_way() {
     h.press("home");
     h.advance(100);
     assert_eq!(arrows(&h), (false, true), "{}", h.t.screen());
+}
+
+#[test]
+fn the_chooser_lists_the_files_under_a_heading_with_their_folders() {
+    let mut h = workspace(Ok(json!({"dataBase64": GUIDE})), "/w", "local");
+    h.press("f12 t");
+    h.advance(150);
+    let screen = h.t.screen();
+    assert!(screen.contains("Files  3"), "{screen}");
+    assert!(screen.contains("· guide.md  docs"), "{screen}");
+    assert!(screen.contains("· lib.rs  src"), "{screen}");
+    assert!(screen.contains("· logo.png  img"), "{screen}");
 }

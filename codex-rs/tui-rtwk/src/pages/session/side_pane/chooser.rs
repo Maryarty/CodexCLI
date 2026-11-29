@@ -8,6 +8,7 @@ use rtwk::focus::{Focus, FocusNode, KeyEventResult};
 use rtwk::gestures::{Listener, PointerEvent};
 use rtwk::layout::{Column, Expanded};
 use rtwk::prelude::HitTestBehavior;
+use rtwk::style::Theme;
 use rtwk::widgets::Text;
 use rtwk::{AnyWidget, Cx, Handler, Str};
 
@@ -22,12 +23,25 @@ pub enum SideChoice {
     Open(ThreadId),
     File(Box<features::DocumentFile>),
     Retry,
+    /// The heading over the files: no row to choose.
+    Files,
 }
 
 struct Row {
     choice: SideChoice,
     label: Str,
     press: Handler<PointerEvent>,
+}
+
+impl Row {
+    /// The heading of a group of rows, which a tap and the cursor pass.
+    fn heading(cx: &mut Cx<'_, DockState>, label: Str) -> Self {
+        Self {
+            choice: SideChoice::Files,
+            label,
+            press: cx.map(|_: PointerEvent| Msg::Ignore),
+        }
+    }
 }
 
 impl Row {
@@ -137,22 +151,41 @@ impl ChooserControls {
                 );
             }
         }
-        for file in features::document_files(&w.parent.model, &w.cwd) {
-            let label = Str::from(features::document_row(&file));
+        let files = features::document_files(&w.parent.model, &w.cwd);
+        if !files.is_empty() {
+            let heading = Str::from(features::document_heading(&files));
+            rows.push(Row::heading(cx, heading));
+        }
+        for file in files {
+            let label = Str::from(features::document_row(&file, &w.cwd));
             rows.push(Row::new(cx, SideChoice::File(Box::new(file)), label));
         }
         let rows: Rc<[Row]> = rows.into();
-        let list = SelectionList::of(
+        let muted = Theme::of(cx).muted.clone();
+        let enabled = rows.clone();
+        let list = SelectionList::of_with(
             rows,
+            muted,
             |row| row.choice.clone(),
-            |row| {
+            |row, muted| {
+                let label = Text::line(row.label.clone());
+                let label = if row.choice == SideChoice::Files {
+                    label.style(muted.clone())
+                } else {
+                    label
+                };
                 Listener::new()
                     .behavior(HitTestBehavior::Translucent)
                     .on_pointer_down(row.press.clone())
-                    .child(Text::line(row.label.clone()))
+                    .child(label)
                     .into()
             },
         )
+        .item_enabled(move |index| {
+            enabled
+                .get(index)
+                .is_some_and(|row| row.choice != SideChoice::Files)
+        })
         .controller(self.selection.clone())
         .focus_node(self.focus.clone())
         .autofocus(true)

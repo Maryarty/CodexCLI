@@ -20,6 +20,9 @@ pub(crate) const HINT_READ: &str = "↑/↓ read · Esc close";
 pub(crate) const HINT_FAILED: &str = "esc close";
 pub(crate) const HINT_IMAGE: &str = "←/→ tabs · Esc close";
 pub(crate) const FILES: &str = "Files";
+pub(crate) const MARKDOWN_FILES: &str = "Markdown files";
+/// The folder of a file at the top of the workspace.
+pub(crate) const PROJECT_ROOT: &str = "Project root";
 pub(crate) const SOURCE_LIMIT_BYTES: &str = "Source preview limit is 1 MiB";
 pub(crate) const SOURCE_LIMIT_LINES: &str = "Source preview limit is 10000 lines";
 
@@ -28,11 +31,12 @@ pub(crate) fn in_folder(directory: &str) -> String {
     format!("in {directory}/")
 }
 
-/// The text of a file row of the chooser.
+/// The text of a file row of the chooser (oracle `sidebar_chooser`: a dot, the name, then the folder).
 pub(crate) fn file_row(name: &str, folder: &str) -> String {
-    if folder.is_empty() {
-        format!("{FILES} · {name}")
-    } else {
-        format!("{FILES} · {name}  {folder}")
-    }
+    format!("· {name}  {folder}")
+}
+
+/// The heading over the files of the chooser, with how many there are.
+pub(crate) fn files_heading(group: &str, total: usize) -> String {
+    format!("{group}  {total}")
 }
