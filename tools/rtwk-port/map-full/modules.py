@@ -10,7 +10,7 @@ MODULES = [
     # ---- terminal and runtime
     (r"^tui/(job_control|windows_|keyboard_modes|input_boundary|event_stream|frame_|terminal_stderr|size_monitor|screen_size)|^(screen_reader|system_motion|motion\.rs|terminal_probe|terminal_palette|color\.rs|terminal_program_status|terminal_size_telemetry|iterm)", "❌", "terminal-features", "src/app/terminal_effects.rs, host/src/main.rs"),
     (r"^tui/(alternate_screen|scrollback|history_tail)|^(tui\.rs|insert_history|resize_reflow_cap|transcript_reflow|app/resize_reflow|app/native_history|app/history_ui|app/owned_transcript|transcript_image|terminal_visualization)", "❌", "inline-mode", "src/app/screen_mode/ (нет)"),
-    (r"^tui/(notification_preview|selection_clipboard|link_pointer)|^notifications/|^clipboard_|^app/(clipboard|right_click_paste|link_hover)|^copy_input_guard|^markdown_copy|^clipboard", "🟡", "w2-transcript", "src/services/clipboard/, src/pages/session/transcript/copy.rs"),
+    (r"^tui/(notification_preview|selection_clipboard|link_pointer)|^notifications/|^clipboard_|^app/(clipboard|right_click_paste|link_hover)|^copy_input_guard|^markdown_copy|^clipboard|^command_output", "🟡", "w2-transcript", "src/services/clipboard/, src/pages/session/transcript/copy.rs"),
     (r"^tui/", "✅", "—", "rtwk host"),
     (r"^terminal_hyperlinks|^terminal_title|^thread_color|^goal_display|^goal_files|^footer_hint|^shortcut_help|^status_indicator_widget|^status/|^app/(footer_selection|composer_hints|workspace_hud|pane_motion)", "🟡", "w2-status", "src/pages/session/footer/, status/"),
     (r"^session_lock", "❌", "voice", "—"),

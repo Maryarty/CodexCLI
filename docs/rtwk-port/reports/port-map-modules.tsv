@@ -101,6 +101,7 @@ app/app_server_event_targets.rs	🟡	w2-live	core/src/app/, core/src/threads/, s
 app/app_server_events.rs	🟡	w2-live	core/src/app/, core/src/threads/, src/pages/session/live/
 app/app_server_requests.rs	🟡	w2-approvals	src/sheets/approvals/
 app/app_server_thread_ownership.rs	🟡	w2-live	core/src/app/, core/src/threads/, src/pages/session/live/
+app/archived_thread.rs	🟡	w2-live	core/src/app/, src/pages/session/
 app/backend_banner_fallback.rs	🟡	startup-rest	host/src/{startup,launch,target,cloud,providers}.rs
 app/backend_events.rs	🟡	startup-rest	host/src/{startup,launch,target,cloud,providers}.rs
 app/backend_registry.rs	🟡	startup-rest	host/src/{startup,launch,target,cloud,providers}.rs
@@ -108,6 +109,8 @@ app/backend_selection.rs	🟡	startup-rest	host/src/{startup,launch,target,cloud
 app/backend_sessions.rs	🟡	startup-rest	host/src/{startup,launch,target,cloud,providers}.rs
 app/background_requests.rs	🟡	w2-cells	src/pages/session/cells/exec.rs, tool_call.rs
 app/clipboard.rs	🟡	w2-transcript	src/services/clipboard/, src/pages/session/transcript/copy.rs
+app/cloud_environments.rs	🟡	w2-live	core/src/app/, src/pages/session/
+app/cloud_environments_tests.rs	🟡	w2-live	core/src/app/, src/pages/session/
 app/cloud_switch_wait.rs	🟡	startup-rest	host/src/{startup,launch,target,cloud,providers}.rs
 app/composer_hints.rs	🟡	w2-status	src/pages/session/footer/, status/
 app/composer_hints_tests.rs	🟡	w2-status	src/pages/session/footer/, status/
@@ -173,6 +176,8 @@ app/recap.rs	❌	w2-commands	—
 app/recap_history.rs	❌	w2-commands	—
 app/recap_tests.rs	❌	w2-commands	—
 app/reconnect.rs	🟡	w2-live	core/src/app/, core/src/threads/, src/pages/session/live/
+app/remote_control.rs	🟡	w2-live	core/src/app/, src/pages/session/
+app/remote_control_tests.rs	🟡	w2-live	core/src/app/, src/pages/session/
 app/replay_filter.rs	🟡	w2-live	core/src/app/, core/src/threads/, src/pages/session/live/
 app/resize_reflow.rs	❌	inline-mode	src/app/screen_mode/ (нет)
 app/resize_reflow_tests.rs	❌	inline-mode	src/app/screen_mode/ (нет)
@@ -189,22 +194,36 @@ app/session_lifecycle.rs	🟡	w2-live	core/src/app/, core/src/threads/, src/page
 app/session_picker.rs	🟡	startup-rest	host/src/{startup,launch,target,cloud,providers}.rs
 app/side.rs	❌	w2-commands	src/sheets/select/, src/features/side/ (нет)
 app/side_companion.rs	❌	w2-commands	src/sheets/select/, src/features/side/ (нет)
+app/side_companion_tests.rs	❌	w2-commands	src/sheets/select/, src/features/side/ (нет)
 app/side_focus.rs	❌	w2-commands	src/sheets/select/, src/features/side/ (нет)
 app/side_pane.rs	❌	w2-commands	src/sheets/select/, src/features/side/ (нет)
 app/sidebar.rs	❌	w2-commands	src/sheets/select/, src/features/side/ (нет)
+app/sidebar_agent_status.rs	❌	w2-commands	src/sheets/select/, src/features/side/ (нет)
+app/sidebar_agent_status_tests.rs	❌	w2-commands	src/sheets/select/, src/features/side/ (нет)
 app/sidebar_close.rs	❌	w2-commands	src/sheets/select/, src/features/side/ (нет)
+app/sidebar_document.rs	❌	w2-commands	src/sheets/select/, src/features/side/ (нет)
+app/sidebar_document/open_error.rs	❌	w2-commands	src/sheets/select/, src/features/side/ (нет)
+app/sidebar_document_tests.rs	❌	w2-commands	src/sheets/select/, src/features/side/ (нет)
+app/sidebar_files.rs	❌	w2-commands	src/sheets/select/, src/features/side/ (нет)
+app/sidebar_files_tests.rs	❌	w2-commands	src/sheets/select/, src/features/side/ (нет)
 app/sidebar_loading.rs	❌	w2-commands	src/sheets/select/, src/features/side/ (нет)
+app/sidebar_subagents.rs	❌	w2-commands	src/sheets/select/, src/features/side/ (нет)
 app/startup.rs	🟡	startup-rest	host/src/{startup,launch,target,cloud,providers}.rs
 app/startup_bootstrap.rs	🟡	startup-rest	host/src/{startup,launch,target,cloud,providers}.rs
 app/startup_prompts.rs	🟡	startup-rest	host/src/{startup,launch,target,cloud,providers}.rs
 app/startup_warnings.rs	🟡	startup-rest	host/src/{startup,launch,target,cloud,providers}.rs
 app/startup_warnings_tests.rs	🟡	startup-rest	host/src/{startup,launch,target,cloud,providers}.rs
+app/status_line_settings.rs	🟡	w2-live	core/src/app/, src/pages/session/
+app/status_line_settings_tests.rs	🟡	w2-live	core/src/app/, src/pages/session/
+app/statusline_picker.rs	🟡	w2-live	core/src/app/, src/pages/session/
+app/statusline_picker_tests.rs	🟡	w2-live	core/src/app/, src/pages/session/
 app/test_support.rs	🟡	w2-live	core/src/app/, core/src/threads/, src/pages/session/live/
 app/tests.rs	🟡	w2-live	core/src/app/, src/pages/session/
 app/tests/active_reconnect_tests.rs	🟡	w2-live	core/src/app/, src/pages/session/
 app/tests/advanced_reasoning_tests.rs	🟡	w2-live	core/src/app/, src/pages/session/
 app/tests/agents_navigation_tests.rs	🟡	w2-live	core/src/app/, src/pages/session/
 app/tests/approvals_reviewer_error_tests.rs	🟡	w2-live	core/src/app/, src/pages/session/
+app/tests/archived_thread_tests.rs	🟡	w2-live	core/src/app/, src/pages/session/
 app/tests/backend_banner_fallback_tests.rs	🟡	w2-live	core/src/app/, src/pages/session/
 app/tests/backend_banner_recovery_tests.rs	🟡	w2-live	core/src/app/, src/pages/session/
 app/tests/backend_banner_startup_tests.rs	🟡	w2-live	core/src/app/, src/pages/session/
@@ -254,6 +273,7 @@ app/tests/saved_chat_loading_tests.rs	🟡	w2-live	core/src/app/, src/pages/sess
 app/tests/security_setup_tests.rs	🟡	w2-live	core/src/app/, src/pages/session/
 app/tests/session_lifecycle_requests.rs	🟡	w2-live	core/src/app/, src/pages/session/
 app/tests/side_chat_policy_tests.rs	🟡	w2-live	core/src/app/, src/pages/session/
+app/tests/sidebar_chooser_hover_tests.rs	🟡	w2-live	core/src/app/, src/pages/session/
 app/tests/startup.rs	🟡	w2-live	core/src/app/, src/pages/session/
 app/tests/startup_defaults_tests.rs	🟡	w2-live	core/src/app/, src/pages/session/
 app/tests/startup_frame_tests.rs	🟡	w2-live	core/src/app/, src/pages/session/
@@ -273,6 +293,7 @@ app/thread_event_buffer.rs	🟡	w2-live	core/src/app/, core/src/threads/, src/pa
 app/thread_event_buffer_tests.rs	🟡	w2-live	core/src/app/, core/src/threads/, src/pages/session/live/
 app/thread_events.rs	🟡	w2-live	core/src/app/, core/src/threads/, src/pages/session/live/
 app/thread_goal_actions.rs	🟡	w2-live	core/src/app/, core/src/threads/, src/pages/session/live/
+app/thread_links.rs	🟡	w2-live	core/src/app/, src/pages/session/
 app/thread_routing.rs	🟡	w2-live	core/src/app/, core/src/threads/, src/pages/session/live/
 app/thread_session_state.rs	🟡	w2-live	core/src/app/, core/src/threads/, src/pages/session/live/
 app/thread_settings.rs	🟡	w2-settings	src/features/settings/
@@ -317,6 +338,7 @@ app_server_session/events.rs	🟡	w2-live	core/src/app/, core/src/threads/, src/
 app_server_session/external_agent_config.rs	🟡	w2-live	core/src/app/, core/src/threads/, src/pages/session/live/
 app_server_session/external_agent_config_tests.rs	🟡	w2-live	core/src/app/, core/src/threads/, src/pages/session/live/
 app_server_session/fs.rs	🟡	startup-rest	host/src/{startup,launch,target,cloud,providers}.rs
+app_server_session/fs_preview_tests.rs	🟡	startup-rest	host/src/{startup,launch,target,cloud,providers}.rs
 app_server_session/history.rs	🟡	w2-live	core/src/app/, core/src/threads/, src/pages/session/live/
 app_server_session/history_tests.rs	🟡	w2-live	core/src/app/, core/src/threads/, src/pages/session/live/
 app_server_session/models.rs	🟡	startup-rest	host/src/{startup,launch,target,cloud,providers}.rs
@@ -359,6 +381,7 @@ bottom_pane/approval_overlay/clipping_tests.rs	🟡	w2-approvals	src/sheets/appr
 bottom_pane/async_questions/input.rs	🟡	w2-approvals	src/sheets/approvals/
 bottom_pane/async_questions/layout.rs	🟡	w2-approvals	src/sheets/approvals/
 bottom_pane/async_questions/mod.rs	🟡	w2-approvals	src/sheets/approvals/
+bottom_pane/async_questions/options.rs	🟡	w2-approvals	src/sheets/approvals/
 bottom_pane/async_questions/render.rs	🟡	w2-approvals	src/sheets/approvals/
 bottom_pane/async_questions/state.rs	🟡	w2-approvals	src/sheets/approvals/
 bottom_pane/async_questions/state_tests.rs	🟡	w2-approvals	src/sheets/approvals/
@@ -372,6 +395,8 @@ bottom_pane/chat_composer/completion_target.rs	🟡	w2-composer	src/pages/sessio
 bottom_pane/chat_composer/completion_target_tests.rs	🟡	w2-composer	src/pages/session/composer/, src/widgets/composer_draft/, core/src/screens/composer/
 bottom_pane/chat_composer/composer_layout.rs	🟡	w2-composer	src/pages/session/composer/, src/widgets/composer_draft/, core/src/screens/composer/
 bottom_pane/chat_composer/draft_state.rs	🟡	w2-composer	src/pages/session/composer/, src/widgets/composer_draft/, core/src/screens/composer/
+bottom_pane/chat_composer/edit_history.rs	🟡	w2-composer	src/pages/session/composer/, src/widgets/composer_draft/, core/src/screens/composer/
+bottom_pane/chat_composer/edit_history_tests.rs	🟡	w2-composer	src/pages/session/composer/, src/widgets/composer_draft/, core/src/screens/composer/
 bottom_pane/chat_composer/embedded_input_tests.rs	🟡	w2-composer	src/pages/session/composer/, src/widgets/composer_draft/, core/src/screens/composer/
 bottom_pane/chat_composer/footer_state.rs	🟡	w2-composer	src/pages/session/composer/, src/widgets/composer_draft/, core/src/screens/composer/
 bottom_pane/chat_composer/footer_state_tests.rs	🟡	w2-composer	src/pages/session/composer/, src/widgets/composer_draft/, core/src/screens/composer/
@@ -390,6 +415,8 @@ bottom_pane/chat_composer/popup_state_tests.rs	🟡	w2-composer	src/pages/sessio
 bottom_pane/chat_composer/reconnect.rs	🟡	w2-composer	src/pages/session/composer/, src/widgets/composer_draft/, core/src/screens/composer/
 bottom_pane/chat_composer/reconnect_tests.rs	🟡	w2-composer	src/pages/session/composer/, src/widgets/composer_draft/, core/src/screens/composer/
 bottom_pane/chat_composer/skill_completion_tests.rs	🟡	w2-composer	src/pages/session/composer/, src/widgets/composer_draft/, core/src/screens/composer/
+bottom_pane/chat_composer/slash_argument.rs	🟡	w2-composer	src/pages/session/composer/, src/widgets/composer_draft/, core/src/screens/composer/
+bottom_pane/chat_composer/slash_argument_tests.rs	🟡	w2-composer	src/pages/session/composer/, src/widgets/composer_draft/, core/src/screens/composer/
 bottom_pane/chat_composer/slash_input.rs	🟡	w2-composer	src/pages/session/composer/, src/widgets/composer_draft/, core/src/screens/composer/
 bottom_pane/chat_composer/snapshot_tests.rs	🟡	w2-composer	src/pages/session/composer/, src/widgets/composer_draft/, core/src/screens/composer/
 bottom_pane/chat_composer/sparkle.rs	🟡	w2-composer	src/pages/session/composer/, src/widgets/composer_draft/, core/src/screens/composer/
@@ -397,8 +424,6 @@ bottom_pane/chat_composer/sparkle_field.rs	🟡	w2-composer	src/pages/session/co
 bottom_pane/chat_composer/sparkle_tests.rs	🟡	w2-composer	src/pages/session/composer/, src/widgets/composer_draft/, core/src/screens/composer/
 bottom_pane/chat_composer/status_surface.rs	🟡	w2-composer	src/pages/session/composer/, src/widgets/composer_draft/, core/src/screens/composer/
 bottom_pane/chat_composer/status_surface_tests.rs	🟡	w2-composer	src/pages/session/composer/, src/widgets/composer_draft/, core/src/screens/composer/
-bottom_pane/chat_composer/vim_history.rs	🟡	w2-composer	src/pages/session/composer/, src/widgets/composer_draft/, core/src/screens/composer/
-bottom_pane/chat_composer/vim_history_tests.rs	🟡	w2-composer	src/pages/session/composer/, src/widgets/composer_draft/, core/src/screens/composer/
 bottom_pane/chat_composer/vim_register.rs	🟡	w2-composer	src/pages/session/composer/, src/widgets/composer_draft/, core/src/screens/composer/
 bottom_pane/chat_composer/vim_register_tests.rs	🟡	w2-composer	src/pages/session/composer/, src/widgets/composer_draft/, core/src/screens/composer/
 bottom_pane/chat_composer/vim_search.rs	🟡	w2-composer	src/pages/session/composer/, src/widgets/composer_draft/, core/src/screens/composer/
@@ -429,8 +454,6 @@ bottom_pane/feedback_note_view_tests.rs	🟡	w2-commands	src/sheets/dialogs/feed
 bottom_pane/feedback_view.rs	🟡	w2-commands	src/sheets/dialogs/feedback.rs
 bottom_pane/file_search_popup.rs	🟡	w2-composer	src/pages/session/composer/, src/widgets/composer_draft/, core/src/screens/composer/
 bottom_pane/footer.rs	🟡	w2-approvals	src/sheets/dialogs/, src/sheets/select/
-bottom_pane/footer/footer_content.rs	🟡	w2-approvals	src/sheets/dialogs/, src/sheets/select/
-bottom_pane/footer/footer_content_tests.rs	🟡	w2-approvals	src/sheets/dialogs/, src/sheets/select/
 bottom_pane/hook_status.rs	🟡	w2-settings	src/features/settings/
 bottom_pane/hooks_browser_render.rs	🟡	w2-settings	src/features/settings/
 bottom_pane/hooks_browser_render_tests.rs	🟡	w2-settings	src/features/settings/
@@ -478,6 +501,7 @@ bottom_pane/selection_tabs.rs	🟡	w2-approvals	src/sheets/dialogs/, src/sheets/
 bottom_pane/selection_tabs_tests.rs	🟡	w2-approvals	src/sheets/dialogs/, src/sheets/select/
 bottom_pane/shortcut_hud.rs	🟡	w2-approvals	src/sheets/dialogs/, src/sheets/select/
 bottom_pane/shortcut_overlay.rs	🟡	w2-approvals	src/sheets/dialogs/, src/sheets/select/
+bottom_pane/shortcut_overlay/keyboard.rs	🟡	w2-approvals	src/sheets/dialogs/, src/sheets/select/
 bottom_pane/shortcut_overlay_tests.rs	🟡	w2-approvals	src/sheets/dialogs/, src/sheets/select/
 bottom_pane/skill_popup.rs	🟡	w2-composer	src/pages/session/composer/, src/widgets/composer_draft/, core/src/screens/composer/
 bottom_pane/skills_toggle_view.rs	🟡	w2-settings	src/features/settings/
@@ -486,6 +510,7 @@ bottom_pane/startup.rs	🟡	w2-composer	src/pages/session/composer/, src/widgets
 bottom_pane/status_line.rs	🟡	w2-approvals	src/sheets/dialogs/, src/sheets/select/
 bottom_pane/status_line_setup.rs	🟡	w2-approvals	src/sheets/dialogs/, src/sheets/select/
 bottom_pane/status_line_style.rs	🟡	w2-approvals	src/sheets/dialogs/, src/sheets/select/
+bottom_pane/status_line_tests.rs	🟡	w2-approvals	src/sheets/dialogs/, src/sheets/select/
 bottom_pane/status_surface_preview.rs	🟡	w2-approvals	src/sheets/dialogs/, src/sheets/select/
 bottom_pane/tests/actionable_banner_tests.rs	🟡	w2-live	core/src/app/, src/pages/session/
 bottom_pane/tests/picker_hint_tests.rs	🟡	w2-live	core/src/app/, src/pages/session/
@@ -571,6 +596,7 @@ chatwidget/provider_error.rs	🟡	w2-cells	src/pages/session/cells/safety.rs
 chatwidget/questions.rs	🟡	w2-approvals	src/sheets/approvals/
 chatwidget/quick_dials.rs	❌	w2-commands	src/sheets/select/, src/features/side/ (нет)
 chatwidget/rate_limits.rs	🟡	w2-status	src/pages/usage/, src/pages/session/live/
+chatwidget/read_only.rs	🟡	w2-live	core/src/app/, src/pages/session/
 chatwidget/realtime.rs	❌	voice	—
 chatwidget/realtime/failure_metrics.rs	❌	voice	—
 chatwidget/realtime/recording_controls.rs	❌	voice	—
@@ -619,6 +645,13 @@ chatwidget/status_controls.rs	🟡	w2-live	core/src/app/, core/src/threads/, src
 chatwidget/status_state.rs	🟡	w2-live	core/src/app/, core/src/threads/, src/pages/session/live/
 chatwidget/status_surface_commands.rs	🟡	w2-settings	src/features/settings/
 chatwidget/status_surfaces.rs	🟡	w2-live	core/src/app/, core/src/threads/, src/pages/session/live/
+chatwidget/statusline_contract_tests.rs	🟡	w2-live	core/src/app/, src/pages/session/
+chatwidget/statusline_reader.rs	🟡	w2-live	core/src/app/, src/pages/session/
+chatwidget/statusline_reader/resource.rs	🟡	w2-live	core/src/app/, src/pages/session/
+chatwidget/statusline_reader_tests.rs	🟡	w2-live	core/src/app/, src/pages/session/
+chatwidget/statusline_state.rs	🟡	w2-live	core/src/app/, src/pages/session/
+chatwidget/statusline_state/account.rs	🟡	w2-live	core/src/app/, src/pages/session/
+chatwidget/statusline_state/usage.rs	🟡	w2-live	core/src/app/, src/pages/session/
 chatwidget/streaming.rs	🟡	w2-live	core/src/app/, core/src/threads/, src/pages/session/live/
 chatwidget/tests.rs	🟡	w2-live	core/src/app/, src/pages/session/
 chatwidget/tests/app_server.rs	🟡	w2-live	core/src/app/, src/pages/session/
@@ -674,6 +707,7 @@ chatwidget/tests/status_and_layout.rs	🟡	w2-live	core/src/app/, src/pages/sess
 chatwidget/tests/status_command_tests.rs	🟡	w2-live	core/src/app/, src/pages/session/
 chatwidget/tests/status_surface_command_tests.rs	🟡	w2-live	core/src/app/, src/pages/session/
 chatwidget/tests/status_surface_previews.rs	🟡	w2-live	core/src/app/, src/pages/session/
+chatwidget/tests/statusline_state_tests.rs	🟡	w2-live	core/src/app/, src/pages/session/
 chatwidget/tests/subagent_activity_tests.rs	🟡	w2-live	core/src/app/, src/pages/session/
 chatwidget/tests/terminal_program_status.rs	🟡	w2-live	core/src/app/, src/pages/session/
 chatwidget/tests/terminal_title.rs	🟡	w2-live	core/src/app/, src/pages/session/
@@ -719,6 +753,7 @@ clock_format.rs	🟡	w2-status	src/pages/usage/, src/pages/session/live/
 clock_format_tests.rs	🟡	w2-status	src/pages/usage/, src/pages/session/live/
 collaboration_modes.rs	🟡	w2-approvals	src/sheets/dialogs/, src/sheets/select/
 color.rs	❌	terminal-features	src/app/terminal_effects.rs, host/src/main.rs
+command_output.rs	🟡	w2-transcript	src/services/clipboard/, src/pages/session/transcript/copy.rs
 config_panel/config_panel_tests.rs	🟡	w2-settings	src/features/settings/
 config_panel/input.rs	🟡	w2-settings	src/features/settings/
 config_panel/mod.rs	🟡	w2-settings	src/features/settings/
@@ -1009,6 +1044,7 @@ session_state.rs	🟡	w2-live	core/src/app/, core/src/threads/, src/pages/sessio
 shimmer.rs	✅	—	rtwk (Widget, Text, wrap, Navigator); port: src/app/, host/src/main.rs
 shortcut_help.rs	🟡	w2-status	src/pages/session/footer/, status/
 sidebar_chooser.rs	❌	sidebar	—
+sidebar_image.rs	❌	sidebar	—
 sidebar_tab_strip.rs	❌	sidebar	—
 skills_helpers.rs	🟡	w2-settings	src/features/settings/
 slash_command.rs	🟡	w2-composer	src/pages/session/composer/, src/widgets/composer_draft/, core/src/screens/composer/
@@ -1041,6 +1077,16 @@ status_indicator_widget.rs	🟡	w2-status	src/pages/session/footer/, status/
 status_indicator_widget/effects_tests.rs	🟡	w2-status	src/pages/session/footer/, status/
 status_indicator_widget/timer.rs	🟡	w2-status	src/pages/session/footer/, status/
 status_indicator_widget/timer_tests.rs	🟡	w2-status	src/pages/session/footer/, status/
+statusline_metrics.rs	🟡	w2-live	core/src/app/, src/pages/session/
+statusline_metrics_tests.rs	🟡	w2-live	core/src/app/, src/pages/session/
+statusline_provider.rs	🟡	w2-live	core/src/app/, src/pages/session/
+statusline_provider/descriptor.rs	🟡	w2-live	core/src/app/, src/pages/session/
+statusline_provider/discovery.rs	🟡	w2-live	core/src/app/, src/pages/session/
+statusline_provider/discovery_tests.rs	🟡	w2-live	core/src/app/, src/pages/session/
+statusline_provider/inventory.rs	🟡	w2-live	core/src/app/, src/pages/session/
+statusline_provider/inventory_tests.rs	🟡	w2-live	core/src/app/, src/pages/session/
+statusline_provider/test_support.rs	🟡	w2-live	core/src/app/, src/pages/session/
+statusline_provider_tests.rs	🟡	w2-live	core/src/app/, src/pages/session/
 streaming/chunking.rs	🟡	w2-live	src/widgets/markdown.rs
 streaming/code_fence.rs	🟡	w2-live	src/widgets/markdown.rs
 streaming/code_fence_render_tests.rs	🟡	w2-live	src/widgets/markdown.rs
@@ -1095,6 +1141,9 @@ theme_picker.rs	🟡	w2-settings	src/features/settings/
 theme_picker_model_tests.rs	🟡	w2-settings	src/features/settings/
 thread_color.rs	🟡	w2-status	src/pages/session/footer/, status/
 thread_color_tests.rs	🟡	w2-status	src/pages/session/footer/, status/
+thread_label.rs	🟡	w2-live	core/src/
+thread_links.rs	🟡	w2-live	core/src/
+thread_links_tests.rs	🟡	w2-live	core/src/
 thread_transcript.rs	🟡	w2-transcript	src/pages/session/transcript/
 thread_transcript/activity_pages.rs	🟡	w2-transcript	src/pages/session/transcript/
 thread_transcript/computer_groups.rs	🟡	w2-transcript	src/pages/session/transcript/
@@ -1125,6 +1174,7 @@ transcript_view/copy_mode_tests.rs	❌	w2-transcript	src/pages/session/transcrip
 transcript_view/copy_on_select_tests.rs	🟡	w2-transcript	src/pages/session/transcript/
 transcript_view/diff_source_tests.rs	🟡	w2-transcript	src/pages/session/transcript/
 transcript_view/disclosure.rs	🟡	w2-transcript	src/pages/session/transcript/
+transcript_view/document.rs	🟡	w2-transcript	src/pages/session/transcript/
 transcript_view/follow_control.rs	🟡	w2-transcript	src/pages/session/transcript/
 transcript_view/follow_control_tests.rs	🟡	w2-transcript	src/pages/session/transcript/
 transcript_view/footer.rs	🟡	w2-transcript	src/pages/session/transcript/
@@ -1147,6 +1197,7 @@ transcript_view/search_presentation.rs	❌	w2-transcript	src/pages/session/trans
 transcript_view/search_tests.rs	❌	w2-transcript	src/pages/session/transcript/ (нет pager)
 transcript_view/select_mode.rs	❌	w2-transcript	src/pages/session/transcript/selection.rs
 transcript_view/select_mode/motion.rs	❌	w2-transcript	src/pages/session/transcript/selection.rs
+transcript_view/select_mode/table.rs	❌	w2-transcript	src/pages/session/transcript/selection.rs
 transcript_view/select_mode_tests.rs	❌	w2-transcript	src/pages/session/transcript/selection.rs
 transcript_view/selection.rs	❌	w2-transcript	src/pages/session/transcript/selection.rs
 transcript_view/selection_tests.rs	❌	w2-transcript	src/pages/session/transcript/selection.rs
@@ -1170,6 +1221,7 @@ tui/frame_rate_limiter.rs	❌	terminal-features	src/app/terminal_effects.rs, hos
 tui/frame_requester.rs	❌	terminal-features	src/app/terminal_effects.rs, host/src/main.rs
 tui/history_tail.rs	❌	inline-mode	src/app/screen_mode/ (нет)
 tui/history_tail_tests.rs	❌	inline-mode	src/app/screen_mode/ (нет)
+tui/inline_image_history_tests.rs	✅	—	rtwk host
 tui/input_boundary.rs	❌	terminal-features	src/app/terminal_effects.rs, host/src/main.rs
 tui/job_control.rs	❌	terminal-features	src/app/terminal_effects.rs, host/src/main.rs
 tui/keyboard_modes.rs	❌	terminal-features	src/app/terminal_effects.rs, host/src/main.rs
