@@ -61,14 +61,29 @@ command center bypassed ADR-003 and hit "thread already has an active writer").
   stops at it; the orchestrator appends those needs to the next round's doors
   task. A door is never a package feature: what a need turns out to be a feature
   of is said in the doors task's deliverable and left to its package
-  (doors-r1: `tools/rtwk-port/doors-r1/`).
+  (doors-r1: `tools/rtwk-port/doors-r1/`). A door is Codex code only: a
+  universal UI mechanism rtwk lacks is never a door — it is a row in
+  `rtwk-gaps.md` (what was tried on existing rtwk, why it fails) and
+  `kit::pending`, not code in the app (person 2026-11-29).
+- Codex from scratch on rtwk (person 2026-11-29, after the external review
+  "rtwk is used as a display framework, not to build the app"): the question is
+  "how would I write Codex from scratch on rtwk", the oracle is the spec of
+  behaviour only. (1) A task is a user function ("undo and redo in the
+  composer"); oracle references are references to behaviour, never a
+  "oracle file:line -> our file:line" scheme. (2) The porter writes a short
+  rtwk design before code (widgets, controllers, state owner, subscriptions,
+  focus/Actions); the review reads it first and sends back a design that
+  repeats the oracle's mechanism. (3) Oracle tests accept behaviour, not
+  structure: a test needing the oracle's internals is `kit::delta`.
 - A launch prompt is `tm task <alias>; worktree <path>; task_start`. The task
-  description is the assignment, in this shape: Goal (1 line); Items, numbered,
-  each with oracle origin and landing `file:line`; `read:` up to 8
-  `file:line-line — what is there`; Sample (a finished commit or file to copy,
-  not a design doc); Done-when (rule names, key tests); Area. A task without
-  `read:` ranges makes the porter explore (settings-slice: first edit at call
-  79 vs 14 with ranges).
+  description is the assignment, in this shape: Goal (1 line, the user
+  function); Behaviour, numbered: what the user does and sees (oracle
+  references as behaviour: test names, a screen, a key); rtwk to use (widgets
+  and controllers that fit, from the rtwk skill or a sample); `read:` up to 8
+  `file:line-line — what is there` in the PORT and rtwk; Sample (a finished
+  commit or file to copy, not a design doc); Done-when (rule names, key tests);
+  Area. A task without `read:` ranges makes the porter explore (settings-slice:
+  first edit at call 79 vs 14 with ranges).
 - Launch agents with the session's cwd at the main checkout root, never inside
   a worktree: an agent inherits that cwd, and tm's PreToolUse hook then adds
   "needs no `cd`" (false for the agent) to every Bash call that starts with

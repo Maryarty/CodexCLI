@@ -24,6 +24,11 @@ Your prompt names the task, the commits or the question, and where to write.
 
 ## A review
 - Judge the diff against the brief and the oracle's behaviour (`codex-rs/tui`).
+- Read the porter's rtwk design first (first section of its report): a design
+  that repeats the oracle's mechanism (own editor, selection model, key
+  dispatcher, hand layout, state written in build, universal UI mechanism in
+  the app instead of an rtwk gap row + `kit::pending`) is finding 1 and sends
+  the task back, whatever the tests say. Oracle tests accept behaviour only.
 - Read the diff per path. Run the page's tests and its oracle shard
   (`python3 -I tests/oracle/tools/summary.py --run <shard>`); the land-check ran the
   whole suite. Reds in `~/.cache/codexcli/known-red.txt` are known.

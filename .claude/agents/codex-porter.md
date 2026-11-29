@@ -25,23 +25,40 @@ Every range you will need again goes into your checkpoint's `read:` lines.
 2. If the prompt names a base (`git switch -c fleet/x <base>`), do that; then no
    git log/status/merge-base checks.
 3. One call: the assignment's `read:` ranges (or the checkpoint's), batched as above.
-4. Split the assignment into its items (one fact, one cell, one key...). Take
-   the FIRST item, trace only its path (oracle origin -> our landing site, the
-   brief's "Where things are"), and edit. Trace the next item after the first
-   one is written. Never research all items before the first edit.
-5. Definitions and types: `~/.cache/codexcli/sym A B C` in one call
+4. Design first (person 2026-11-29): ask "how would I write this function of
+   Codex from scratch on rtwk?", never "how do I carry the oracle's mechanism".
+   The oracle is the spec of behaviour only: its code says WHAT the user sees,
+   not how to build it. Before the first code edit write a short design (≤15
+   lines) as the first section of your report `~/.cache/codexcli/reports/<alias>.md`
+   and in the checkpoint: the rtwk widgets and controllers used (name each from
+   the rtwk skill / widgets.md), who owns the state, how changes reach the
+   widgets (listenables, subscriptions), focus and keys (Focus/Shortcuts/Actions).
+   The review reads it first; a design that repeats the oracle's mechanism
+   (own editor, own selection model, own key dispatcher, hand layout, writes in
+   build) sends the task back.
+5. Split the work into its items. Take the FIRST item and edit; the next after
+   the first is written. Never research all items before the first edit.
+6. Definitions and types: `~/.cache/codexcli/sym A B C` in one call
    (`--oracle` codex-rs/tui, `--proto` the protocol crates), not chains of
    `rg -A`. A widget: `rg -n <Name>
    /Users/admin/Documents/dev_projects/CodexCLI/.claude/skills/rtwk/references/widgets.md`.
-6. A fix round: answer each review finding by `path:line`, same worktree.
+7. A fix round: answer each review finding by `path:line`, same worktree.
 
 ## Work
 - Your shell starts outside your worktree on every call: begin each Bash call
   with `cd <worktree>/codex-rs/tui-rtwk && …`, or use absolute paths.
 - Build features whole; the oracle tests of the feature turn green as a result.
-- A feature task builds its own doors: a file it needs outside its area —
-  widen the area with `task_update` and edit it. Only when tm refuses (another
-  live claim holds the file) it is a Need: checkpoint and stop.
+  Oracle tests accept BEHAVIOUR, they are not a model of structure: a test that
+  needs the oracle's internals (its widget tree, its state fields, its event
+  order) is `kit::delta` with the reason, never a reason to copy the mechanism.
+- A feature task builds its own doors for Codex code: a file it needs outside
+  its area — widen the area with `task_update` and edit it. Only when tm
+  refuses (another live claim holds the file) it is a Need: checkpoint and stop.
+- Universal UI mechanism rtwk lacks (editing, selection, scrolling, anchoring,
+  layout, focus) is NEVER written in the app: first try hard with what rtwk
+  has (pin or rtwk main); if it is objectively impossible, one row in
+  docs/rtwk-port/rtwk-gaps.md saying what you tried and why it fails, and the
+  test `kit::pending` under that row.
 - A change that repeats a pattern across files (rename, move, import rewrite,
   keymap table, test un-pend by list): a rerunnable script in
   `tools/rtwk-port/<name>/` (python3 -I, stdlib) with a README line, committed
