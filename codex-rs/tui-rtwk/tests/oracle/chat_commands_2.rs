@@ -170,8 +170,10 @@ fn queued_model_picker_does_not_apply_to_a_newly_resumed_thread() {
     s.assert_no_turn();
     s.release(&resume);
     s.assert_active_thread("thread-2");
-    // port: the picker belongs to the thread it was opened for; it closes when that thread
-    // leaves the screen and the queue goes on (every queued dialog does, `queue_modal_visible`)
+    // port decision (person 2026-11-29, step 2; the oracle has no thread switch): the picker
+    // belongs to the thread it was opened for; it closes when that thread leaves the screen,
+    // nothing is applied to the other thread, and the queue goes on on its own thread (every
+    // queued dialog does, `queue_modal_visible`). Recorded in the simplification plan §6.1a.
     s.assert_absent("Select Model and Effort");
     s.assert_requests_of("thread/settings/update", 0);
     s.assert_active_thread("thread-2");
