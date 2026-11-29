@@ -2,7 +2,7 @@
 
 Дата: 2026-11-24, база 01741db4b (батчи 10-12). Документ собран скриптом `tools/rtwk-port/map-full/build.py` из данных рядом с ним: правится дата, перезапуск. Проверка непротиворечивости — `tools/rtwk-port/map-full/check.py`. Карта экрана чата `chat-feature-map.md` остаётся (подробные ячейки, числа тестов, архитектура ADR-013) и ссылается сюда; здесь — вся функциональность oracle без исключений, пакеты работ по владению файлами, и 904 pending-тестов по пакетам.
 
-**Итог.** Строк-функций: 328 (экран чата — 293 из `chat-feature-map.md` + 35 вне экрана чата): ✅ 138, 🟡 87, ❌ 98, «?» 5. Все 312 строк `codex-tui-features.csv` покрыты строкой (раздел «Покрытие CSV»), все 1230 файлов `codex-rs/tui/src` — пакетом или «✅ rtwk» (`port-map-modules.tsv`), все 24 экранов карты S01-S27 (в карте нет S07-S09) — строкой. Пакетов: 30 (волна 1 — 9, влита; волна 2 — 11; волна 3 — 10); кроме волны 1 — 46-49 прогонов порт-агента (прогон ≈150-250 ходов, ≈1500 написанных строк). Pending-тестов oracle: 904, у каждого пакет (раздел «Тесты»).
+**Итог.** Строк-функций: 328 (экран чата — 293 из `chat-feature-map.md` + 35 вне экрана чата): ✅ 139, 🟡 87, ❌ 98, «?» 4. Все 312 строк `codex-tui-features.csv` покрыты строкой (раздел «Покрытие CSV»), все 1230 файлов `codex-rs/tui/src` — пакетом или «✅ rtwk» (`port-map-modules.tsv`), все 24 экранов карты S01-S27 (в карте нет S07-S09) — строкой. Пакетов: 30 (волна 1 — 9, влита; волна 2 — 11; волна 3 — 10); кроме волны 1 — 46-49 прогонов порт-агента (прогон ≈150-250 ходов, ≈1500 написанных строк). Pending-тестов oracle: 904, у каждого пакет (раздел «Тесты»).
 
 ## Как читать
 
@@ -49,7 +49,7 @@
 | `startup-rest` — запуск и onboarding: хвосты S01-S06 и startup-шарды, daemon recovery, startup error, cloud environment, провайдеры | W3 | 2 | ≈1300 | 6 | 20 | rtwk для G48-G55; остальное не зависит |
 | `agents-center` — agents command center (/agents): остаток и снимки | W3 | 1 | ≈800 | 1 | 0 | fw-ui-registry |
 | `resume-rest` — resume/fork picker: хвосты и превью транскрипта | W3 | 1 | ≈600 | 1 | 5 | w2-transcript, kit-seeds |
-| `terminal-features` — терминал и рантайм: Ctrl+Z, Ctrl+L, screen reader, reduced motion, уведомления, тема | W3 | 1 | ≈900 | 9 | 0 | fw-ui-registry, fw-core-hubs (Ask::Suspend/Notify/Probe) |
+| `terminal-features` — терминал и рантайм: Ctrl+Z, Ctrl+L, screen reader, reduced motion, уведомления, тема | W3 | 1 | ≈900 | 8 | 0 | fw-ui-registry, fw-core-hubs (Ask::Suspend/Notify/Probe) |
 | `app-misc` — остальное приложения: exit summary, session log, turn tips, MCP startup, reconnect, read-only, quit-confirm | W3 | 1-2 | ≈1100 | 4 | 0 | fw-core-hubs, fw-ui-registry |
 | `kit-seeds` — обвязка oracle-тестов: семена kit, имена кадров, хранилище настроек | W2 | 1-2 | ≈1400 | 1 | 63 | — |
 
@@ -327,7 +327,7 @@
 - **UI:** Ctrl+Z suspend, Ctrl+L, режим screen reader, reduced motion, настройка уведомлений (OSC 9 / BEL), probe цветов.
 - **Первый шаг:** rtwk: suspend/SIGTSTP и возврат (`App::suspend`), событие reduced-motion.
 - **Зависит:** fw-ui-registry, fw-core-hubs (Ask::Suspend/Notify/Probe).
-- **Строки (9):** Уведомления терминала о завершении хода / approval; Ctrl+L — очистить терминал; Ctrl+Z — suspend; Suspend / resume; Focus, synchronized output, Windows console, panic hook; Terminal probe (OSC 10/11, DA1); tmux / WSL / screen; Screen reader; Reduced motion.
+- **Строки (8):** Уведомления терминала о завершении хода / approval; Ctrl+L — очистить терминал; Suspend / resume; Focus, synchronized output, Windows console, panic hook; Terminal probe (OSC 10/11, DA1); tmux / WSL / screen; Screen reader; Reduced motion.
 - **Тесты:** —.
 
 ### `app-misc`
@@ -693,7 +693,7 @@
 | Ctrl+G — внешний редактор | ❌ | в keymap/catalogue.rs есть, обработчика и запуска $EDITOR нет | keymap.rs, external_editor.rs | src/pages/session/key_actions/external_editor.rs (нет) | ядро: fw1-c2 (влито); `w2-composer` |
 | Ctrl+V / Alt+V — вставка картинки | 🟡 | `Ask::ClipboardImage` обслуживается (см. строку composer); с настоящим буфером в бинаре не гонялось | clipboard_paste/ | src/services/clipboard/ | ядро: fw1-c2 (влито); `w2-composer` |
 | Ctrl+L — очистить терминал | ❌ | в keymap/catalogue.rs есть, обработчика в session_page нет | tui/job_control.rs, keymap.rs | src/app/terminal_effects.rs | `terminal-features` |
-| Ctrl+Z — suspend | ? | в keymap зарезервирован; обработчик не найден | tui/job_control.rs, keymap.rs | src/app/terminal_effects.rs | `terminal-features` |
+| Ctrl+Z — suspend | ✅ | корневая дверь `EditingKeys` (`app/terminal_effects.rs`) останавливает приложение для шелла (`suspend_to_shell` rtwk, как `job_control.rs` оракула); ближние двери пропускают клавишу (`press::yielding`), поле не берёт её как undo; остановка и `fg` (экран восстановлен в alt-screen и inline) в pty не проверены: в грамматике сценариев нет шага с сигналом | tui/job_control.rs, keymap.rs | src/app/terminal_effects.rs | — |
 | Ctrl+X — leader (Ctrl+X b — смена бэкенда) | 🟡 | leader живёт только для баннера | keymap.rs (leader) | core/src/keymap/ | ядро: fw1-c3 (влито); `w2-settings` |
 | ? — оверлей шорткатов | ✅ | — | keymap.rs | core/src/keymap/, src/pages/session/keys.rs | — |
 | Left на пустом composer — Agents | ✅ | — | keymap.rs | core/src/keymap/, src/pages/session/keys.rs | — |
