@@ -99,8 +99,8 @@ fn resize_restores_the_exact_styles_of_whitespace_omitted_by_wrapping() {
     s.assert_text_style("gamma", "underlined");
 }
 
-// ---- oracle: transcript_view/table_copy_tests.rs (3 screen-level tests here; 4 state tests left to chat-live)
-// ORACLE transcript_view/table_copy_tests.rs:101 table_cells_keep_inline_formatting_alignment_and_literal_pipes kind=ui owner=chat-live
+// ---- oracle: transcript_view/table_copy_tests.rs (8 screen-level tests here; 4 state tests left to chat-live)
+// ORACLE transcript_view/table_copy_tests.rs:210 table_cells_keep_inline_formatting_alignment_and_literal_pipes kind=ui owner=chat-live
 #[test]
 fn table_cells_keep_inline_formatting_alignment_and_literal_pipes() {
     kit::na(
@@ -109,7 +109,7 @@ fn table_cells_keep_inline_formatting_alignment_and_literal_pipes() {
     );
 }
 
-// ORACLE transcript_view/table_copy_tests.rs:118 header_only_and_empty_cells_keep_their_table_positions kind=ui owner=chat-live
+// ORACLE transcript_view/table_copy_tests.rs:237 header_only_and_empty_cells_keep_their_table_positions kind=ui owner=chat-live
 #[test]
 fn header_only_and_empty_cells_keep_their_table_positions() {
     kit::na(
@@ -118,7 +118,7 @@ fn header_only_and_empty_cells_keep_their_table_positions() {
     );
 }
 
-// ORACLE transcript_view/table_copy_tests.rs:163 empty_selected_rows_keep_copy_spacing_without_newline_highlights kind=snap owner=chat-live snap=codex_tui__transcript_view__markdown_copy_tests__tables__empty_selected_rows_keep_copy_spacing_without_newline_highlights
+// ORACLE transcript_view/table_copy_tests.rs:282 empty_selected_rows_keep_copy_spacing_without_newline_highlights kind=snap owner=chat-live snap=codex_tui__transcript_view__markdown_copy_tests__tables__empty_selected_rows_keep_copy_spacing_without_newline_highlights
 #[test]
 fn empty_selected_rows_keep_copy_spacing_without_newline_highlights() {
     kit::pending(
@@ -128,6 +128,51 @@ fn empty_selected_rows_keep_copy_spacing_without_newline_highlights() {
     let mut s = Screen::build(Owner::ChatLive).size(80, 20).live().open();
     s.drag(2, 0, 79, 19);
     s.assert_snap("empty_selected_rows_keep_copy_spacing_without_newline_highlights");
+}
+
+// ORACLE transcript_view/table_copy_tests.rs:26 diagonal_cell_drag_in_stacked_records_copies_both_complete_rows kind=ui owner=chat-live
+#[test]
+fn diagonal_cell_drag_in_stacked_records_copies_both_complete_rows() {
+    kit::pending(
+        kit::Owner::ChatLive,
+        "oracle 0.172 (new test, the re-pin carries no feature work): copying table cells: drag and triple-click selections, rectangles, escaped literal pipes",
+    );
+}
+
+// ORACLE transcript_view/table_copy_tests.rs:65 table_drag_falls_back_to_text_and_keeps_the_release_endpoint kind=ui owner=chat-live
+#[test]
+fn table_drag_falls_back_to_text_and_keeps_the_release_endpoint() {
+    kit::pending(
+        kit::Owner::ChatLive,
+        "oracle 0.172 (new test, the re-pin carries no feature work): copying table cells: drag and triple-click selections, rectangles, escaped literal pipes",
+    );
+}
+
+// ORACLE transcript_view/table_copy_tests.rs:91 rectangular_clipboard_text_escapes_literal_pipes kind=ui owner=chat-live
+#[test]
+fn rectangular_clipboard_text_escapes_literal_pipes() {
+    kit::pending(
+        kit::Owner::ChatLive,
+        "oracle 0.172 (new test, the re-pin carries no feature work): copying table cells: drag and triple-click selections, rectangles, escaped literal pipes",
+    );
+}
+
+// ORACLE transcript_view/table_copy_tests.rs:227 triple_click_below_a_short_grid_header_selects_its_text kind=ui owner=chat-live
+#[test]
+fn triple_click_below_a_short_grid_header_selects_its_text() {
+    kit::pending(
+        kit::Owner::ChatLive,
+        "oracle 0.172 (new test, the re-pin carries no feature work): copying table cells: drag and triple-click selections, rectangles, escaped literal pipes",
+    );
+}
+
+// ORACLE transcript_view/table_copy_tests.rs:339 mouse_selects_wrapped_cell_text_and_rectangles kind=snap owner=chat-live snap=codex_tui__transcript_view__markdown_copy_tests__tables__mouse_drag_selects_only_the_wrapped_table_cell snap=codex_tui__transcript_view__markdown_copy_tests__tables__mouse_selects_wrapped_cell_text_and_rectangles
+#[test]
+fn mouse_selects_wrapped_cell_text_and_rectangles() {
+    kit::pending(
+        kit::Owner::ChatLive,
+        "oracle 0.172 (new test, the re-pin carries no feature work): copying table cells: drag and triple-click selections, rectangles, escaped literal pipes",
+    );
 }
 
 // ---- oracle: transcript_view/text_tabs_tests.rs (5 screen-level tests here; 0 state tests left to chat-live)
@@ -143,7 +188,7 @@ fn styled_tabs_use_row_stops_including_the_gutter() {
     s.assert_snap("styled_tab_stops_and_selection");
 }
 
-// ORACLE transcript_view/text_tabs_tests.rs:69 tab_stops_restart_after_wrapping_and_resize_preserves_source_and_links kind=ui owner=chat-live
+// ORACLE transcript_view/text_tabs_tests.rs:78 tab_stops_restart_after_wrapping_and_resize_preserves_source_and_links kind=ui owner=chat-live
 #[test]
 fn tab_stops_restart_after_wrapping_and_resize_preserves_source_and_links() {
     kit::pending(
@@ -158,7 +203,7 @@ fn tab_stops_restart_after_wrapping_and_resize_preserves_source_and_links() {
     s.assert_link("X", "https://example.com/x");
 }
 
-// ORACLE transcript_view/text_tabs_tests.rs:102 leading_and_repeated_tabs_remain_selectable_below_one_tab_stop kind=ui owner=chat-live
+// ORACLE transcript_view/text_tabs_tests.rs:114 leading_and_repeated_tabs_remain_selectable_below_one_tab_stop kind=ui owner=chat-live
 #[test]
 fn leading_and_repeated_tabs_remain_selectable_below_one_tab_stop() {
     kit::pending(
@@ -176,7 +221,7 @@ fn leading_and_repeated_tabs_remain_selectable_below_one_tab_stop() {
     }
 }
 
-// ORACLE transcript_view/text_tabs_tests.rs:131 ordinary_spaces_before_tabs_affect_the_stop_without_entering_the_gutter kind=ui owner=chat-live
+// ORACLE transcript_view/text_tabs_tests.rs:143 ordinary_spaces_before_tabs_affect_the_stop_without_entering_the_gutter kind=ui owner=chat-live
 #[test]
 fn ordinary_spaces_before_tabs_affect_the_stop_without_entering_the_gutter() {
     kit::pending(
@@ -189,7 +234,7 @@ fn ordinary_spaces_before_tabs_affect_the_stop_without_entering_the_gutter() {
     s.assert_text_at(24, 0, "Y");
 }
 
-// ORACLE transcript_view/text_tabs_tests.rs:150 hard_wrapped_tabs_keep_source_characters_and_actual_row_stops kind=snap owner=chat-live snap=codex_tui__transcript_view__text__tab_tests__hard_wrapped_tabs
+// ORACLE transcript_view/text_tabs_tests.rs:162 hard_wrapped_tabs_keep_source_characters_and_actual_row_stops kind=snap owner=chat-live snap=codex_tui__transcript_view__text__tab_tests__hard_wrapped_tabs
 #[test]
 fn hard_wrapped_tabs_keep_source_characters_and_actual_row_stops() {
     kit::pending(
@@ -200,7 +245,7 @@ fn hard_wrapped_tabs_keep_source_characters_and_actual_row_stops() {
     s.assert_snap("hard_wrapped_tabs");
 }
 
-// ---- oracle: transcript_view/text_tests.rs (11 screen-level tests here; 7 state tests left to chat-live)
+// ---- oracle: transcript_view/text_tests.rs (13 screen-level tests here; 7 state tests left to chat-live)
 // ORACLE transcript_view/text_tests.rs:18 copying_wrapped_text_preserves_only_hard_newlines kind=ui owner=chat-live
 #[test]
 fn copying_wrapped_text_preserves_only_hard_newlines() {
@@ -320,7 +365,7 @@ fn aligned_text_excludes_synthetic_leading_columns() {
     );
 }
 
-// ORACLE transcript_view/text_tests.rs:234 selected_revision_rewraps_both_directions_with_styles_and_indents kind=ui owner=chat-live
+// ORACLE transcript_view/text_tests.rs:240 selected_revision_rewraps_both_directions_with_styles_and_indents kind=ui owner=chat-live
 #[test]
 fn selected_revision_rewraps_both_directions_with_styles_and_indents() {
     kit::pending(
@@ -336,7 +381,7 @@ fn selected_revision_rewraps_both_directions_with_styles_and_indents() {
     s.assert_same_rows(&before);
 }
 
-// ORACLE transcript_view/text_tests.rs:284 narrow_wrapping_keeps_joined_emoji_whole kind=ui owner=chat-live
+// ORACLE transcript_view/text_tests.rs:292 narrow_wrapping_keeps_joined_emoji_whole kind=ui owner=chat-live
 #[test]
 fn narrow_wrapping_keeps_joined_emoji_whole() {
     const SOURCE: &str = r#"
@@ -358,7 +403,7 @@ fn narrow_wrapping_keeps_joined_emoji_whole() {
     s.assert_copies_asked(&["👩‍💻"]);
 }
 
-// ORACLE transcript_view/text_tests.rs:302 fullscreen_markdown_keeps_a_fitting_url_on_one_row kind=snap owner=chat-live
+// ORACLE transcript_view/text_tests.rs:310 fullscreen_markdown_keeps_a_fitting_url_on_one_row kind=snap owner=chat-live
 #[test]
 fn fullscreen_markdown_keeps_a_fitting_url_on_one_row() {
     kit::pending(
@@ -370,7 +415,7 @@ fn fullscreen_markdown_keeps_a_fitting_url_on_one_row() {
     s.assert_row(1, "  https://example.com/docs/reference.");
 }
 
-// ORACLE transcript_view/text_tests.rs:356 command_and_output_copy_preserve_hard_lines_across_resize kind=snap owner=chat-live snap=compact_command_copy snap=detailed_command_copy
+// ORACLE transcript_view/text_tests.rs:364 command_and_output_copy_preserve_hard_lines_across_resize kind=snap owner=chat-live snap=compact_command_copy snap=detailed_command_copy
 #[test]
 fn command_and_output_copy_preserve_hard_lines_across_resize() {
     const COMMAND: &str = "printf 'alpha beta gamma delta'";
@@ -414,7 +459,25 @@ fn command_and_output_copy_preserve_hard_lines_across_resize() {
     }
 }
 
-// ---- oracle: transcript_view_tests.rs (34 screen-level tests here; 3 state tests left to chat-live)
+// ORACLE transcript_view/text_tests.rs:432 rendered_markdown_file_targets_are_only_interactive_in_the_workspace kind=ui owner=chat-live
+#[test]
+fn rendered_markdown_file_targets_are_only_interactive_in_the_workspace() {
+    kit::pending(
+        kit::Owner::ChatLive,
+        "oracle 0.172 (new test, the re-pin carries no feature work): document link navigation keeps occurrences across wraps; rendered file targets are interactive only in the workspace",
+    );
+}
+
+// ORACLE transcript_view/text_tests.rs:466 document_link_navigation_preserves_occurrences_across_wraps kind=ui owner=chat-live
+#[test]
+fn document_link_navigation_preserves_occurrences_across_wraps() {
+    kit::pending(
+        kit::Owner::ChatLive,
+        "oracle 0.172 (new test, the re-pin carries no feature work): document link navigation keeps occurrences across wraps; rendered file targets are interactive only in the workspace",
+    );
+}
+
+// ---- oracle: transcript_view_tests.rs (36 screen-level tests here; 3 state tests left to chat-live)
 // ORACLE transcript_view_tests.rs:77 consecutive_user_prompts_share_one_background_block kind=snap owner=chat-live snap=consecutive_user_prompts_share_one_background_block
 #[test]
 fn consecutive_user_prompts_share_one_background_block() {
@@ -1010,7 +1073,7 @@ fn zero_sized_viewport_is_safe_and_empty_history_accepts_navigation() {
     );
 }
 
-// ORACLE transcript_view_tests.rs:987 mutable_history_formats_once_per_frame_and_refreshes_the_next_frame kind=snap owner=chat-live
+// ORACLE transcript_view_tests.rs:1004 mutable_history_formats_once_per_frame_and_refreshes_the_next_frame kind=snap owner=chat-live
 #[test]
 fn mutable_history_formats_once_per_frame_and_refreshes_the_next_frame() {
     kit::pending(
@@ -1031,7 +1094,7 @@ fn mutable_history_formats_once_per_frame_and_refreshes_the_next_frame() {
     s.assert_contains("version 3");
 }
 
-// ORACLE transcript_view_tests.rs:1037 selected_latest_content_keeps_new_activity_visible kind=snap owner=chat-live
+// ORACLE transcript_view_tests.rs:1054 selected_latest_content_keeps_new_activity_visible kind=snap owner=chat-live
 #[test]
 fn selected_latest_content_keeps_new_activity_visible() {
     let mut s = Screen::build(Owner::ChatLive)
@@ -1070,7 +1133,7 @@ fn selected_latest_content_keeps_new_activity_visible() {
     s.assert_absent("New activity");
 }
 
-// ORACLE transcript_view_tests.rs:1050 live_reader_survives_commit_new_tail_resize_and_selection_then_rejoins_latest kind=snap owner=chat-live
+// ORACLE transcript_view_tests.rs:1067 live_reader_survives_commit_new_tail_resize_and_selection_then_rejoins_latest kind=snap owner=chat-live
 #[test]
 fn live_reader_survives_commit_new_tail_resize_and_selection_then_rejoins_latest() {
     kit::pending(
@@ -1100,7 +1163,7 @@ fn live_reader_survives_commit_new_tail_resize_and_selection_then_rejoins_latest
     s.assert_contains("new tail");
 }
 
-// ORACLE transcript_view_tests.rs:1109 scrolling_out_of_held_live_content_releases_its_revision kind=ui owner=chat-live
+// ORACLE transcript_view_tests.rs:1126 scrolling_out_of_held_live_content_releases_its_revision kind=ui owner=chat-live
 #[test]
 fn scrolling_out_of_held_live_content_releases_its_revision() {
     let mut s = Screen::build(Owner::ChatLive)
@@ -1142,7 +1205,7 @@ fn scrolling_out_of_held_live_content_releases_its_revision() {
     s.assert_absent("five");
 }
 
-// ORACLE transcript_view_tests.rs:1134 repeated_resize_preserves_plain_and_markdown_passages_before_the_next_draw kind=ui owner=chat-live
+// ORACLE transcript_view_tests.rs:1151 repeated_resize_preserves_plain_and_markdown_passages_before_the_next_draw kind=ui owner=chat-live
 #[test]
 fn repeated_resize_preserves_plain_and_markdown_passages_before_the_next_draw() {
     kit::pending(
@@ -1175,7 +1238,7 @@ fn repeated_resize_preserves_plain_and_markdown_passages_before_the_next_draw() 
     s.assert_same_rows_in(&original, 0..5);
 }
 
-// ORACLE transcript_view_tests.rs:1175 resizing_repeated_lines_keeps_the_same_occurrence kind=snap owner=chat-live
+// ORACLE transcript_view_tests.rs:1192 resizing_repeated_lines_keeps_the_same_occurrence kind=snap owner=chat-live
 #[test]
 fn resizing_repeated_lines_keeps_the_same_occurrence() {
     kit::pending(
@@ -1192,7 +1255,7 @@ fn resizing_repeated_lines_keeps_the_same_occurrence() {
     s.assert_row(1, "second");
 }
 
-// ORACLE transcript_view_tests.rs:1208 resize_uses_the_passage_from_the_current_live_or_replaced_entry kind=ui owner=chat-live
+// ORACLE transcript_view_tests.rs:1225 resize_uses_the_passage_from_the_current_live_or_replaced_entry kind=ui owner=chat-live
 #[test]
 fn resize_uses_the_passage_from_the_current_live_or_replaced_entry() {
     for _kind in ["live", "replaced"] {
@@ -1213,7 +1276,7 @@ fn resize_uses_the_passage_from_the_current_live_or_replaced_entry() {
     }
 }
 
-// ORACLE transcript_view_tests.rs:1268 history_prefetch_counts_rows_in_preceding_entries kind=ui owner=chat-live
+// ORACLE transcript_view_tests.rs:1285 history_prefetch_counts_rows_in_preceding_entries kind=ui owner=chat-live
 #[test]
 fn history_prefetch_counts_rows_in_preceding_entries() {
     kit::na(
@@ -1222,7 +1285,7 @@ fn history_prefetch_counts_rows_in_preceding_entries() {
     );
 }
 
-// ORACLE transcript_view_tests.rs:1289 user_prompt_has_a_background_without_a_terminal_palette kind=snap owner=chat-live snap=user_prompt_has_a_background_without_a_terminal_palette
+// ORACLE transcript_view_tests.rs:1306 user_prompt_has_a_background_without_a_terminal_palette kind=snap owner=chat-live snap=user_prompt_has_a_background_without_a_terminal_palette
 #[test]
 fn user_prompt_has_a_background_without_a_terminal_palette() {
     // the oracle draws the transcript view alone: the prompt's rows, no composer under them
@@ -1240,7 +1303,7 @@ fn user_prompt_has_a_background_without_a_terminal_palette() {
     s.assert_snap("user_prompt_has_a_background_without_a_terminal_palette");
 }
 
-// ORACLE transcript_view_tests.rs:1315 spoken_prompt_selection_keeps_its_fallback_contrast kind=ui owner=chat-live
+// ORACLE transcript_view_tests.rs:1332 spoken_prompt_selection_keeps_its_fallback_contrast kind=ui owner=chat-live
 #[test]
 fn spoken_prompt_selection_keeps_its_fallback_contrast() {
     kit::pending(
@@ -1397,7 +1460,7 @@ fn live_plain(width: u16, height: u16, lines: &[String]) -> Screen {
     s
 }
 
-// ORACLE transcript_view_tests.rs:1391 tool_disclosure_hides_output kind=snap owner=chat-live
+// ORACLE transcript_view_tests.rs:1408 tool_disclosure_hides_output kind=snap owner=chat-live
 // F4 + Enter is a click on the control (the activity focus is a session-page key).
 #[test]
 fn tool_disclosure_hides_output() {
@@ -1421,7 +1484,7 @@ fn tool_disclosure_hides_output() {
     s.assert_row(at + 1, "      Image generation failed");
 }
 
-// ORACLE transcript_view_tests.rs:1425 tool_groups_expand_independently_inside_a_completed_turn kind=snap owner=chat-live
+// ORACLE transcript_view_tests.rs:1478 tool_groups_expand_independently_inside_a_completed_turn kind=snap owner=chat-live
 // The oracle's F4/Enter steps are clicks here (the pager's activity focus is a
 // session-page key), and its tail (find expands only the match, a selection
 // across the fold, the pager shows the output) is the find, selection and
@@ -1459,7 +1522,7 @@ fn tool_groups_expand_independently_inside_a_completed_turn() {
     s.assert_absent("output sentinel");
 }
 
-// ORACLE transcript_view_tests.rs:1533 legacy_progress_stays_visible_until_a_final_answer kind=snap owner=chat-live
+// ORACLE transcript_view_tests.rs:1586 legacy_progress_stays_visible_until_a_final_answer kind=snap owner=chat-live
 // F4 + Enter is a click on the control. Not here (the history page and selection chunks'): the
 // older image call prepended to the group while a double-click selection is held, and the
 // second turn after the review separator.
@@ -1500,7 +1563,7 @@ fn legacy_progress_stays_visible_until_a_final_answer() {
     s.assert_absent("Intermediate progress");
 }
 
-// ORACLE transcript_view_tests.rs:1626 live_search_group_keeps_its_summary_in_the_parked_pane kind=snap owner=chat-live
+// ORACLE transcript_view_tests.rs:1679 live_search_group_keeps_its_summary_in_the_parked_pane kind=snap owner=chat-live
 // The disclosure is clicked at its row (the oracle's column 4 of the parked pane's row 0);
 // the selection held across the completion is the select-mode chunk's.
 #[test]
@@ -1531,4 +1594,22 @@ fn live_search_group_keeps_its_summary_in_the_parked_pane() {
     s.assert_row(at, "    ▾ 2 tool calls · Searching for FIXME");
     s.assert_row(at + 1, "      Searching for TODO in src");
     s.assert_row(at + 2, "      Searching for FIXME in src");
+}
+
+// ORACLE transcript_view_tests.rs:987 cached_mutable_history_prevents_reusing_painted_geometry kind=ui owner=chat-live
+#[test]
+fn cached_mutable_history_prevents_reusing_painted_geometry() {
+    kit::pending(
+        kit::Owner::ChatLive,
+        "oracle 0.172 (new test, the re-pin carries no feature work): the transcript never reuses painted geometry of cached mutable history; collapsing a tool group refills the viewport",
+    );
+}
+
+// ORACLE transcript_view_tests.rs:1442 collapsing_tool_group_refills_viewport kind=snap owner=chat-live snap=collapsing_tool_group_refills_viewport
+#[test]
+fn collapsing_tool_group_refills_viewport() {
+    kit::pending(
+        kit::Owner::ChatLive,
+        "oracle 0.172 (new test, the re-pin carries no feature work): the transcript never reuses painted geometry of cached mutable history; collapsing a tool group refills the viewport",
+    );
 }

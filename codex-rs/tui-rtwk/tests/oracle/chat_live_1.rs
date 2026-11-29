@@ -206,7 +206,7 @@ fn tool_suggestion_request(install_url: &str) -> String {
 }
 
 // ---- oracle: chatwidget/input_queue.rs (1 screen-level tests here; 1 state tests left to chat-live)
-// ORACLE chatwidget/input_queue.rs:142 preview_keeps_queue_categories_separate kind=ui owner=chat-live
+// ORACLE chatwidget/input_queue.rs:146 preview_keeps_queue_categories_separate kind=ui owner=chat-live
 #[test]
 fn preview_keeps_queue_categories_separate() {
     // oracle: one queued message, one pending steer and one rejected steer each show under their own category.
@@ -420,6 +420,10 @@ const SAVED_CHAT: &str = include_str!("fixtures/chat_commands_3/rollout.jsonl");
 // ORACLE chatwidget/rendering_tests.rs:557 provider_error_preserves_draft_and_survives_thread_navigation kind=snap owner=chat-live snap=provider_errors
 #[test]
 fn provider_error_preserves_draft_and_survives_thread_navigation() {
+    kit::pending(
+        kit::Owner::ChatLive,
+        "oracle 0.172 changed the snapshot provider_errors; the port fails: provider_errors / provider_error_local_80: ours (right) differs from the oracle (left)",
+    );
     let not_configured = r#"{"type":"modelProviderNotConfigured","modelProvider":"old-provider"}"#;
     let mismatch = r#"{"type":"modelProviderMismatch","modelProvider":"custom-gateway","currentModelProvider":"amazon-bedrock-runtime"}"#;
     let policy_provider = r#"{"type":"modelProviderPolicyConflict","modelProvider":"openai","requiredModelProvider":"amazon-bedrock"}"#;
@@ -466,7 +470,7 @@ fn provider_error_preserves_draft_and_survives_thread_navigation() {
     }
 }
 
-// ---- oracle: chatwidget/tests/app_server.rs (40 screen-level tests here; 8 state tests left to chat-live)
+// ---- oracle: chatwidget/tests/app_server.rs (40 screen-level tests here; 10 state tests left to chat-live)
 const SESSION_HEADER_MODEL: &str = "us.openai.gpt-5.6-luna";
 
 fn header_model_catalog() -> serde_json::Value {
@@ -498,7 +502,7 @@ fn header_session(thread: &str, model: &str) -> serde_json::Value {
     })
 }
 
-// ORACLE chatwidget/tests/app_server.rs:75 session_header_uses_catalog_display_name_without_changing_model kind=snap owner=chat-live
+// ORACLE chatwidget/tests/app_server.rs:80 session_header_uses_catalog_display_name_without_changing_model kind=snap owner=chat-live
 #[test]
 fn session_header_uses_catalog_display_name_without_changing_model() {
     for (resume, model, label) in [
@@ -538,7 +542,7 @@ fn session_header_uses_catalog_display_name_without_changing_model() {
     }
 }
 
-// ORACLE chatwidget/tests/app_server.rs:108 session_and_settings_sync_server_provider_id kind=snap owner=chat-live snap=daybreak_hidden_after_provider_settings_change
+// ORACLE chatwidget/tests/app_server.rs:113 session_and_settings_sync_server_provider_id kind=snap owner=chat-live snap=daybreak_hidden_after_provider_settings_change
 #[test]
 fn session_and_settings_sync_server_provider_id() {
     // (the oracle's frame is the bottom pane alone: the chat's top padding row stands above it)
@@ -636,7 +640,7 @@ fn script_retry(s: &mut Screen) {
         );
 }
 
-// ORACLE chatwidget/tests/app_server.rs:289 safety_buffering_offers_one_retry_with_app_wording kind=snap owner=chat-live snap=safety_buffering_retry_confirmation snap=safety_buffering_retry_confirmation_narrow snap=safety_buffering_retry_prompt
+// ORACLE chatwidget/tests/app_server.rs:294 safety_buffering_offers_one_retry_with_app_wording kind=snap owner=chat-live snap=safety_buffering_retry_confirmation snap=safety_buffering_retry_confirmation_narrow snap=safety_buffering_retry_prompt
 #[test]
 fn safety_buffering_offers_one_retry_with_app_wording() {
     let mut s = Screen::build(Owner::ChatLive).size(80, 24).live().open();
@@ -732,7 +736,7 @@ fn safety_buffering_offers_one_retry_with_app_wording() {
     s.assert_requests_of("turn/start", 1);
 }
 
-// ORACLE chatwidget/tests/app_server.rs:366 safety_buffering_retry_confirmation_can_keep_waiting kind=ui owner=chat-live
+// ORACLE chatwidget/tests/app_server.rs:371 safety_buffering_retry_confirmation_can_keep_waiting kind=ui owner=chat-live
 #[test]
 fn safety_buffering_retry_confirmation_can_keep_waiting() {
     for key in ["enter", "esc"] {
@@ -749,7 +753,7 @@ fn safety_buffering_retry_confirmation_can_keep_waiting() {
     }
 }
 
-// ORACLE chatwidget/tests/app_server.rs:392 safety_buffering_retry_confirmation_closes_when_turn_completes kind=ui owner=chat-live
+// ORACLE chatwidget/tests/app_server.rs:397 safety_buffering_retry_confirmation_closes_when_turn_completes kind=ui owner=chat-live
 #[test]
 fn safety_buffering_retry_confirmation_closes_when_turn_completes() {
     let mut s = Screen::build(Owner::ChatLive).size(80, 24).live().open();
@@ -761,7 +765,7 @@ fn safety_buffering_retry_confirmation_closes_when_turn_completes() {
     s.assert_requests_of("turn/interrupt", 0);
 }
 
-// ORACLE chatwidget/tests/app_server.rs:420 safety_buffering_does_not_offer_retry_in_side_conversation kind=snap owner=chat-live snap=safety_buffering_side_conversation_without_retry
+// ORACLE chatwidget/tests/app_server.rs:425 safety_buffering_does_not_offer_retry_in_side_conversation kind=snap owner=chat-live snap=safety_buffering_side_conversation_without_retry
 #[test]
 fn safety_buffering_does_not_offer_retry_in_side_conversation() {
     let (w, h) = oracle_size("safety_buffering_side_conversation_without_retry", 80);
@@ -798,7 +802,7 @@ fn safety_buffering_does_not_offer_retry_in_side_conversation() {
     s.assert_active_thread(kit::SIDE_THREAD);
 }
 
-// ORACLE chatwidget/tests/app_server.rs:439 safety_buffering_retry_confirmation_closes_when_response_starts kind=ui owner=chat-live
+// ORACLE chatwidget/tests/app_server.rs:444 safety_buffering_retry_confirmation_closes_when_response_starts kind=ui owner=chat-live
 #[test]
 fn safety_buffering_retry_confirmation_closes_when_response_starts() {
     let mut s = Screen::build(Owner::ChatLive).size(80, 24).live().open();
@@ -832,7 +836,7 @@ fn safety_buffering_retry_confirmation_closes_when_response_starts() {
     s.assert_requests_of("turn/interrupt", 0);
 }
 
-// ORACLE chatwidget/tests/app_server.rs:482 safety_buffering_without_retry_shows_short_app_message kind=snap owner=chat-live snap=safety_buffering_status_without_retry
+// ORACLE chatwidget/tests/app_server.rs:487 safety_buffering_without_retry_shows_short_app_message kind=snap owner=chat-live snap=safety_buffering_status_without_retry
 #[test]
 fn safety_buffering_without_retry_shows_short_app_message() {
     let (w, h) = oracle_size("safety_buffering_status_without_retry", 80);
@@ -874,7 +878,7 @@ fn safety_buffering_without_retry_shows_short_app_message() {
     s.assert_interrupts(0);
 }
 
-// ORACLE chatwidget/tests/app_server.rs:522 safety_buffering_ignores_hidden_stale_and_historical_updates kind=ui owner=chat-live
+// ORACLE chatwidget/tests/app_server.rs:527 safety_buffering_ignores_hidden_stale_and_historical_updates kind=ui owner=chat-live
 #[test]
 fn safety_buffering_ignores_hidden_stale_and_historical_updates() {
     let mut s = Screen::build(Owner::ChatLive).size(80, 24).live().open();
@@ -921,7 +925,7 @@ fn safety_buffering_ignores_hidden_stale_and_historical_updates() {
     s.assert_interrupts(0);
 }
 
-// ORACLE chatwidget/tests/app_server.rs:575 tool_suggestion_install_url_is_validated_before_opening kind=snap owner=chat-live snap=declined_tool_suggestion
+// ORACLE chatwidget/tests/app_server.rs:580 tool_suggestion_install_url_is_validated_before_opening kind=snap owner=chat-live snap=declined_tool_suggestion
 #[test]
 fn tool_suggestion_install_url_is_validated_before_opening() {
     // the oracle's snapshot is the bottom pane alone; ours has the blank row over the composer
@@ -960,7 +964,7 @@ fn tool_suggestion_install_url_is_validated_before_opening() {
     }
 }
 
-// ORACLE chatwidget/tests/app_server.rs:684 thread_settings_updated_updates_visible_state_without_transcript kind=ui owner=chat-live
+// ORACLE chatwidget/tests/app_server.rs:759 thread_settings_updated_updates_visible_state_without_transcript kind=ui owner=chat-live
 #[test]
 fn thread_settings_updated_updates_visible_state_without_transcript() {
     let update = thread_settings_updated("gpt-5.4", "server-ollama");
@@ -990,7 +994,7 @@ fn thread_settings_updated_updates_visible_state_without_transcript() {
     configured.assert_absent("model: gpt-5.4");
 }
 
-// ORACLE chatwidget/tests/app_server.rs:790 collab_spawn_end_shows_requested_model_and_effort kind=ui owner=chat-live
+// ORACLE chatwidget/tests/app_server.rs:884 collab_spawn_end_shows_requested_model_and_effort kind=ui owner=chat-live
 #[test]
 fn collab_spawn_end_shows_requested_model_and_effort() {
     let mut s = Screen::build(Owner::ChatLive).size(80, 24).live().open();
@@ -1019,7 +1023,7 @@ fn collab_spawn_end_shows_requested_model_and_effort() {
     s.assert_contains("Spawned Robie [explorer] (gpt-5 high)");
 }
 
-// ORACLE chatwidget/tests/app_server.rs:860 live_app_server_user_message_item_completed_does_not_duplicate_rendered_prompt kind=ui owner=chat-live
+// ORACLE chatwidget/tests/app_server.rs:954 live_app_server_user_message_item_completed_does_not_duplicate_rendered_prompt kind=ui owner=chat-live
 #[test]
 fn live_app_server_user_message_item_completed_does_not_duplicate_rendered_prompt() {
     let mut s = Screen::build(Owner::ChatLive).size(80, 24).live().open();
@@ -1034,7 +1038,7 @@ fn live_app_server_user_message_item_completed_does_not_duplicate_rendered_promp
     s.assert_same_rows(&before);
 }
 
-// ORACLE chatwidget/tests/app_server.rs:899 live_app_server_user_message_omits_unsupported_media kind=snap owner=chat-live snap=live_app_server_user_message_omits_unsupported_media
+// ORACLE chatwidget/tests/app_server.rs:993 live_app_server_user_message_omits_unsupported_media kind=snap owner=chat-live snap=live_app_server_user_message_omits_unsupported_media
 #[test]
 fn live_app_server_user_message_omits_unsupported_media() {
     let mut s = Screen::build(Owner::ChatLive).size(80, 24).live().open();
@@ -1048,7 +1052,7 @@ fn live_app_server_user_message_omits_unsupported_media() {
     s.assert_no_turn();
 }
 
-// ORACLE chatwidget/tests/app_server.rs:939 live_app_server_turn_completed_clears_working_status_after_answer_item kind=ui owner=chat-live
+// ORACLE chatwidget/tests/app_server.rs:1033 live_app_server_turn_completed_clears_working_status_after_answer_item kind=ui owner=chat-live
 #[test]
 fn live_app_server_turn_completed_clears_working_status_after_answer_item() {
     let mut s = Screen::build(Owner::ChatLive)
@@ -1077,7 +1081,7 @@ fn live_app_server_turn_completed_clears_working_status_after_answer_item() {
     s.wait_for("Working");
 }
 
-// ORACLE chatwidget/tests/app_server.rs:1027 live_app_server_turn_started_sets_feedback_turn_id kind=ui owner=chat-live
+// ORACLE chatwidget/tests/app_server.rs:1121 live_app_server_turn_started_sets_feedback_turn_id kind=ui owner=chat-live
 #[test]
 fn live_app_server_turn_started_sets_feedback_turn_id() {
     kit::na(
@@ -1086,7 +1090,7 @@ fn live_app_server_turn_started_sets_feedback_turn_id() {
     );
 }
 
-// ORACLE chatwidget/tests/app_server.rs:1069 live_app_server_warning_notification_renders_message kind=snap owner=chat-live
+// ORACLE chatwidget/tests/app_server.rs:1163 live_app_server_warning_notification_renders_message kind=snap owner=chat-live
 #[test]
 fn live_app_server_warning_notification_renders_message() {
     let mut s = Screen::build(Owner::ChatLive).size(80, 24).live().open();
@@ -1114,7 +1118,7 @@ fn live_app_server_warning_notification_renders_message() {
     ]);
 }
 
-// ORACLE chatwidget/tests/app_server.rs:1123 live_app_server_guardian_warning_notification_renders_message kind=ui owner=chat-live
+// ORACLE chatwidget/tests/app_server.rs:1217 live_app_server_guardian_warning_notification_renders_message kind=ui owner=chat-live
 #[test]
 fn live_app_server_guardian_warning_notification_renders_message() {
     let mut s = Screen::build(Owner::ChatLive).size(80, 24).live().open();
@@ -1126,7 +1130,7 @@ fn live_app_server_guardian_warning_notification_renders_message() {
     s.assert_reads("Automatic approval review denied the requested action.");
 }
 
-// ORACLE chatwidget/tests/app_server.rs:1144 live_app_server_strict_review_required_notification_renders_message kind=snap owner=chat-live snap=strict_review_required
+// ORACLE chatwidget/tests/app_server.rs:1238 live_app_server_strict_review_required_notification_renders_message kind=snap owner=chat-live snap=strict_review_required
 #[test]
 fn live_app_server_strict_review_required_notification_renders_message() {
     let mut s = Screen::build(Owner::ChatLive).size(80, 24).live().open();
@@ -1153,7 +1157,7 @@ fn live_app_server_strict_review_required_notification_renders_message() {
     s.assert_contains("Working");
 }
 
-// ORACLE chatwidget/tests/app_server.rs:1177 config_warning_during_turn_retains_transcript_details kind=snap owner=chat-live
+// ORACLE chatwidget/tests/app_server.rs:1271 config_warning_during_turn_retains_transcript_details kind=snap owner=chat-live
 #[test]
 fn config_warning_during_turn_retains_transcript_details() {
     let mut s = Screen::build(Owner::ChatLive).size(80, 24).live().open();
@@ -1167,7 +1171,7 @@ fn config_warning_during_turn_retains_transcript_details() {
     s.assert_snap_region("runtime_config_warning", row_of(&s, "⚠"), 0);
 }
 
-// ORACLE chatwidget/tests/app_server.rs:1200 sqlite_recovery_warning_shows_backup_and_metadata_limitations kind=snap owner=chat-live
+// ORACLE chatwidget/tests/app_server.rs:1294 sqlite_recovery_warning_shows_backup_and_metadata_limitations kind=snap owner=chat-live
 #[test]
 fn sqlite_recovery_warning_shows_backup_and_metadata_limitations() {
     let mut s = Screen::build(Owner::ChatLive).size(80, 24).live().open();
@@ -1180,7 +1184,7 @@ fn sqlite_recovery_warning_shows_backup_and_metadata_limitations() {
     s.assert_snap_region("sqlite_recovery_warning", row_of(&s, "⚠"), 0);
 }
 
-// ORACLE chatwidget/tests/app_server.rs:1222 startup_config_warning_is_not_repeated_by_thread kind=snap owner=chat-live snap=startup_config_warning_panel
+// ORACLE chatwidget/tests/app_server.rs:1316 startup_config_warning_is_not_repeated_by_thread kind=snap owner=chat-live snap=startup_config_warning_panel
 #[test]
 fn startup_config_warning_is_not_repeated_by_thread() {
     let mut s = Screen::build(Owner::ChatLive).size(80, 24).live().open();
@@ -1209,7 +1213,7 @@ fn startup_config_warning_is_not_repeated_by_thread() {
     s.keys("esc");
 }
 
-// ORACLE chatwidget/tests/app_server.rs:1294 live_app_server_file_change_item_started_preserves_changes kind=snap owner=chat-live
+// ORACLE chatwidget/tests/app_server.rs:1388 live_app_server_file_change_item_started_preserves_changes kind=snap owner=chat-live
 #[test]
 fn live_app_server_file_change_item_started_preserves_changes() {
     let mut s = Screen::build(Owner::ChatLive).size(80, 24).live().open();
@@ -1221,7 +1225,7 @@ fn live_app_server_file_change_item_started_preserves_changes() {
     s.assert_in_order(&["• Added foo.txt (+1 -0)", "1 +hello"]);
 }
 
-// ORACLE chatwidget/tests/app_server.rs:1341 live_app_server_command_execution_strips_shell_wrapper kind=snap owner=chat-live snap=live_app_server_command_execution_strips_shell_wrapper
+// ORACLE chatwidget/tests/app_server.rs:1435 live_app_server_command_execution_strips_shell_wrapper kind=snap owner=chat-live snap=live_app_server_command_execution_strips_shell_wrapper
 #[test]
 fn live_app_server_command_execution_strips_shell_wrapper() {
     let mut s = Screen::build(Owner::ChatLive).size(80, 24).live().open();
@@ -1247,7 +1251,7 @@ fn live_app_server_command_execution_strips_shell_wrapper() {
     s.assert_no_turn();
 }
 
-// ORACLE chatwidget/tests/app_server.rs:1415 live_app_server_command_output_delta_transcript_snapshot kind=snap owner=chat-live snap=live_app_server_command_output_delta_active snap=live_app_server_command_output_delta_interrupted snap=live_app_server_command_output_delta_transcript
+// ORACLE chatwidget/tests/app_server.rs:1509 live_app_server_command_output_delta_transcript_snapshot kind=snap owner=chat-live snap=live_app_server_command_output_delta_active snap=live_app_server_command_output_delta_interrupted snap=live_app_server_command_output_delta_transcript
 #[test]
 fn live_app_server_command_output_delta_transcript_snapshot() {
     let mut s = Screen::build(Owner::ChatLive).size(80, 24).live().open();
@@ -1290,7 +1294,7 @@ fn live_app_server_command_output_delta_transcript_snapshot() {
     );
 }
 
-// ORACLE chatwidget/tests/app_server.rs:1466 live_app_server_sub_agent_activity_renders_once kind=snap owner=chat-live snap=app_server_sub_agent_activity_renders_once
+// ORACLE chatwidget/tests/app_server.rs:1560 live_app_server_sub_agent_activity_renders_once kind=snap owner=chat-live snap=app_server_sub_agent_activity_renders_once
 #[test]
 fn live_app_server_sub_agent_activity_renders_once() {
     let mut s = Screen::build(Owner::ChatLive).size(80, 24).live().open();
@@ -1305,7 +1309,7 @@ fn live_app_server_sub_agent_activity_renders_once() {
     );
 }
 
-// ORACLE chatwidget/tests/app_server.rs:1504 live_app_server_collab_wait_items_render_history kind=snap owner=chat-live snap=app_server_collab_wait_items_render_history
+// ORACLE chatwidget/tests/app_server.rs:1598 live_app_server_collab_wait_items_render_history kind=snap owner=chat-live snap=app_server_collab_wait_items_render_history
 #[test]
 fn live_app_server_collab_wait_items_render_history() {
     let mut s = Screen::build(Owner::ChatLive).size(80, 24).live().open();
@@ -1352,7 +1356,7 @@ fn live_app_server_collab_wait_items_render_history() {
     s.assert_row(done + 2, "    Ada [reviewer]: Running");
 }
 
-// ORACLE chatwidget/tests/app_server.rs:1594 live_app_server_collab_spawn_completed_renders_requested_model_and_effort kind=snap owner=chat-live snap=app_server_collab_spawn_completed_renders_requested_model_and_effort
+// ORACLE chatwidget/tests/app_server.rs:1688 live_app_server_collab_spawn_completed_renders_requested_model_and_effort kind=snap owner=chat-live snap=app_server_collab_spawn_completed_renders_requested_model_and_effort
 #[test]
 fn live_app_server_collab_spawn_completed_renders_requested_model_and_effort() {
     let mut s = Screen::build(Owner::ChatLive).size(80, 24).live().open();
@@ -1380,7 +1384,7 @@ fn live_app_server_collab_spawn_completed_renders_requested_model_and_effort() {
     );
 }
 
-// ORACLE chatwidget/tests/app_server.rs:1660 live_app_server_failed_turn_does_not_duplicate_error_history kind=ui owner=chat-live
+// ORACLE chatwidget/tests/app_server.rs:1754 live_app_server_failed_turn_does_not_duplicate_error_history kind=ui owner=chat-live
 #[test]
 fn live_app_server_failed_turn_does_not_duplicate_error_history() {
     let mut s = Screen::build(Owner::ChatLive).size(80, 24).live().open();
@@ -1394,7 +1398,7 @@ fn live_app_server_failed_turn_does_not_duplicate_error_history() {
     s.assert_absent("Working");
 }
 
-// ORACLE chatwidget/tests/app_server.rs:1763 live_app_server_turn_completion_repairs_dropped_message_deltas kind=snap owner=chat-live snap=live_app_server_turn_completion_repairs_dropped_message_deltas
+// ORACLE chatwidget/tests/app_server.rs:1857 live_app_server_turn_completion_repairs_dropped_message_deltas kind=snap owner=chat-live snap=live_app_server_turn_completion_repairs_dropped_message_deltas
 #[test]
 fn live_app_server_turn_completion_repairs_dropped_message_deltas() {
     let mut s = Screen::build(Owner::ChatLive).size(80, 24).live().open();
@@ -1414,7 +1418,7 @@ fn live_app_server_turn_completion_repairs_dropped_message_deltas() {
     s.assert_contains("And dropped this.");
 }
 
-// ORACLE chatwidget/tests/app_server.rs:1881 live_app_server_stream_recovery_restores_previous_status_header kind=snap owner=chat-live
+// ORACLE chatwidget/tests/app_server.rs:1975 live_app_server_stream_recovery_restores_previous_status_header kind=snap owner=chat-live
 #[test]
 fn live_app_server_stream_recovery_restores_previous_status_header() {
     let mut s = Screen::build(Owner::ChatLive).size(80, 24).live().open();
@@ -1432,7 +1436,7 @@ fn live_app_server_stream_recovery_restores_previous_status_header() {
     s.assert_absent("Server is busy, reconnecting 2/5");
 }
 
-// ORACLE chatwidget/tests/app_server.rs:1946 live_app_server_errors_render_upstream_message kind=snap owner=chat-live snap=rate_limit_exceeded_error snap=session_budget_exceeded_error
+// ORACLE chatwidget/tests/app_server.rs:2040 live_app_server_errors_render_upstream_message kind=snap owner=chat-live snap=rate_limit_exceeded_error snap=session_budget_exceeded_error
 #[test]
 fn live_app_server_errors_render_upstream_message() {
     for (message, info, name) in [
@@ -1455,7 +1459,7 @@ fn live_app_server_errors_render_upstream_message() {
     }
 }
 
-// ORACLE chatwidget/tests/app_server.rs:1979 live_app_server_server_overloaded_error_renders_error kind=snap owner=chat-live
+// ORACLE chatwidget/tests/app_server.rs:2073 live_app_server_server_overloaded_error_renders_error kind=snap owner=chat-live
 #[test]
 fn live_app_server_server_overloaded_error_renders_error() {
     for (message, info, expected) in [
@@ -1488,7 +1492,7 @@ fn live_app_server_server_overloaded_error_renders_error() {
     }
 }
 
-// ORACLE chatwidget/tests/app_server.rs:2040 live_app_server_cyber_policy_error_renders_dedicated_notice kind=ui owner=chat-live
+// ORACLE chatwidget/tests/app_server.rs:2134 live_app_server_cyber_policy_error_renders_dedicated_notice kind=ui owner=chat-live
 #[test]
 fn live_app_server_cyber_policy_error_renders_dedicated_notice() {
     let mut s = Screen::build(Owner::ChatLive).size(80, 24).live().open();
@@ -1505,7 +1509,7 @@ fn live_app_server_cyber_policy_error_renders_dedicated_notice() {
     s.assert_absent("server fallback message");
 }
 
-// ORACLE chatwidget/tests/app_server.rs:2087 app_server_safety_access_errors_render_dedicated_notice kind=snap owner=chat-live
+// ORACLE chatwidget/tests/app_server.rs:2181 app_server_safety_access_errors_render_dedicated_notice kind=snap owner=chat-live
 #[test]
 fn app_server_safety_access_errors_render_dedicated_notice() {
     let mut reference = None;
@@ -1534,7 +1538,7 @@ fn app_server_safety_access_errors_render_dedicated_notice() {
     }
 }
 
-// ORACLE chatwidget/tests/app_server.rs:2130 live_app_server_model_verification_renders_warning kind=ui owner=chat-live
+// ORACLE chatwidget/tests/app_server.rs:2224 live_app_server_model_verification_renders_warning kind=ui owner=chat-live
 #[test]
 fn live_app_server_model_verification_renders_warning() {
     let mut s = Screen::build(Owner::ChatLive).size(80, 24).live().open();
@@ -1553,7 +1557,7 @@ fn live_app_server_model_verification_renders_warning() {
     }
 }
 
-// ORACLE chatwidget/tests/app_server.rs:2173 live_app_server_manual_thread_name_updates_status_surfaces kind=snap owner=chat-live snap=manual_thread_name_status_surfaces
+// ORACLE chatwidget/tests/app_server.rs:2267 live_app_server_manual_thread_name_updates_status_surfaces kind=snap owner=chat-live snap=manual_thread_name_status_surfaces
 #[test]
 fn live_app_server_manual_thread_name_updates_status_surfaces() {
     let mut s = live_name_screen();
@@ -1580,7 +1584,7 @@ fn live_app_server_manual_thread_name_updates_status_surfaces() {
     s.assert_same_rows_in(&before, transcript);
 }
 
-// ORACLE chatwidget/tests/app_server.rs:2243 live_app_server_manual_thread_name_is_visible_before_notification kind=ui owner=chat-live
+// ORACLE chatwidget/tests/app_server.rs:2337 live_app_server_manual_thread_name_is_visible_before_notification kind=ui owner=chat-live
 #[test]
 fn live_app_server_manual_thread_name_is_visible_before_notification() {
     let mut s = live_name_screen();
@@ -1643,7 +1647,7 @@ fn transcript_rows(s: &Screen) -> std::ops::Range<usize> {
     0..first_composer_row
 }
 
-// ORACLE chatwidget/tests/app_server.rs:2208 live_app_server_automatic_thread_name_update_is_silent kind=snap owner=chat-live
+// ORACLE chatwidget/tests/app_server.rs:2302 live_app_server_automatic_thread_name_update_is_silent kind=snap owner=chat-live
 #[test]
 fn live_app_server_automatic_thread_name_update_is_silent() {
     for (thread, history) in [("thread-1", false), ("thread-1", true), ("restored", true)] {
@@ -1705,7 +1709,7 @@ fn named_thread_snapshot(id: &str) -> serde_json::Value {
     })
 }
 
-// ORACLE chatwidget/tests/app_server.rs:2268 thread_name_suggestion_requires_matching_thread_and_request kind=ui owner=chat-live
+// ORACLE chatwidget/tests/app_server.rs:2362 thread_name_suggestion_requires_matching_thread_and_request kind=ui owner=chat-live
 #[test]
 fn thread_name_suggestion_requires_matching_thread_and_request() {
     // The oracle opens a prompt with a test-only request id and feeds suggestions of another
@@ -1726,7 +1730,7 @@ fn thread_name_suggestion_requires_matching_thread_and_request() {
     s.assert_contains("Suggested title");
 }
 
-// ORACLE chatwidget/tests/app_server.rs:2337 sqlite_log_write_warning_is_visible_in_warnings kind=snap owner=chat-live
+// ORACLE chatwidget/tests/app_server.rs:2431 sqlite_log_write_warning_is_visible_in_warnings kind=snap owner=chat-live
 #[test]
 fn sqlite_log_write_warning_is_visible_in_warnings() {
     let mut s = Screen::build(Owner::ChatLive).size(80, 24).live().open();

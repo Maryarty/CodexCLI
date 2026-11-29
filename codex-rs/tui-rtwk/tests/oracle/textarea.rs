@@ -653,7 +653,7 @@ fn masked_url_input_never_exposes_hyperlink_destinations() {
     s.assert_no_link("https://example.test/secret");
 }
 
-// ---- oracle: bottom_pane/textarea/mouse_tests.rs (4 screen-level tests here; 0 state tests left to chat-live)
+// ---- oracle: bottom_pane/textarea/mouse_tests.rs (5 screen-level tests here; 0 state tests left to chat-live)
 // ORACLE bottom_pane/textarea/mouse_tests.rs:30 wheel_at_edges_preserves_caret_following_or_browsing_after_resize kind=snap owner=chat-live snap=wheel_at_edges_after_resize
 #[test]
 fn wheel_at_edges_preserves_caret_following_or_browsing_after_resize() {
@@ -669,7 +669,7 @@ fn wheel_at_edges_preserves_caret_following_or_browsing_after_resize() {
     s.assert_snap("wheel_at_edges_after_resize");
 }
 
-// ORACLE bottom_pane/textarea/mouse_tests.rs:88 mouse_click_maps_wrapping_unicode_tabs_and_empty_lines kind=ui owner=chat-live
+// ORACLE bottom_pane/textarea/mouse_tests.rs:116 mouse_click_maps_wrapping_unicode_tabs_and_empty_lines kind=ui owner=chat-live
 #[test]
 fn mouse_click_maps_wrapping_unicode_tabs_and_empty_lines() {
     kit::pending(Owner::ChatLive, MOUSE);
@@ -680,7 +680,7 @@ fn mouse_click_maps_wrapping_unicode_tabs_and_empty_lines() {
     s.assert_contains("ab !界e\u{301}👩‍💻");
 }
 
-// ORACLE bottom_pane/textarea/mouse_tests.rs:113 mouse_drag_highlights_and_edits_wrapped_selection kind=snap owner=chat-live snap=mouse_wrapped_selection
+// ORACLE bottom_pane/textarea/mouse_tests.rs:141 mouse_drag_highlights_and_edits_wrapped_selection kind=snap owner=chat-live snap=mouse_wrapped_selection
 #[test]
 fn mouse_drag_highlights_and_edits_wrapped_selection() {
     kit::pending(Owner::ChatLive, MOUSE);
@@ -700,7 +700,7 @@ fn mouse_drag_highlights_and_edits_wrapped_selection() {
     }
 }
 
-// ORACLE bottom_pane/textarea/mouse_tests.rs:180 mouse_multiclick_preserves_the_initial_word_or_wrapped_line_when_reversing kind=ui owner=chat-live
+// ORACLE bottom_pane/textarea/mouse_tests.rs:208 mouse_multiclick_preserves_the_initial_word_or_wrapped_line_when_reversing kind=ui owner=chat-live
 #[test]
 fn mouse_multiclick_preserves_the_initial_word_or_wrapped_line_when_reversing() {
     kit::pending(Owner::ChatLive, MOUSE);
@@ -713,6 +713,15 @@ fn mouse_multiclick_preserves_the_initial_word_or_wrapped_line_when_reversing() 
         s.drag(5, 0, 1, 0);
         s.assert_contains("one two six");
     }
+}
+
+// ORACLE bottom_pane/textarea/mouse_tests.rs:88 wheel_after_edit_starts_at_the_caret_and_accumulates_without_painting kind=ui owner=chat-live
+#[test]
+fn wheel_after_edit_starts_at_the_caret_and_accumulates_without_painting() {
+    kit::pending(
+        kit::Owner::ChatLive,
+        "oracle 0.172 (new test, the re-pin carries no feature work): a wheel scroll after an edit starts at the caret and accumulates without painting",
+    );
 }
 
 // ---- oracle: bottom_pane/textarea/vim_commands_tests.rs (3 screen-level tests here; 30 state tests left to chat-live)

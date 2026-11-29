@@ -541,7 +541,7 @@ fn question_turn_end_keeps_multiline_question_and_answer_as_text() {
     s.assert_sole_turn(kit::Turn::text(draft));
 }
 
-// ---- oracle: chatwidget/tests/questions_tests.rs (28 screen-level tests here; 4 state tests left to dialogs-pane)
+// ---- oracle: chatwidget/tests/questions_tests.rs (29 screen-level tests here; 4 state tests left to dialogs-pane)
 // ORACLE chatwidget/tests/questions_tests.rs:16 unavailable_send_keeps_answer_and_skip_remains_available kind=ui owner=dialogs-pane
 #[test]
 fn unavailable_send_keeps_answer_and_skip_remains_available() {
@@ -1272,5 +1272,14 @@ fn retried_question_answers_keep_separate_envelopes_and_order() {
     kit::na(
         Owner::DialogsPane,
         "asserts the user turns sent (the answer envelopes, their order, the retried order after an interrupt): ops, not rows",
+    );
+}
+
+// ORACLE chatwidget/tests/questions_tests.rs:1179 archived_view_collapses_questions_and_retains_answers kind=ui owner=dialogs-pane
+#[test]
+fn archived_view_collapses_questions_and_retains_answers() {
+    kit::pending(
+        kit::Owner::DialogsPane,
+        "oracle 0.172 (new test, the re-pin carries no feature work): an archived view collapses the questions and retains the answers",
     );
 }

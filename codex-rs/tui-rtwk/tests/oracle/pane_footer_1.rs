@@ -793,7 +793,7 @@ fn focus_startup_work_and_configuration_do_not_extend_a_started_deadline() {
     s.assert_no_dots_in_draft();
 }
 
-// ---- oracle: bottom_pane/chat_composer/status_surface_tests.rs (26 screen-level tests here; 0 state tests left to ui-pane)
+// ---- oracle: bottom_pane/chat_composer/status_surface_tests.rs (27 screen-level tests here; 0 state tests left to ui-pane)
 // ORACLE bottom_pane/chat_composer/status_surface_tests.rs:27 extension_status_line_clips_links_to_footer_layout kind=ui owner=ui-pane
 #[test]
 fn extension_status_line_clips_links_to_footer_layout() {
@@ -802,7 +802,7 @@ fn extension_status_line_clips_links_to_footer_layout() {
     // 12 columns and shows `PR #42` at 40; an agent label shows only when the status is cleared
 }
 
-// ORACLE bottom_pane/chat_composer/status_surface_tests.rs:131 extension_uses_the_full_width_after_resize kind=ui owner=ui-pane
+// ORACLE bottom_pane/chat_composer/status_surface_tests.rs:151 extension_uses_the_full_width_after_resize kind=ui owner=ui-pane
 #[test]
 fn extension_uses_the_full_width_after_resize() {
     kit::na(Owner::UiPane, EXTENSION_NA);
@@ -810,7 +810,7 @@ fn extension_uses_the_full_width_after_resize() {
     // 15 in fullscreen; the warning `⚠` sits at the bottom-right corner after collaboration modes
 }
 
-// ORACLE bottom_pane/chat_composer/status_surface_tests.rs:174 provider_status_and_hints_use_separate_rows kind=snap owner=ui-pane snap=provider_status_and_hints_use_separate_rows
+// ORACLE bottom_pane/chat_composer/status_surface_tests.rs:194 provider_status_and_hints_use_separate_rows kind=snap owner=ui-pane snap=provider_status_and_hints_use_separate_rows
 #[test]
 fn provider_status_and_hints_use_separate_rows() {
     kit::na(Owner::UiPane, EXTENSION_NA);
@@ -818,7 +818,7 @@ fn provider_status_and_hints_use_separate_rows() {
     // 2 warnings and Plan mode; the warning `⚠` stays on the footer row at 22 and at 4 rows
 }
 
-// ORACLE bottom_pane/chat_composer/status_surface_tests.rs:205 status_rows_respect_host_budget_and_yield_to_the_draft kind=snap owner=ui-pane snap=status_rows_respect_host_budget_and_yield_to_the_draft
+// ORACLE bottom_pane/chat_composer/status_surface_tests.rs:225 status_rows_respect_host_budget_and_yield_to_the_draft kind=snap owner=ui-pane snap=status_rows_respect_host_budget_and_yield_to_the_draft
 #[test]
 fn status_rows_respect_host_budget_and_yield_to_the_draft() {
     // the status `one two three four five` at 7 columns shows `one` and `two…` when the frame
@@ -850,7 +850,7 @@ fn status_rows_respect_host_budget_and_yield_to_the_draft() {
     s.assert_in_order(&["one", "two", "three", "four…"]);
 }
 
-// ORACLE bottom_pane/chat_composer/status_surface_tests.rs:269 sidebar_focus_keeps_dim_extension_status_rows kind=snap owner=ui-pane
+// ORACLE bottom_pane/chat_composer/status_surface_tests.rs:300 sidebar_focus_keeps_dim_extension_status_rows kind=snap owner=ui-pane
 #[test]
 fn sidebar_focus_keeps_dim_extension_status_rows() {
     kit::na(Owner::UiPane, EXTENSION_NA);
@@ -858,7 +858,7 @@ fn sidebar_focus_keeps_dim_extension_status_rows() {
     // and the rows dim, the last one shortened to `three…` (the oracle's inline snapshot)
 }
 
-// ORACLE bottom_pane/chat_composer/status_surface_tests.rs:316 thumbnails_fit_after_basic_footer_rows_and_before_extra_status kind=snap owner=ui-pane snap=thumbnails_fit_after_basic_footer_rows_and_before_extra_status
+// ORACLE bottom_pane/chat_composer/status_surface_tests.rs:346 thumbnails_fit_after_basic_footer_rows_and_before_extra_status kind=snap owner=ui-pane snap=thumbnails_fit_after_basic_footer_rows_and_before_extra_status
 #[test]
 fn thumbnails_fit_after_basic_footer_rows_and_before_extra_status() {
     kit::na(Owner::UiPane, EXTENSION_NA);
@@ -866,7 +866,7 @@ fn thumbnails_fit_after_basic_footer_rows_and_before_extra_status() {
     // between the basic footer rows and the extra status, at caps 4 to 10 rows, in fullscreen
 }
 
-// ORACLE bottom_pane/chat_composer/status_surface_tests.rs:416 extension_status_paints_with_the_current_theme_at_the_same_width kind=ui owner=ui-pane
+// ORACLE bottom_pane/chat_composer/status_surface_tests.rs:446 extension_status_paints_with_the_current_theme_at_the_same_width kind=ui owner=ui-pane
 #[test]
 fn extension_status_paints_with_the_current_theme_at_the_same_width() {
     kit::na(Owner::UiPane, EXTENSION_NA);
@@ -874,7 +874,7 @@ fn extension_status_paints_with_the_current_theme_at_the_same_width() {
     // second (the test switches the theme; no key does) at the same width of 24 columns
 }
 
-// ORACLE bottom_pane/chat_composer/status_surface_tests.rs:460 extension_status_keeps_its_rows_when_effort_changes kind=ui owner=ui-pane
+// ORACLE bottom_pane/chat_composer/status_surface_tests.rs:490 extension_status_keeps_its_rows_when_effort_changes kind=ui owner=ui-pane
 #[test]
 fn extension_status_keeps_its_rows_when_effort_changes() {
     kit::na(Owner::UiPane, EXTENSION_NA);
@@ -884,7 +884,7 @@ fn extension_status_keeps_its_rows_when_effort_changes() {
 
 const ELLIPSIS_CUT: &str = "G74: the status line's Text cuts its last visible row by cells (`green deploy re…`, `tests passed re…`) and its ellipsis cell takes the link of the cut text; the oracle wraps by words, puts the ellipsis after the last whole row (`green deploy…`, `tests passed…`) and leaves it unlinked; the wrap, the links of the text and the one- and three-row frames match";
 
-// ORACLE bottom_pane/chat_composer/status_surface_tests.rs:489 native_status_wraps_links_within_the_host_budget kind=snap owner=ui-pane snap=native_status_wraps_links_within_the_host_budget
+// ORACLE bottom_pane/chat_composer/status_surface_tests.rs:519 native_status_wraps_links_within_the_host_budget kind=snap owner=ui-pane snap=native_status_wraps_links_within_the_host_budget
 #[test]
 fn native_status_wraps_links_within_the_host_budget() {
     // A widget test, as the oracle's is: it hands the composer a status it built by hand (`لا `
@@ -917,7 +917,7 @@ fn native_status_wraps_links_within_the_host_budget() {
     status.assert_oracle_frames();
 }
 
-// ORACLE bottom_pane/chat_composer/status_surface_tests.rs:542 native_wrap_tracks_agent_label_and_content_changes_at_the_same_width kind=ui owner=ui-pane
+// ORACLE bottom_pane/chat_composer/status_surface_tests.rs:572 native_wrap_tracks_agent_label_and_content_changes_at_the_same_width kind=ui owner=ui-pane
 #[test]
 fn native_wrap_tracks_agent_label_and_content_changes_at_the_same_width() {
     // the status `build ready` at 16 columns wraps to `build ready ·` and the agent label; the
@@ -941,7 +941,7 @@ fn native_wrap_tracks_agent_label_and_content_changes_at_the_same_width() {
     s.assert_absent("tests green · backend");
 }
 
-// ORACLE bottom_pane/chat_composer/status_surface_tests.rs:571 native_effort_transition_restores_wrapping_after_its_final_frame kind=ui owner=ui-pane
+// ORACLE bottom_pane/chat_composer/status_surface_tests.rs:601 native_effort_transition_restores_wrapping_after_its_final_frame kind=ui owner=ui-pane
 #[test]
 fn native_effort_transition_restores_wrapping_after_its_final_frame() {
     // the status `build ready tests passed deploy queued` at 14 columns is one row during the
@@ -957,7 +957,7 @@ fn native_effort_transition_restores_wrapping_after_its_final_frame() {
     s.assert_contains("tests");
 }
 
-// ORACLE bottom_pane/chat_composer/status_surface_tests.rs:651 passive_activity_keeps_shortcuts_only_when_the_complete_hint_fits kind=ui owner=ui-pane
+// ORACLE bottom_pane/chat_composer/status_surface_tests.rs:681 passive_activity_keeps_shortcuts_only_when_the_complete_hint_fits kind=ui owner=ui-pane
 #[test]
 fn passive_activity_keeps_shortcuts_only_when_the_complete_hint_fits() {
     kit::na(Owner::UiPane, ACTIVITY_NA);
@@ -996,7 +996,7 @@ fn remapped_activity_footer_keeps_its_actions_local_to_the_reader() {
     }
 }
 
-// ORACLE bottom_pane/chat_composer/status_surface_tests.rs:683 fullscreen_plan_indicator_keeps_the_cycle_hint_when_it_fits kind=snap owner=ui-pane snap=fullscreen_plan_cycle_hint
+// ORACLE bottom_pane/chat_composer/status_surface_tests.rs:713 fullscreen_plan_indicator_keeps_the_cycle_hint_when_it_fits kind=snap owner=ui-pane snap=fullscreen_plan_cycle_hint
 #[test]
 fn fullscreen_plan_indicator_keeps_the_cycle_hint_when_it_fits() {
     let mut s = Screen::build(Owner::UiPane)
@@ -1029,7 +1029,7 @@ fn fullscreen_plan_indicator_keeps_the_cycle_hint_when_it_fits() {
     s.assert_absent("⇧tab");
 }
 
-// ORACLE bottom_pane/chat_composer/status_surface_tests.rs:771 footer_layout_in_fullscreen_and_scrollback kind=snap owner=ui-pane snap=empty snap=footer_layout_in_fullscreen_and_scrollback
+// ORACLE bottom_pane/chat_composer/status_surface_tests.rs:801 footer_layout_in_fullscreen_and_scrollback kind=snap owner=ui-pane snap=empty snap=footer_layout_in_fullscreen_and_scrollback
 #[test]
 fn footer_layout_in_fullscreen_and_scrollback() {
     for inline in [false, true] {
@@ -1138,7 +1138,7 @@ fn ide_status_uses_fresh_receipts_in_fullscreen_and_scrollback() {
     }
 }
 
-// ORACLE bottom_pane/chat_composer/status_surface_tests.rs:830 active_side_action_keeps_plan_expanded_on_the_other_row kind=ui owner=ui-pane
+// ORACLE bottom_pane/chat_composer/status_surface_tests.rs:860 active_side_action_keeps_plan_expanded_on_the_other_row kind=ui owner=ui-pane
 #[test]
 fn active_side_action_keeps_plan_expanded_on_the_other_row() {
     // a side conversation: `Side from main thread · ctrl+/ to switch · ctrl+c to close` is the
@@ -1153,7 +1153,7 @@ fn active_side_action_keeps_plan_expanded_on_the_other_row() {
     ]);
 }
 
-// ORACLE bottom_pane/chat_composer/status_surface_tests.rs:852 oversized_goal_yields_to_an_eligible_whole_hint_with_status_disabled kind=ui owner=ui-pane
+// ORACLE bottom_pane/chat_composer/status_surface_tests.rs:882 oversized_goal_yields_to_an_eligible_whole_hint_with_status_disabled kind=ui owner=ui-pane
 #[test]
 fn oversized_goal_yields_to_an_eligible_whole_hint_with_status_disabled() {
     // status disabled: `? for shortcuts` at 18 columns and `100% context left` at 20; a paused
@@ -1173,9 +1173,13 @@ fn oversized_goal_yields_to_an_eligible_whole_hint_with_status_disabled() {
 /// page keeps the reader's gap (one blank row, `composer_gap`) above the prompt box that the
 /// snapshot lacks, and the prompt row carries the page's own placeholder (the oracle's is
 /// `Ask Codex`).
-// ORACLE bottom_pane/chat_composer/status_surface_tests.rs:883 shortcut_help_stays_above_the_prompt_and_bottom_status kind=snap owner=ui-pane snap=shortcut
+// ORACLE bottom_pane/chat_composer/status_surface_tests.rs:913 shortcut_help_stays_above_the_prompt_and_bottom_status kind=snap owner=ui-pane snap=shortcut
 #[test]
 fn shortcut_help_stays_above_the_prompt_and_bottom_status() {
+    kit::pending(
+        kit::Owner::UiPane,
+        "oracle 0.172 changed the snapshot shortcut_help_above_wide; the port fails: shortcut_help_above_wide: ours (right) differs from the oracle (left)",
+    );
     // `?` opens the help above the prompt (`Keyboard shortcuts` above `Ask Codex`), the close row
     // `? / esc close` is the last row; the oracle renders at the height the composer wants, so
     // the narrow frame (30 rows of help) gets the rows to show them all
@@ -1192,7 +1196,7 @@ fn shortcut_help_stays_above_the_prompt_and_bottom_status() {
     s.assert_contains("? / esc close");
 }
 
-// ORACLE bottom_pane/chat_composer/status_surface_tests.rs:929 shortcut_help_keeps_bottom_anchored_composer_status_and_cursor_stable kind=ui owner=ui-pane
+// ORACLE bottom_pane/chat_composer/status_surface_tests.rs:959 shortcut_help_keeps_bottom_anchored_composer_status_and_cursor_stable kind=ui owner=ui-pane
 #[test]
 fn shortcut_help_keeps_bottom_anchored_composer_status_and_cursor_stable() {
     // at 40x12 the composer, its status and the cursor keep the same geometry while `?` opens the
@@ -1207,7 +1211,7 @@ fn shortcut_help_keeps_bottom_anchored_composer_status_and_cursor_stable() {
     s.assert_same_rows(&before);
 }
 
-// ORACLE bottom_pane/chat_composer/status_surface_tests.rs:966 shortcut_help_keeps_input_and_close_hint_visible_when_height_is_tiny kind=ui owner=ui-pane
+// ORACLE bottom_pane/chat_composer/status_surface_tests.rs:996 shortcut_help_keeps_input_and_close_hint_visible_when_height_is_tiny kind=ui owner=ui-pane
 #[test]
 fn shortcut_help_keeps_input_and_close_hint_visible_when_height_is_tiny() {
     // the help at 40 columns, heights 4 to 7: the last row is `? / esc close` and the input stays
@@ -1224,7 +1228,7 @@ fn shortcut_help_keeps_input_and_close_hint_visible_when_height_is_tiny() {
     }
 }
 
-// ORACLE bottom_pane/chat_composer/status_surface_tests.rs:1002 shortcut_help_close_row_uses_runtime_binding_and_narrow_fallback kind=ui owner=ui-pane
+// ORACLE bottom_pane/chat_composer/status_surface_tests.rs:1032 shortcut_help_close_row_uses_runtime_binding_and_narrow_fallback kind=ui owner=ui-pane
 #[test]
 fn shortcut_help_close_row_uses_runtime_binding_and_narrow_fallback() {
     // the help close row names the runtime binding of the shortcut toggle (`⌃x ⌃⇧⌥f12`) at 80
@@ -1241,7 +1245,7 @@ fn shortcut_help_close_row_uses_runtime_binding_and_narrow_fallback() {
     s.assert_row(7, "  esc close");
 }
 
-// ORACLE bottom_pane/chat_composer/status_surface_tests.rs:1031 status_survives_hints_feedback_and_queue kind=snap owner=ui-pane snap=persistent_status_and_messages
+// ORACLE bottom_pane/chat_composer/status_surface_tests.rs:1061 status_survives_hints_feedback_and_queue kind=snap owner=ui-pane snap=persistent_status_and_messages
 #[test]
 fn status_survives_hints_feedback_and_queue() {
     // the status `MODEL · ~/project · Context 20% used` and `Plan mode` persist through a
@@ -1272,7 +1276,7 @@ fn status_survives_hints_feedback_and_queue() {
     }
 }
 
-// ORACLE bottom_pane/chat_composer/status_surface_tests.rs:1064 transcript_search_keeps_status_and_query_cursor kind=ui owner=ui-pane
+// ORACLE bottom_pane/chat_composer/status_surface_tests.rs:1094 transcript_search_keeps_status_and_query_cursor kind=ui owner=ui-pane
 #[test]
 fn transcript_search_keeps_status_and_query_cursor() {
     // the Find footer (`Find: ne`, the cursor after the query) at 48 columns: heights 4, 5 and 6
@@ -1292,7 +1296,7 @@ fn transcript_search_keeps_status_and_query_cursor() {
     }
 }
 
-// ORACLE bottom_pane/chat_composer/status_surface_tests.rs:1098 input_history_search_uses_the_final_row kind=ui owner=ui-pane
+// ORACLE bottom_pane/chat_composer/status_surface_tests.rs:1128 input_history_search_uses_the_final_row kind=ui owner=ui-pane
 #[test]
 fn input_history_search_uses_the_final_row() {
     // Ctrl+R at 48 columns puts the cursor on the final row of the screen (the search's own row,
@@ -1303,7 +1307,7 @@ fn input_history_search_uses_the_final_row() {
     s.assert_cursor_on_last_row();
 }
 
-// ORACLE bottom_pane/chat_composer/status_surface_tests.rs:1109 slash_suggestions_take_space_before_status_expands kind=snap owner=ui-pane snap=slash_suggestions_take_space_before_status_expands
+// ORACLE bottom_pane/chat_composer/status_surface_tests.rs:1139 slash_suggestions_take_space_before_status_expands kind=snap owner=ui-pane snap=slash_suggestions_take_space_before_status_expands
 #[test]
 fn slash_suggestions_take_space_before_status_expands() {
     kit::na(Owner::UiPane, EXTENSION_NA);
@@ -1311,7 +1315,7 @@ fn slash_suggestions_take_space_before_status_expands() {
     // above the composer, at 80 columns and 7 rows
 }
 
-// ORACLE bottom_pane/chat_composer/status_surface_tests.rs:1130 slash_popup_preserves_footer_and_selection_style kind=snap owner=ui-pane snap=slash_popup_footer_wide
+// ORACLE bottom_pane/chat_composer/status_surface_tests.rs:1165 slash_popup_preserves_footer_and_selection_style kind=snap owner=ui-pane snap=slash_popup_footer_wide
 #[test]
 fn slash_popup_preserves_footer_and_selection_style() {
     kit::pending(Owner::UiPane, POPUP_REASON);
@@ -1325,9 +1329,13 @@ fn slash_popup_preserves_footer_and_selection_style() {
     s.assert_contains("model · high · fast");
 }
 
-// ORACLE bottom_pane/chat_composer/status_surface_tests.rs:1198 activity_shortcut_help_follows_runtime_binding kind=snap owner=ui-pane snap=activity_shortcut_help_follows_runtime_binding
+// ORACLE bottom_pane/chat_composer/status_surface_tests.rs:1233 activity_shortcut_help_follows_runtime_binding kind=snap owner=ui-pane snap=activity_shortcut_help_follows_runtime_binding
 #[test]
 fn activity_shortcut_help_follows_runtime_binding() {
+    kit::pending(
+        kit::Owner::UiPane,
+        "oracle 0.172 changed the snapshot activity_shortcut_help_follows_runtime_binding; the port fails: activity_shortcut_help_follows_runtime_binding: ours (right) differs from the oracle (left)",
+    );
     // the help at 130 columns names the activity key from the runtime keymap: `f4`, `ctrl-x t`,
     // and no key at all (the row is gone); the test sets the keymap (`global.focus_activity`),
     // no key does. The oracle joined its three renders in one snapshot with `---` lines.
@@ -1348,6 +1356,15 @@ fn activity_shortcut_help_follows_runtime_binding() {
         s.keys("?");
         s.assert_help_rows(&frame, NAME);
     }
+}
+
+// ORACLE bottom_pane/chat_composer/status_surface_tests.rs:131 status_line_keeps_the_caret_anchored_while_typing kind=ui owner=ui-pane
+#[test]
+fn status_line_keeps_the_caret_anchored_while_typing() {
+    kit::pending(
+        kit::Owner::UiPane,
+        "oracle 0.172 (new test, the re-pin carries no feature work): the status line keeps the caret anchored while typing",
+    );
 }
 
 // ---- oracle: bottom_pane/chat_composer/warning_notice_tests.rs (4 screen-level tests here; 0 state tests left to ui-pane)

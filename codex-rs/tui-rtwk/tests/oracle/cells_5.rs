@@ -20,7 +20,7 @@ fn first_cell_row(screen: &Screen) -> usize {
 }
 
 // ---- oracle: history_cell/tests.rs (39 screen-level tests here; 3 state tests left to chat-live)
-// ORACLE history_cell/tests.rs:2205 multiline_command_without_wrap_uses_branch_then_eight_spaces kind=snap owner=chat-live snap=multiline_command_without_wrap_uses_branch_then_eight_spaces
+// ORACLE history_cell/tests.rs:2230 multiline_command_without_wrap_uses_branch_then_eight_spaces kind=snap owner=chat-live snap=multiline_command_without_wrap_uses_branch_then_eight_spaces
 #[test]
 fn multiline_command_without_wrap_uses_branch_then_eight_spaces() {
     let s = Screen::build(Owner::ChatLive)
@@ -37,7 +37,7 @@ fn multiline_command_without_wrap_uses_branch_then_eight_spaces() {
     );
 }
 
-// ORACLE history_cell/tests.rs:2228 multiline_command_both_lines_wrap_with_correct_prefixes kind=snap owner=chat-live snap=multiline_command_both_lines_wrap_with_correct_prefixes
+// ORACLE history_cell/tests.rs:2253 multiline_command_both_lines_wrap_with_correct_prefixes kind=snap owner=chat-live snap=multiline_command_both_lines_wrap_with_correct_prefixes
 #[test]
 fn multiline_command_both_lines_wrap_with_correct_prefixes() {
     let s = Screen::build(Owner::ChatLive)
@@ -54,7 +54,7 @@ fn multiline_command_both_lines_wrap_with_correct_prefixes() {
     );
 }
 
-// ORACLE history_cell/tests.rs:2252 stderr_tail_more_than_five_lines_snapshot kind=snap owner=chat-live snap=stderr_tail_more_than_five_lines_snapshot
+// ORACLE history_cell/tests.rs:2277 stderr_tail_more_than_five_lines_snapshot kind=snap owner=chat-live snap=stderr_tail_more_than_five_lines_snapshot
 #[test]
 fn stderr_tail_more_than_five_lines_snapshot() {
     let s = Screen::build(Owner::ChatLive)
@@ -71,7 +71,7 @@ fn stderr_tail_more_than_five_lines_snapshot() {
     );
 }
 
-// ORACLE history_cell/tests.rs:2294 ran_cell_multiline_with_stderr_snapshot kind=snap owner=chat-live snap=ran_cell_multiline_with_stderr_snapshot
+// ORACLE history_cell/tests.rs:2319 ran_cell_multiline_with_stderr_snapshot kind=snap owner=chat-live snap=ran_cell_multiline_with_stderr_snapshot
 #[test]
 fn ran_cell_multiline_with_stderr_snapshot() {
     let s = Screen::build(Owner::ChatLive)
@@ -88,7 +88,7 @@ fn ran_cell_multiline_with_stderr_snapshot() {
     );
 }
 
-// ORACLE history_cell/tests.rs:2339 user_history_cell_wraps_and_prefixes_each_line_snapshot kind=snap owner=chat-live snap=user_history_cell_wraps_and_prefixes_each_line_snapshot
+// ORACLE history_cell/tests.rs:2364 user_history_cell_wraps_and_prefixes_each_line_snapshot kind=snap owner=chat-live snap=user_history_cell_wraps_and_prefixes_each_line_snapshot
 #[test]
 fn user_history_cell_wraps_and_prefixes_each_line_snapshot() {
     let s = Screen::build(Owner::ChatLive)
@@ -110,7 +110,7 @@ fn user_history_cell_wraps_and_prefixes_each_line_snapshot() {
     );
 }
 
-// ORACLE history_cell/tests.rs:2359 user_history_cell_wraps_long_urls_inside_the_message_gutter kind=snap owner=chat-live snap=user_history_cell_wraps_long_urls_inside_the_message_gutter
+// ORACLE history_cell/tests.rs:2384 user_history_cell_wraps_long_urls_inside_the_message_gutter kind=snap owner=chat-live snap=user_history_cell_wraps_long_urls_inside_the_message_gutter
 #[test]
 fn user_history_cell_wraps_long_urls_inside_the_message_gutter() {
     let s = Screen::build(Owner::ChatLive)
@@ -137,7 +137,7 @@ fn user_history_cell_wraps_long_urls_inside_the_message_gutter() {
     );
 }
 
-// ORACLE history_cell/tests.rs:2415 user_history_cell_renders_remote_image_urls kind=snap owner=chat-live snap=user_history_cell_renders_remote_image_urls
+// ORACLE history_cell/tests.rs:2440 user_history_cell_renders_remote_image_urls kind=snap owner=chat-live snap=user_history_cell_renders_remote_image_urls
 #[test]
 fn user_history_cell_renders_remote_image_urls() {
     let s = Screen::build(Owner::ChatLive)
@@ -156,7 +156,7 @@ fn user_history_cell_renders_remote_image_urls() {
     s.assert_snap_region("user_history_cell_renders_remote_image_urls", row - 1, 0);
 }
 
-// ORACLE history_cell/tests.rs:2432 user_image_labels_follow_the_painted_prompt_surface kind=snap owner=chat-live snap=user_image_labels_follow_the_painted_prompt_surface
+// ORACLE history_cell/tests.rs:2457 user_image_labels_follow_the_painted_prompt_surface kind=snap owner=chat-live snap=user_image_labels_follow_the_painted_prompt_surface
 #[test]
 fn user_image_labels_follow_the_painted_prompt_surface() {
     // The oracle paints the cell alone at 32x5 on three terminal palettes and dumps the buffers;
@@ -184,7 +184,7 @@ fn user_image_labels_follow_the_painted_prompt_surface() {
     }
 }
 
-// ORACLE history_cell/tests.rs:2472 user_history_cell_summarizes_inline_data_urls kind=snap owner=chat-live snap=portable_image_raw_output
+// ORACLE history_cell/tests.rs:2497 user_history_cell_summarizes_inline_data_urls kind=snap owner=chat-live snap=portable_image_raw_output
 #[test]
 fn user_history_cell_summarizes_inline_data_urls() {
     let s = Screen::build(Owner::ChatLive)
@@ -199,7 +199,7 @@ fn user_history_cell_summarizes_inline_data_urls() {
     // (portable_image_raw_output): the transcript's raw mode, not reachable by a key here yet.
 }
 
-// ORACLE history_cell/tests.rs:2498 user_history_cell_numbers_multiple_remote_images kind=snap owner=chat-live snap=user_history_cell_numbers_multiple_remote_images
+// ORACLE history_cell/tests.rs:2523 user_history_cell_numbers_multiple_remote_images kind=snap owner=chat-live snap=user_history_cell_numbers_multiple_remote_images
 #[test]
 fn user_history_cell_numbers_multiple_remote_images() {
     let s = Screen::build(Owner::ChatLive)
@@ -222,7 +222,7 @@ fn user_history_cell_numbers_multiple_remote_images() {
     );
 }
 
-// ORACLE history_cell/tests.rs:2518 user_history_cell_height_matches_rendered_lines_with_remote_images kind=ui owner=chat-live
+// ORACLE history_cell/tests.rs:2543 user_history_cell_height_matches_rendered_lines_with_remote_images kind=ui owner=chat-live
 #[test]
 fn user_history_cell_height_matches_rendered_lines_with_remote_images() {
     kit::na(
@@ -231,7 +231,7 @@ fn user_history_cell_height_matches_rendered_lines_with_remote_images() {
     );
 }
 
-// ORACLE history_cell/tests.rs:2541 user_history_cell_trims_trailing_blank_message_lines kind=ui owner=chat-live
+// ORACLE history_cell/tests.rs:2566 user_history_cell_trims_trailing_blank_message_lines kind=ui owner=chat-live
 #[test]
 fn user_history_cell_trims_trailing_blank_message_lines() {
     let s = Screen::build(Owner::ChatLive)
@@ -245,7 +245,7 @@ fn user_history_cell_trims_trailing_blank_message_lines() {
     // "count the blank rows after this text" call.
 }
 
-// ORACLE history_cell/tests.rs:2561 user_history_cell_trims_trailing_blank_message_lines_with_text_elements kind=ui owner=chat-live
+// ORACLE history_cell/tests.rs:2586 user_history_cell_trims_trailing_blank_message_lines_with_text_elements kind=ui owner=chat-live
 #[test]
 fn user_history_cell_trims_trailing_blank_message_lines_with_text_elements() {
     let s = Screen::build(Owner::ChatLive)
@@ -258,7 +258,7 @@ fn user_history_cell_trims_trailing_blank_message_lines_with_text_elements() {
     // Missed: the trailing blank-row count (exactly 1), as in the test above.
 }
 
-// ORACLE history_cell/tests.rs:2585 render_uses_wrapping_for_long_url_like_line kind=ui owner=chat-live
+// ORACLE history_cell/tests.rs:2610 render_uses_wrapping_for_long_url_like_line kind=ui owner=chat-live
 #[test]
 fn render_uses_wrapping_for_long_url_like_line() {
     kit::pending(
@@ -276,7 +276,7 @@ fn render_uses_wrapping_for_long_url_like_line() {
     // visible rows; the kit has no call that joins wrapped rows.
 }
 
-// ORACLE history_cell/tests.rs:2647 plan_update_with_note_and_wrapping_snapshot kind=snap owner=chat-live snap=plan_update_with_note_and_wrapping_snapshot
+// ORACLE history_cell/tests.rs:2672 plan_update_with_note_and_wrapping_snapshot kind=snap owner=chat-live snap=plan_update_with_note_and_wrapping_snapshot
 #[test]
 fn plan_update_with_note_and_wrapping_snapshot() {
     kit::pending(Owner::ChatLive, PLAN_FRAMES);
@@ -313,7 +313,7 @@ fn plan_update_with_note_and_wrapping_snapshot() {
         .assert();
 }
 
-// ORACLE history_cell/tests.rs:2684 plan_update_without_note_snapshot kind=snap owner=chat-live snap=plan_update_without_note_snapshot
+// ORACLE history_cell/tests.rs:2709 plan_update_without_note_snapshot kind=snap owner=chat-live snap=plan_update_without_note_snapshot
 #[test]
 fn plan_update_without_note_snapshot() {
     let s = Screen::build(Owner::ChatLive)
@@ -326,7 +326,7 @@ fn plan_update_without_note_snapshot() {
     s.assert_snap_region("plan_update_without_note_snapshot", 0, 0);
 }
 
-// ORACLE history_cell/tests.rs:2706 plan_update_does_not_split_url_like_tokens_in_note_or_step kind=ui owner=chat-live
+// ORACLE history_cell/tests.rs:2731 plan_update_does_not_split_url_like_tokens_in_note_or_step kind=ui owner=chat-live
 #[test]
 fn plan_update_does_not_split_url_like_tokens_in_note_or_step() {
     kit::pending(Owner::ChatLive, PLAN_URL_TOKENS);
@@ -344,7 +344,7 @@ fn plan_update_does_not_split_url_like_tokens_in_note_or_step() {
     // Missed: the oracle counts each URL on exactly one row; the kit has no per-row count.
 }
 
-// ORACLE history_cell/tests.rs:2741 reasoning_summary_block kind=ui owner=chat-live
+// ORACLE history_cell/tests.rs:2766 reasoning_summary_block kind=ui owner=chat-live
 #[test]
 fn reasoning_summary_block() {
     let mut s = Screen::build(Owner::ChatLive)
@@ -359,7 +359,7 @@ fn reasoning_summary_block() {
     s.assert_contains("• Detailed reasoning goes here.");
 }
 
-// ORACLE history_cell/tests.rs:2755 reasoning_summary_height_matches_wrapped_rendering_for_url_like_content kind=ui owner=chat-live
+// ORACLE history_cell/tests.rs:2780 reasoning_summary_height_matches_wrapped_rendering_for_url_like_content kind=ui owner=chat-live
 #[test]
 fn reasoning_summary_height_matches_wrapped_rendering_for_url_like_content() {
     let mut s = Screen::build(Owner::ChatLive)
@@ -375,7 +375,7 @@ fn reasoning_summary_height_matches_wrapped_rendering_for_url_like_content() {
     s.assert_contains("• example.test/api/v1/");
 }
 
-// ORACLE history_cell/tests.rs:2799 reasoning_summary_block_returns_reasoning_cell_when_feature_disabled kind=ui owner=chat-live
+// ORACLE history_cell/tests.rs:2824 reasoning_summary_block_returns_reasoning_cell_when_feature_disabled kind=ui owner=chat-live
 #[test]
 fn reasoning_summary_block_returns_reasoning_cell_when_feature_disabled() {
     let mut s = Screen::build(Owner::ChatLive)
@@ -388,7 +388,7 @@ fn reasoning_summary_block_returns_reasoning_cell_when_feature_disabled() {
     s.assert_contains("• Detailed reasoning goes here.");
 }
 
-// ORACLE history_cell/tests.rs:2810 reasoning_summary_block_respects_config_overrides kind=ui owner=chat-live
+// ORACLE history_cell/tests.rs:2835 reasoning_summary_block_respects_config_overrides kind=ui owner=chat-live
 #[test]
 fn reasoning_summary_block_respects_config_overrides() {
     let s = Screen::build(Owner::ChatLive)
@@ -401,7 +401,7 @@ fn reasoning_summary_block_respects_config_overrides() {
     s.assert_rows_with("Detailed reasoning goes here.", 1);
 }
 
-// ORACLE history_cell/tests.rs:2823 reasoning_summary_block_falls_back_when_header_is_missing kind=ui owner=chat-live
+// ORACLE history_cell/tests.rs:2848 reasoning_summary_block_falls_back_when_header_is_missing kind=ui owner=chat-live
 #[test]
 fn reasoning_summary_block_falls_back_when_header_is_missing() {
     let mut s = Screen::build(Owner::ChatLive)
@@ -414,7 +414,7 @@ fn reasoning_summary_block_falls_back_when_header_is_missing() {
     s.assert_contains("• **High level reasoning without closing");
 }
 
-// ORACLE history_cell/tests.rs:2834 reasoning_summary_block_falls_back_when_summary_is_missing kind=ui owner=chat-live
+// ORACLE history_cell/tests.rs:2859 reasoning_summary_block_falls_back_when_summary_is_missing kind=ui owner=chat-live
 #[test]
 fn reasoning_summary_block_falls_back_when_summary_is_missing() {
     let mut s = Screen::build(Owner::ChatLive)
@@ -435,7 +435,7 @@ fn reasoning_summary_block_falls_back_when_summary_is_missing() {
     s.assert_contains("• High level reasoning without closing");
 }
 
-// ORACLE history_cell/tests.rs:2853 reasoning_summary_block_keeps_title_only_summary_in_expanded_transcript kind=ui owner=chat-live
+// ORACLE history_cell/tests.rs:2878 reasoning_summary_block_keeps_title_only_summary_in_expanded_transcript kind=ui owner=chat-live
 #[test]
 fn reasoning_summary_block_keeps_title_only_summary_in_expanded_transcript() {
     let mut s = Screen::build(Owner::ChatLive)
@@ -450,7 +450,7 @@ fn reasoning_summary_block_keeps_title_only_summary_in_expanded_transcript() {
     s.assert_contains("• Confirming backend JSONL source");
 }
 
-// ORACLE history_cell/tests.rs:2870 reasoning_summary_block_splits_header_and_summary_when_present kind=ui owner=chat-live
+// ORACLE history_cell/tests.rs:2895 reasoning_summary_block_splits_header_and_summary_when_present kind=ui owner=chat-live
 #[test]
 fn reasoning_summary_block_splits_header_and_summary_when_present() {
     let mut s = Screen::build(Owner::ChatLive)
@@ -466,7 +466,7 @@ fn reasoning_summary_block_splits_header_and_summary_when_present() {
     s.assert_absent("High level plan");
 }
 
-// ORACLE history_cell/tests.rs:2884 reasoning_summary_block_hides_empty_html_comment_parts kind=ui owner=chat-live
+// ORACLE history_cell/tests.rs:2909 reasoning_summary_block_hides_empty_html_comment_parts kind=ui owner=chat-live
 #[test]
 fn reasoning_summary_block_hides_empty_html_comment_parts() {
     let mut s = Screen::build(Owner::ChatLive)
@@ -485,7 +485,7 @@ fn reasoning_summary_block_hides_empty_html_comment_parts() {
     s.assert_rows_starting("•", 1);
 }
 
-// ORACLE history_cell/tests.rs:2901 reasoning_summary_block_preserves_bold_content_after_empty_html_comment_part kind=ui owner=chat-live
+// ORACLE history_cell/tests.rs:2926 reasoning_summary_block_preserves_bold_content_after_empty_html_comment_part kind=ui owner=chat-live
 #[test]
 fn reasoning_summary_block_preserves_bold_content_after_empty_html_comment_part() {
     let mut s = Screen::build(Owner::ChatLive)
@@ -507,7 +507,7 @@ fn reasoning_summary_block_preserves_bold_content_after_empty_html_comment_part(
     s.assert_contains("• Result: keep this");
 }
 
-// ORACLE history_cell/tests.rs:2930 reasoning_summary_block_strips_header_after_leading_empty_part kind=ui owner=chat-live
+// ORACLE history_cell/tests.rs:2955 reasoning_summary_block_strips_header_after_leading_empty_part kind=ui owner=chat-live
 #[test]
 fn reasoning_summary_block_strips_header_after_leading_empty_part() {
     let mut s = Screen::build(Owner::ChatLive)
@@ -521,7 +521,7 @@ fn reasoning_summary_block_strips_header_after_leading_empty_part() {
     s.assert_absent("Checking tests");
 }
 
-// ORACLE history_cell/tests.rs:2947 reasoning_summary_block_drops_empty_part_after_real_content kind=ui owner=chat-live
+// ORACLE history_cell/tests.rs:2972 reasoning_summary_block_drops_empty_part_after_real_content kind=ui owner=chat-live
 #[test]
 fn reasoning_summary_block_drops_empty_part_after_real_content() {
     let mut s = Screen::build(Owner::ChatLive)
@@ -535,7 +535,7 @@ fn reasoning_summary_block_drops_empty_part_after_real_content() {
     s.assert_absent("Checking tests");
 }
 
-// ORACLE history_cell/tests.rs:2964 reasoning_summary_block_preserves_literal_html_comment kind=ui owner=chat-live
+// ORACLE history_cell/tests.rs:2989 reasoning_summary_block_preserves_literal_html_comment kind=ui owner=chat-live
 #[test]
 fn reasoning_summary_block_preserves_literal_html_comment() {
     let mut s = Screen::build(Owner::ChatLive)
@@ -548,7 +548,7 @@ fn reasoning_summary_block_preserves_literal_html_comment() {
     s.assert_contains("• Use <!-- --> in JSX.");
 }
 
-// ORACLE history_cell/tests.rs:2978 deprecation_notice_renders_summary_with_details kind=ui owner=chat-live
+// ORACLE history_cell/tests.rs:3003 deprecation_notice_renders_summary_with_details kind=ui owner=chat-live
 #[test]
 fn deprecation_notice_renders_summary_with_details() {
     let mut s = Screen::build(Owner::ChatLive)
@@ -563,7 +563,7 @@ fn deprecation_notice_renders_summary_with_details() {
     s.assert_has_row("Use flag `bar` instead.");
 }
 
-// ORACLE history_cell/tests.rs:2997 legacy_zsh_migration_notice_snapshot kind=snap owner=chat-live snap=legacy_zsh_migration_notice_snapshot
+// ORACLE history_cell/tests.rs:3022 legacy_zsh_migration_notice_snapshot kind=snap owner=chat-live snap=legacy_zsh_migration_notice_snapshot
 #[test]
 fn legacy_zsh_migration_notice_snapshot() {
     let mut s = Screen::build(Owner::ChatLive)
@@ -585,7 +585,7 @@ fn legacy_zsh_migration_notice_snapshot() {
     s.assert_snap_region("legacy_zsh_migration_notice_snapshot", row, 0);
 }
 
-// ORACLE history_cell/tests.rs:3009 agent_markdown_cell_renders_source_at_different_widths kind=ui owner=chat-live
+// ORACLE history_cell/tests.rs:3034 agent_markdown_cell_renders_source_at_different_widths kind=ui owner=chat-live
 #[test]
 fn agent_markdown_cell_renders_source_at_different_widths() {
     let mut s = Screen::build(Owner::ChatLive)
@@ -600,7 +600,7 @@ fn agent_markdown_cell_renders_source_at_different_widths() {
     // Missed: the oracle asserts the 32-column rendering has more rows than the 80-column one.
 }
 
-// ORACLE history_cell/tests.rs:3029 agent_markdown_cell_does_not_split_words_after_inline_markdown kind=ui owner=chat-live
+// ORACLE history_cell/tests.rs:3054 agent_markdown_cell_does_not_split_words_after_inline_markdown kind=ui owner=chat-live
 #[test]
 fn agent_markdown_cell_does_not_split_words_after_inline_markdown() {
     let s = Screen::build(Owner::ChatLive)
@@ -614,7 +614,7 @@ fn agent_markdown_cell_does_not_split_words_after_inline_markdown() {
     // the kit's row-position calls need the cell's first row, which the chat layout does not fix yet.
 }
 
-// ORACLE history_cell/tests.rs:3045 streamed_agent_list_paragraph_preserves_item_indent_when_wrapped kind=snap owner=chat-live snap=streamed_agent_list_paragraph_preserves_item_indent_when_wrapped
+// ORACLE history_cell/tests.rs:3070 streamed_agent_list_paragraph_preserves_item_indent_when_wrapped kind=snap owner=chat-live snap=streamed_agent_list_paragraph_preserves_item_indent_when_wrapped
 #[test]
 fn streamed_agent_list_paragraph_preserves_item_indent_when_wrapped() {
     kit::na(
@@ -623,7 +623,7 @@ fn streamed_agent_list_paragraph_preserves_item_indent_when_wrapped() {
     );
 }
 
-// ORACLE history_cell/tests.rs:3069 agent_markdown_cell_narrow_width_shows_prefix_only kind=ui owner=chat-live
+// ORACLE history_cell/tests.rs:3094 agent_markdown_cell_narrow_width_shows_prefix_only kind=ui owner=chat-live
 #[test]
 fn agent_markdown_cell_narrow_width_shows_prefix_only() {
     // 60 rows: at two columns the composer's wrapped placeholder takes the screen's first rows
@@ -637,7 +637,7 @@ fn agent_markdown_cell_narrow_width_shows_prefix_only() {
     s.assert_absent("narrow width coverage");
 }
 
-// ORACLE history_cell/tests.rs:3078 wrapped_and_prefixed_cells_handle_tiny_widths kind=ui owner=chat-live
+// ORACLE history_cell/tests.rs:3103 wrapped_and_prefixed_cells_handle_tiny_widths kind=ui owner=chat-live
 #[test]
 fn wrapped_and_prefixed_cells_handle_tiny_widths() {
     for width in 1..=4u16 {
@@ -658,7 +658,7 @@ fn wrapped_and_prefixed_cells_handle_tiny_widths() {
     }
 }
 
-// ORACLE history_cell/tests.rs:3120 render_clears_area_when_cell_content_shrinks kind=ui owner=chat-live
+// ORACLE history_cell/tests.rs:3145 render_clears_area_when_cell_content_shrinks kind=ui owner=chat-live
 #[test]
 fn render_clears_area_when_cell_content_shrinks() {
     kit::na(
@@ -667,7 +667,7 @@ fn render_clears_area_when_cell_content_shrinks() {
     );
 }
 
-// ORACLE history_cell/tests.rs:3157 agent_markdown_cell_survives_insert_history_rewrap kind=ui owner=chat-live
+// ORACLE history_cell/tests.rs:3182 agent_markdown_cell_survives_insert_history_rewrap kind=ui owner=chat-live
 #[test]
 fn agent_markdown_cell_survives_insert_history_rewrap() {
     let s = Screen::build(Owner::ChatLive)

@@ -758,7 +758,7 @@ fn windows_sandbox_setup_starts_a_fresh_status_clock() {
     // compared as is. The working status after the clear is not reached here.
 }
 
-// ORACLE chatwidget/tests/permissions.rs:1250 windows_sandbox_required_fallback_prompt_snapshot kind=snap owner=dialogs-pane snap=windows_sandbox_required_fallback_prompt
+// ORACLE chatwidget/tests/permissions.rs:1253 windows_sandbox_required_fallback_prompt_snapshot kind=snap owner=dialogs-pane snap=windows_sandbox_required_fallback_prompt
 #[test]
 fn windows_sandbox_required_fallback_prompt_snapshot() {
     // The required prompt's setup is chosen and ends in failure: the fallback prompt comes.
@@ -779,7 +779,7 @@ fn windows_sandbox_required_fallback_prompt_snapshot() {
     );
 }
 
-// ORACLE chatwidget/tests/permissions.rs:1280 approvals_popup_shows_disabled_presets kind=ui owner=dialogs-pane
+// ORACLE chatwidget/tests/permissions.rs:1283 approvals_popup_shows_disabled_presets kind=ui owner=dialogs-pane
 #[test]
 fn approvals_popup_shows_disabled_presets() {
     let s = Screen::build(Owner::DialogsPane)
@@ -791,7 +791,7 @@ fn approvals_popup_shows_disabled_presets() {
     s.assert_reads("this message should be printed in the description");
 }
 
-// ORACLE chatwidget/tests/permissions.rs:1317 approvals_popup_navigation_skips_disabled kind=ui owner=dialogs-pane
+// ORACLE chatwidget/tests/permissions.rs:1320 approvals_popup_navigation_skips_disabled kind=ui owner=dialogs-pane
 #[test]
 fn approvals_popup_navigation_skips_disabled() {
     let mut s = Screen::build(Owner::DialogsPane)
@@ -807,7 +807,7 @@ fn approvals_popup_navigation_skips_disabled() {
     s.assert_absent("Update Model Permissions");
 }
 
-// ORACLE chatwidget/tests/permissions.rs:1413 permissions_selection_emits_history_cell_when_selection_changes kind=ui owner=dialogs-pane
+// ORACLE chatwidget/tests/permissions.rs:1416 permissions_selection_emits_history_cell_when_selection_changes kind=ui owner=dialogs-pane
 #[test]
 fn permissions_selection_emits_history_cell_when_selection_changes() {
     let mut s = Screen::build(Owner::DialogsPane)
@@ -825,7 +825,7 @@ fn permissions_selection_emits_history_cell_when_selection_changes() {
     s.assert_contains("Permission selection requested: Approve for me");
 }
 
-// ORACLE chatwidget/tests/permissions.rs:1438 permissions_selection_history_snapshot_after_mode_switch kind=snap owner=dialogs-pane snap=permissions_selection_history_after_mode_switch
+// ORACLE chatwidget/tests/permissions.rs:1441 permissions_selection_history_snapshot_after_mode_switch kind=snap owner=dialogs-pane snap=permissions_selection_history_after_mode_switch
 #[test]
 fn permissions_selection_history_snapshot_after_mode_switch() {
     kit::pending(Owner::DialogsPane, NO_HISTORY);
@@ -841,7 +841,7 @@ fn permissions_selection_history_snapshot_after_mode_switch() {
     );
 }
 
-// ORACLE chatwidget/tests/permissions.rs:1474 permissions_selection_history_snapshot_full_access_to_default kind=snap owner=dialogs-pane snap=permissions_selection_history_full_access_to_default
+// ORACLE chatwidget/tests/permissions.rs:1477 permissions_selection_history_snapshot_full_access_to_default kind=snap owner=dialogs-pane snap=permissions_selection_history_full_access_to_default
 #[test]
 fn permissions_selection_history_snapshot_full_access_to_default() {
     let mut s = Screen::build(Owner::DialogsPane)
@@ -866,7 +866,7 @@ fn permissions_selection_history_snapshot_full_access_to_default() {
     );
 }
 
-// ORACLE chatwidget/tests/permissions.rs:1516 permissions_selection_emits_history_cell_when_current_is_selected kind=ui owner=dialogs-pane
+// ORACLE chatwidget/tests/permissions.rs:1519 permissions_selection_emits_history_cell_when_current_is_selected kind=ui owner=dialogs-pane
 #[test]
 fn permissions_selection_emits_history_cell_when_current_is_selected() {
     kit::pending(Owner::DialogsPane, NO_HISTORY);
@@ -876,7 +876,7 @@ fn permissions_selection_emits_history_cell_when_current_is_selected() {
     s.assert_contains("Permissions updated to");
 }
 
-// ORACLE chatwidget/tests/permissions.rs:1549 permissions_selection_hides_auto_review_when_feature_disabled kind=snap owner=dialogs-pane
+// ORACLE chatwidget/tests/permissions.rs:1552 permissions_selection_hides_auto_review_when_feature_disabled kind=snap owner=dialogs-pane
 #[test]
 fn permissions_selection_hides_auto_review_when_feature_disabled() {
     // the guardian feature is off in the chat's facts
@@ -897,7 +897,7 @@ fn permissions_selection_hides_auto_review_when_feature_disabled() {
     s.assert_permission_updates(&[]);
 }
 
-// ORACLE chatwidget/tests/permissions.rs:1574 permissions_selection_hides_auto_review_when_feature_disabled_even_if_auto_review_is_active kind=ui owner=dialogs-pane
+// ORACLE chatwidget/tests/permissions.rs:1577 permissions_selection_hides_auto_review_when_feature_disabled_even_if_auto_review_is_active kind=ui owner=dialogs-pane
 #[test]
 fn permissions_selection_hides_auto_review_when_feature_disabled_even_if_auto_review_is_active() {
     let mut s = Screen::build(Owner::DialogsPane)
@@ -915,7 +915,7 @@ fn permissions_selection_hides_auto_review_when_feature_disabled_even_if_auto_re
     s.assert_absent("Approve for me");
 }
 
-// ORACLE chatwidget/tests/permissions.rs:1603 permissions_selection_marks_auto_review_current_after_session_configured kind=snap owner=dialogs-pane snap=permissions_unnamed_server_profile
+// ORACLE chatwidget/tests/permissions.rs:1606 permissions_selection_marks_auto_review_current_after_session_configured kind=snap owner=dialogs-pane snap=permissions_unnamed_server_profile
 #[test]
 fn permissions_selection_marks_auto_review_current_after_session_configured() {
     let s = Screen::build(Owner::DialogsPane)
@@ -929,7 +929,7 @@ fn permissions_selection_marks_auto_review_current_after_session_configured() {
     );
 }
 
-// ORACLE chatwidget/tests/permissions.rs:1653 permissions_selection_marks_auto_review_current_with_custom_workspace_write_details kind=ui owner=dialogs-pane
+// ORACLE chatwidget/tests/permissions.rs:1659 permissions_selection_marks_auto_review_current_with_custom_workspace_write_details kind=ui owner=dialogs-pane
 #[test]
 fn permissions_selection_marks_auto_review_current_with_custom_workspace_write_details() {
     let mut s = Screen::build(Owner::DialogsPane)
@@ -944,7 +944,7 @@ fn permissions_selection_marks_auto_review_current_with_custom_workspace_write_d
     s.assert_contains("Approve for me (current)");
 }
 
-// ORACLE chatwidget/tests/permissions.rs:1706 permissions_selection_can_disable_auto_review kind=ui owner=dialogs-pane
+// ORACLE chatwidget/tests/permissions.rs:1715 permissions_selection_can_disable_auto_review kind=ui owner=dialogs-pane
 #[test]
 fn permissions_selection_can_disable_auto_review() {
     kit::na(
@@ -953,7 +953,7 @@ fn permissions_selection_can_disable_auto_review() {
     );
 }
 
-// ORACLE chatwidget/tests/permissions.rs:1745 permissions_selection_sends_approvals_reviewer_in_override_turn_context kind=ui owner=dialogs-pane
+// ORACLE chatwidget/tests/permissions.rs:1754 permissions_selection_sends_approvals_reviewer_in_override_turn_context kind=ui owner=dialogs-pane
 #[test]
 fn permissions_selection_sends_approvals_reviewer_in_override_turn_context() {
     let mut s = Screen::build(Owner::DialogsPane)
@@ -973,7 +973,7 @@ fn permissions_selection_sends_approvals_reviewer_in_override_turn_context() {
     s.assert_one_settings_patch("auto_review", ":workspace");
 }
 
-// ORACLE chatwidget/tests/permissions.rs:1823 permissions_full_access_history_cell_emitted_only_after_confirmation kind=ui owner=dialogs-pane
+// ORACLE chatwidget/tests/permissions.rs:1832 permissions_full_access_history_cell_emitted_only_after_confirmation kind=ui owner=dialogs-pane
 #[test]
 fn permissions_full_access_history_cell_emitted_only_after_confirmation() {
     let mut s = Screen::build(Owner::DialogsPane)
@@ -993,7 +993,7 @@ fn permissions_full_access_history_cell_emitted_only_after_confirmation() {
     s.assert_absent("Enable full access?");
 }
 
-// ORACLE chatwidget/tests/permissions.rs:1888 windows_sandbox_unelevated_policy_hides_admin_setup kind=snap owner=dialogs-pane snap=windows_sandbox_unelevated_policy
+// ORACLE chatwidget/tests/permissions.rs:1897 windows_sandbox_unelevated_policy_hides_admin_setup kind=snap owner=dialogs-pane snap=windows_sandbox_unelevated_policy
 #[test]
 fn windows_sandbox_unelevated_policy_hides_admin_setup() {
     let s = Screen::build(Owner::DialogsPane)

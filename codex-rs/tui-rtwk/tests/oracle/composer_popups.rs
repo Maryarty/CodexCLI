@@ -60,7 +60,7 @@ fn large_draft_search() -> Screen {
 }
 
 // ---- oracle: bottom_pane/chat_composer/history_search.rs (16 screen-level tests here; 3 state tests left to chat-nav-pane)
-// ORACLE bottom_pane/chat_composer/history_search.rs:554 vim_normal_j_k_navigate_history_at_history_boundaries kind=ui owner=chat-nav-pane
+// ORACLE bottom_pane/chat_composer/history_search.rs:568 vim_normal_j_k_navigate_history_at_history_boundaries kind=ui owner=chat-nav-pane
 /// The match highlight of Ctrl+R (`history_search_highlight_ranges`): the matched cells reversed and bold.
 /// G-new-1: rtwk's `TextArea` paints no style per range of its text (a Flutter `TextEditingController.buildTextSpan`
 /// override), so the preview cannot mark the match.
@@ -91,7 +91,7 @@ fn vim_normal_j_k_navigate_history_at_history_boundaries() {
     s.assert_row(prompt(&s), "› Ask Codex to do anything");
 }
 
-// ORACLE bottom_pane/chat_composer/history_search.rs:602 remapped_vim_normal_history_navigation_does_not_fall_back_to_j_k kind=ui owner=chat-nav-pane
+// ORACLE bottom_pane/chat_composer/history_search.rs:616 remapped_vim_normal_history_navigation_does_not_fall_back_to_j_k kind=ui owner=chat-nav-pane
 #[test]
 fn remapped_vim_normal_history_navigation_does_not_fall_back_to_j_k() {
     let mut s = Screen::build(Owner::ChatNavPane)
@@ -112,7 +112,7 @@ fn remapped_vim_normal_history_navigation_does_not_fall_back_to_j_k() {
     s.assert_row(prompt(&s), "› Ask Codex to do anything");
 }
 
-// ORACLE bottom_pane/chat_composer/history_search.rs:638 vim_normal_j_k_fall_back_to_multiline_cursor_movement kind=ui owner=chat-nav-pane
+// ORACLE bottom_pane/chat_composer/history_search.rs:652 vim_normal_j_k_fall_back_to_multiline_cursor_movement kind=ui owner=chat-nav-pane
 #[test]
 fn vim_normal_j_k_fall_back_to_multiline_cursor_movement() {
     let mut s = Screen::build(Owner::ChatNavPane)
@@ -131,7 +131,7 @@ fn vim_normal_j_k_fall_back_to_multiline_cursor_movement() {
     s.assert_cursor(2, first);
 }
 
-// ORACLE bottom_pane/chat_composer/history_search.rs:663 vim_normal_operator_motion_does_not_navigate_history kind=ui owner=chat-nav-pane
+// ORACLE bottom_pane/chat_composer/history_search.rs:677 vim_normal_operator_motion_does_not_navigate_history kind=ui owner=chat-nav-pane
 #[test]
 fn vim_normal_operator_motion_does_not_navigate_history() {
     let mut s = Screen::build(Owner::ChatNavPane)
@@ -148,7 +148,7 @@ fn vim_normal_operator_motion_does_not_navigate_history() {
     s.assert_row(prompt(&s), "› Ask Codex to do anything");
 }
 
-// ORACLE bottom_pane/chat_composer/history_search.rs:696 history_search_opens_without_previewing_latest_entry kind=ui owner=chat-nav-pane
+// ORACLE bottom_pane/chat_composer/history_search.rs:710 history_search_opens_without_previewing_latest_entry kind=ui owner=chat-nav-pane
 #[test]
 fn history_search_opens_without_previewing_latest_entry() {
     let mut s = Screen::build(Owner::ChatNavPane)
@@ -160,7 +160,7 @@ fn history_search_opens_without_previewing_latest_entry() {
     s.assert_contains("reverse-i-search:");
 }
 
-// ORACLE bottom_pane/chat_composer/history_search.rs:777 history_search_accepts_matching_entry kind=ui owner=chat-nav-pane
+// ORACLE bottom_pane/chat_composer/history_search.rs:802 history_search_accepts_matching_entry kind=ui owner=chat-nav-pane
 #[test]
 fn history_search_accepts_matching_entry() {
     let mut s = Screen::build(Owner::ChatNavPane)
@@ -177,7 +177,7 @@ fn history_search_accepts_matching_entry() {
     s.assert_absent("reverse-i-search");
 }
 
-// ORACLE bottom_pane/chat_composer/history_search.rs:815 vim_normal_history_search_preview_places_cursor_on_last_char kind=ui owner=chat-nav-pane
+// ORACLE bottom_pane/chat_composer/history_search.rs:840 vim_normal_history_search_preview_places_cursor_on_last_char kind=ui owner=chat-nav-pane
 #[test]
 fn vim_normal_history_search_preview_places_cursor_on_last_char() {
     let mut s = Screen::build(Owner::ChatNavPane)
@@ -199,7 +199,7 @@ fn vim_normal_history_search_preview_places_cursor_on_last_char() {
     s.assert_cursor(2 + "git statu".len(), prompt(&s));
 }
 
-// ORACLE bottom_pane/chat_composer/history_search.rs:844 history_search_stays_on_single_match_at_boundaries kind=ui owner=chat-nav-pane
+// ORACLE bottom_pane/chat_composer/history_search.rs:869 history_search_stays_on_single_match_at_boundaries kind=ui owner=chat-nav-pane
 #[test]
 fn history_search_stays_on_single_match_at_boundaries() {
     let mut s = Screen::build(Owner::ChatNavPane)
@@ -215,7 +215,7 @@ fn history_search_stays_on_single_match_at_boundaries() {
     s.assert_row(prompt(&s), "› Find and fix a bug in @filename");
 }
 
-// ORACLE bottom_pane/chat_composer/history_search.rs:899 history_search_footer_action_hints_are_emphasized kind=ui owner=chat-nav-pane
+// ORACLE bottom_pane/chat_composer/history_search.rs:924 history_search_footer_action_hints_are_emphasized kind=ui owner=chat-nav-pane
 #[test]
 fn history_search_footer_action_hints_are_emphasized() {
     let mut s = Screen::build(Owner::ChatNavPane)
@@ -234,7 +234,7 @@ fn history_search_footer_action_hints_are_emphasized() {
     s.assert_text_style("cancel", "dim");
 }
 
-// ORACLE bottom_pane/chat_composer/history_search.rs:976 history_search_highlights_matches_until_accepted kind=ui owner=chat-nav-pane
+// ORACLE bottom_pane/chat_composer/history_search.rs:1001 history_search_highlights_matches_until_accepted kind=ui owner=chat-nav-pane
 #[test]
 fn history_search_highlights_matches_until_accepted() {
     kit::pending(Owner::ChatNavPane, MATCH_HIGHLIGHT);
@@ -258,7 +258,7 @@ fn history_search_highlights_matches_until_accepted() {
     }
 }
 
-// ORACLE bottom_pane/chat_composer/history_search.rs:1046 history_search_esc_restores_original_draft kind=ui owner=chat-nav-pane
+// ORACLE bottom_pane/chat_composer/history_search.rs:1109 history_search_esc_restores_original_draft kind=ui owner=chat-nav-pane
 #[test]
 fn history_search_esc_restores_original_draft() {
     let mut s = Screen::build(Owner::ChatNavPane)
@@ -276,7 +276,7 @@ fn history_search_esc_restores_original_draft() {
     s.assert_cursor(4, prompt(&s));
 }
 
-// ORACLE bottom_pane/chat_composer/history_search.rs:1074 history_search_ctrl_c_restores_original_draft kind=ui owner=chat-nav-pane
+// ORACLE bottom_pane/chat_composer/history_search.rs:1137 history_search_ctrl_c_restores_original_draft kind=ui owner=chat-nav-pane
 #[test]
 fn history_search_ctrl_c_restores_original_draft() {
     let mut s = remembered_search_preview();
@@ -292,7 +292,7 @@ fn history_search_ctrl_c_restores_original_draft() {
     s.assert_cursor(4, prompt(&s));
 }
 
-// ORACLE bottom_pane/chat_composer/history_search.rs:1114 history_search_flushes_pending_first_char_before_snapshot kind=ui owner=chat-nav-pane
+// ORACLE bottom_pane/chat_composer/history_search.rs:1177 history_search_flushes_pending_first_char_before_snapshot kind=ui owner=chat-nav-pane
 #[test]
 fn history_search_flushes_pending_first_char_before_snapshot() {
     let mut s = Screen::build(Owner::ChatNavPane)
@@ -306,7 +306,7 @@ fn history_search_flushes_pending_first_char_before_snapshot() {
     // The oracle also asserts the paste burst is flushed: the burst is not in the rows.
 }
 
-// ORACLE bottom_pane/chat_composer/history_search.rs:1142 history_search_flushes_buffered_paste_before_snapshot kind=ui owner=chat-nav-pane
+// ORACLE bottom_pane/chat_composer/history_search.rs:1205 history_search_flushes_buffered_paste_before_snapshot kind=ui owner=chat-nav-pane
 #[test]
 fn history_search_flushes_buffered_paste_before_snapshot() {
     let mut s = Screen::build(Owner::ChatNavPane)
@@ -320,7 +320,7 @@ fn history_search_flushes_buffered_paste_before_snapshot() {
     // The oracle also asserts the paste burst is flushed: the burst is not in the rows.
 }
 
-// ORACLE bottom_pane/chat_composer/history_search.rs:1180 history_search_esc_resets_normal_history_navigation kind=ui owner=chat-nav-pane
+// ORACLE bottom_pane/chat_composer/history_search.rs:1243 history_search_esc_resets_normal_history_navigation kind=ui owner=chat-nav-pane
 #[test]
 fn history_search_esc_resets_normal_history_navigation() {
     let mut s = Screen::build(Owner::ChatNavPane)
@@ -337,7 +337,7 @@ fn history_search_esc_resets_normal_history_navigation() {
     s.assert_row(prompt(&s), "› newest entry");
 }
 
-// ORACLE bottom_pane/chat_composer/history_search.rs:1213 history_search_no_match_restores_preview_but_keeps_search_open kind=ui owner=chat-nav-pane
+// ORACLE bottom_pane/chat_composer/history_search.rs:1276 history_search_no_match_restores_preview_but_keeps_search_open kind=ui owner=chat-nav-pane
 #[test]
 fn history_search_no_match_restores_preview_but_keeps_search_open() {
     let mut s = Screen::build(Owner::ChatNavPane)
@@ -719,8 +719,8 @@ fn long_paths_keep_distinguishing_filenames_and_original_selection() {
     s.assert_contains("parser_beta.rs");
 }
 
-// ---- oracle: bottom_pane/mentions_v2/render_tests.rs (4 screen-level tests here; 0 state tests left to chat-nav-pane)
-// ORACLE bottom_pane/mentions_v2/render_tests.rs:50 live_picker_frame_snapshots kind=snap owner=chat-nav-pane snap=narrow_scrolled snap=one_row snap=short snap=wide
+// ---- oracle: bottom_pane/mentions_v2/render_tests.rs (5 screen-level tests here; 0 state tests left to chat-nav-pane)
+// ORACLE bottom_pane/mentions_v2/render_tests.rs:53 live_picker_frame_snapshots kind=snap owner=chat-nav-pane snap=narrow_scrolled snap=one_row snap=short snap=wide
 #[test]
 fn live_picker_frame_snapshots() {
     // The oracle renders `render_popup` alone on four canvases with twelve fixed rows (ten
@@ -756,7 +756,7 @@ fn live_picker_frame_snapshots() {
     s.assert_row(top + 16, "  enter/tab insert · esc close · ↑/↓ …");
 }
 
-// ORACLE bottom_pane/mentions_v2/render_tests.rs:76 selection_covers_the_row_and_empty_filter_clears_previous_results kind=snap owner=chat-nav-pane snap=empty_filter
+// ORACLE bottom_pane/mentions_v2/render_tests.rs:79 selection_covers_the_row_and_empty_filter_clears_previous_results kind=snap owner=chat-nav-pane snap=empty_filter
 #[test]
 fn selection_covers_the_row_and_empty_filter_clears_previous_results() {
     let mut s = Screen::build(Owner::ChatNavPane)
@@ -777,7 +777,7 @@ fn selection_covers_the_row_and_empty_filter_clears_previous_results() {
     );
 }
 
-// ORACLE bottom_pane/mentions_v2/render_tests.rs:135 filesystem_columns_use_terminal_cell_widths kind=ui owner=chat-nav-pane
+// ORACLE bottom_pane/mentions_v2/render_tests.rs:138 filesystem_columns_use_terminal_cell_widths kind=ui owner=chat-nav-pane
 #[test]
 fn filesystem_columns_use_terminal_cell_widths() {
     let mut s = Screen::build(Owner::ChatNavPane)
@@ -792,7 +792,7 @@ fn filesystem_columns_use_terminal_cell_widths() {
     s.assert_rows_ending_have_text_at("File", 12, "src/", 2);
 }
 
-// ORACLE bottom_pane/mentions_v2/render_tests.rs:166 long_mentions_leave_room_for_distinguishing_parent_paths kind=snap owner=chat-nav-pane snap=bounded_filesystem_columns_narrow snap=bounded_filesystem_columns_wide
+// ORACLE bottom_pane/mentions_v2/render_tests.rs:206 long_mentions_leave_room_for_distinguishing_parent_paths kind=snap owner=chat-nav-pane snap=bounded_filesystem_columns_narrow snap=bounded_filesystem_columns_wide
 #[test]
 fn long_mentions_leave_room_for_distinguishing_parent_paths() {
     // The oracle renders the three file rows alone, in the order `src/界.rs`, `tests/界.rs`,
@@ -832,8 +832,17 @@ fn long_mentions_leave_room_for_distinguishing_parent_paths() {
     }
 }
 
+// ORACLE bottom_pane/mentions_v2/render_tests.rs:169 fuzzy_matches_preserve_graphemes_when_truncated kind=snap owner=chat-nav-pane
+#[test]
+fn fuzzy_matches_preserve_graphemes_when_truncated() {
+    kit::pending(
+        kit::Owner::ChatNavPane,
+        "oracle 0.172 (new test, the re-pin carries no feature work): the mention popup keeps graphemes whole when a fuzzy match is truncated",
+    );
+}
+
 // ---- oracle: bottom_pane/skill_popup.rs (3 screen-level tests here; 3 state tests left to chat-nav-pane)
-// ORACLE bottom_pane/skill_popup.rs:350 scrolling_mentions_shifts_rendered_window_snapshot kind=snap owner=chat-nav-pane snap=skill_popup_scrolled
+// ORACLE bottom_pane/skill_popup.rs:399 scrolling_mentions_shifts_rendered_window_snapshot kind=snap owner=chat-nav-pane snap=skill_popup_scrolled
 #[test]
 fn scrolling_mentions_shifts_rendered_window_snapshot() {
     let mut s = Screen::build(Owner::ChatNavPane)
@@ -856,7 +865,7 @@ fn scrolling_mentions_shifts_rendered_window_snapshot() {
     s.assert_style(36, top + 8, "bold reversed");
 }
 
-// ORACLE bottom_pane/skill_popup.rs:361 category_tags_distinguish_mentions_when_descriptions_hide kind=snap owner=chat-nav-pane snap=skill_popup_category_tags
+// ORACLE bottom_pane/skill_popup.rs:410 category_tags_distinguish_mentions_when_descriptions_hide kind=snap owner=chat-nav-pane snap=skill_popup_category_tags
 #[test]
 fn category_tags_distinguish_mentions_when_descriptions_hide() {
     for (name, width) in [("Shared", 32), ("Shared", 72)] {
@@ -876,7 +885,7 @@ fn category_tags_distinguish_mentions_when_descriptions_hide() {
     }
 }
 
-// ORACLE bottom_pane/skill_popup.rs:387 lowercase_expansion_preserves_match_ranking_and_highlighting kind=snap owner=chat-nav-pane snap=skill_popup_lowercase_expansion
+// ORACLE bottom_pane/skill_popup.rs:436 lowercase_expansion_preserves_match_ranking_and_highlighting kind=snap owner=chat-nav-pane snap=skill_popup_lowercase_expansion
 #[test]
 fn lowercase_expansion_preserves_match_ranking_and_highlighting() {
     kit::na(

@@ -38,7 +38,7 @@ fn row_of(s: &Screen, text: &str) -> usize {
 }
 
 // ---- oracle: chatwidget/tests/plan_mode.rs (40 screen-level tests here; 21 state tests left to chat-live)
-// ORACLE chatwidget/tests/plan_mode.rs:68 plan_draft_footer_snapshot kind=snap owner=chat-live snap=plan_draft_footer
+// ORACLE chatwidget/tests/plan_mode.rs:71 plan_draft_footer_snapshot kind=snap owner=chat-live snap=plan_draft_footer
 #[test]
 fn plan_draft_footer_snapshot() {
     let mut s = Screen::build(Owner::ChatLive)
@@ -51,7 +51,7 @@ fn plan_draft_footer_snapshot() {
         .assert();
 }
 
-// ORACLE chatwidget/tests/plan_mode.rs:84 plan_implementation_popup_snapshot kind=snap owner=chat-live snap=plan_implementation_popup
+// ORACLE chatwidget/tests/plan_mode.rs:87 plan_implementation_popup_snapshot kind=snap owner=chat-live snap=plan_implementation_popup
 #[test]
 fn plan_implementation_popup_snapshot() {
     let mut s = Screen::build(Owner::ChatLive)
@@ -64,7 +64,7 @@ fn plan_implementation_popup_snapshot() {
         .assert();
 }
 
-// ORACLE chatwidget/tests/plan_mode.rs:94 plan_implementation_popup_context_usage_snapshot kind=snap owner=chat-live snap=plan_implementation_popup_context_usage
+// ORACLE chatwidget/tests/plan_mode.rs:97 plan_implementation_popup_context_usage_snapshot kind=snap owner=chat-live snap=plan_implementation_popup_context_usage
 #[test]
 fn plan_implementation_popup_context_usage_snapshot() {
     let mut s = Screen::build(Owner::ChatLive)
@@ -78,7 +78,7 @@ fn plan_implementation_popup_context_usage_snapshot() {
         .assert();
 }
 
-// ORACLE chatwidget/tests/plan_mode.rs:107 plan_implementation_popup_yes_emits_submit_message_event kind=ui owner=chat-live
+// ORACLE chatwidget/tests/plan_mode.rs:110 plan_implementation_popup_yes_emits_submit_message_event kind=ui owner=chat-live
 #[test]
 fn plan_implementation_popup_yes_emits_submit_message_event() {
     kit::na(
@@ -87,7 +87,7 @@ fn plan_implementation_popup_yes_emits_submit_message_event() {
     );
 }
 
-// ORACLE chatwidget/tests/plan_mode.rs:130 plan_implementation_popup_clear_context_emits_clear_submit_event kind=ui owner=chat-live
+// ORACLE chatwidget/tests/plan_mode.rs:133 plan_implementation_popup_clear_context_emits_clear_submit_event kind=ui owner=chat-live
 #[test]
 fn plan_implementation_popup_clear_context_emits_clear_submit_event() {
     kit::na(
@@ -96,7 +96,7 @@ fn plan_implementation_popup_clear_context_emits_clear_submit_event() {
     );
 }
 
-// ORACLE chatwidget/tests/plan_mode.rs:233 reasoning_selection_in_plan_mode_opens_scope_prompt_event kind=ui owner=chat-live
+// ORACLE chatwidget/tests/plan_mode.rs:236 reasoning_selection_in_plan_mode_opens_scope_prompt_event kind=ui owner=chat-live
 #[test]
 fn reasoning_selection_in_plan_mode_opens_scope_prompt_event() {
     kit::na(
@@ -105,7 +105,7 @@ fn reasoning_selection_in_plan_mode_opens_scope_prompt_event() {
     );
 }
 
-// ORACLE chatwidget/tests/plan_mode.rs:260 reasoning_selection_in_plan_mode_without_effort_change_does_not_open_scope_prompt_event kind=ui owner=chat-live
+// ORACLE chatwidget/tests/plan_mode.rs:263 reasoning_selection_in_plan_mode_without_effort_change_does_not_open_scope_prompt_event kind=ui owner=chat-live
 #[test]
 fn reasoning_selection_in_plan_mode_without_effort_change_does_not_open_scope_prompt_event() {
     kit::na(
@@ -114,7 +114,7 @@ fn reasoning_selection_in_plan_mode_without_effort_change_does_not_open_scope_pr
     );
 }
 
-// ORACLE chatwidget/tests/plan_mode.rs:288 reasoning_selection_in_plan_mode_matching_plan_effort_but_different_global_opens_scope_prompt kind=ui owner=chat-live
+// ORACLE chatwidget/tests/plan_mode.rs:291 reasoning_selection_in_plan_mode_matching_plan_effort_but_different_global_opens_scope_prompt kind=ui owner=chat-live
 #[test]
 fn reasoning_selection_in_plan_mode_matching_plan_effort_but_different_global_opens_scope_prompt() {
     kit::na(
@@ -123,7 +123,7 @@ fn reasoning_selection_in_plan_mode_matching_plan_effort_but_different_global_op
     );
 }
 
-// ORACLE chatwidget/tests/plan_mode.rs:319 reasoning_shortcut_in_plan_mode_updates_plan_override_without_prompt_or_persist kind=ui owner=chat-live
+// ORACLE chatwidget/tests/plan_mode.rs:322 reasoning_shortcut_in_plan_mode_updates_plan_override_without_prompt_or_persist kind=ui owner=chat-live
 #[test]
 fn reasoning_shortcut_in_plan_mode_updates_plan_override_without_prompt_or_persist() {
     kit::na(
@@ -132,7 +132,7 @@ fn reasoning_shortcut_in_plan_mode_updates_plan_override_without_prompt_or_persi
     );
 }
 
-// ORACLE chatwidget/tests/plan_mode.rs:366 advanced_reasoning_selection_in_plan_mode_uses_expected_scope kind=ui owner=chat-live
+// ORACLE chatwidget/tests/plan_mode.rs:369 advanced_reasoning_selection_in_plan_mode_uses_expected_scope kind=ui owner=chat-live
 #[test]
 fn advanced_reasoning_selection_in_plan_mode_uses_expected_scope() {
     kit::na(
@@ -219,7 +219,7 @@ fn choose_medium_reasoning(s: &mut Screen) {
     s.assert_contains("Choose where to apply medium reasoning.");
 }
 
-// ORACLE chatwidget/tests/plan_mode.rs:412 plan_mode_reasoning_override_is_marked_current_in_reasoning_popup kind=ui owner=chat-live
+// ORACLE chatwidget/tests/plan_mode.rs:415 plan_mode_reasoning_override_is_marked_current_in_reasoning_popup kind=ui owner=chat-live
 #[test]
 fn plan_mode_reasoning_override_is_marked_current_in_reasoning_popup() {
     let s = plan_reasoning_picker(true);
@@ -227,7 +227,7 @@ fn plan_mode_reasoning_override_is_marked_current_in_reasoning_popup() {
     s.assert_absent("High (current)");
 }
 
-// ORACLE chatwidget/tests/plan_mode.rs:435 reasoning_selection_in_plan_mode_model_switch_does_not_open_scope_prompt_event kind=ui owner=chat-live
+// ORACLE chatwidget/tests/plan_mode.rs:438 reasoning_selection_in_plan_mode_model_switch_does_not_open_scope_prompt_event kind=ui owner=chat-live
 #[test]
 fn reasoning_selection_in_plan_mode_model_switch_does_not_open_scope_prompt_event() {
     kit::na(
@@ -236,7 +236,7 @@ fn reasoning_selection_in_plan_mode_model_switch_does_not_open_scope_prompt_even
     );
 }
 
-// ORACLE chatwidget/tests/plan_mode.rs:461 plan_reasoning_scope_popup_all_modes_persists_global_and_plan_override kind=ui owner=chat-live
+// ORACLE chatwidget/tests/plan_mode.rs:464 plan_reasoning_scope_popup_all_modes_persists_global_and_plan_override kind=ui owner=chat-live
 #[test]
 fn plan_reasoning_scope_popup_all_modes_persists_global_and_plan_override() {
     kit::na(
@@ -245,7 +245,7 @@ fn plan_reasoning_scope_popup_all_modes_persists_global_and_plan_override() {
     );
 }
 
-// ORACLE chatwidget/tests/plan_mode.rs:618 plan_reasoning_scope_popup_mentions_selected_reasoning kind=ui owner=chat-live
+// ORACLE chatwidget/tests/plan_mode.rs:621 plan_reasoning_scope_popup_mentions_selected_reasoning kind=ui owner=chat-live
 #[test]
 fn plan_reasoning_scope_popup_mentions_selected_reasoning() {
     let mut s = plan_reasoning_picker(true);
@@ -256,7 +256,7 @@ fn plan_reasoning_scope_popup_mentions_selected_reasoning() {
     s.assert_contains_unwrapped("user-chosen Plan override (low)");
 }
 
-// ORACLE chatwidget/tests/plan_mode.rs:640 plan_reasoning_scope_popup_mentions_built_in_plan_default_when_no_override kind=ui owner=chat-live
+// ORACLE chatwidget/tests/plan_mode.rs:643 plan_reasoning_scope_popup_mentions_built_in_plan_default_when_no_override kind=ui owner=chat-live
 #[test]
 fn plan_reasoning_scope_popup_mentions_built_in_plan_default_when_no_override() {
     let mut s = plan_reasoning_picker(false);
@@ -443,7 +443,7 @@ fn an_older_plan_save_cannot_replace_a_newer_acknowledged_choice() {
     s.assert_last_request_has("thread/settings/update", r#""reasoning_effort":"high""#);
 }
 
-// ORACLE chatwidget/tests/plan_mode.rs:657 plan_reasoning_scope_popup_plan_only_does_not_update_all_modes_reasoning kind=ui owner=chat-live
+// ORACLE chatwidget/tests/plan_mode.rs:660 plan_reasoning_scope_popup_plan_only_does_not_update_all_modes_reasoning kind=ui owner=chat-live
 #[test]
 fn plan_reasoning_scope_popup_plan_only_does_not_update_all_modes_reasoning() {
     kit::na(
@@ -452,7 +452,7 @@ fn plan_reasoning_scope_popup_plan_only_does_not_update_all_modes_reasoning() {
     );
 }
 
-// ORACLE chatwidget/tests/plan_mode.rs:680 submit_user_message_with_mode_errors_when_mode_changes_during_running_turn kind=ui owner=chat-live
+// ORACLE chatwidget/tests/plan_mode.rs:683 submit_user_message_with_mode_errors_when_mode_changes_during_running_turn kind=ui owner=chat-live
 #[test]
 fn submit_user_message_with_mode_errors_when_mode_changes_during_running_turn() {
     kit::na(
@@ -461,7 +461,7 @@ fn submit_user_message_with_mode_errors_when_mode_changes_during_running_turn() 
     );
 }
 
-// ORACLE chatwidget/tests/plan_mode.rs:708 submit_user_message_blocks_when_thread_model_is_unavailable kind=ui owner=chat-live
+// ORACLE chatwidget/tests/plan_mode.rs:711 submit_user_message_blocks_when_thread_model_is_unavailable kind=ui owner=chat-live
 #[test]
 fn submit_user_message_blocks_when_thread_model_is_unavailable() {
     let mut s = Screen::build(Owner::ChatLive).live().open();
@@ -474,7 +474,7 @@ fn submit_user_message_blocks_when_thread_model_is_unavailable() {
     s.assert_composer("hello");
 }
 
-// ORACLE chatwidget/tests/plan_mode.rs:788 plan_implementation_popup_skips_replayed_turn_complete kind=ui owner=chat-live
+// ORACLE chatwidget/tests/plan_mode.rs:791 plan_implementation_popup_skips_replayed_turn_complete kind=ui owner=chat-live
 #[test]
 fn plan_implementation_popup_skips_replayed_turn_complete() {
     let s = Screen::build(Owner::ChatLive)
@@ -484,7 +484,7 @@ fn plan_implementation_popup_skips_replayed_turn_complete() {
     s.assert_absent(PLAN_TITLE);
 }
 
-// ORACLE chatwidget/tests/plan_mode.rs:828 plan_implementation_popup_shows_once_when_replay_precedes_live_turn_complete kind=ui owner=chat-live
+// ORACLE chatwidget/tests/plan_mode.rs:831 plan_implementation_popup_shows_once_when_replay_precedes_live_turn_complete kind=ui owner=chat-live
 #[test]
 fn plan_implementation_popup_shows_once_when_replay_precedes_live_turn_complete() {
     let mut s = Screen::build(Owner::ChatLive)
@@ -501,7 +501,7 @@ fn plan_implementation_popup_shows_once_when_replay_precedes_live_turn_complete(
     s.assert_absent(PLAN_TITLE);
 }
 
-// ORACLE chatwidget/tests/plan_mode.rs:905 plan_implementation_popup_skips_when_messages_queued kind=ui owner=chat-live
+// ORACLE chatwidget/tests/plan_mode.rs:908 plan_implementation_popup_skips_when_messages_queued kind=ui owner=chat-live
 #[test]
 fn plan_implementation_popup_skips_when_messages_queued() {
     let mut s = Screen::build(Owner::ChatLive)
@@ -514,7 +514,7 @@ fn plan_implementation_popup_skips_when_messages_queued() {
     s.assert_absent(PLAN_TITLE);
 }
 
-// ORACLE chatwidget/tests/plan_mode.rs:928 plan_implementation_popup_skips_without_proposed_plan kind=ui owner=chat-live
+// ORACLE chatwidget/tests/plan_mode.rs:931 plan_implementation_popup_skips_without_proposed_plan kind=ui owner=chat-live
 #[test]
 fn plan_implementation_popup_skips_without_proposed_plan() {
     let mut s = Screen::build(Owner::ChatLive)
@@ -525,7 +525,7 @@ fn plan_implementation_popup_skips_without_proposed_plan() {
     s.assert_absent(PLAN_TITLE);
 }
 
-// ORACLE chatwidget/tests/plan_mode.rs:955 plan_implementation_popup_shows_after_proposed_plan_output kind=ui owner=chat-live
+// ORACLE chatwidget/tests/plan_mode.rs:958 plan_implementation_popup_shows_after_proposed_plan_output kind=ui owner=chat-live
 #[test]
 fn plan_implementation_popup_shows_after_proposed_plan_output() {
     let mut s = Screen::build(Owner::ChatLive)
@@ -536,7 +536,7 @@ fn plan_implementation_popup_shows_after_proposed_plan_output() {
     s.assert_contains(PLAN_TITLE);
 }
 
-// ORACLE chatwidget/tests/plan_mode.rs:977 plan_implementation_popup_skips_when_steer_follows_proposed_plan kind=ui owner=chat-live
+// ORACLE chatwidget/tests/plan_mode.rs:980 plan_implementation_popup_skips_when_steer_follows_proposed_plan kind=ui owner=chat-live
 #[test]
 fn plan_implementation_popup_skips_when_steer_follows_proposed_plan() {
     let mut s = Screen::build(Owner::ChatLive)
@@ -549,7 +549,7 @@ fn plan_implementation_popup_skips_when_steer_follows_proposed_plan() {
     s.assert_absent(PLAN_TITLE);
 }
 
-// ORACLE chatwidget/tests/plan_mode.rs:1020 plan_implementation_popup_shows_after_new_plan_follows_steer kind=ui owner=chat-live
+// ORACLE chatwidget/tests/plan_mode.rs:1023 plan_implementation_popup_shows_after_new_plan_follows_steer kind=ui owner=chat-live
 #[test]
 fn plan_implementation_popup_shows_after_new_plan_follows_steer() {
     let mut s = Screen::build(Owner::ChatLive)
@@ -641,7 +641,7 @@ fn other_conversation_reply(s: &mut Screen, method: &str) {
     );
 }
 
-// ORACLE chatwidget/tests/plan_mode.rs:1067 plan_implementation_popup_skips_when_rate_limit_prompt_pending kind=ui owner=chat-live
+// ORACLE chatwidget/tests/plan_mode.rs:1070 plan_implementation_popup_skips_when_rate_limit_prompt_pending kind=ui owner=chat-live
 #[test]
 fn plan_implementation_popup_skips_when_rate_limit_prompt_pending() {
     for (held, action) in [(true, "esc"), (false, "enter")] {
@@ -840,7 +840,7 @@ fn rate_offer_lifetime_ends_with_the_connection_or_account() {
     }
 }
 
-// ORACLE chatwidget/tests/plan_mode.rs:1298 enter_submits_when_plan_stream_is_not_active kind=ui owner=chat-live
+// ORACLE chatwidget/tests/plan_mode.rs:1304 enter_submits_when_plan_stream_is_not_active kind=ui owner=chat-live
 #[test]
 fn enter_submits_when_plan_stream_is_not_active() {
     kit::na(
@@ -849,7 +849,7 @@ fn enter_submits_when_plan_stream_is_not_active() {
     );
 }
 
-// ORACLE chatwidget/tests/plan_mode.rs:1319 collab_mode_shift_tab_cycles_only_when_idle kind=ui owner=chat-live
+// ORACLE chatwidget/tests/plan_mode.rs:1325 collab_mode_shift_tab_cycles_only_when_idle kind=ui owner=chat-live
 #[test]
 fn collab_mode_shift_tab_cycles_only_when_idle() {
     kit::na(
@@ -858,7 +858,7 @@ fn collab_mode_shift_tab_cycles_only_when_idle() {
     );
 }
 
-// ORACLE chatwidget/tests/plan_mode.rs:1338 mode_switch_surfaces_model_change_notification_when_effective_model_changes kind=ui owner=chat-live
+// ORACLE chatwidget/tests/plan_mode.rs:1344 mode_switch_surfaces_model_change_notification_when_effective_model_changes kind=ui owner=chat-live
 #[test]
 fn mode_switch_surfaces_model_change_notification_when_effective_model_changes() {
     let mut s = mode_switch_session("gpt-5.6-luna");
@@ -886,7 +886,7 @@ fn mode_switch_surfaces_model_change_notification_when_effective_model_changes()
     }
 }
 
-// ORACLE chatwidget/tests/plan_mode.rs:1377 mode_switch_surfaces_reasoning_change_notification_when_model_stays_same kind=ui owner=chat-live
+// ORACLE chatwidget/tests/plan_mode.rs:1383 mode_switch_surfaces_reasoning_change_notification_when_model_stays_same kind=ui owner=chat-live
 #[test]
 fn mode_switch_surfaces_reasoning_change_notification_when_model_stays_same() {
     let mut s = mode_switch_session("gpt-5.6-terra");
@@ -908,7 +908,7 @@ fn mode_switch_session(plan_model: &str) -> Screen {
     s
 }
 
-// ORACLE chatwidget/tests/plan_mode.rs:1416 plan_slash_command_with_args_submits_prompt_in_plan_mode kind=ui owner=chat-live
+// ORACLE chatwidget/tests/plan_mode.rs:1422 plan_slash_command_with_args_submits_prompt_in_plan_mode kind=ui owner=chat-live
 #[test]
 fn plan_slash_command_with_args_submits_prompt_in_plan_mode() {
     kit::na(
@@ -917,7 +917,7 @@ fn plan_slash_command_with_args_submits_prompt_in_plan_mode() {
     );
 }
 
-// ORACLE chatwidget/tests/plan_mode.rs:1442 plan_slash_command_with_hidden_shell_paste_submits_literal_prompt kind=ui owner=chat-live
+// ORACLE chatwidget/tests/plan_mode.rs:1448 plan_slash_command_with_hidden_shell_paste_submits_literal_prompt kind=ui owner=chat-live
 #[test]
 fn plan_slash_command_with_hidden_shell_paste_submits_literal_prompt() {
     let payload = hidden_shell_payload();
@@ -931,7 +931,7 @@ fn plan_slash_command_with_hidden_shell_paste_submits_literal_prompt() {
     s.assert_absent("/plan");
 }
 
-// ORACLE chatwidget/tests/plan_mode.rs:1453 plan_slash_command_with_hidden_shell_paste_rejected_image_remains_literal kind=ui owner=chat-live
+// ORACLE chatwidget/tests/plan_mode.rs:1459 plan_slash_command_with_hidden_shell_paste_rejected_image_remains_literal kind=ui owner=chat-live
 #[test]
 fn plan_slash_command_with_hidden_shell_paste_rejected_image_remains_literal() {
     let payload = hidden_shell_payload();
@@ -942,7 +942,7 @@ fn plan_slash_command_with_hidden_shell_paste_rejected_image_remains_literal() {
     s.keys("enter");
 }
 
-// ORACLE chatwidget/tests/plan_mode.rs:1476 plan_slash_command_with_hidden_shell_paste_unavailable_model_remains_literal kind=ui owner=chat-live
+// ORACLE chatwidget/tests/plan_mode.rs:1482 plan_slash_command_with_hidden_shell_paste_unavailable_model_remains_literal kind=ui owner=chat-live
 #[test]
 fn plan_slash_command_with_hidden_shell_paste_unavailable_model_remains_literal() {
     let payload = hidden_shell_payload();
@@ -952,7 +952,7 @@ fn plan_slash_command_with_hidden_shell_paste_unavailable_model_remains_literal(
     s.keys("enter");
 }
 
-// ORACLE chatwidget/tests/plan_mode.rs:1491 plan_slash_command_with_hidden_shell_paste_queued_during_turn_submits_literal_prompt kind=ui owner=chat-live
+// ORACLE chatwidget/tests/plan_mode.rs:1497 plan_slash_command_with_hidden_shell_paste_queued_during_turn_submits_literal_prompt kind=ui owner=chat-live
 #[test]
 fn plan_slash_command_with_hidden_shell_paste_queued_during_turn_submits_literal_prompt() {
     let payload = hidden_shell_payload();
@@ -963,7 +963,7 @@ fn plan_slash_command_with_hidden_shell_paste_queued_during_turn_submits_literal
     s.feed(TURN_DONE);
 }
 
-// ORACLE chatwidget/tests/plan_mode.rs:1512 plan_slash_command_with_hidden_shell_paste_queued_before_session_submits_literal_prompt kind=ui owner=chat-live
+// ORACLE chatwidget/tests/plan_mode.rs:1518 plan_slash_command_with_hidden_shell_paste_queued_before_session_submits_literal_prompt kind=ui owner=chat-live
 #[test]
 fn plan_slash_command_with_hidden_shell_paste_queued_before_session_submits_literal_prompt() {
     let payload = hidden_shell_payload();
@@ -977,7 +977,7 @@ fn plan_slash_command_with_hidden_shell_paste_queued_before_session_submits_lite
     s.assert_contains("Plan mode");
 }
 
-// ORACLE chatwidget/tests/plan_mode.rs:1579 vim_mode_default_enabled_starts_composer_in_insert_mode kind=ui owner=chat-live
+// ORACLE chatwidget/tests/plan_mode.rs:1585 vim_mode_default_enabled_starts_composer_in_insert_mode kind=ui owner=chat-live
 #[test]
 fn vim_mode_default_enabled_starts_composer_in_insert_mode() {
     let mut s = Screen::build(Owner::ChatLive)
@@ -989,7 +989,7 @@ fn vim_mode_default_enabled_starts_composer_in_insert_mode() {
     s.assert_has_row("› xx");
 }
 
-// ORACLE chatwidget/tests/plan_mode.rs:1686 collab_mode_is_sent_after_enabling kind=ui owner=chat-live
+// ORACLE chatwidget/tests/plan_mode.rs:1692 collab_mode_is_sent_after_enabling kind=ui owner=chat-live
 #[test]
 fn collab_mode_is_sent_after_enabling() {
     kit::na(
@@ -998,7 +998,7 @@ fn collab_mode_is_sent_after_enabling() {
     );
 }
 
-// ORACLE chatwidget/tests/plan_mode.rs:1710 collab_mode_applies_default_preset kind=ui owner=chat-live
+// ORACLE chatwidget/tests/plan_mode.rs:1716 collab_mode_applies_default_preset kind=ui owner=chat-live
 #[test]
 fn collab_mode_applies_default_preset() {
     kit::na(
@@ -1007,7 +1007,7 @@ fn collab_mode_applies_default_preset() {
     );
 }
 
-// ORACLE chatwidget/tests/plan_mode.rs:1736 plan_update_renders_history_cell kind=ui owner=chat-live
+// ORACLE chatwidget/tests/plan_mode.rs:1742 plan_update_renders_history_cell kind=ui owner=chat-live
 #[test]
 fn plan_update_renders_history_cell() {
     let s = Screen::build(Owner::ChatLive)
@@ -1020,7 +1020,7 @@ fn plan_update_renders_history_cell() {
     s.assert_contains("Write tests");
 }
 
-// ---- oracle: chatwidget/tests/replay_render_tests.rs (1 screen-level tests here; 0 state tests left to chat-live)
+// ---- oracle: chatwidget/tests/replay_render_tests.rs (2 screen-level tests here; 0 state tests left to chat-live)
 // ORACLE chatwidget/tests/replay_render_tests.rs:7 completed_replay_preserves_messages_and_draft_across_reconstruction kind=snap owner=chat-live
 #[test]
 fn completed_replay_preserves_messages_and_draft_across_reconstruction() {
@@ -1034,4 +1034,13 @@ fn completed_replay_preserves_messages_and_draft_across_reconstruction() {
     second.paste("Unsent draft");
     second.feed(REPLAY_MESSAGES);
     second.assert_same_rows(&first.shot());
+}
+
+// ORACLE chatwidget/tests/replay_render_tests.rs:47 hidden_cloud_reply_preserves_only_this_turns_committed_notification kind=snap owner=chat-live
+#[test]
+fn hidden_cloud_reply_preserves_only_this_turns_committed_notification() {
+    kit::pending(
+        kit::Owner::ChatLive,
+        "oracle 0.172 (new test, the re-pin carries no feature work): replay: a hidden cloud reply keeps only this turn's committed notification",
+    );
 }

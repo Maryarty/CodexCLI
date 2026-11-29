@@ -207,7 +207,7 @@ fn slash_copy_picker_remains_available_from_parent_owned_threads() {
     s.assert_no_turn();
 }
 
-// ORACLE chatwidget/tests/slash_commands.rs:2383 slash_copy_reports_when_no_agent_response_exists kind=snap owner=chat-nav-pane snap=slash_copy_no_output_info_message
+// ORACLE chatwidget/tests/slash_commands.rs:2384 slash_copy_reports_when_no_agent_response_exists kind=snap owner=chat-nav-pane snap=slash_copy_no_output_info_message
 #[test]
 fn slash_copy_reports_when_no_agent_response_exists() {
     let mut s = Screen::build(Owner::ChatNavPane).size(80, 24).live().open();
@@ -217,7 +217,7 @@ fn slash_copy_reports_when_no_agent_response_exists() {
     s.assert_no_turn();
 }
 
-// ORACLE chatwidget/tests/slash_commands.rs:2400 slash_export_opens_destination_picker kind=snap owner=chat-nav-pane snap=slash_export_completion_message snap=slash_export_destination_picker snap=slash_export_filename_prompt
+// ORACLE chatwidget/tests/slash_commands.rs:2401 slash_export_opens_destination_picker kind=snap owner=chat-nav-pane snap=slash_export_completion_message snap=slash_export_destination_picker snap=slash_export_filename_prompt
 #[test]
 fn slash_export_opens_destination_picker() {
     let screen = |height: u16| {
@@ -278,7 +278,7 @@ fn slash_export_opens_destination_picker() {
     s.assert_contains("■ Copy failed: clipboard unavailable");
 }
 
-// ORACLE chatwidget/tests/slash_commands.rs:2434 copy_action_reports_when_no_agent_response_exists kind=ui owner=chat-nav-pane
+// ORACLE chatwidget/tests/slash_commands.rs:2435 copy_action_reports_when_no_agent_response_exists kind=ui owner=chat-nav-pane
 #[test]
 fn copy_action_reports_when_no_agent_response_exists() {
     let mut s = Screen::build(Owner::ChatNavPane).size(80, 24).live().open();
@@ -286,7 +286,7 @@ fn copy_action_reports_when_no_agent_response_exists() {
     s.assert_contains("No agent response to copy");
 }
 
-// ORACLE chatwidget/tests/slash_commands.rs:2450 keymap_capture_can_capture_current_copy_shortcut kind=ui owner=chat-nav-pane
+// ORACLE chatwidget/tests/slash_commands.rs:2451 keymap_capture_can_capture_current_copy_shortcut kind=ui owner=chat-nav-pane
 #[test]
 fn keymap_capture_can_capture_current_copy_shortcut() {
     let mut s = Screen::build(Owner::ChatNavPane)
@@ -300,7 +300,7 @@ fn keymap_capture_can_capture_current_copy_shortcut() {
     s.assert_absent("No agent response to copy");
 }
 
-// ORACLE chatwidget/tests/slash_commands.rs:2483 slash_keymap_capture_can_capture_app_shortcuts kind=ui owner=chat-nav-pane
+// ORACLE chatwidget/tests/slash_commands.rs:2484 slash_keymap_capture_can_capture_app_shortcuts kind=ui owner=chat-nav-pane
 #[test]
 fn slash_keymap_capture_can_capture_app_shortcuts() {
     kit::na(
@@ -309,7 +309,7 @@ fn slash_keymap_capture_can_capture_app_shortcuts() {
     );
 }
 
-// ORACLE chatwidget/tests/slash_commands.rs:2515 slash_keymap_debug_opens_keypress_inspector kind=ui owner=chat-nav-pane
+// ORACLE chatwidget/tests/slash_commands.rs:2516 slash_keymap_debug_opens_keypress_inspector kind=ui owner=chat-nav-pane
 #[test]
 fn slash_keymap_debug_opens_keypress_inspector() {
     let mut s = Screen::build(Owner::ChatNavPane)
@@ -326,7 +326,7 @@ fn slash_keymap_debug_opens_keypress_inspector() {
     // The oracle asserts no transcript message and no core op: not checked here beyond the inspector rows.
 }
 
-// ORACLE chatwidget/tests/slash_commands.rs:2534 slash_keymap_debug_can_inspect_app_shortcuts kind=ui owner=chat-nav-pane
+// ORACLE chatwidget/tests/slash_commands.rs:2535 slash_keymap_debug_can_inspect_app_shortcuts kind=ui owner=chat-nav-pane
 #[test]
 fn slash_keymap_debug_can_inspect_app_shortcuts() {
     let mut s = Screen::build(Owner::ChatNavPane)
@@ -343,7 +343,7 @@ fn slash_keymap_debug_can_inspect_app_shortcuts() {
     s.assert_contains("global.open_external_editor (Open External Editor)");
 }
 
-// ORACLE chatwidget/tests/slash_commands.rs:2561 slash_keymap_invalid_args_show_usage kind=ui owner=chat-nav-pane
+// ORACLE chatwidget/tests/slash_commands.rs:2573 slash_keymap_invalid_args_show_usage kind=ui owner=chat-nav-pane
 #[test]
 fn slash_keymap_invalid_args_show_usage() {
     let mut s = Screen::build(Owner::ChatNavPane).size(80, 24).live().open();
@@ -358,7 +358,7 @@ fn slash_keymap_invalid_args_show_usage() {
     s.assert_composer("/keymap nope");
 }
 
-// ORACLE chatwidget/tests/slash_commands.rs:2581 copy_shortcut_can_be_remapped kind=ui owner=chat-nav-pane
+// ORACLE chatwidget/tests/slash_commands.rs:2593 copy_shortcut_can_be_remapped kind=ui owner=chat-nav-pane
 #[test]
 fn copy_shortcut_can_be_remapped() {
     let image_requests = |screen: &Screen| {
@@ -404,7 +404,7 @@ fn copy_shortcut_can_be_remapped() {
     }
 }
 
-// ORACLE chatwidget/tests/slash_commands.rs:2653 legacy_image_paste_ignores_buffered_press_until_other_input kind=ui owner=chat-nav-pane
+// ORACLE chatwidget/tests/slash_commands.rs:2665 legacy_image_paste_ignores_buffered_press_until_other_input kind=ui owner=chat-nav-pane
 #[test]
 fn legacy_image_paste_ignores_buffered_press_until_other_input() {
     kit::na(
@@ -413,7 +413,7 @@ fn legacy_image_paste_ignores_buffered_press_until_other_input() {
     );
 }
 
-// ORACLE chatwidget/tests/slash_commands.rs:2688 copy_shortcut_submits_markdown_and_reports_completion_once kind=snap owner=chat-nav-pane
+// ORACLE chatwidget/tests/slash_commands.rs:2700 copy_shortcut_submits_markdown_and_reports_completion_once kind=snap owner=chat-nav-pane
 #[test]
 fn copy_shortcut_submits_markdown_and_reports_completion_once() {
     let markdown = "# Heading\n\n**A response**";
@@ -435,7 +435,7 @@ fn copy_shortcut_submits_markdown_and_reports_completion_once() {
     s.assert_no_turn();
 }
 
-// ORACLE chatwidget/tests/slash_commands.rs:2816 queued_menu_slash_keeps_agent_turn_complete_notification kind=ui owner=chat-nav-pane
+// ORACLE chatwidget/tests/slash_commands.rs:2828 queued_menu_slash_keeps_agent_turn_complete_notification kind=ui owner=chat-nav-pane
 #[test]
 fn queued_menu_slash_keeps_agent_turn_complete_notification() {
     // the terminal is not focused when the turn ends (the oracle's notification is sent then)
@@ -462,7 +462,7 @@ fn queued_menu_slash_keeps_agent_turn_complete_notification() {
     kit::assert_rows_are(&s.notifications(), &["Agent turn complete: done"]);
 }
 
-// ORACLE chatwidget/tests/slash_commands.rs:2833 slash_stop_submits_background_terminal_cleanup kind=ui owner=chat-nav-pane
+// ORACLE chatwidget/tests/slash_commands.rs:2845 slash_stop_submits_background_terminal_cleanup kind=ui owner=chat-nav-pane
 #[test]
 fn slash_stop_submits_background_terminal_cleanup() {
     let mut s = Screen::build(Owner::ChatNavPane).size(80, 24).live().open();
@@ -473,7 +473,7 @@ fn slash_stop_submits_background_terminal_cleanup() {
     s.assert_clean_terminals_sent();
 }
 
-// ORACLE chatwidget/tests/slash_commands.rs:2858 slash_new_with_name_requests_named_session kind=ui owner=chat-nav-pane
+// ORACLE chatwidget/tests/slash_commands.rs:2870 slash_new_with_name_requests_named_session kind=ui owner=chat-nav-pane
 #[test]
 fn slash_new_with_name_requests_named_session() {
     kit::na(
@@ -482,7 +482,7 @@ fn slash_new_with_name_requests_named_session() {
     );
 }
 
-// ORACLE chatwidget/tests/slash_commands.rs:2876 slash_clear_with_name_requests_named_session kind=ui owner=chat-nav-pane
+// ORACLE chatwidget/tests/slash_commands.rs:2888 slash_clear_with_name_requests_named_session kind=ui owner=chat-nav-pane
 #[test]
 fn slash_clear_with_name_requests_named_session() {
     kit::na(
@@ -491,7 +491,7 @@ fn slash_clear_with_name_requests_named_session() {
     );
 }
 
-// ORACLE chatwidget/tests/slash_commands.rs:2894 slash_clear_after_ctrl_c_keeps_stashed_draft_recallable kind=ui owner=chat-nav-pane
+// ORACLE chatwidget/tests/slash_commands.rs:2906 slash_clear_after_ctrl_c_keeps_stashed_draft_recallable kind=ui owner=chat-nav-pane
 #[test]
 fn slash_clear_after_ctrl_c_keeps_stashed_draft_recallable() {
     let mut s = Screen::build(Owner::ChatNavPane).size(80, 24).live().open();
@@ -510,7 +510,7 @@ fn slash_clear_after_ctrl_c_keeps_stashed_draft_recallable() {
     s.assert_composer("ok");
 }
 
-// ORACLE chatwidget/tests/slash_commands.rs:2926 slash_clear_is_disabled_while_task_running kind=ui owner=chat-nav-pane
+// ORACLE chatwidget/tests/slash_commands.rs:2938 slash_clear_is_disabled_while_task_running kind=ui owner=chat-nav-pane
 #[test]
 fn slash_clear_is_disabled_while_task_running() {
     let mut s = Screen::build(Owner::ChatNavPane).script(RUNNING).open();
@@ -572,7 +572,7 @@ fn dialog(s: &Screen, rows: &[&str]) {
     }
 }
 
-// ORACLE chatwidget/tests/slash_commands.rs:2947 slash_archive_cancellation_keeps_task_running kind=ui owner=chat-nav-pane
+// ORACLE chatwidget/tests/slash_commands.rs:2959 slash_archive_cancellation_keeps_task_running kind=ui owner=chat-nav-pane
 #[test]
 fn slash_archive_cancellation_keeps_task_running() {
     let mut s = Screen::build(Owner::ChatNavPane).script(RUNNING).open();
@@ -587,7 +587,7 @@ fn slash_archive_cancellation_keeps_task_running() {
     s.assert_archives(0);
 }
 
-// ORACLE chatwidget/tests/slash_commands.rs:2963 slash_memory_maintenance_reports_stubbed_feature kind=ui owner=chat-nav-pane
+// ORACLE chatwidget/tests/slash_commands.rs:2975 slash_memory_maintenance_reports_stubbed_feature kind=ui owner=chat-nav-pane
 #[test]
 fn slash_memory_maintenance_reports_stubbed_feature() {
     for command in ["/debug-m-drop", "/debug-m-update"] {
@@ -598,7 +598,7 @@ fn slash_memory_maintenance_reports_stubbed_feature() {
     }
 }
 
-// ORACLE chatwidget/tests/slash_commands.rs:3041 slash_mcp_invalid_args_show_usage kind=ui owner=chat-nav-pane
+// ORACLE chatwidget/tests/slash_commands.rs:3063 slash_mcp_invalid_args_show_usage kind=ui owner=chat-nav-pane
 #[test]
 fn slash_mcp_invalid_args_show_usage() {
     let mut s = Screen::build(Owner::ChatNavPane).size(80, 24).live().open();
@@ -613,7 +613,7 @@ fn slash_mcp_invalid_args_show_usage() {
     s.assert_composer("/mcp full");
 }
 
-// ORACLE chatwidget/tests/slash_commands.rs:3061 slash_memories_opens_memory_menu kind=ui owner=chat-nav-pane
+// ORACLE chatwidget/tests/slash_commands.rs:3083 slash_memories_opens_memory_menu kind=ui owner=chat-nav-pane
 #[test]
 fn slash_memories_opens_memory_menu() {
     let mut s = Screen::build(Owner::ChatNavPane)
@@ -626,7 +626,7 @@ fn slash_memories_opens_memory_menu() {
     // The oracle asserts no event and no core op: not drawn.
 }
 
-// ORACLE chatwidget/tests/slash_commands.rs:3095 slash_archive_confirmation_requests_current_thread_archive kind=snap owner=chat-nav-pane snap=slash_archive_confirmation_popup snap=slash_archive_running_confirmation_popup
+// ORACLE chatwidget/tests/slash_commands.rs:3117 slash_archive_confirmation_requests_current_thread_archive kind=snap owner=chat-nav-pane snap=slash_archive_confirmation_popup snap=slash_archive_running_confirmation_popup
 #[test]
 fn slash_archive_confirmation_requests_current_thread_archive() {
     // Not running: the idle popup, then down and enter confirms the archive.
@@ -652,7 +652,7 @@ fn slash_archive_confirmation_requests_current_thread_archive() {
     r.assert_archives(1);
 }
 
-// ORACLE chatwidget/tests/slash_commands.rs:3121 slash_delete_confirmation_requests_current_thread_delete kind=snap owner=chat-nav-pane snap=slash_delete_confirmation_command_center
+// ORACLE chatwidget/tests/slash_commands.rs:3143 slash_delete_confirmation_requests_current_thread_delete kind=snap owner=chat-nav-pane snap=slash_delete_confirmation_command_center
 #[test]
 fn slash_delete_confirmation_requests_current_thread_delete() {
     let mut s = Screen::build(Owner::ChatNavPane).size(80, 24).live().open();
@@ -665,7 +665,7 @@ fn slash_delete_confirmation_requests_current_thread_delete() {
     s.assert_deletes(1);
 }
 
-// ORACLE chatwidget/tests/slash_commands.rs:3134 slash_resume_with_arg_requests_named_session_while_mcp_startup_is_running kind=ui owner=chat-nav-pane
+// ORACLE chatwidget/tests/slash_commands.rs:3156 slash_resume_with_arg_requests_named_session_while_mcp_startup_is_running kind=ui owner=chat-nav-pane
 #[test]
 fn slash_resume_with_arg_requests_named_session_while_mcp_startup_is_running() {
     kit::na(
@@ -674,7 +674,7 @@ fn slash_resume_with_arg_requests_named_session_while_mcp_startup_is_running() {
     );
 }
 
-// ORACLE chatwidget/tests/slash_commands.rs:3155 slash_pets_opens_picker kind=snap owner=chat-nav-pane snap=slash_pets_picker
+// ORACLE chatwidget/tests/slash_commands.rs:3177 slash_pets_opens_picker kind=snap owner=chat-nav-pane snap=slash_pets_picker
 #[test]
 fn slash_pets_opens_picker() {
     let mut s = Screen::build(Owner::ChatNavPane)
@@ -695,7 +695,7 @@ fn slash_pets_opens_picker() {
     s.assert_pet_previews(0);
 }
 
-// ORACLE chatwidget/tests/slash_commands.rs:3170 slash_pets_with_arg_selects_named_pet kind=ui owner=chat-nav-pane
+// ORACLE chatwidget/tests/slash_commands.rs:3192 slash_pets_with_arg_selects_named_pet kind=ui owner=chat-nav-pane
 #[test]
 fn slash_pets_with_arg_selects_named_pet() {
     let mut s = Screen::build(Owner::ChatNavPane)
@@ -714,7 +714,7 @@ fn slash_pets_with_arg_selects_named_pet() {
     s.assert_absent("Loading Pet");
 }
 
-// ORACLE chatwidget/tests/slash_commands.rs:3188 slash_pet_disable_aliases_work_on_unsupported_terminal kind=ui owner=chat-nav-pane
+// ORACLE chatwidget/tests/slash_commands.rs:3210 slash_pet_disable_aliases_work_on_unsupported_terminal kind=ui owner=chat-nav-pane
 #[test]
 fn slash_pet_disable_aliases_work_on_unsupported_terminal() {
     for command in ["/pets disable", "/pet hide"] {
@@ -727,7 +727,7 @@ fn slash_pet_disable_aliases_work_on_unsupported_terminal() {
     }
 }
 
-// ORACLE chatwidget/tests/slash_commands.rs:3205 slash_pets_in_tmux_shows_notice_and_preserves_draft kind=snap owner=chat-nav-pane snap=slash_pets_unavailable_tmux_40
+// ORACLE chatwidget/tests/slash_commands.rs:3227 slash_pets_in_tmux_shows_notice_and_preserves_draft kind=snap owner=chat-nav-pane snap=slash_pets_unavailable_tmux_40
 #[test]
 fn slash_pets_in_tmux_shows_notice_and_preserves_draft() {
     let mut s = Screen::build(Owner::ChatNavPane).size(40, 24).live().open();
@@ -746,7 +746,7 @@ fn slash_pets_in_tmux_shows_notice_and_preserves_draft() {
     s.assert_contains("Keep this draft");
 }
 
-// ORACLE chatwidget/tests/slash_commands.rs:3234 slash_pets_with_arg_on_unsupported_terminal_shows_notice_without_selection kind=ui owner=chat-nav-pane
+// ORACLE chatwidget/tests/slash_commands.rs:3256 slash_pets_with_arg_on_unsupported_terminal_shows_notice_without_selection kind=ui owner=chat-nav-pane
 #[test]
 fn slash_pets_with_arg_on_unsupported_terminal_shows_notice_without_selection() {
     let mut s = Screen::build(Owner::ChatNavPane).size(80, 24).live().open();
@@ -760,7 +760,7 @@ fn slash_pets_with_arg_on_unsupported_terminal_shows_notice_without_selection() 
     s.assert_pet_saves(&[]);
 }
 
-// ORACLE chatwidget/tests/slash_commands.rs:3265 slash_pets_on_unsupported_terminal_shows_terminal_warning kind=ui owner=chat-nav-pane
+// ORACLE chatwidget/tests/slash_commands.rs:3287 slash_pets_on_unsupported_terminal_shows_terminal_warning kind=ui owner=chat-nav-pane
 #[test]
 fn slash_pets_on_unsupported_terminal_shows_terminal_warning() {
     let mut s = Screen::build(Owner::ChatNavPane).size(80, 24).live().open();
@@ -772,7 +772,7 @@ fn slash_pets_on_unsupported_terminal_shows_terminal_warning() {
     s.assert_contains("Kitty graphics or Sixel support");
 }
 
-// ORACLE chatwidget/tests/slash_commands.rs:3288 slash_pets_on_old_iterm2_shows_upgrade_warning kind=ui owner=chat-nav-pane
+// ORACLE chatwidget/tests/slash_commands.rs:3310 slash_pets_on_old_iterm2_shows_upgrade_warning kind=ui owner=chat-nav-pane
 #[test]
 fn slash_pets_on_old_iterm2_shows_upgrade_warning() {
     let mut s = Screen::build(Owner::ChatNavPane).size(80, 24).live().open();
@@ -784,7 +784,7 @@ fn slash_pets_on_old_iterm2_shows_upgrade_warning() {
     s.assert_contains("Upgrade iTerm2 to use terminal pets.");
 }
 
-// ORACLE chatwidget/tests/slash_commands.rs:3319 slash_fork_with_name_requests_named_fork kind=ui owner=chat-nav-pane
+// ORACLE chatwidget/tests/slash_commands.rs:3341 slash_fork_with_name_requests_named_fork kind=ui owner=chat-nav-pane
 #[test]
 fn slash_fork_with_name_requests_named_fork() {
     kit::na(
@@ -793,7 +793,7 @@ fn slash_fork_with_name_requests_named_fork() {
     );
 }
 
-// ORACLE chatwidget/tests/slash_commands.rs:3353 slash_app_without_thread_id_shows_starting_error kind=snap owner=chat-nav-pane snap=slash_app_without_thread_id_shows_starting_error
+// ORACLE chatwidget/tests/slash_commands.rs:3375 slash_app_without_thread_id_shows_starting_error kind=snap owner=chat-nav-pane snap=slash_app_without_thread_id_shows_starting_error
 #[test]
 fn slash_app_without_thread_id_shows_starting_error() {
     // The session has not started (the thread's start is held): no thread id yet.
@@ -806,7 +806,7 @@ fn slash_app_without_thread_id_shows_starting_error() {
     s.assert_has_row("■ Session is still starting; try /app again in a moment.");
 }
 
-// ORACLE chatwidget/tests/slash_commands.rs:3367 slash_pwd_and_cwd_alias_display_current_working_directory_from_composer kind=snap owner=chat-nav-pane
+// ORACLE chatwidget/tests/slash_commands.rs:3389 slash_pwd_and_cwd_alias_display_current_working_directory_from_composer kind=snap owner=chat-nav-pane
 #[test]
 fn slash_pwd_and_cwd_alias_display_current_working_directory_from_composer() {
     // The oracle runs /pwd with a task running and /cwd in a side conversation (both stay available).
@@ -836,7 +836,7 @@ fn slash_pwd_and_cwd_alias_display_current_working_directory_from_composer() {
     usage.assert_has_row("■ Usage: /pwd");
 }
 
-// ORACLE chatwidget/tests/slash_commands.rs:3388 slash_cd_changes_current_session_after_replay_and_defaults_to_home kind=ui owner=chat-nav-pane
+// ORACLE chatwidget/tests/slash_commands.rs:3415 slash_cd_changes_current_session_after_replay_and_defaults_to_home kind=ui owner=chat-nav-pane
 #[test]
 fn slash_cd_changes_current_session_after_replay_and_defaults_to_home() {
     kit::na(
@@ -845,7 +845,7 @@ fn slash_cd_changes_current_session_after_replay_and_defaults_to_home() {
     );
 }
 
-// ORACLE chatwidget/tests/slash_commands.rs:3434 slash_cd_rejects_pending_input_and_unsupported_session_ownership kind=snap owner=chat-nav-pane
+// ORACLE chatwidget/tests/slash_commands.rs:3461 slash_cd_rejects_pending_input_and_unsupported_session_ownership kind=snap owner=chat-nav-pane
 #[test]
 fn slash_cd_rejects_pending_input_and_unsupported_session_ownership() {
     kit::na(
@@ -854,7 +854,7 @@ fn slash_cd_rejects_pending_input_and_unsupported_session_ownership() {
     );
 }
 
-// ORACLE chatwidget/tests/slash_commands.rs:3474 slash_rollout_displays_current_path kind=ui owner=chat-nav-pane
+// ORACLE chatwidget/tests/slash_commands.rs:3501 slash_rollout_displays_current_path kind=ui owner=chat-nav-pane
 #[test]
 fn slash_rollout_displays_current_path() {
     let mut s = Screen::build(Owner::ChatNavPane)
@@ -866,7 +866,7 @@ fn slash_rollout_displays_current_path() {
     s.assert_has_row("• Current rollout path: /tmp/codex-test-rollout.jsonl");
 }
 
-// ORACLE chatwidget/tests/slash_commands.rs:3491 slash_rollout_handles_missing_path kind=ui owner=chat-nav-pane
+// ORACLE chatwidget/tests/slash_commands.rs:3518 slash_rollout_handles_missing_path kind=ui owner=chat-nav-pane
 #[test]
 fn slash_rollout_handles_missing_path() {
     let mut s = Screen::build(Owner::ChatNavPane).size(80, 24).live().open();
@@ -875,7 +875,7 @@ fn slash_rollout_handles_missing_path() {
     s.assert_has_row("• Rollout path is not available yet.");
 }
 
-// ORACLE chatwidget/tests/slash_commands.rs:3592 user_turn_carries_service_tier_after_fast_toggle kind=ui owner=chat-nav-pane
+// ORACLE chatwidget/tests/slash_commands.rs:3619 user_turn_carries_service_tier_after_fast_toggle kind=ui owner=chat-nav-pane
 #[test]
 fn user_turn_carries_service_tier_after_fast_toggle() {
     kit::na(
@@ -884,7 +884,7 @@ fn user_turn_carries_service_tier_after_fast_toggle() {
     );
 }
 
-// ORACLE chatwidget/tests/slash_commands.rs:3617 user_turn_preserves_flex_without_catalog_support kind=ui owner=chat-nav-pane
+// ORACLE chatwidget/tests/slash_commands.rs:3644 user_turn_preserves_flex_without_catalog_support kind=ui owner=chat-nav-pane
 #[test]
 fn user_turn_preserves_flex_without_catalog_support() {
     kit::na(
@@ -893,7 +893,7 @@ fn user_turn_preserves_flex_without_catalog_support() {
     );
 }
 
-// ORACLE chatwidget/tests/slash_commands.rs:3650 model_switch_recomputes_catalog_default_service_tier kind=ui owner=chat-nav-pane
+// ORACLE chatwidget/tests/slash_commands.rs:3677 model_switch_recomputes_catalog_default_service_tier kind=ui owner=chat-nav-pane
 #[test]
 fn model_switch_recomputes_catalog_default_service_tier() {
     kit::na(
@@ -902,7 +902,7 @@ fn model_switch_recomputes_catalog_default_service_tier() {
     );
 }
 
-// ORACLE chatwidget/tests/slash_commands.rs:3733 user_turn_sends_standard_override_after_fast_is_turned_off kind=ui owner=chat-nav-pane
+// ORACLE chatwidget/tests/slash_commands.rs:3760 user_turn_sends_standard_override_after_fast_is_turned_off kind=ui owner=chat-nav-pane
 #[test]
 fn user_turn_sends_standard_override_after_fast_is_turned_off() {
     kit::na(
@@ -911,7 +911,7 @@ fn user_turn_sends_standard_override_after_fast_is_turned_off() {
     );
 }
 
-// ORACLE chatwidget/tests/slash_commands.rs:3811 raw_slash_command_reports_usage_for_invalid_arg kind=ui owner=chat-nav-pane
+// ORACLE chatwidget/tests/slash_commands.rs:3838 raw_slash_command_reports_usage_for_invalid_arg kind=ui owner=chat-nav-pane
 #[test]
 fn raw_slash_command_reports_usage_for_invalid_arg() {
     let mut s = Screen::build(Owner::ChatNavPane).size(80, 24).live().open();
@@ -920,7 +920,7 @@ fn raw_slash_command_reports_usage_for_invalid_arg() {
     s.assert_contains("Usage: /raw [on|off]");
 }
 
-// ORACLE chatwidget/tests/slash_commands.rs:3830 compact_queues_user_messages_snapshot kind=snap owner=chat-nav-pane snap=compact_queues_user_messages_snapshot
+// ORACLE chatwidget/tests/slash_commands.rs:3857 compact_queues_user_messages_snapshot kind=snap owner=chat-nav-pane snap=compact_queues_user_messages_snapshot
 #[test]
 fn compact_queues_user_messages_snapshot() {
     let mut s = Screen::build(Owner::ChatNavPane)
@@ -937,7 +937,7 @@ fn compact_queues_user_messages_snapshot() {
     s.assert_snap_rows_blanks_aside("compact_queues_user_messages_snapshot");
 }
 
-// ORACLE chatwidget/tests/slash_commands.rs:3863 transcript_copy_feedback_stays_in_the_footer_without_history_or_interrupts kind=snap owner=chat-nav-pane snap=transcript_copy_success snap=transcript_copy_unconfirmed snap=transcript_copy_failure
+// ORACLE chatwidget/tests/slash_commands.rs:3890 transcript_copy_feedback_stays_in_the_footer_without_history_or_interrupts kind=snap owner=chat-nav-pane snap=transcript_copy_success snap=transcript_copy_unconfirmed snap=transcript_copy_failure
 #[test]
 fn transcript_copy_feedback_stays_in_the_footer_without_history_or_interrupts() {
     let selected = "selected café";
@@ -1260,8 +1260,8 @@ fn configured_welcome_opt_out_disables_blossom_and_clicks() {
     // no kit seed writes config.toml, and no kit assertion checks an any-braille-glyph set (kit gap).
 }
 
-// ---- oracle: startup_draft_tests.rs (6 screen-level tests here; 14 state tests left to chat-nav-pane)
-// ORACLE startup_draft_tests.rs:69 startup_draft_renders_full_empty_and_multiline_composer_frames kind=snap owner=chat-nav-pane snap=empty snap=startup_draft_full_frames
+// ---- oracle: startup_draft_tests.rs (8 screen-level tests here; 15 state tests left to chat-nav-pane)
+// ORACLE startup_draft_tests.rs:186 startup_draft_renders_full_empty_and_multiline_composer_frames kind=snap owner=chat-nav-pane snap=empty snap=startup_draft_full_frames
 #[test]
 fn startup_draft_renders_full_empty_and_multiline_composer_frames() {
     // The oracle renders the draft pump six times (a session action, a width, a text); each is
@@ -1324,7 +1324,7 @@ fn startup_draft_renders_full_empty_and_multiline_composer_frames() {
         .assert();
 }
 
-// ORACLE startup_draft_tests.rs:148 terminal_app_ssh_fallback_renders_inline_startup kind=snap owner=chat-nav-pane snap=terminal_app_ssh_startup
+// ORACLE startup_draft_tests.rs:265 terminal_app_ssh_fallback_renders_inline_startup kind=snap owner=chat-nav-pane snap=terminal_app_ssh_startup
 #[test]
 fn terminal_app_ssh_fallback_renders_inline_startup() {
     kit::pending(
@@ -1335,7 +1335,7 @@ fn terminal_app_ssh_fallback_renders_inline_startup() {
     s.assert_snap("terminal_app_ssh_startup");
 }
 
-// ORACLE startup_draft_tests.rs:205 startup_draft_clears_loading_status_when_starting_fresh kind=snap owner=chat-nav-pane snap=startup_draft_fresh_session_transitions
+// ORACLE startup_draft_tests.rs:322 startup_draft_clears_loading_status_when_starting_fresh kind=snap owner=chat-nav-pane snap=startup_draft_fresh_session_transitions
 #[test]
 fn startup_draft_clears_loading_status_when_starting_fresh() {
     kit::pending(
@@ -1361,7 +1361,7 @@ fn startup_draft_clears_loading_status_when_starting_fresh() {
     );
 }
 
-// ORACLE startup_draft_tests.rs:294 startup_draft_hydrates_its_header_without_moving_the_composer kind=ui owner=chat-nav-pane
+// ORACLE startup_draft_tests.rs:411 startup_draft_hydrates_its_header_without_moving_the_composer kind=ui owner=chat-nav-pane
 #[test]
 fn startup_draft_hydrates_its_header_without_moving_the_composer() {
     let mut s = Screen::build(Owner::ChatNavPane)
@@ -1386,7 +1386,7 @@ fn startup_draft_hydrates_its_header_without_moving_the_composer() {
     kit::assert_same(composer(&s), before, "the composer did not move");
 }
 
-// ORACLE startup_draft_tests.rs:690 startup_draft_applies_super_editor_keymap_without_inserting_pending_newline kind=snap owner=chat-nav-pane snap=startup_draft_safe_chord_guide
+// ORACLE startup_draft_tests.rs:807 startup_draft_applies_super_editor_keymap_without_inserting_pending_newline kind=snap owner=chat-nav-pane snap=startup_draft_safe_chord_guide
 #[test]
 fn startup_draft_applies_super_editor_keymap_without_inserting_pending_newline() {
     // The oracle's startup pump holds an Enter a paste may follow (`pending_paste_newline`) and
@@ -1429,7 +1429,7 @@ fn startup_draft_applies_super_editor_keymap_without_inserting_pending_newline()
     s.assert_contains("Waiting for startup");
 }
 
-// ORACLE startup_draft_tests.rs:770 startup_draft_waits_for_onboarding_before_accepting_input kind=snap owner=chat-nav-pane snap=startup_draft_onboarding_transition
+// ORACLE startup_draft_tests.rs:887 startup_draft_waits_for_onboarding_before_accepting_input kind=snap owner=chat-nav-pane snap=startup_draft_onboarding_transition
 #[test]
 fn startup_draft_waits_for_onboarding_before_accepting_input() {
     // The first launch of a fresh home: the onboarding owns the screen, the composer is hidden
@@ -1453,4 +1453,22 @@ fn startup_draft_waits_for_onboarding_before_accepting_input() {
         ])
         .frame("after onboarding")
         .assert();
+}
+
+// ORACLE startup_draft_tests.rs:69 new_session_composer_renders_edits_before_thread_start_finishes kind=snap owner=chat-nav-pane
+#[test]
+fn new_session_composer_renders_edits_before_thread_start_finishes() {
+    kit::pending(
+        kit::Owner::ChatNavPane,
+        "oracle 0.172 (new test, the re-pin carries no feature work): a failed new session drains the queued Enter before the draft returns; the new-session composer renders edits before the thread start finishes",
+    );
+}
+
+// ORACLE startup_draft_tests.rs:110 failed_new_session_drains_queued_enter_before_returning_the_draft kind=snap owner=chat-nav-pane
+#[test]
+fn failed_new_session_drains_queued_enter_before_returning_the_draft() {
+    kit::pending(
+        kit::Owner::ChatNavPane,
+        "oracle 0.172 (new test, the re-pin carries no feature work): a failed new session drains the queued Enter before the draft returns; the new-session composer renders edits before the thread start finishes",
+    );
 }

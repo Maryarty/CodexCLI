@@ -26,7 +26,7 @@ fn hidden_shell_payload() -> String {
     format!("!echo {}", "x".repeat(1000))
 }
 
-// ---- oracle: chatwidget/tests/composer_submission.rs (50 screen-level tests here; 20 state tests left to chat-nav-pane)
+// ---- oracle: chatwidget/tests/composer_submission.rs (51 screen-level tests here; 21 state tests left to chat-nav-pane)
 // ORACLE chatwidget/tests/composer_submission.rs:17 reconnect_queues_enter_and_resumes_ordinary_next_turn_submission kind=snap owner=chat-nav-pane
 #[test]
 fn reconnect_queues_enter_and_resumes_ordinary_next_turn_submission() {
@@ -354,7 +354,7 @@ fn submission_preserves_text_elements_and_local_images() {
     );
 }
 
-// ORACLE chatwidget/tests/composer_submission.rs:713 submission_includes_configured_active_permission_profile kind=ui owner=chat-nav-pane
+// ORACLE chatwidget/tests/composer_submission.rs:716 submission_includes_configured_active_permission_profile kind=ui owner=chat-nav-pane
 #[test]
 fn submission_includes_configured_active_permission_profile() {
     kit::na(
@@ -363,7 +363,7 @@ fn submission_includes_configured_active_permission_profile() {
     );
 }
 
-// ORACLE chatwidget/tests/composer_submission.rs:788 submission_omits_active_permission_profile_for_legacy_snapshot kind=ui owner=chat-nav-pane
+// ORACLE chatwidget/tests/composer_submission.rs:794 submission_omits_active_permission_profile_for_legacy_snapshot kind=ui owner=chat-nav-pane
 #[test]
 fn submission_omits_active_permission_profile_for_legacy_snapshot() {
     kit::na(
@@ -372,7 +372,7 @@ fn submission_omits_active_permission_profile_for_legacy_snapshot() {
     );
 }
 
-// ORACLE chatwidget/tests/composer_submission.rs:838 submission_with_remote_and_local_images_keeps_local_placeholder_numbering kind=ui owner=chat-nav-pane
+// ORACLE chatwidget/tests/composer_submission.rs:847 submission_with_remote_and_local_images_keeps_local_placeholder_numbering kind=ui owner=chat-nav-pane
 #[test]
 fn submission_with_remote_and_local_images_keeps_local_placeholder_numbering() {
     let mut s = Screen::build(Owner::ChatNavPane)
@@ -397,7 +397,7 @@ fn submission_with_remote_and_local_images_keeps_local_placeholder_numbering() {
     s.assert_contains("[Image #2] submit mixed");
 }
 
-// ORACLE chatwidget/tests/composer_submission.rs:939 enter_with_only_remote_images_submits_user_turn kind=ui owner=chat-nav-pane
+// ORACLE chatwidget/tests/composer_submission.rs:951 enter_with_only_remote_images_submits_user_turn kind=ui owner=chat-nav-pane
 #[test]
 fn enter_with_only_remote_images_submits_user_turn() {
     let mut s = Screen::build(Owner::ChatNavPane)
@@ -416,7 +416,7 @@ fn enter_with_only_remote_images_submits_user_turn() {
     );
 }
 
-// ORACLE chatwidget/tests/composer_submission.rs:1009 shift_enter_with_only_remote_images_does_not_submit_user_turn kind=ui owner=chat-nav-pane
+// ORACLE chatwidget/tests/composer_submission.rs:1024 shift_enter_with_only_remote_images_does_not_submit_user_turn kind=ui owner=chat-nav-pane
 #[test]
 fn shift_enter_with_only_remote_images_does_not_submit_user_turn() {
     let mut s = Screen::build(Owner::ChatNavPane)
@@ -431,7 +431,7 @@ fn shift_enter_with_only_remote_images_does_not_submit_user_turn() {
     s.assert_contains("[Image #1]");
 }
 
-// ORACLE chatwidget/tests/composer_submission.rs:1051 enter_with_only_remote_images_does_not_submit_when_modal_is_active kind=ui owner=chat-nav-pane
+// ORACLE chatwidget/tests/composer_submission.rs:1069 enter_with_only_remote_images_does_not_submit_when_modal_is_active kind=ui owner=chat-nav-pane
 #[test]
 fn enter_with_only_remote_images_does_not_submit_when_modal_is_active() {
     kit::na(
@@ -440,7 +440,7 @@ fn enter_with_only_remote_images_does_not_submit_when_modal_is_active() {
     );
 }
 
-// ORACLE chatwidget/tests/composer_submission.rs:1093 enter_with_only_remote_images_does_not_submit_when_input_disabled kind=ui owner=chat-nav-pane
+// ORACLE chatwidget/tests/composer_submission.rs:1114 enter_with_only_remote_images_does_not_submit_when_input_disabled kind=ui owner=chat-nav-pane
 #[test]
 fn enter_with_only_remote_images_does_not_submit_when_input_disabled() {
     kit::na(
@@ -449,7 +449,7 @@ fn enter_with_only_remote_images_does_not_submit_when_input_disabled() {
     );
 }
 
-// ORACLE chatwidget/tests/composer_submission.rs:1138 submission_prefers_selected_duplicate_skill_path kind=ui owner=chat-nav-pane
+// ORACLE chatwidget/tests/composer_submission.rs:1162 submission_prefers_selected_duplicate_skill_path kind=ui owner=chat-nav-pane
 #[test]
 fn submission_prefers_selected_duplicate_skill_path() {
     kit::na(
@@ -458,7 +458,7 @@ fn submission_prefers_selected_duplicate_skill_path() {
     );
 }
 
-// ORACLE chatwidget/tests/composer_submission.rs:1286 blocked_image_restore_preserves_mention_bindings kind=ui owner=chat-nav-pane
+// ORACLE chatwidget/tests/composer_submission.rs:1313 blocked_image_restore_preserves_mention_bindings kind=ui owner=chat-nav-pane
 #[test]
 fn blocked_image_restore_preserves_mention_bindings() {
     let catalog = image_submission_catalog();
@@ -571,16 +571,16 @@ fn image_submit_model(s: &mut Screen, model: &str) {
     );
 }
 
-// ORACLE chatwidget/tests/composer_submission.rs:1385 startup_draft_handoff_preserves_literal_and_shell_bang kind=ui owner=chat-nav-pane
+// ORACLE chatwidget/tests/composer_submission.rs:1412 draft_handoffs_preserve_literal_and_shell_bang kind=ui owner=chat-nav-pane
 #[test]
-fn startup_draft_handoff_preserves_literal_and_shell_bang() {
+fn draft_handoffs_preserve_literal_and_shell_bang() {
     kit::na(
         Owner::ChatNavPane,
         "asserts the draft snapshots (text, shell mode) and the submitted ops, not rows: a state test",
     );
 }
 
-// ORACLE chatwidget/tests/composer_submission.rs:1421 startup_draft_handoff_preserves_cursor_and_large_paste kind=ui owner=chat-nav-pane
+// ORACLE chatwidget/tests/composer_submission.rs:1462 startup_draft_handoff_preserves_cursor_and_large_paste kind=ui owner=chat-nav-pane
 #[test]
 fn startup_draft_handoff_preserves_cursor_and_large_paste() {
     kit::na(
@@ -589,7 +589,7 @@ fn startup_draft_handoff_preserves_cursor_and_large_paste() {
     );
 }
 
-// ORACLE chatwidget/tests/composer_submission.rs:1437 startup_draft_handoff_merges_existing_prompt_images_and_large_pastes kind=ui owner=chat-nav-pane
+// ORACLE chatwidget/tests/composer_submission.rs:1484 startup_draft_handoff_merges_existing_prompt_images_and_large_pastes kind=ui owner=chat-nav-pane
 #[test]
 fn startup_draft_handoff_merges_existing_prompt_images_and_large_pastes() {
     kit::na(
@@ -598,7 +598,7 @@ fn startup_draft_handoff_merges_existing_prompt_images_and_large_pastes() {
     );
 }
 
-// ORACLE chatwidget/tests/composer_submission.rs:1491 startup_draft_handoff_rebases_cursor_around_colliding_large_pastes kind=ui owner=chat-nav-pane
+// ORACLE chatwidget/tests/composer_submission.rs:1549 startup_draft_handoff_rebases_cursor_around_colliding_large_pastes kind=ui owner=chat-nav-pane
 #[test]
 fn startup_draft_handoff_rebases_cursor_around_colliding_large_pastes() {
     kit::na(
@@ -607,7 +607,7 @@ fn startup_draft_handoff_rebases_cursor_around_colliding_large_pastes() {
     );
 }
 
-// ORACLE chatwidget/tests/composer_submission.rs:1536 startup_draft_handoff_preserves_cleared_history_across_session_configuration kind=ui owner=chat-nav-pane
+// ORACLE chatwidget/tests/composer_submission.rs:1594 startup_draft_handoff_preserves_cleared_history_across_session_configuration kind=ui owner=chat-nav-pane
 #[test]
 fn startup_draft_handoff_preserves_cleared_history_across_session_configuration() {
     for _configure_before_restore in [false, true] {
@@ -627,7 +627,7 @@ fn startup_draft_handoff_preserves_cleared_history_across_session_configuration(
     }
 }
 
-// ORACLE chatwidget/tests/composer_submission.rs:1598 startup_draft_handoff_keeps_vim_insert_mode_for_nonempty_drafts kind=ui owner=chat-nav-pane
+// ORACLE chatwidget/tests/composer_submission.rs:1656 startup_draft_handoff_keeps_vim_insert_mode_for_nonempty_drafts kind=ui owner=chat-nav-pane
 #[test]
 fn startup_draft_handoff_keeps_vim_insert_mode_for_nonempty_drafts() {
     for (text, expected) in [("draft", "draftx"), ("", "")] {
@@ -644,7 +644,7 @@ fn startup_draft_handoff_keeps_vim_insert_mode_for_nonempty_drafts() {
     }
 }
 
-// ORACLE chatwidget/tests/composer_submission.rs:1642 startup_draft_file_search_waits_for_protected_view_and_enabled_input kind=ui owner=chat-nav-pane
+// ORACLE chatwidget/tests/composer_submission.rs:1700 startup_draft_file_search_waits_for_protected_view_and_enabled_input kind=ui owner=chat-nav-pane
 #[test]
 fn startup_draft_file_search_waits_for_protected_view_and_enabled_input() {
     kit::na(
@@ -653,7 +653,7 @@ fn startup_draft_file_search_waits_for_protected_view_and_enabled_input() {
     );
 }
 
-// ORACLE chatwidget/tests/composer_submission.rs:1773 interrupted_turn_restore_keeps_active_mode_for_resubmission kind=ui owner=chat-nav-pane
+// ORACLE chatwidget/tests/composer_submission.rs:1831 interrupted_turn_restore_keeps_active_mode_for_resubmission kind=ui owner=chat-nav-pane
 #[test]
 fn interrupted_turn_restore_keeps_active_mode_for_resubmission() {
     let mut s = Screen::build(Owner::ChatNavPane)
@@ -685,7 +685,7 @@ fn interrupted_turn_restore_keeps_active_mode_for_resubmission() {
     s.assert_requests_of("thread/settings/update", 1);
 }
 
-// ORACLE chatwidget/tests/composer_submission.rs:1950 empty_enter_during_task_does_not_queue kind=ui owner=chat-nav-pane
+// ORACLE chatwidget/tests/composer_submission.rs:2008 empty_enter_during_task_does_not_queue kind=ui owner=chat-nav-pane
 #[test]
 fn empty_enter_during_task_does_not_queue() {
     kit::na(
@@ -694,7 +694,7 @@ fn empty_enter_during_task_does_not_queue() {
     );
 }
 
-// ORACLE chatwidget/tests/composer_submission.rs:1987 output_free_esc_interrupt_keeps_prompt_and_opens_blank_composer kind=ui owner=chat-nav-pane
+// ORACLE chatwidget/tests/composer_submission.rs:2045 output_free_esc_interrupt_keeps_prompt_and_opens_blank_composer kind=ui owner=chat-nav-pane
 #[test]
 fn output_free_esc_interrupt_keeps_prompt_and_opens_blank_composer() {
     let mut s = Screen::build(Owner::ChatNavPane)
@@ -714,7 +714,7 @@ fn output_free_esc_interrupt_keeps_prompt_and_opens_blank_composer() {
     s.assert_composer("");
 }
 
-// ORACLE chatwidget/tests/composer_submission.rs:2023 output_free_ctrl_c_interrupt_keeps_prompt_and_opens_blank_composer kind=snap owner=chat-nav-pane
+// ORACLE chatwidget/tests/composer_submission.rs:2081 output_free_ctrl_c_interrupt_keeps_prompt_and_opens_blank_composer kind=snap owner=chat-nav-pane
 #[test]
 fn output_free_ctrl_c_interrupt_keeps_prompt_and_opens_blank_composer() {
     let mut s = Screen::build(Owner::ChatNavPane)
@@ -736,7 +736,7 @@ fn output_free_ctrl_c_interrupt_keeps_prompt_and_opens_blank_composer() {
     s.assert_composer("");
 }
 
-// ORACLE chatwidget/tests/composer_submission.rs:2049 pending_steer_esc_does_not_steal_vim_insert_escape kind=ui owner=chat-nav-pane
+// ORACLE chatwidget/tests/composer_submission.rs:2107 pending_steer_esc_does_not_steal_vim_insert_escape kind=ui owner=chat-nav-pane
 #[test]
 fn pending_steer_esc_does_not_steal_vim_insert_escape() {
     kit::na(
@@ -745,7 +745,7 @@ fn pending_steer_esc_does_not_steal_vim_insert_escape() {
     );
 }
 
-// ORACLE chatwidget/tests/composer_submission.rs:2078 pending_steer_interrupt_uses_remapped_binding kind=ui owner=chat-nav-pane
+// ORACLE chatwidget/tests/composer_submission.rs:2136 pending_steer_interrupt_uses_remapped_binding kind=ui owner=chat-nav-pane
 #[test]
 fn pending_steer_interrupt_uses_remapped_binding() {
     kit::na(
@@ -754,7 +754,7 @@ fn pending_steer_interrupt_uses_remapped_binding() {
     );
 }
 
-// ORACLE chatwidget/tests/composer_submission.rs:2287 default_shortcuts_edit_most_recent_queued_message kind=ui owner=chat-nav-pane
+// ORACLE chatwidget/tests/composer_submission.rs:2345 default_shortcuts_edit_most_recent_queued_message kind=ui owner=chat-nav-pane
 #[test]
 fn default_shortcuts_edit_most_recent_queued_message() {
     for key in ["shift+left", "alt+up"] {
@@ -775,7 +775,7 @@ fn default_shortcuts_edit_most_recent_queued_message() {
     }
 }
 
-// ORACLE chatwidget/tests/composer_submission.rs:2309 unbound_queued_message_edit_does_not_fall_back_to_alt_up kind=ui owner=chat-nav-pane
+// ORACLE chatwidget/tests/composer_submission.rs:2367 unbound_queued_message_edit_does_not_fall_back_to_alt_up kind=ui owner=chat-nav-pane
 #[test]
 fn unbound_queued_message_edit_does_not_fall_back_to_alt_up() {
     let mut s = Screen::build(Owner::ChatNavPane)
@@ -793,7 +793,7 @@ fn unbound_queued_message_edit_does_not_fall_back_to_alt_up() {
     s.assert_has_row("  ↳ queued");
 }
 
-// ORACLE chatwidget/tests/composer_submission.rs:2330 queued_message_edit_hint_displays_configured_chords kind=ui owner=chat-nav-pane
+// ORACLE chatwidget/tests/composer_submission.rs:2388 queued_message_edit_hint_displays_configured_chords kind=ui owner=chat-nav-pane
 #[test]
 fn queued_message_edit_hint_displays_configured_chords() {
     let mut s = Screen::build(Owner::ChatNavPane)
@@ -807,7 +807,7 @@ fn queued_message_edit_hint_displays_configured_chords() {
     s.assert_contains("⌃x ↑ edit last queued message");
 }
 
-// ORACLE chatwidget/tests/composer_submission.rs:2361 enqueueing_history_prompt_multiple_times_is_stable kind=ui owner=chat-nav-pane
+// ORACLE chatwidget/tests/composer_submission.rs:2419 enqueueing_history_prompt_multiple_times_is_stable kind=ui owner=chat-nav-pane
 #[test]
 fn enqueueing_history_prompt_multiple_times_is_stable() {
     let mut s = Screen::build(Owner::ChatNavPane).size(80, 24).live().open();
@@ -820,7 +820,7 @@ fn enqueueing_history_prompt_multiple_times_is_stable() {
     }
 }
 
-// ORACLE chatwidget/tests/composer_submission.rs:2447 user_message_display_from_inputs_matches_flattened_user_message_shape kind=ui owner=chat-nav-pane
+// ORACLE chatwidget/tests/composer_submission.rs:2505 user_message_display_from_inputs_matches_flattened_user_message_shape kind=ui owner=chat-nav-pane
 #[test]
 fn user_message_display_from_inputs_matches_flattened_user_message_shape() {
     kit::na(
@@ -829,7 +829,7 @@ fn user_message_display_from_inputs_matches_flattened_user_message_shape() {
     );
 }
 
-// ORACLE chatwidget/tests/composer_submission.rs:2493 user_message_display_from_inputs_hides_prompt_context kind=ui owner=chat-nav-pane
+// ORACLE chatwidget/tests/composer_submission.rs:2551 user_message_display_from_inputs_hides_prompt_context kind=ui owner=chat-nav-pane
 #[test]
 fn user_message_display_from_inputs_hides_prompt_context() {
     kit::na(
@@ -838,7 +838,7 @@ fn user_message_display_from_inputs_hides_prompt_context() {
     );
 }
 
-// ORACLE chatwidget/tests/composer_submission.rs:2564 task_mention_submission_and_transcript_preserve_the_visible_title kind=snap owner=chat-nav-pane snap=task_mention_transcript
+// ORACLE chatwidget/tests/composer_submission.rs:2622 task_mention_submission_and_transcript_preserve_the_visible_title kind=snap owner=chat-nav-pane snap=task_mention_transcript
 #[test]
 fn task_mention_submission_and_transcript_preserve_the_visible_title() {
     // The oracle submits a message holding the task binding (its `enabled = false` half is a
@@ -864,7 +864,7 @@ fn task_mention_submission_and_transcript_preserve_the_visible_title() {
     s.assert_snap_region("task_mention_transcript", row, 0);
 }
 
-// ORACLE chatwidget/tests/composer_submission.rs:2617 committed_user_message_with_hidden_prompt_context_renders_local_images kind=ui owner=chat-nav-pane
+// ORACLE chatwidget/tests/composer_submission.rs:2675 committed_user_message_with_hidden_prompt_context_renders_local_images kind=ui owner=chat-nav-pane
 #[test]
 fn committed_user_message_with_hidden_prompt_context_renders_local_images() {
     kit::na(
@@ -873,7 +873,7 @@ fn committed_user_message_with_hidden_prompt_context_renders_local_images() {
     );
 }
 
-// ORACLE chatwidget/tests/composer_submission.rs:2721 reconnect_resumes_unsent_input_and_reconciles_confirmed_submissions kind=snap owner=chat-nav-pane
+// ORACLE chatwidget/tests/composer_submission.rs:2779 reconnect_resumes_unsent_input_and_reconciles_confirmed_submissions kind=snap owner=chat-nav-pane
 #[test]
 fn reconnect_resumes_unsent_input_and_reconciles_confirmed_submissions() {
     let notice = "• Couldn't confirm whether “first message” was sent. It hasn't been resent.";
@@ -912,7 +912,7 @@ fn reconnect_resumes_unsent_input_and_reconciles_confirmed_submissions() {
     }
 }
 
-// ORACLE chatwidget/tests/composer_submission.rs:2827 image_submission_is_portable_for_new_turns_and_steers kind=snap owner=chat-nav-pane snap=portable_image_echo_renders_once
+// ORACLE chatwidget/tests/composer_submission.rs:2904 image_submission_is_portable_for_new_turns_and_steers kind=snap owner=chat-nav-pane snap=portable_image_echo_renders_once
 #[test]
 fn image_submission_is_portable_for_new_turns_and_steers() {
     kit::pending(
@@ -926,7 +926,7 @@ fn image_submission_is_portable_for_new_turns_and_steers() {
     s.assert_snap("portable_image_echo_renders_once");
 }
 
-// ORACLE chatwidget/tests/composer_submission.rs:2939 image_preparation_failure_restores_full_input_without_submitting kind=snap owner=chat-nav-pane snap=image_preparation_restored_input
+// ORACLE chatwidget/tests/composer_submission.rs:3016 image_preparation_failure_restores_full_input_without_submitting kind=snap owner=chat-nav-pane snap=image_preparation_restored_input
 #[test]
 fn image_preparation_failure_restores_full_input_without_submitting() {
     kit::pending(
@@ -935,11 +935,20 @@ fn image_preparation_failure_restores_full_input_without_submitting() {
     );
 }
 
-// ORACLE chatwidget/tests/composer_submission.rs:3060 image_preparation_keeps_input_responsive_and_preserves_pending_input kind=snap owner=chat-nav-pane snap=image_preparation_disconnected snap=image_preparation_in_progress
+// ORACLE chatwidget/tests/composer_submission.rs:3137 image_preparation_keeps_input_responsive_and_preserves_pending_input kind=snap owner=chat-nav-pane snap=image_preparation_disconnected snap=image_preparation_in_progress
 #[test]
 fn image_preparation_keeps_input_responsive_and_preserves_pending_input() {
     kit::pending(
         Owner::ChatNavPane,
         "pages::composer_images covers editing and queued input during held preparation; the oracle also exercises nine interruption, ownership and connection variants",
+    );
+}
+
+// ORACLE chatwidget/tests/composer_submission.rs:3309 archived_view_preserves_initial_prompt_and_dismisses_search kind=ui owner=chat-nav-pane
+#[test]
+fn archived_view_preserves_initial_prompt_and_dismisses_search() {
+    kit::pending(
+        kit::Owner::ChatNavPane,
+        "oracle 0.172 (new test, the re-pin carries no feature work): an archived (read-only) thread view keeps the initial prompt and dismisses the search",
     );
 }

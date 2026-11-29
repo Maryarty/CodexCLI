@@ -47,6 +47,7 @@ fn assert_block(s: &Screen, top: usize, width: usize, rows: std::ops::Range<usiz
 }
 
 // ---- oracle: transcript_view/copy_mode_tests.rs (20 screen-level tests here; 1 state test left to chat-live)
+// ---- oracle: transcript_view/copy_mode_tests.rs (20 screen-level tests here; 1 state tests left to chat-live)
 // ORACLE transcript_view/copy_mode_tests.rs:28 navigate_copy_resize_and_exit kind=snap owner=chat-live
 #[test]
 fn navigate_copy_resize_and_exit() {
@@ -599,6 +600,7 @@ fn x11_release_preserves_primary_when_auto_copy_is_disabled() {
 }
 
 // ---- oracle: transcript_view/diff_source_tests.rs (1 screen-level test here; 2 state tests left to chat-live)
+// ---- oracle: transcript_view/diff_source_tests.rs (1 screen-level tests here; 2 state tests left to chat-live)
 // ORACLE transcript_view/diff_source_tests.rs:35 annotated_diff_preserves_the_existing_hard_wrapped_visual_output kind=ui owner=chat-live
 #[test]
 fn annotated_diff_preserves_the_existing_hard_wrapped_visual_output() {
@@ -1110,7 +1112,7 @@ fn transcript_footer_keys_remain_distinct_from_prose_and_query_text() {
     }
 }
 
-// ---- oracle: transcript_view/input_tests.rs (6 screen-level tests here; 5 state tests left to chat-live)
+// ---- oracle: transcript_view/input_tests.rs (8 screen-level tests here; 5 state tests left to chat-live)
 fn wheel_reader(overlay: bool, speed: Option<f64>) -> Screen {
     let open = Screen::build(Owner::ChatLive).size(60, 16).live();
     let mut s = if overlay { open.view_overlay() } else { open }.open();
@@ -1217,7 +1219,7 @@ fn hover_links_match_wrapped_click_targets_and_refresh_after_scrolling() {
     s.assert_opened_urls(&expected);
 }
 
-// ORACLE transcript_view/input_tests.rs:178 shift_click_extends_a_double_clicked_word_in_both_directions kind=snap owner=chat-live snap=shift_click_extends_a_double_clicked_word_in_both_directions
+// ORACLE transcript_view/input_tests.rs:284 shift_click_extends_a_double_clicked_word_in_both_directions kind=snap owner=chat-live snap=shift_click_extends_a_double_clicked_word_in_both_directions
 #[test]
 fn shift_click_extends_a_double_clicked_word_in_both_directions() {
     kit::pending(
@@ -1240,7 +1242,7 @@ fn shift_click_extends_a_double_clicked_word_in_both_directions() {
     s.assert_snap("shift_click_extends_a_double_clicked_word_in_both_directions");
 }
 
-// ORACLE transcript_view/input_tests.rs:270 ordinary_click_opens_bare_and_markdown_links_on_release kind=ui owner=chat-live
+// ORACLE transcript_view/input_tests.rs:376 ordinary_click_opens_bare_and_markdown_links_on_release kind=ui owner=chat-live
 #[test]
 fn ordinary_click_opens_bare_and_markdown_links_on_release() {
     let mut s = Screen::build(Owner::ChatLive)
@@ -1265,7 +1267,7 @@ fn ordinary_click_opens_bare_and_markdown_links_on_release() {
     }
 }
 
-// ORACLE transcript_view/input_tests.rs:310 selection_mouse_does_not_open_links kind=ui owner=chat-live
+// ORACLE transcript_view/input_tests.rs:423 selection_mouse_does_not_open_links kind=ui owner=chat-live
 #[test]
 fn selection_mouse_does_not_open_links() {
     let mut s = Screen::build(Owner::ChatLive)
@@ -1284,6 +1286,24 @@ fn selection_mouse_does_not_open_links() {
     s.wait(350);
     s.click(3, u16::try_from(s.row_of("docs")).unwrap());
     s.assert_opened_urls(&["https://example.com/docs"]);
+}
+
+// ORACLE transcript_view/input_tests.rs:178 agent_activity_underlines_the_full_wrapped_label kind=snap owner=chat-live snap=agent_activity_underlines_the_full_wrapped_label
+#[test]
+fn agent_activity_underlines_the_full_wrapped_label() {
+    kit::pending(
+        kit::Owner::ChatLive,
+        "oracle 0.172 (new test, the re-pin carries no feature work): the transcript underlines the full wrapped agent-activity label; workspace file links show the title with a subtle hover and open the same location",
+    );
+}
+
+// ORACLE transcript_view/input_tests.rs:227 workspace_file_links_show_the_title_with_subtle_hover_and_open_the_same_location kind=snap owner=chat-live
+#[test]
+fn workspace_file_links_show_the_title_with_subtle_hover_and_open_the_same_location() {
+    kit::pending(
+        kit::Owner::ChatLive,
+        "oracle 0.172 (new test, the re-pin carries no feature work): the transcript underlines the full wrapped agent-activity label; workspace file links show the title with a subtle hover and open the same location",
+    );
 }
 
 // ---- oracle: transcript_view/layout_tests.rs (3 screen-level tests here; 0 state tests left to chat-live)

@@ -51,10 +51,47 @@ fn oracle_descriptions() -> Vec<(String, String)> {
     out
 }
 
+/// What the oracle's `description()` says since 0.172 and the port does not
+/// yet (the repin, oracle-0172, takes no feature work): `(variant, the
+/// 0.172 text, the text the port still draws)`. `Rc` is the command the port
+/// does not have (`NOT_CARRIED_FROM_0_172` in core/tests/commands.rs). Each
+/// entry is asserted both ways, so a port that catches up fails here and the
+/// entry goes.
+const DESCRIPTIONS_AHEAD_OF_THE_PORT: &[(&str, &str, Option<&str>)] = &[
+    (
+        "Rc",
+        "manage remote control for the local background server",
+        None,
+    ),
+    (
+        "Mcp",
+        "list MCP tools; /mcp verbose or /mcp login <name> [--environment <id>]",
+        Some("list MCP tools; use /mcp verbose or /mcp login <name>"),
+    ),
+];
+
 #[test]
 fn every_description_is_the_oracles_text() {
-    let table = oracle_descriptions();
-    assert_eq!(table.len(), SlashCommand::ALL.len());
+    let mut table = oracle_descriptions();
+    let mut left_out = 0;
+    for (variant, text, ours) in DESCRIPTIONS_AHEAD_OF_THE_PORT {
+        let at = table
+            .iter()
+            .position(|(v, t)| v == variant && t == text)
+            .unwrap_or_else(|| panic!("the oracle's {variant} text changed again: {text}"));
+        table.remove(at);
+        left_out += usize::from(ours.is_some());
+        let command = SlashCommand::ALL
+            .iter()
+            .copied()
+            .find(|c| format!("{c:?}") == *variant);
+        let drawn = command.map(|c| strings::description(Lang::En, c));
+        assert_eq!(
+            drawn, *ours,
+            "{variant}: the port caught up with the oracle, drop the entry"
+        );
+    }
+    assert_eq!(table.len(), SlashCommand::ALL.len() - left_out);
     for (variant, text) in table {
         let command = SlashCommand::ALL
             .iter()

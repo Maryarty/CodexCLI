@@ -41,8 +41,8 @@ fn times(key: &str, n: usize) -> String {
     vec![key; n].join(" ")
 }
 
-// ---- oracle: bottom_pane/chat_composer.rs (50 screen-level tests here; 22 state tests left to chat-live)
-// ORACLE bottom_pane/chat_composer.rs:7806 task_mention_popup_and_selected_composer_snapshots kind=snap owner=chat-live snap=task_mention_popup snap=task_mention_selected_composer
+// ---- oracle: bottom_pane/chat_composer.rs (49 screen-level tests here; 22 state tests left to chat-live)
+// ORACLE bottom_pane/chat_composer.rs:7915 task_mention_popup_and_selected_composer_snapshots kind=snap owner=chat-live snap=task_mention_popup snap=task_mention_selected_composer
 #[test]
 fn task_mention_popup_and_selected_composer_snapshots() {
     kit::pending(
@@ -66,7 +66,7 @@ fn task_mention_popup_and_selected_composer_snapshots() {
     s.assert_style(2, 1, "fg=Cyan");
 }
 
-// ORACLE bottom_pane/chat_composer.rs:7855 task_mention_titles_are_normalized_and_bounded_before_insertion kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer.rs:7966 task_mention_titles_are_normalized_and_bounded_before_insertion kind=ui owner=chat-live
 #[test]
 fn task_mention_titles_are_normalized_and_bounded_before_insertion() {
     let mut s = Screen::build(Owner::ChatLive)
@@ -83,7 +83,7 @@ fn task_mention_titles_are_normalized_and_bounded_before_insertion() {
     s.assert_row(p + 2, &format!("  {}é", "a".repeat(57)));
 }
 
-// ORACLE bottom_pane/chat_composer.rs:7930 reopening_identical_unified_mention_restarts_file_search kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer.rs:8042 reopening_identical_unified_mention_restarts_file_search kind=ui owner=chat-live
 #[test]
 fn reopening_identical_unified_mention_restarts_file_search() {
     let mut s = ready(100, 24);
@@ -96,7 +96,7 @@ fn reopening_identical_unified_mention_restarts_file_search() {
     s.assert_row(prompt(&s), "› @foo @foo");
 }
 
-// ORACLE bottom_pane/chat_composer.rs:7979 mention_popup_type_prefixes_snapshot kind=snap owner=chat-live snap=mention_popup_type_prefixes
+// ORACLE bottom_pane/chat_composer.rs:8096 mention_popup_type_prefixes_snapshot kind=snap owner=chat-live snap=mention_popup_type_prefixes
 #[test]
 fn mention_popup_type_prefixes_snapshot() {
     let mut s = Screen::build(Owner::ChatLive)
@@ -107,7 +107,7 @@ fn mention_popup_type_prefixes_snapshot() {
     s.assert_snap("mention_popup_type_prefixes");
 }
 
-// ORACLE bottom_pane/chat_composer.rs:8082 shortcut_overlay_persists_while_task_running kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer.rs:8199 shortcut_overlay_persists_while_task_running kind=ui owner=chat-live
 #[test]
 fn shortcut_overlay_persists_while_task_running() {
     let mut s = ready(100, 24);
@@ -118,7 +118,7 @@ fn shortcut_overlay_persists_while_task_running() {
     s.assert_contains("Keyboard shortcuts");
 }
 
-// ORACLE bottom_pane/chat_composer.rs:8516 bound_at_mentions_do_not_block_arrow_navigation kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer.rs:8632 bound_at_mentions_do_not_block_arrow_navigation kind=ui owner=chat-live
 #[test]
 fn bound_at_mentions_do_not_block_arrow_navigation() {
     // `go @figma now` with `@figma` bound (`plugin://figma@debug`): the pick binds it.
@@ -140,7 +140,7 @@ fn bound_at_mentions_do_not_block_arrow_navigation() {
     s.assert_cursor(4, p);
 }
 
-// ORACLE bottom_pane/chat_composer.rs:8561 restored_bound_at_mentions_do_not_open_mention_popup kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer.rs:8677 restored_bound_at_mentions_do_not_open_mention_popup kind=ui owner=chat-live
 #[test]
 fn restored_bound_at_mentions_do_not_open_mention_popup() {
     // The oracle restores a draft with the `@sample` binding; ours recalls it from the history
@@ -161,7 +161,7 @@ fn restored_bound_at_mentions_do_not_open_mention_popup() {
     }
 }
 
-// ORACLE bottom_pane/chat_composer.rs:8618 enter_submits_when_file_popup_has_no_selection kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer.rs:8734 enter_submits_when_file_popup_has_no_selection kind=ui owner=chat-live
 #[test]
 fn enter_submits_when_file_popup_has_no_selection() {
     let input = "npx -y @kaeawc/auto-mobile@latest";
@@ -171,7 +171,7 @@ fn enter_submits_when_file_popup_has_no_selection() {
     s.assert_contains(input);
 }
 
-// ORACLE bottom_pane/chat_composer.rs:8650 enter_submits_when_unified_mention_popup_has_no_selection kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer.rs:8766 enter_submits_when_unified_mention_popup_has_no_selection kind=ui owner=chat-live
 #[test]
 fn enter_submits_when_unified_mention_popup_has_no_selection() {
     let input = "npx -y @kaeawc/auto-mobile@latest";
@@ -181,7 +181,7 @@ fn enter_submits_when_unified_mention_popup_has_no_selection() {
     s.assert_contains(input);
 }
 
-// ORACLE bottom_pane/chat_composer.rs:8686 ascii_prefix_survives_non_ascii_followup kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer.rs:8802 ascii_prefix_survives_non_ascii_followup kind=ui owner=chat-live
 #[test]
 fn ascii_prefix_survives_non_ascii_followup() {
     let mut s = ready(100, 24);
@@ -190,7 +190,7 @@ fn ascii_prefix_survives_non_ascii_followup() {
     s.assert_contains("1あ");
 }
 
-// ORACLE bottom_pane/chat_composer.rs:8717 non_ascii_char_inserts_immediately_without_burst_state kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer.rs:8833 non_ascii_char_inserts_immediately_without_burst_state kind=ui owner=chat-live
 #[test]
 fn non_ascii_char_inserts_immediately_without_burst_state() {
     let mut s = ready(100, 24);
@@ -199,7 +199,7 @@ fn non_ascii_char_inserts_immediately_without_burst_state() {
     s.assert_row(prompt(&s), "› あ");
 }
 
-// ORACLE bottom_pane/chat_composer.rs:8741 non_ascii_burst_buffers_enter_and_flushes_multiline kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer.rs:8857 non_ascii_burst_buffers_enter_and_flushes_multiline kind=ui owner=chat-live
 #[test]
 fn non_ascii_burst_buffers_enter_and_flushes_multiline() {
     // the oracle forces the burst (`begin_with_retro_grabbed`); a screen test starts it the way a
@@ -215,7 +215,7 @@ fn non_ascii_burst_buffers_enter_and_flushes_multiline() {
     s.assert_row(p + 1, "  hi");
 }
 
-// ORACLE bottom_pane/chat_composer.rs:8775 non_ascii_burst_preserves_ideographic_space_and_ascii kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer.rs:8891 non_ascii_burst_preserves_ideographic_space_and_ascii kind=ui owner=chat-live
 #[test]
 fn non_ascii_burst_preserves_ideographic_space_and_ascii() {
     let mut s = ready(100, 24);
@@ -226,7 +226,7 @@ fn non_ascii_burst_preserves_ideographic_space_and_ascii() {
     s.assert_row(p + 1, "  hi");
 }
 
-// ORACLE bottom_pane/chat_composer.rs:8812 non_ascii_burst_buffers_large_multiline_mixed_ascii_and_unicode kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer.rs:8928 non_ascii_burst_buffers_large_multiline_mixed_ascii_and_unicode kind=ui owner=chat-live
 #[test]
 fn non_ascii_burst_buffers_large_multiline_mixed_ascii_and_unicode() {
     let lines = [
@@ -262,7 +262,7 @@ fn non_ascii_burst_buffers_large_multiline_mixed_ascii_and_unicode() {
     ]);
 }
 
-// ORACLE bottom_pane/chat_composer.rs:8862 ascii_burst_treats_enter_as_newline_even_when_parent_owned kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer.rs:8978 ascii_burst_treats_enter_as_newline_even_when_parent_owned kind=ui owner=chat-live
 #[test]
 fn ascii_burst_treats_enter_as_newline_even_when_parent_owned() {
     // the oracle runs it plain and with `set_parent_owned_thread()`
@@ -279,7 +279,7 @@ fn ascii_burst_treats_enter_as_newline_even_when_parent_owned() {
     }
 }
 
-// ORACLE bottom_pane/chat_composer.rs:8956 slash_context_enter_ignores_paste_burst_enter_suppression kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer.rs:9072 slash_context_enter_ignores_paste_burst_enter_suppression kind=ui owner=chat-live
 #[test]
 fn slash_context_enter_ignores_paste_burst_enter_suppression() {
     kit::na(
@@ -288,7 +288,7 @@ fn slash_context_enter_ignores_paste_burst_enter_suppression() {
     );
 }
 
-// ORACLE bottom_pane/chat_composer.rs:8987 non_char_key_flushes_active_burst_before_input kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer.rs:9103 non_char_key_flushes_active_burst_before_input kind=ui owner=chat-live
 #[test]
 fn non_char_key_flushes_active_burst_before_input() {
     let mut s = ready(100, 24);
@@ -300,7 +300,7 @@ fn non_char_key_flushes_active_burst_before_input() {
     s.assert_cursor(3, p);
 }
 
-// ORACLE bottom_pane/chat_composer.rs:9023 disable_paste_burst_flushes_pending_first_char_and_inserts_immediately kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer.rs:9139 disable_paste_burst_flushes_pending_first_char_and_inserts_immediately kind=ui owner=chat-live
 #[test]
 fn disable_paste_burst_flushes_pending_first_char_and_inserts_immediately() {
     let mut s = ready(100, 24);
@@ -310,7 +310,7 @@ fn disable_paste_burst_flushes_pending_first_char_and_inserts_immediately() {
     s.assert_row(prompt(&s), "› ab");
 }
 
-// ORACLE bottom_pane/chat_composer.rs:9056 handle_paste_small_inserts_text kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer.rs:9172 handle_paste_small_inserts_text kind=ui owner=chat-live
 #[test]
 fn handle_paste_small_inserts_text() {
     let mut s = ready(100, 24);
@@ -321,7 +321,7 @@ fn handle_paste_small_inserts_text() {
     s.assert_contains("_count_rows");
 }
 
-// ORACLE bottom_pane/chat_composer.rs:9087 empty_enter_returns_none kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer.rs:9203 empty_enter_returns_none kind=ui owner=chat-live
 #[test]
 fn empty_enter_returns_none() {
     let mut s = ready(100, 24);
@@ -329,7 +329,7 @@ fn empty_enter_returns_none() {
     s.assert_row(prompt(&s), PLACEHOLDER);
 }
 
-// ORACLE bottom_pane/chat_composer.rs:9116 handle_paste_large_uses_placeholder_and_replaces_on_submit kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer.rs:9232 handle_paste_large_uses_placeholder_and_replaces_on_submit kind=ui owner=chat-live
 #[test]
 fn handle_paste_large_uses_placeholder_and_replaces_on_submit() {
     let mut s = ready(100, 24);
@@ -342,7 +342,7 @@ fn handle_paste_large_uses_placeholder_and_replaces_on_submit() {
     s.assert_contains(&"x".repeat(90));
 }
 
-// ORACLE bottom_pane/chat_composer.rs:9150 submit_at_character_limit_succeeds kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer.rs:9266 submit_at_character_limit_succeeds kind=ui owner=chat-live
 #[test]
 fn submit_at_character_limit_succeeds() {
     // MAX_USER_INPUT_TEXT_CHARS = 1 << 20 (protocol/src/user_input.rs:11)
@@ -352,7 +352,7 @@ fn submit_at_character_limit_succeeds() {
     s.assert_row(prompt(&s), PLACEHOLDER);
 }
 
-// ORACLE bottom_pane/chat_composer.rs:9178 oversized_submit_reports_error_and_restores_draft kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer.rs:9294 oversized_submit_reports_error_and_restores_draft kind=ui owner=chat-live
 #[test]
 fn oversized_submit_reports_error_and_restores_draft() {
     let mut s = ready(100, 24);
@@ -367,7 +367,7 @@ fn oversized_submit_reports_error_and_restores_draft() {
     );
 }
 
-// ORACLE bottom_pane/chat_composer.rs:9220 oversized_queued_submission_reports_error_and_restores_draft kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer.rs:9336 oversized_queued_submission_reports_error_and_restores_draft kind=ui owner=chat-live
 #[test]
 fn oversized_queued_submission_reports_error_and_restores_draft() {
     // oracle: `set_steer_enabled` is a no-op (`_enabled`), so the queued twin is
@@ -381,7 +381,7 @@ fn oversized_queued_submission_reports_error_and_restores_draft() {
     );
 }
 
-// ORACLE bottom_pane/chat_composer.rs:9264 edit_clears_pending_paste kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer.rs:9380 edit_clears_pending_paste kind=ui owner=chat-live
 #[test]
 fn edit_clears_pending_paste() {
     let mut s = ready(100, 24);
@@ -392,7 +392,7 @@ fn edit_clears_pending_paste() {
     s.assert_row(prompt(&s), PLACEHOLDER);
 }
 
-// ORACLE bottom_pane/chat_composer.rs:9289 ui_snapshots kind=snap owner=chat-live snap=backspace_after_pastes snap=empty snap=large snap=multiple_pastes snap=short snap=small
+// ORACLE bottom_pane/chat_composer.rs:9405 ui_snapshots kind=snap owner=chat-live snap=backspace_after_pastes snap=empty snap=large snap=multiple_pastes snap=short snap=small
 #[test]
 fn ui_snapshots() {
     let s = alone(100, 10);
@@ -420,7 +420,7 @@ fn ui_snapshots() {
     s.assert_snap("backspace_after_pastes");
 }
 
-// ORACLE bottom_pane/chat_composer.rs:9352 image_placeholder_snapshots kind=snap owner=chat-live snap=image_placeholder_multiple snap=image_placeholder_single
+// ORACLE bottom_pane/chat_composer.rs:9468 image_placeholder_snapshots kind=snap owner=chat-live snap=image_placeholder_multiple snap=image_placeholder_single
 #[test]
 fn image_placeholder_snapshots() {
     // attach_image(/tmp/image1.png), kill (ctrl+u), restore (ctrl+y)
@@ -438,7 +438,7 @@ fn image_placeholder_snapshots() {
     s.assert_snap("image_placeholder_multiple");
 }
 
-// ORACLE bottom_pane/chat_composer.rs:9376 remote_image_rows_snapshots kind=snap owner=chat-live snap=remote_image_rows snap=remote_image_rows_after_delete_first
+// ORACLE bottom_pane/chat_composer.rs:9492 remote_image_rows_snapshots kind=snap owner=chat-live snap=remote_image_rows snap=remote_image_rows_after_delete_first
 #[test]
 fn remote_image_rows_snapshots() {
     // the oracle's `set_remote_image_urls` of two URLs, then the text: the composer alone with
@@ -459,7 +459,7 @@ fn remote_image_rows_snapshots() {
     s.assert_snap("remote_image_rows_after_delete_first");
 }
 
-// ORACLE bottom_pane/chat_composer.rs:9412 slash_popup_model_clipping_snapshot kind=snap owner=chat-live snap=slash_popup_mo_clipped
+// ORACLE bottom_pane/chat_composer.rs:9528 slash_popup_model_clipping_snapshot kind=snap owner=chat-live snap=slash_popup_mo_clipped
 #[test]
 fn slash_popup_model_clipping_snapshot() {
     kit::pending(
@@ -473,7 +473,7 @@ fn slash_popup_model_clipping_snapshot() {
     s.assert_snap("slash_popup_mo_clipped");
 }
 
-// ORACLE bottom_pane/chat_composer.rs:9479 service_tier_slash_command_dispatches_from_catalog_name kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer.rs:9595 service_tier_slash_command_dispatches_from_catalog_name kind=ui owner=chat-live
 #[test]
 fn service_tier_slash_command_dispatches_from_catalog_name() {
     kit::na(
@@ -482,7 +482,7 @@ fn service_tier_slash_command_dispatches_from_catalog_name() {
     );
 }
 
-// ORACLE bottom_pane/chat_composer.rs:9550 slash_init_dispatches_command_and_does_not_submit_literal_text kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer.rs:9666 slash_init_dispatches_command_and_does_not_submit_literal_text kind=ui owner=chat-live
 #[test]
 fn slash_init_dispatches_command_and_does_not_submit_literal_text() {
     let mut s = ready(100, 24);
@@ -492,7 +492,7 @@ fn slash_init_dispatches_command_and_does_not_submit_literal_text() {
     s.assert_absent("/init");
 }
 
-// ORACLE bottom_pane/chat_composer.rs:9602 kill_buffer_preserves_image_after_submit kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer.rs:9718 kill_buffer_preserves_image_after_submit kind=ui owner=chat-live
 #[test]
 fn kill_buffer_preserves_image_after_submit() {
     let mut s = ready(100, 24);
@@ -507,7 +507,7 @@ fn kill_buffer_preserves_image_after_submit() {
     s.assert_row(prompt(&s), "› [Image #1] restore me [Image #2]");
 }
 
-// ORACLE bottom_pane/chat_composer.rs:9655 kill_buffer_persists_after_slash_command_dispatch kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer.rs:9771 kill_buffer_persists_after_slash_command_dispatch kind=ui owner=chat-live
 #[test]
 fn kill_buffer_persists_after_slash_command_dispatch() {
     let mut s = ready(100, 24);
@@ -518,7 +518,7 @@ fn kill_buffer_persists_after_slash_command_dispatch() {
     s.assert_row(prompt(&s), "› restore me");
 }
 
-// ORACLE bottom_pane/chat_composer.rs:9693 slash_command_disabled_while_task_running_keeps_text kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer.rs:9809 slash_command_disabled_while_task_running_keeps_text kind=ui owner=chat-live
 #[test]
 fn slash_command_disabled_while_task_running_keeps_text() {
     let mut s = Screen::build(Owner::ChatLive)
@@ -530,7 +530,7 @@ fn slash_command_disabled_while_task_running_keeps_text() {
     s.assert_contains("disabled while a task is in progress");
 }
 
-// ORACLE bottom_pane/chat_composer.rs:9737 enter_queues_when_queue_submissions_is_enabled kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer.rs:9853 enter_queues_when_queue_submissions_is_enabled kind=ui owner=chat-live
 #[test]
 fn enter_queues_when_queue_submissions_is_enabled() {
     kit::na(
@@ -539,7 +539,7 @@ fn enter_queues_when_queue_submissions_is_enabled() {
     );
 }
 
-// ORACLE bottom_pane/chat_composer.rs:9772 tab_queues_slash_led_prompts_while_task_running_without_validation kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer.rs:9888 tab_queues_slash_led_prompts_while_task_running_without_validation kind=ui owner=chat-live
 #[test]
 fn tab_queues_slash_led_prompts_while_task_running_without_validation() {
     for input in [
@@ -559,7 +559,7 @@ fn tab_queues_slash_led_prompts_while_task_running_without_validation() {
     }
 }
 
-// ORACLE bottom_pane/chat_composer.rs:9820 remapped_submit_does_not_fall_back_to_enter kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer.rs:9936 remapped_submit_does_not_fall_back_to_enter kind=ui owner=chat-live
 #[test]
 fn remapped_submit_does_not_fall_back_to_enter() {
     let mut s = Screen::build(Owner::ChatLive)
@@ -572,7 +572,7 @@ fn remapped_submit_does_not_fall_back_to_enter() {
     s.assert_row(prompt(&s), "› explain the change");
 }
 
-// ORACLE bottom_pane/chat_composer.rs:9856 remapped_queue_does_not_fall_back_to_tab kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer.rs:9972 remapped_queue_does_not_fall_back_to_tab kind=ui owner=chat-live
 #[test]
 fn remapped_queue_does_not_fall_back_to_tab() {
     let mut s = Screen::build(Owner::ChatLive)
@@ -584,7 +584,7 @@ fn remapped_queue_does_not_fall_back_to_tab() {
     s.assert_row(prompt(&s), "› queue me");
 }
 
-// ORACLE bottom_pane/chat_composer.rs:9889 remapped_history_search_does_not_fall_back_to_ctrl_r kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer.rs:10005 remapped_history_search_does_not_fall_back_to_ctrl_r kind=ui owner=chat-live
 #[test]
 fn remapped_history_search_does_not_fall_back_to_ctrl_r() {
     let mut s = Screen::build(Owner::ChatLive)
@@ -598,7 +598,7 @@ fn remapped_history_search_does_not_fall_back_to_ctrl_r() {
     s.assert_contains("reverse-i-search:");
 }
 
-// ORACLE bottom_pane/chat_composer.rs:9917 tab_queues_leading_space_slash_as_plain_text_while_task_running kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer.rs:10033 tab_queues_leading_space_slash_as_plain_text_while_task_running kind=ui owner=chat-live
 #[test]
 fn tab_queues_leading_space_slash_as_plain_text_while_task_running() {
     kit::na(
@@ -607,7 +607,7 @@ fn tab_queues_leading_space_slash_as_plain_text_while_task_running() {
     );
 }
 
-// ORACLE bottom_pane/chat_composer.rs:9950 tab_queues_bang_shell_prompts_while_task_running_without_execution kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer.rs:10066 tab_queues_bang_shell_prompts_while_task_running_without_execution kind=ui owner=chat-live
 #[test]
 fn tab_queues_bang_shell_prompts_while_task_running_without_execution() {
     for input in ["!echo hi", "!", " !echo hi"] {
@@ -621,7 +621,8 @@ fn tab_queues_bang_shell_prompts_while_task_running_without_execution() {
     }
 }
 
-// ORACLE bottom_pane/chat_composer.rs:10001 slash_tab_completion_moves_cursor_to_end kind=ui owner=chat-live
+// ---- oracle: bottom_pane/chat_composer/slash_argument_tests.rs (6 screen-level tests here; 4 state tests left to chat-live)
+// ORACLE bottom_pane/chat_composer/slash_argument_tests.rs:214 slash_tab_completion_moves_cursor_to_end kind=ui owner=chat-live
 #[test]
 fn slash_tab_completion_moves_cursor_to_end() {
     let mut s = ready(100, 24);
@@ -632,7 +633,53 @@ fn slash_tab_completion_moves_cursor_to_end() {
     s.assert_cursor(11, p);
 }
 
-// ORACLE bottom_pane/chat_composer.rs:10029 slash_tab_completion_wins_over_queueing_while_task_running kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer/slash_argument_tests.rs:9 slash_argument_completion_and_dismissal kind=snap owner=chat-live snap=slash_argument_popup
+#[test]
+fn slash_argument_completion_and_dismissal() {
+    kit::pending(
+        kit::Owner::ChatLive,
+        "oracle 0.172 (new test, the re-pin carries no feature work): the slash command argument popup: completion keeps the tail, dismissal, the parent's policy and the restricted mode are checked before acceptance, a modified Down submits",
+    );
+}
+
+// ORACLE bottom_pane/chat_composer/slash_argument_tests.rs:46 slash_argument_completion_preserves_tail_and_enter_submits_literal kind=ui owner=chat-live
+#[test]
+fn slash_argument_completion_preserves_tail_and_enter_submits_literal() {
+    kit::pending(
+        kit::Owner::ChatLive,
+        "oracle 0.172 (new test, the re-pin carries no feature work): the slash command argument popup: completion keeps the tail, dismissal, the parent's policy and the restricted mode are checked before acceptance, a modified Down submits",
+    );
+}
+
+// ORACLE bottom_pane/chat_composer/slash_argument_tests.rs:67 slash_argument_popup_gives_modified_down_to_submit_binding kind=ui owner=chat-live
+#[test]
+fn slash_argument_popup_gives_modified_down_to_submit_binding() {
+    kit::pending(
+        kit::Owner::ChatLive,
+        "oracle 0.172 (new test, the re-pin carries no feature work): the slash command argument popup: completion keeps the tail, dismissal, the parent's policy and the restricted mode are checked before acceptance, a modified Down submits",
+    );
+}
+
+// ORACLE bottom_pane/chat_composer/slash_argument_tests.rs:142 slash_argument_revalidates_restricted_mode_before_acceptance_and_redraw kind=ui owner=chat-live
+#[test]
+fn slash_argument_revalidates_restricted_mode_before_acceptance_and_redraw() {
+    kit::pending(
+        kit::Owner::ChatLive,
+        "oracle 0.172 (new test, the re-pin carries no feature work): the slash command argument popup: completion keeps the tail, dismissal, the parent's policy and the restricted mode are checked before acceptance, a modified Down submits",
+    );
+}
+
+// ORACLE bottom_pane/chat_composer/slash_argument_tests.rs:159 slash_argument_respects_parent_owned_policy_before_acceptance kind=ui owner=chat-live
+#[test]
+fn slash_argument_respects_parent_owned_policy_before_acceptance() {
+    kit::pending(
+        kit::Owner::ChatLive,
+        "oracle 0.172 (new test, the re-pin carries no feature work): the slash command argument popup: completion keeps the tail, dismissal, the parent's policy and the restricted mode are checked before acceptance, a modified Down submits",
+    );
+}
+
+// ---- oracle: bottom_pane/chat_composer.rs (49 screen-level tests here; 22 state tests left to chat-live)
+// ORACLE bottom_pane/chat_composer.rs:10117 slash_tab_completion_wins_over_queueing_while_task_running kind=ui owner=chat-live
 #[test]
 fn slash_tab_completion_wins_over_queueing_while_task_running() {
     let mut s = Screen::build(Owner::ChatLive)
@@ -646,7 +693,7 @@ fn slash_tab_completion_wins_over_queueing_while_task_running() {
     s.assert_cursor(9, p);
 }
 
-// ORACLE bottom_pane/chat_composer.rs:10059 slash_key_completes_selected_slash_command_as_text kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer.rs:10147 slash_key_completes_selected_slash_command_as_text kind=ui owner=chat-live
 #[test]
 fn slash_key_completes_selected_slash_command_as_text() {
     let mut s = ready(100, 24);
@@ -657,7 +704,7 @@ fn slash_key_completes_selected_slash_command_as_text() {
     s.assert_cursor(9, p);
 }
 
-// ORACLE bottom_pane/chat_composer.rs:10088 slash_tab_then_enter_dispatches_builtin_command kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer.rs:10176 slash_tab_then_enter_dispatches_builtin_command kind=ui owner=chat-live
 #[test]
 fn slash_tab_then_enter_dispatches_builtin_command() {
     let mut s = ready(100, 24);
@@ -668,7 +715,7 @@ fn slash_tab_then_enter_dispatches_builtin_command() {
     s.assert_row(prompt(&s), PLACEHOLDER);
 }
 
-// ORACLE bottom_pane/chat_composer.rs:10203 tab_submits_when_no_task_running kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer.rs:10291 tab_submits_when_no_task_running kind=ui owner=chat-live
 #[test]
 fn tab_submits_when_no_task_running() {
     let mut s = ready(100, 24);
@@ -677,7 +724,7 @@ fn tab_submits_when_no_task_running() {
     s.assert_contains("hi");
 }
 
-// ORACLE bottom_pane/chat_composer.rs:10231 tab_does_not_submit_for_bang_shell_command kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer.rs:10319 tab_does_not_submit_for_bang_shell_command kind=ui owner=chat-live
 #[test]
 fn tab_does_not_submit_for_bang_shell_command() {
     let mut s = ready(100, 24);
@@ -687,7 +734,7 @@ fn tab_does_not_submit_for_bang_shell_command() {
     s.assert_row(prompt(&s), "! ls");
 }
 
-// ORACLE bottom_pane/chat_composer.rs:10260 bang_prefixed_slash_text_submits_literal_shell_command kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer.rs:10348 bang_prefixed_slash_text_submits_literal_shell_command kind=ui owner=chat-live
 #[test]
 fn bang_prefixed_slash_text_submits_literal_shell_command() {
     let mut s = ready(100, 24);
@@ -701,7 +748,7 @@ fn bang_prefixed_slash_text_submits_literal_shell_command() {
     s.assert_absent("Not implemented yet");
 }
 
-// ORACLE bottom_pane/chat_composer.rs:10287 slash_mention_dispatches_command_and_inserts_at kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer.rs:10375 slash_mention_dispatches_command_and_inserts_at kind=ui owner=chat-live
 #[test]
 fn slash_mention_dispatches_command_and_inserts_at() {
     let mut s = ready(100, 24);
@@ -711,7 +758,7 @@ fn slash_mention_dispatches_command_and_inserts_at() {
     s.assert_row(prompt(&s), "› @");
 }
 
-// ORACLE bottom_pane/chat_composer.rs:10337 slash_plan_args_preserve_text_elements kind=ui owner=chat-live
+// ORACLE bottom_pane/chat_composer.rs:10425 slash_plan_args_preserve_text_elements kind=ui owner=chat-live
 #[test]
 fn slash_plan_args_preserve_text_elements() {
     let mut s = ready(100, 24);

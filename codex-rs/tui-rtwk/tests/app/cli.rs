@@ -74,7 +74,7 @@ fn flags_combine() {
 }
 
 // `--help` and `--version` answer as the oracle's `codex` does (its output,
-// captured from the shipped binary, 0.170.0, in `tests/cli_help/`): the
+// captured from the shipped binary, 0.172.0, in `tests/cli_help/`): the
 // top level and the `agents` subcommand, long and short.
 
 fn answer(args: &[&str]) -> Option<String> {

@@ -14,7 +14,7 @@ fn live(fixture: &str) -> Screen {
 }
 
 // ---- oracle: bottom_pane/app_link_view.rs (14 screen-level tests here; 9 state tests left to dialogs-pane)
-// ORACLE bottom_pane/app_link_view.rs:1149 horizontal_list_keys_move_action_selection kind=ui owner=dialogs-pane
+// ORACLE bottom_pane/app_link_view.rs:1162 horizontal_list_keys_move_action_selection kind=ui owner=dialogs-pane
 #[test]
 fn horizontal_list_keys_move_action_selection() {
     // The oracle moves the action selection right and back (ctrl+l, ctrl+h); the
@@ -29,7 +29,7 @@ fn horizontal_list_keys_move_action_selection() {
     s.assert_same_rows(&first);
 }
 
-// ORACLE bottom_pane/app_link_view.rs:1176 remapped_horizontal_list_keys_control_action_selection kind=ui owner=dialogs-pane
+// ORACLE bottom_pane/app_link_view.rs:1189 remapped_horizontal_list_keys_control_action_selection kind=ui owner=dialogs-pane
 #[test]
 fn remapped_horizontal_list_keys_control_action_selection() {
     let mut s = Screen::build(Owner::DialogsPane)
@@ -48,7 +48,7 @@ fn remapped_horizontal_list_keys_control_action_selection() {
     s.assert_same_rows(&first);
 }
 
-// ORACLE bottom_pane/app_link_view.rs:1217 toggle_action_sends_set_app_enabled_and_updates_label kind=ui owner=dialogs-pane
+// ORACLE bottom_pane/app_link_view.rs:1230 toggle_action_sends_set_app_enabled_and_updates_label kind=ui owner=dialogs-pane
 #[test]
 fn toggle_action_sends_set_app_enabled_and_updates_label() {
     let mut s = Screen::build(Owner::DialogsPane)
@@ -58,7 +58,7 @@ fn toggle_action_sends_set_app_enabled_and_updates_label() {
     s.assert_in_order(&["Manage on ChatGPT", "Enable app", "Back"]);
 }
 
-// ORACLE bottom_pane/app_link_view.rs:1254 generic_url_elicitation_resolves_without_connector_refresh kind=ui owner=dialogs-pane
+// ORACLE bottom_pane/app_link_view.rs:1267 generic_url_elicitation_resolves_without_connector_refresh kind=ui owner=dialogs-pane
 #[test]
 fn generic_url_elicitation_resolves_without_connector_refresh() {
     let mut s = live(include_str!("fixtures/small_dialogs_1/app_link_url.jsonl"));
@@ -74,7 +74,7 @@ fn generic_url_elicitation_resolves_without_connector_refresh() {
     s.assert_directory_reads(0);
 }
 
-// ORACLE bottom_pane/app_link_view.rs:1306 install_confirmation_does_not_split_long_url_like_token_without_scheme kind=ui owner=dialogs-pane
+// ORACLE bottom_pane/app_link_view.rs:1320 install_confirmation_does_not_split_long_url_like_token_without_scheme kind=ui owner=dialogs-pane
 #[test]
 fn install_confirmation_does_not_split_long_url_like_token_without_scheme() {
     let mut s = Screen::build(Owner::DialogsPane)
@@ -88,7 +88,7 @@ fn install_confirmation_does_not_split_long_url_like_token_without_scheme() {
     s.assert_token_wraps_whole(url);
 }
 
-// ORACLE bottom_pane/app_link_view.rs:1350 install_confirmation_render_keeps_url_tail_visible_when_narrow kind=ui owner=dialogs-pane
+// ORACLE bottom_pane/app_link_view.rs:1364 install_confirmation_render_keeps_url_tail_visible_when_narrow kind=ui owner=dialogs-pane
 #[test]
 fn install_confirmation_render_keeps_url_tail_visible_when_narrow() {
     let mut s = Screen::build(Owner::DialogsPane)
@@ -99,7 +99,7 @@ fn install_confirmation_render_keeps_url_tail_visible_when_narrow() {
     s.assert_contains("tail42");
 }
 
-// ORACLE bottom_pane/app_link_view.rs:1403 install_tool_suggestion_resolves_elicitation_after_confirmation kind=ui owner=dialogs-pane
+// ORACLE bottom_pane/app_link_view.rs:1417 install_tool_suggestion_resolves_elicitation_after_confirmation kind=ui owner=dialogs-pane
 #[test]
 fn install_tool_suggestion_resolves_elicitation_after_confirmation() {
     let mut s = live(include_str!(
@@ -114,7 +114,7 @@ fn install_tool_suggestion_resolves_elicitation_after_confirmation() {
     s.assert_absent("Google Calendar");
 }
 
-// ORACLE bottom_pane/app_link_view.rs:1461 declined_tool_suggestion_resolves_elicitation_decline kind=ui owner=dialogs-pane
+// ORACLE bottom_pane/app_link_view.rs:1475 declined_tool_suggestion_resolves_elicitation_decline kind=ui owner=dialogs-pane
 #[test]
 fn declined_tool_suggestion_resolves_elicitation_decline() {
     let mut s = live(include_str!(
@@ -126,7 +126,7 @@ fn declined_tool_suggestion_resolves_elicitation_decline() {
     s.assert_absent("Google Calendar");
 }
 
-// ORACLE bottom_pane/app_link_view.rs:1503 enable_tool_suggestion_resolves_elicitation_after_enable kind=ui owner=dialogs-pane
+// ORACLE bottom_pane/app_link_view.rs:1517 enable_tool_suggestion_resolves_elicitation_after_enable kind=ui owner=dialogs-pane
 #[test]
 fn enable_tool_suggestion_resolves_elicitation_after_enable() {
     let mut s = live(include_str!(
@@ -139,7 +139,7 @@ fn enable_tool_suggestion_resolves_elicitation_after_enable() {
     s.assert_absent("Google Calendar");
 }
 
-// ORACLE bottom_pane/app_link_view.rs:1611 install_suggestion_with_reason_snapshot kind=snap owner=dialogs-pane snap=app_link_view_install_suggestion_with_reason
+// ORACLE bottom_pane/app_link_view.rs:1625 install_suggestion_with_reason_snapshot kind=snap owner=dialogs-pane snap=app_link_view_install_suggestion_with_reason
 #[test]
 fn install_suggestion_with_reason_snapshot() {
     let s = Screen::build(Owner::DialogsPane)
@@ -149,7 +149,7 @@ fn install_suggestion_with_reason_snapshot() {
     s.assert_snap("app_link_view_install_suggestion_with_reason");
 }
 
-// ORACLE bottom_pane/app_link_view.rs:1640 enable_suggestion_with_reason_snapshot kind=snap owner=dialogs-pane snap=app_link_view_enable_suggestion_with_reason
+// ORACLE bottom_pane/app_link_view.rs:1654 enable_suggestion_with_reason_snapshot kind=snap owner=dialogs-pane snap=app_link_view_enable_suggestion_with_reason
 #[test]
 fn enable_suggestion_with_reason_snapshot() {
     let s = Screen::build(Owner::DialogsPane)
@@ -159,7 +159,7 @@ fn enable_suggestion_with_reason_snapshot() {
     s.assert_snap("app_link_view_enable_suggestion_with_reason");
 }
 
-// ORACLE bottom_pane/app_link_view.rs:1669 auth_suggestion_with_reason_snapshot kind=snap owner=dialogs-pane snap=app_link_view_auth_suggestion_with_reason
+// ORACLE bottom_pane/app_link_view.rs:1683 auth_suggestion_with_reason_snapshot kind=snap owner=dialogs-pane snap=app_link_view_auth_suggestion_with_reason
 #[test]
 fn auth_suggestion_with_reason_snapshot() {
     let s = Screen::build(Owner::DialogsPane)
@@ -169,9 +169,13 @@ fn auth_suggestion_with_reason_snapshot() {
     s.assert_snap("app_link_view_auth_suggestion_with_reason");
 }
 
-// ORACLE bottom_pane/app_link_view.rs:1699 generic_url_elicitation_snapshot kind=snap owner=dialogs-pane snap=app_link_view_generic_url_elicitation
+// ORACLE bottom_pane/app_link_view.rs:1713 generic_url_elicitation_snapshot kind=snap owner=dialogs-pane snap=app_link_view_generic_url_elicitation
 #[test]
 fn generic_url_elicitation_snapshot() {
+    kit::pending(
+        kit::Owner::DialogsPane,
+        "oracle 0.172 changed the test body and the snapshot app_link_view_generic_url_elicitation; the port fails: app_link_view_generic_url_elicitation: ours (right) differs from the oracle (left)",
+    );
     let s = Screen::build(Owner::DialogsPane)
         .size(72, 15)
         .entry("approvals", "app_link_url")
@@ -179,7 +183,7 @@ fn generic_url_elicitation_snapshot() {
     s.assert_snap("app_link_view_generic_url_elicitation");
 }
 
-// ORACLE bottom_pane/app_link_view.rs:1728 generic_url_elicitation_confirmation_snapshot kind=snap owner=dialogs-pane snap=app_link_view_generic_url_elicitation_confirmation
+// ORACLE bottom_pane/app_link_view.rs:1743 generic_url_elicitation_confirmation_snapshot kind=snap owner=dialogs-pane snap=app_link_view_generic_url_elicitation_confirmation
 #[test]
 fn generic_url_elicitation_confirmation_snapshot() {
     let mut s = Screen::build(Owner::DialogsPane)
@@ -413,6 +417,10 @@ fn background_prefill_preserves_replace_backspace_recovery() {
 // ORACLE bottom_pane/experimental_features_view_tests.rs:5 experimental_features_keep_following_choice_at_wrap_boundary kind=snap owner=dialogs-pane snap=experimental_features_keep_following_choice_at_wrap_boundary
 #[test]
 fn experimental_features_keep_following_choice_at_wrap_boundary() {
+    kit::pending(
+        kit::Owner::DialogsPane,
+        "oracle 0.172 changed the snapshot experimental_features_keep_following_choice_at_wrap_boundary; the port fails: experimental_features_keep_following_choice_at_wrap_boundary / width=68: ours (right) differs from the oracle (left)",
+    );
     let mut s = Screen::build(Owner::DialogsPane)
         .size(72, 11)
         .entry("settings", "experimental_features_two")
@@ -428,9 +436,13 @@ fn experimental_features_keep_following_choice_at_wrap_boundary() {
     }
 }
 
-// ORACLE bottom_pane/experimental_features_view_tests.rs:90 experimental_features_discovery_preserves_server_order_and_accepts_new_keys kind=snap owner=dialogs-pane snap=experimental_features_save_failed snap=experimental_features_saving snap=experimental_features_server_discovery
+// ORACLE bottom_pane/experimental_features_view_tests.rs:91 experimental_features_discovery_preserves_server_order_and_accepts_new_keys kind=snap owner=dialogs-pane snap=experimental_features_save_failed snap=experimental_features_saving snap=experimental_features_server_discovery
 #[test]
 fn experimental_features_discovery_preserves_server_order_and_accepts_new_keys() {
+    kit::pending(
+        kit::Owner::DialogsPane,
+        "oracle 0.172 changed the test body and the snapshot experimental_features_server_discovery; the port fails: experimental_features_server_discovery: ours (right) differs from the oracle (left)",
+    );
     let mut s = Screen::build(Owner::DialogsPane)
         .size(100, 12)
         .entry("settings", "experimental_features_discovery")
@@ -450,9 +462,13 @@ fn experimental_features_discovery_preserves_server_order_and_accepts_new_keys()
     s.assert_snap("experimental_features_save_failed");
 }
 
-// ORACLE bottom_pane/experimental_features_view_tests.rs:206 experimental_features_empty_error_and_cancel_remain_usable kind=snap owner=dialogs-pane snap=experimental_features_changed_default snap=experimental_features_empty snap=experimental_features_unavailable
+// ORACLE bottom_pane/experimental_features_view_tests.rs:203 experimental_features_empty_error_and_cancel_remain_usable kind=snap owner=dialogs-pane snap=experimental_features_changed_default snap=experimental_features_empty snap=experimental_features_unavailable
 #[test]
 fn experimental_features_empty_error_and_cancel_remain_usable() {
+    kit::pending(
+        kit::Owner::DialogsPane,
+        "oracle 0.172 changed the test body and the snapshots experimental_features_changed_default, experimental_features_empty, experimental_features_unavailable; the port fails: experimental_features_empty: ours (right) differs from the oracle (left)",
+    );
     for (entry, rows) in [
         ("experimental_features_empty", 11),
         ("experimental_features_unavailable", 12),

@@ -16,7 +16,7 @@ fn row_of(s: &Screen, text: &str) -> usize {
 }
 
 // ---- oracle: bottom_pane/approval_overlay.rs (28 screen-level tests here; 9 state tests left to dialogs-pane)
-// ORACLE bottom_pane/approval_overlay.rs:1348 configured_list_cancel_aborts_exec_approval kind=ui owner=dialogs-pane
+// ORACLE bottom_pane/approval_overlay.rs:1363 configured_list_cancel_aborts_exec_approval kind=ui owner=dialogs-pane
 #[test]
 fn configured_list_cancel_aborts_exec_approval() {
     let mut s = Screen::build(Owner::DialogsPane)
@@ -28,7 +28,7 @@ fn configured_list_cancel_aborts_exec_approval() {
     s.assert_absent("Would you like to run the following command?");
 }
 
-// ORACLE bottom_pane/approval_overlay.rs:1379 configured_list_cancel_cancels_mcp_elicitation kind=ui owner=dialogs-pane
+// ORACLE bottom_pane/approval_overlay.rs:1394 configured_list_cancel_cancels_mcp_elicitation kind=ui owner=dialogs-pane
 #[test]
 fn configured_list_cancel_cancels_mcp_elicitation() {
     let mut s = Screen::build(Owner::DialogsPane)
@@ -41,7 +41,7 @@ fn configured_list_cancel_cancels_mcp_elicitation() {
     s.assert_absent("Need more information");
 }
 
-// ORACLE bottom_pane/approval_overlay.rs:1410 shortcut_triggers_selection kind=ui owner=dialogs-pane
+// ORACLE bottom_pane/approval_overlay.rs:1425 shortcut_triggers_selection kind=ui owner=dialogs-pane
 #[test]
 fn shortcut_triggers_selection() {
     kit::na(
@@ -50,7 +50,7 @@ fn shortcut_triggers_selection() {
     );
 }
 
-// ORACLE bottom_pane/approval_overlay.rs:1428 deny_shortcut_submits_denied_exec_decision kind=ui owner=dialogs-pane
+// ORACLE bottom_pane/approval_overlay.rs:1443 deny_shortcut_submits_denied_exec_decision kind=ui owner=dialogs-pane
 #[test]
 fn deny_shortcut_submits_denied_exec_decision() {
     kit::na(
@@ -59,7 +59,7 @@ fn deny_shortcut_submits_denied_exec_decision() {
     );
 }
 
-// ORACLE bottom_pane/approval_overlay.rs:1469 approval_headers_preserve_wrapped_url_destinations kind=snap owner=dialogs-pane snap=approval_header_wrapped_url
+// ORACLE bottom_pane/approval_overlay.rs:1484 approval_headers_preserve_wrapped_url_destinations kind=snap owner=dialogs-pane snap=approval_header_wrapped_url
 #[test]
 fn approval_headers_preserve_wrapped_url_destinations() {
     kit::pending(
@@ -85,7 +85,7 @@ fn approval_headers_preserve_wrapped_url_destinations() {
     // The oracle also loops the permission, elicitation and patch headers for their links; those are not in the snapshot and are not written here yet.
 }
 
-// ORACLE bottom_pane/approval_overlay.rs:1523 network_deny_shortcut_submits_policy_deny_decision kind=ui owner=dialogs-pane
+// ORACLE bottom_pane/approval_overlay.rs:1538 network_deny_shortcut_submits_policy_deny_decision kind=ui owner=dialogs-pane
 #[test]
 fn network_deny_shortcut_submits_policy_deny_decision() {
     kit::na(
@@ -94,7 +94,7 @@ fn network_deny_shortcut_submits_policy_deny_decision() {
     );
 }
 
-// ORACLE bottom_pane/approval_overlay.rs:1612 o_opens_source_thread_for_cross_thread_approval kind=ui owner=dialogs-pane
+// ORACLE bottom_pane/approval_overlay.rs:1627 o_opens_source_thread_for_cross_thread_approval kind=ui owner=dialogs-pane
 #[test]
 fn o_opens_source_thread_for_cross_thread_approval() {
     kit::na(
@@ -103,7 +103,7 @@ fn o_opens_source_thread_for_cross_thread_approval() {
     );
 }
 
-// ORACLE bottom_pane/approval_overlay.rs:1646 configured_open_thread_shortcut_opens_source_thread kind=ui owner=dialogs-pane
+// ORACLE bottom_pane/approval_overlay.rs:1661 configured_open_thread_shortcut_opens_source_thread kind=ui owner=dialogs-pane
 #[test]
 fn configured_open_thread_shortcut_opens_source_thread() {
     kit::na(
@@ -112,7 +112,7 @@ fn configured_open_thread_shortcut_opens_source_thread() {
     );
 }
 
-// ORACLE bottom_pane/approval_overlay.rs:1689 cross_thread_footer_hint_mentions_o_shortcut kind=snap owner=dialogs-pane snap=approval_overlay_cross_thread_prompt
+// ORACLE bottom_pane/approval_overlay.rs:1704 cross_thread_footer_hint_mentions_o_shortcut kind=snap owner=dialogs-pane snap=approval_overlay_cross_thread_prompt
 #[test]
 fn cross_thread_footer_hint_mentions_o_shortcut() {
     Screen::build(Owner::DialogsPane)
@@ -122,7 +122,7 @@ fn cross_thread_footer_hint_mentions_o_shortcut() {
         .assert_snap("approval_overlay_cross_thread_prompt");
 }
 
-// ORACLE bottom_pane/approval_overlay.rs:1719 exec_prefix_option_emits_execpolicy_amendment kind=ui owner=dialogs-pane
+// ORACLE bottom_pane/approval_overlay.rs:1734 exec_prefix_option_emits_execpolicy_amendment kind=ui owner=dialogs-pane
 #[test]
 fn exec_prefix_option_emits_execpolicy_amendment() {
     kit::na(
@@ -131,7 +131,7 @@ fn exec_prefix_option_emits_execpolicy_amendment() {
     );
 }
 
-// ORACLE bottom_pane/approval_overlay.rs:1773 network_deny_forever_shortcut_is_not_bound kind=ui owner=dialogs-pane
+// ORACLE bottom_pane/approval_overlay.rs:1788 network_deny_forever_shortcut_is_not_bound kind=ui owner=dialogs-pane
 #[test]
 fn network_deny_forever_shortcut_is_not_bound() {
     kit::na(
@@ -140,7 +140,7 @@ fn network_deny_forever_shortcut_is_not_bound() {
     );
 }
 
-// ORACLE bottom_pane/approval_overlay.rs:1814 header_includes_command_snippet kind=ui owner=dialogs-pane
+// ORACLE bottom_pane/approval_overlay.rs:1829 header_includes_command_snippet kind=ui owner=dialogs-pane
 #[test]
 fn header_includes_command_snippet() {
     let s = Screen::build(Owner::DialogsPane)
@@ -150,7 +150,7 @@ fn header_includes_command_snippet() {
     s.assert_contains("echo hello world");
 }
 
-// ORACLE bottom_pane/approval_overlay.rs:2027 permissions_session_shortcut_submits_session_scope kind=ui owner=dialogs-pane
+// ORACLE bottom_pane/approval_overlay.rs:2042 permissions_session_shortcut_submits_session_scope kind=ui owner=dialogs-pane
 #[test]
 fn permissions_session_shortcut_submits_session_scope() {
     kit::na(
@@ -159,7 +159,7 @@ fn permissions_session_shortcut_submits_session_scope() {
     );
 }
 
-// ORACLE bottom_pane/approval_overlay.rs:2053 permissions_deny_shortcut_uses_deny_keymap kind=ui owner=dialogs-pane
+// ORACLE bottom_pane/approval_overlay.rs:2068 permissions_deny_shortcut_uses_deny_keymap kind=ui owner=dialogs-pane
 #[test]
 fn permissions_deny_shortcut_uses_deny_keymap() {
     kit::na(
@@ -168,7 +168,7 @@ fn permissions_deny_shortcut_uses_deny_keymap() {
     );
 }
 
-// ORACLE bottom_pane/approval_overlay.rs:2090 permissions_strict_auto_review_shortcut_submits_turn_scope_with_strict_review kind=ui owner=dialogs-pane
+// ORACLE bottom_pane/approval_overlay.rs:2105 permissions_strict_auto_review_shortcut_submits_turn_scope_with_strict_review kind=ui owner=dialogs-pane
 #[test]
 fn permissions_strict_auto_review_shortcut_submits_turn_scope_with_strict_review() {
     kit::na(
@@ -177,7 +177,7 @@ fn permissions_strict_auto_review_shortcut_submits_turn_scope_with_strict_review
     );
 }
 
-// ORACLE bottom_pane/approval_overlay.rs:2117 additional_permissions_prompt_shows_permission_rule_line kind=ui owner=dialogs-pane
+// ORACLE bottom_pane/approval_overlay.rs:2132 additional_permissions_prompt_shows_permission_rule_line kind=ui owner=dialogs-pane
 #[test]
 fn additional_permissions_prompt_shows_permission_rule_line() {
     let s = Screen::build(Owner::DialogsPane)
@@ -188,7 +188,7 @@ fn additional_permissions_prompt_shows_permission_rule_line() {
     s.assert_contains("network;");
 }
 
-// ORACLE bottom_pane/approval_overlay.rs:2175 additional_permissions_prompt_snapshot kind=snap owner=dialogs-pane snap=approval_overlay_additional_permissions_prompt
+// ORACLE bottom_pane/approval_overlay.rs:2190 additional_permissions_prompt_snapshot kind=snap owner=dialogs-pane snap=approval_overlay_additional_permissions_prompt
 #[test]
 fn additional_permissions_prompt_snapshot() {
     // The sheet is bottom-aligned: 14 rows tall, the oracle's buffer.
@@ -199,7 +199,7 @@ fn additional_permissions_prompt_snapshot() {
         .assert_snap("approval_overlay_additional_permissions_prompt");
 }
 
-// ORACLE bottom_pane/approval_overlay.rs:2213 permissions_prompt_snapshot kind=snap owner=dialogs-pane snap=approval_overlay_permissions_prompt
+// ORACLE bottom_pane/approval_overlay.rs:2228 permissions_prompt_snapshot kind=snap owner=dialogs-pane snap=approval_overlay_permissions_prompt
 #[test]
 fn permissions_prompt_snapshot() {
     Screen::build(Owner::DialogsPane)
@@ -210,7 +210,7 @@ fn permissions_prompt_snapshot() {
         .assert_snap_region("approval_overlay_permissions_prompt", 4, 0);
 }
 
-// ORACLE bottom_pane/approval_overlay.rs:2224 apply_patch_prompt_with_thread_label_omits_command_line kind=ui owner=dialogs-pane
+// ORACLE bottom_pane/approval_overlay.rs:2239 apply_patch_prompt_with_thread_label_omits_command_line kind=ui owner=dialogs-pane
 #[test]
 fn apply_patch_prompt_with_thread_label_omits_command_line() {
     let s = Screen::build(Owner::DialogsPane)
@@ -228,7 +228,7 @@ fn apply_patch_prompt_with_thread_label_omits_command_line() {
     s.assert_absent("$ apply_patch");
 }
 
-// ORACLE bottom_pane/approval_overlay.rs:2282 apply_patch_prompt_without_changes_shows_unavailable_destination kind=snap owner=dialogs-pane snap=approval_overlay_patch_destination_unavailable
+// ORACLE bottom_pane/approval_overlay.rs:2297 apply_patch_prompt_without_changes_shows_unavailable_destination kind=snap owner=dialogs-pane snap=approval_overlay_patch_destination_unavailable
 #[test]
 fn apply_patch_prompt_without_changes_shows_unavailable_destination() {
     // The sheet is bottom-aligned: 12 rows tall, the oracle's buffer.
@@ -239,7 +239,7 @@ fn apply_patch_prompt_without_changes_shows_unavailable_destination() {
         .assert_snap("approval_overlay_patch_destination_unavailable");
 }
 
-// ORACLE bottom_pane/approval_overlay.rs:2301 network_exec_prompt_title_includes_host kind=snap owner=dialogs-pane snap=network_exec_prompt
+// ORACLE bottom_pane/approval_overlay.rs:2316 network_exec_prompt_title_includes_host kind=snap owner=dialogs-pane snap=network_exec_prompt
 #[test]
 fn network_exec_prompt_title_includes_host() {
     kit::delta(
@@ -259,7 +259,7 @@ fn network_exec_prompt_title_includes_host() {
     s.assert_absent("don't ask again");
 }
 
-// ORACLE bottom_pane/approval_overlay.rs:2363 ctrl_shift_a_opens_fullscreen kind=ui owner=dialogs-pane
+// ORACLE bottom_pane/approval_overlay.rs:2378 ctrl_shift_a_opens_fullscreen kind=ui owner=dialogs-pane
 #[test]
 fn ctrl_shift_a_opens_fullscreen() {
     kit::na(
@@ -268,7 +268,7 @@ fn ctrl_shift_a_opens_fullscreen() {
     );
 }
 
-// ORACLE bottom_pane/approval_overlay.rs:2384 exec_history_cell_wraps_with_two_space_indent kind=ui owner=dialogs-pane
+// ORACLE bottom_pane/approval_overlay.rs:2399 exec_history_cell_wraps_with_two_space_indent kind=ui owner=dialogs-pane
 #[test]
 fn exec_history_cell_wraps_with_two_space_indent() {
     kit::pending(
@@ -289,7 +289,7 @@ fn exec_history_cell_wraps_with_two_space_indent() {
     ]);
 }
 
-// ORACLE bottom_pane/approval_overlay.rs:2415 exec_history_cell_does_not_render_blank_action_for_empty_command kind=ui owner=dialogs-pane
+// ORACLE bottom_pane/approval_overlay.rs:2430 exec_history_cell_does_not_render_blank_action_for_empty_command kind=ui owner=dialogs-pane
 #[test]
 fn exec_history_cell_does_not_render_blank_action_for_empty_command() {
     let mut approved = Screen::build(Owner::DialogsPane)
@@ -311,7 +311,7 @@ fn exec_history_cell_does_not_render_blank_action_for_empty_command() {
     for_session.assert_contains("✔ You approved this request every time this session");
 }
 
-// ORACLE bottom_pane/approval_overlay.rs:2438 network_access_command_history_uses_target_without_structured_context kind=ui owner=dialogs-pane
+// ORACLE bottom_pane/approval_overlay.rs:2453 network_access_command_history_uses_target_without_structured_context kind=ui owner=dialogs-pane
 #[test]
 fn network_access_command_history_uses_target_without_structured_context() {
     let mut s = Screen::build(Owner::DialogsPane)
@@ -324,7 +324,7 @@ fn network_access_command_history_uses_target_without_structured_context() {
     s.assert_contains("✔ You approved codex network access to https://example.com:8443 this time");
 }
 
-// ORACLE bottom_pane/approval_overlay.rs:2484 esc_cancels_mcp_elicitation kind=ui owner=dialogs-pane
+// ORACLE bottom_pane/approval_overlay.rs:2499 esc_cancels_mcp_elicitation kind=ui owner=dialogs-pane
 #[test]
 fn esc_cancels_mcp_elicitation() {
     kit::na(
@@ -333,7 +333,7 @@ fn esc_cancels_mcp_elicitation() {
     );
 }
 
-// ORACLE bottom_pane/approval_overlay.rs:2506 esc_still_cancels_elicitation_with_custom_overlap kind=ui owner=dialogs-pane
+// ORACLE bottom_pane/approval_overlay.rs:2521 esc_still_cancels_elicitation_with_custom_overlap kind=ui owner=dialogs-pane
 #[test]
 fn esc_still_cancels_elicitation_with_custom_overlap() {
     kit::na(
@@ -342,7 +342,7 @@ fn esc_still_cancels_elicitation_with_custom_overlap() {
     );
 }
 
-// ORACLE bottom_pane/approval_overlay.rs:2570 enter_sets_last_selected_index_without_dismissing kind=ui owner=dialogs-pane
+// ORACLE bottom_pane/approval_overlay.rs:2585 enter_sets_last_selected_index_without_dismissing kind=ui owner=dialogs-pane
 #[test]
 fn enter_sets_last_selected_index_without_dismissing() {
     let mut s = Screen::build(Owner::DialogsPane)
@@ -406,7 +406,7 @@ fn clipped_exec_approval_opens_the_complete_command() {
     }
 }
 
-// ---- oracle: bottom_pane/async_questions/state_tests.rs (19 screen-level tests here; 1 state tests left to dialogs-pane)
+// ---- oracle: bottom_pane/async_questions/state_tests.rs (23 screen-level tests here; 1 state tests left to dialogs-pane)
 // ORACLE bottom_pane/async_questions/state_tests.rs:31 taking_pending_drafts_preserves_order_expands_pastes_and_skips_blank_drafts kind=ui owner=dialogs-pane
 #[test]
 fn taking_pending_drafts_preserves_order_expands_pastes_and_skips_blank_drafts() {
@@ -535,7 +535,7 @@ fn selected_other_renders_as_a_dim_placeholder() {
     // The oracle's DIM cells of the placeholder (5 columns) and the vim section are not written yet.
 }
 
-// ORACLE bottom_pane/async_questions/state_tests.rs:294 question_choice_remaps_paging_and_inline_feedback kind=snap owner=dialogs-pane snap=question_remapped_choice_footer
+// ORACLE bottom_pane/async_questions/state_tests.rs:305 question_choice_remaps_paging_and_inline_feedback kind=snap owner=dialogs-pane snap=question_remapped_choice_footer
 #[test]
 fn question_choice_remaps_paging_and_inline_feedback() {
     let mut s = Screen::build(Owner::DialogsPane)
@@ -554,7 +554,7 @@ fn question_choice_remaps_paging_and_inline_feedback() {
     s.assert_snap("question_remapped_choice_footer");
 }
 
-// ORACLE bottom_pane/async_questions/state_tests.rs:329 question_inline_history_search kind=snap owner=dialogs-pane snap=question_inline_history_search
+// ORACLE bottom_pane/async_questions/state_tests.rs:340 question_inline_history_search kind=snap owner=dialogs-pane snap=question_inline_history_search
 #[test]
 fn question_inline_history_search() {
     // oracle: the second of two questions with twelve choices, Other selected, history "earlier answer", "original answer"
@@ -573,7 +573,7 @@ fn question_inline_history_search() {
     s.assert_snap_region("question_inline_history_search", 1, 0);
 }
 
-// ORACLE bottom_pane/async_questions/state_tests.rs:356 question_other_remains_visible_at_nine_columns_and_distinguishes_named_other kind=snap owner=dialogs-pane snap=question_named_other snap=question_narrow_other
+// ORACLE bottom_pane/async_questions/state_tests.rs:367 question_other_remains_visible_at_nine_columns_and_distinguishes_named_other kind=snap owner=dialogs-pane snap=question_named_other snap=question_narrow_other
 #[test]
 fn question_other_remains_visible_at_nine_columns_and_distinguishes_named_other() {
     let mut s = Screen::build(Owner::DialogsPane)
@@ -588,7 +588,7 @@ fn question_other_remains_visible_at_nine_columns_and_distinguishes_named_other(
     // The oracle's cursor and the x draft in the narrow render are not written yet.
 }
 
-// ORACLE bottom_pane/async_questions/state_tests.rs:375 question_options_reserve_wrapped_height_at_the_width_boundary kind=snap owner=dialogs-pane snap=question_options_width_boundary
+// ORACLE bottom_pane/async_questions/state_tests.rs:410 question_options_reserve_wrapped_height_at_the_width_boundary kind=snap owner=dialogs-pane snap=question_options_width_boundary
 #[test]
 fn question_options_reserve_wrapped_height_at_the_width_boundary() {
     let mut s = Screen::build(Owner::DialogsPane)
@@ -608,9 +608,13 @@ fn question_options_reserve_wrapped_height_at_the_width_boundary() {
         .assert();
 }
 
-// ORACLE bottom_pane/async_questions/state_tests.rs:410 question_other_excludes_clipped_options_at_the_width_boundary kind=snap owner=dialogs-pane snap=question_other_clipped_width_boundary
+// ORACLE bottom_pane/async_questions/state_tests.rs:446 question_other_excludes_clipped_options_at_the_width_boundary kind=snap owner=dialogs-pane snap=question_other_clipped_width_boundary
 #[test]
 fn question_other_excludes_clipped_options_at_the_width_boundary() {
+    kit::pending(
+        kit::Owner::DialogsPane,
+        "oracle 0.172 changed the test body and the snapshot question_other_clipped_width_boundary; the port fails: question_other_clipped_width_boundary: ours (right) differs from the oracle (left)",
+    );
     Screen::build(Owner::DialogsPane)
         .size(20, 2)
         .entry("approvals", "user_input_other_clipped")
@@ -618,9 +622,13 @@ fn question_other_excludes_clipped_options_at_the_width_boundary() {
         .assert_snap("question_other_clipped_width_boundary");
 }
 
-// ORACLE bottom_pane/async_questions/state_tests.rs:431 question_wrapped_options_and_other_share_the_text_indent kind=snap owner=dialogs-pane snap=question_clipped_choice_rejected snap=question_clipped_prompt snap=question_wrapped_named_option snap=question_wrapped_selected_option
+// ORACLE bottom_pane/async_questions/state_tests.rs:467 question_wrapped_options_and_other_share_the_text_indent kind=snap owner=dialogs-pane snap=question_clipped_choice_rejected snap=question_clipped_prompt snap=question_wrapped_named_option snap=question_wrapped_selected_option
 #[test]
 fn question_wrapped_options_and_other_share_the_text_indent() {
+    kit::pending(
+        kit::Owner::DialogsPane,
+        "oracle 0.172 changed the test body and the snapshot question_clipped_choice_rejected; the port fails: question_clipped_choice_rejected: ours (right) differs from the oracle (left)",
+    );
     Screen::build(Owner::DialogsPane)
         .size(36, 16)
         .entry("approvals", "user_input_wrapped_option")
@@ -643,7 +651,7 @@ fn question_wrapped_options_and_other_share_the_text_indent() {
         .assert_snap("question_clipped_prompt");
 }
 
-// ORACLE bottom_pane/async_questions/state_tests.rs:509 question_wrapped_other_shares_the_text_indent kind=snap owner=dialogs-pane snap=question_capped_other snap=question_wrapped_other
+// ORACLE bottom_pane/async_questions/state_tests.rs:548 question_wrapped_other_shares_the_text_indent kind=snap owner=dialogs-pane snap=question_capped_other snap=question_wrapped_other
 #[test]
 fn question_wrapped_other_shares_the_text_indent() {
     Screen::build(Owner::DialogsPane)
@@ -660,7 +668,7 @@ fn question_wrapped_other_shares_the_text_indent() {
     // The oracle's other_label length bounds (128 and 512 bytes) are internal, not drawn.
 }
 
-// ORACLE bottom_pane/async_questions/state_tests.rs:552 existing_cross_context_keymaps_load_without_misleading_submit_hints kind=snap owner=dialogs-pane
+// ORACLE bottom_pane/async_questions/state_tests.rs:591 existing_cross_context_keymaps_load_without_misleading_submit_hints kind=snap owner=dialogs-pane
 #[test]
 fn existing_cross_context_keymaps_load_without_misleading_submit_hints() {
     let mut s = Screen::build(Owner::DialogsPane)
@@ -677,7 +685,7 @@ fn existing_cross_context_keymaps_load_without_misleading_submit_hints() {
     // The oracle's submission (no reply sent on F12) is not drawn.
 }
 
-// ORACLE bottom_pane/async_questions/state_tests.rs:567 question_navigation_resets_history_recall kind=ui owner=dialogs-pane
+// ORACLE bottom_pane/async_questions/state_tests.rs:606 question_navigation_resets_history_recall kind=ui owner=dialogs-pane
 #[test]
 fn question_navigation_resets_history_recall() {
     // oracle: history "older", "newer"; Up recalls "newer"; leaving the question and coming back, Up shows "newer" again
@@ -699,7 +707,7 @@ fn question_navigation_resets_history_recall() {
     s.assert_absent("older");
 }
 
-// ORACLE bottom_pane/async_questions/state_tests.rs:583 named_choices_share_selection_while_other_keeps_its_inline_cursor kind=ui owner=dialogs-pane
+// ORACLE bottom_pane/async_questions/state_tests.rs:622 named_choices_share_selection_while_other_keeps_its_inline_cursor kind=ui owner=dialogs-pane
 #[test]
 fn named_choices_share_selection_while_other_keeps_its_inline_cursor() {
     let mut s = Screen::build(Owner::DialogsPane)
@@ -713,7 +721,7 @@ fn named_choices_share_selection_while_other_keeps_its_inline_cursor() {
     // The oracle's selection background (selection_style) and the italic N cell are compared by colour from the oracle's code; not written yet.
 }
 
-// ORACLE bottom_pane/async_questions/state_tests.rs:645 oversized_question_ids_keep_questions_answerable_without_echoing_the_id kind=ui owner=dialogs-pane
+// ORACLE bottom_pane/async_questions/state_tests.rs:695 oversized_question_ids_keep_questions_answerable_without_echoing_the_id kind=ui owner=dialogs-pane
 #[test]
 fn oversized_question_ids_keep_questions_answerable_without_echoing_the_id() {
     kit::na(
@@ -722,8 +730,44 @@ fn oversized_question_ids_keep_questions_answerable_without_echoing_the_id() {
     );
 }
 
+// ORACLE bottom_pane/async_questions/state_tests.rs:386 horizontally_clipped_choice_cannot_be_submitted kind=ui owner=dialogs-pane
+#[test]
+fn horizontally_clipped_choice_cannot_be_submitted() {
+    kit::pending(
+        kit::Owner::DialogsPane,
+        "oracle 0.172 (new test, the re-pin carries no feature work): async questions: a horizontally clipped or oversized choice cannot be submitted before every line was shown, paging waits for the displayed choice, another question's answer keeps the displayed choice",
+    );
+}
+
+// ORACLE bottom_pane/async_questions/state_tests.rs:659 resolving_another_question_preserves_the_displayed_choice kind=ui owner=dialogs-pane
+#[test]
+fn resolving_another_question_preserves_the_displayed_choice() {
+    kit::pending(
+        kit::Owner::DialogsPane,
+        "oracle 0.172 (new test, the re-pin carries no feature work): async questions: a horizontally clipped or oversized choice cannot be submitted before every line was shown, paging waits for the displayed choice, another question's answer keeps the displayed choice",
+    );
+}
+
+// ORACLE bottom_pane/async_questions/state_tests.rs:711 scrolling_an_oversized_choice_preserves_selection_and_requires_reading_every_line kind=ui owner=dialogs-pane
+#[test]
+fn scrolling_an_oversized_choice_preserves_selection_and_requires_reading_every_line() {
+    kit::pending(
+        kit::Owner::DialogsPane,
+        "oracle 0.172 (new test, the re-pin carries no feature work): async questions: a horizontally clipped or oversized choice cannot be submitted before every line was shown, paging waits for the displayed choice, another question's answer keeps the displayed choice",
+    );
+}
+
+// ORACLE bottom_pane/async_questions/state_tests.rs:763 paging_waits_for_the_current_choice_to_be_rendered kind=ui owner=dialogs-pane
+#[test]
+fn paging_waits_for_the_current_choice_to_be_rendered() {
+    kit::pending(
+        kit::Owner::DialogsPane,
+        "oracle 0.172 (new test, the re-pin carries no feature work): async questions: a horizontally clipped or oversized choice cannot be submitted before every line was shown, paging waits for the displayed choice, another question's answer keeps the displayed choice",
+    );
+}
+
 // ---- oracle: bottom_pane/mcp_server_elicitation.rs (10 screen-level tests here; 13 state tests left to dialogs-pane)
-// ORACLE bottom_pane/mcp_server_elicitation.rs:2206 horizontal_list_keys_move_between_select_fields kind=ui owner=dialogs-pane
+// ORACLE bottom_pane/mcp_server_elicitation.rs:2203 horizontal_list_keys_move_between_select_fields kind=ui owner=dialogs-pane
 #[test]
 fn horizontal_list_keys_move_between_select_fields() {
     let mut s = Screen::build(Owner::DialogsPane)
@@ -737,7 +781,7 @@ fn horizontal_list_keys_move_between_select_fields() {
     s.assert_absent("submit");
 }
 
-// ORACLE bottom_pane/mcp_server_elicitation.rs:2250 switching_fields_clears_length_validation_flash kind=ui owner=dialogs-pane
+// ORACLE bottom_pane/mcp_server_elicitation.rs:2247 switching_fields_clears_length_validation_flash kind=ui owner=dialogs-pane
 #[test]
 fn switching_fields_clears_length_validation_flash() {
     let mut s = Screen::build(Owner::DialogsPane)
@@ -751,7 +795,7 @@ fn switching_fields_clears_length_validation_flash() {
     s.assert_absent("xxxxxxxxxx");
 }
 
-// ORACLE bottom_pane/mcp_server_elicitation.rs:2278 text_fields_inherit_composer_chord_context_and_submit_binding kind=snap owner=dialogs-pane snap=mcp_server_elicitation_text_configured_key_chords
+// ORACLE bottom_pane/mcp_server_elicitation.rs:2275 text_fields_inherit_composer_chord_context_and_submit_binding kind=snap owner=dialogs-pane snap=mcp_server_elicitation_text_configured_key_chords
 #[test]
 fn text_fields_inherit_composer_chord_context_and_submit_binding() {
     let mut s = Screen::build(Owner::DialogsPane)
@@ -765,7 +809,7 @@ fn text_fields_inherit_composer_chord_context_and_submit_binding() {
     // The oracle's keymap-context check (program status) is internal, not drawn.
 }
 
-// ORACLE bottom_pane/mcp_server_elicitation.rs:2637 form_prompt_preserves_the_complete_wrapped_url_destination kind=snap owner=dialogs-pane snap=mcp_form_wrapped_url
+// ORACLE bottom_pane/mcp_server_elicitation.rs:2635 form_prompt_preserves_the_complete_wrapped_url_destination kind=snap owner=dialogs-pane snap=mcp_form_wrapped_url
 #[test]
 fn form_prompt_preserves_the_complete_wrapped_url_destination() {
     kit::pending(
@@ -783,9 +827,13 @@ fn form_prompt_preserves_the_complete_wrapped_url_destination() {
     );
 }
 
-// ORACLE bottom_pane/mcp_server_elicitation.rs:2674 boolean_form_snapshot kind=snap owner=dialogs-pane snap=mcp_server_elicitation_boolean_form
+// ORACLE bottom_pane/mcp_server_elicitation.rs:2672 boolean_form_snapshot kind=snap owner=dialogs-pane snap=mcp_server_elicitation_boolean_form
 #[test]
 fn boolean_form_snapshot() {
+    kit::pending(
+        kit::Owner::DialogsPane,
+        "oracle 0.172 changed the test body and the snapshot mcp_server_elicitation_boolean_form; the port fails: mcp_server_elicitation_boolean_form: ours (right) differs from the oracle (left)",
+    );
     Screen::build(Owner::DialogsPane)
         .size(120, 16)
         .entry("approvals", "mcp_boolean_form")
@@ -793,7 +841,7 @@ fn boolean_form_snapshot() {
         .assert_snap("mcp_server_elicitation_boolean_form");
 }
 
-// ORACLE bottom_pane/mcp_server_elicitation.rs:2711 approval_form_tool_approval_snapshot kind=snap owner=dialogs-pane snap=mcp_server_elicitation_approval_form_without_schema
+// ORACLE bottom_pane/mcp_server_elicitation.rs:2712 approval_form_tool_approval_snapshot kind=snap owner=dialogs-pane snap=mcp_server_elicitation_approval_form_without_schema
 #[test]
 fn approval_form_tool_approval_snapshot() {
     Screen::build(Owner::DialogsPane)
@@ -803,7 +851,7 @@ fn approval_form_tool_approval_snapshot() {
         .assert_snap("mcp_server_elicitation_approval_form_without_schema");
 }
 
-// ORACLE bottom_pane/mcp_server_elicitation.rs:2742 message_only_form_snapshot kind=snap owner=dialogs-pane snap=mcp_server_elicitation_message_only_form
+// ORACLE bottom_pane/mcp_server_elicitation.rs:2743 message_only_form_snapshot kind=snap owner=dialogs-pane snap=mcp_server_elicitation_message_only_form
 #[test]
 fn message_only_form_snapshot() {
     Screen::build(Owner::DialogsPane)
@@ -813,7 +861,7 @@ fn message_only_form_snapshot() {
         .assert_snap("mcp_server_elicitation_message_only_form");
 }
 
-// ORACLE bottom_pane/mcp_server_elicitation.rs:2765 message_only_form_with_persist_options_snapshot kind=snap owner=dialogs-pane snap=mcp_server_elicitation_message_only_form_with_persist_options
+// ORACLE bottom_pane/mcp_server_elicitation.rs:2766 message_only_form_with_persist_options_snapshot kind=snap owner=dialogs-pane snap=mcp_server_elicitation_message_only_form_with_persist_options
 #[test]
 fn message_only_form_with_persist_options_snapshot() {
     Screen::build(Owner::DialogsPane)
@@ -823,7 +871,7 @@ fn message_only_form_with_persist_options_snapshot() {
         .assert_snap("mcp_server_elicitation_message_only_form_with_persist_options");
 }
 
-// ORACLE bottom_pane/mcp_server_elicitation.rs:2793 approval_form_tool_approval_with_persist_options_snapshot kind=snap owner=dialogs-pane snap=mcp_server_elicitation_approval_form_with_session_persist
+// ORACLE bottom_pane/mcp_server_elicitation.rs:2794 approval_form_tool_approval_with_persist_options_snapshot kind=snap owner=dialogs-pane snap=mcp_server_elicitation_approval_form_with_session_persist
 #[test]
 fn approval_form_tool_approval_with_persist_options_snapshot() {
     Screen::build(Owner::DialogsPane)
@@ -833,7 +881,7 @@ fn approval_form_tool_approval_with_persist_options_snapshot() {
         .assert_snap("mcp_server_elicitation_approval_form_with_session_persist");
 }
 
-// ORACLE bottom_pane/mcp_server_elicitation.rs:2823 approval_form_tool_approval_with_param_summary_snapshot kind=snap owner=dialogs-pane snap=mcp_server_elicitation_approval_form_with_param_summary
+// ORACLE bottom_pane/mcp_server_elicitation.rs:2824 approval_form_tool_approval_with_param_summary_snapshot kind=snap owner=dialogs-pane snap=mcp_server_elicitation_approval_form_with_param_summary
 #[test]
 fn approval_form_tool_approval_with_param_summary_snapshot() {
     Screen::build(Owner::DialogsPane)

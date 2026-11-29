@@ -194,7 +194,7 @@ fn follow_control_click_preserves_draft_caret_and_composer_geometry() {
     s.assert_contains("Back to bottom");
 }
 
-// ---- oracle: app/owned_transcript_input_tests.rs (11 screen-level tests here; 1 state tests left to chat-live)
+// ---- oracle: app/owned_transcript_input_tests.rs (12 screen-level tests here; 1 state tests left to chat-live)
 // ORACLE app/owned_transcript_input_tests.rs:71 configured_ctrl_space_submit_wins_over_transcript_selection kind=ui owner=chat-live
 #[test]
 fn configured_ctrl_space_submit_wins_over_transcript_selection() {
@@ -228,7 +228,7 @@ fn configured_ctrl_space_submit_wins_over_transcript_selection() {
     }
 }
 
-// ORACLE app/owned_transcript_input_tests.rs:140 default_page_up_still_scrolls_the_transcript kind=ui owner=chat-live
+// ORACLE app/owned_transcript_input_tests.rs:210 default_page_up_still_scrolls_the_transcript kind=ui owner=chat-live
 #[test]
 fn default_page_up_still_scrolls_the_transcript() {
     let mut s = Screen::build(Owner::ChatLive)
@@ -242,7 +242,7 @@ fn default_page_up_still_scrolls_the_transcript() {
     s.assert_rows_differ(&before);
 }
 
-// ORACLE app/owned_transcript_input_tests.rs:239 plan_menu_allows_transcript_wheel_scrolling_and_keeps_keyboard_ownership kind=snap owner=chat-live snap=codex_tui__app__owned_transcript__input_tests__plan_prompt_scrolled
+// ORACLE app/owned_transcript_input_tests.rs:309 plan_menu_allows_transcript_wheel_scrolling_and_keeps_keyboard_ownership kind=snap owner=chat-live snap=codex_tui__app__owned_transcript__input_tests__plan_prompt_scrolled
 #[test]
 fn plan_menu_allows_transcript_wheel_scrolling_and_keeps_keyboard_ownership() {
     let title = "Implement this plan?";
@@ -279,7 +279,7 @@ fn plan_menu_allows_transcript_wheel_scrolling_and_keeps_keyboard_ownership() {
     }
 }
 
-// ORACLE app/owned_transcript_input_tests.rs:331 plan_menu_allows_transcript_selection_and_copy_but_respects_popup_bounds kind=snap owner=chat-live snap=codex_tui__app__owned_transcript__input_tests__plan_prompt_selection
+// ORACLE app/owned_transcript_input_tests.rs:408 plan_menu_allows_transcript_selection_and_copy_but_respects_popup_bounds kind=snap owner=chat-live snap=codex_tui__app__owned_transcript__input_tests__plan_prompt_selection
 #[test]
 fn plan_menu_allows_transcript_selection_and_copy_but_respects_popup_bounds() {
     let title = "Implement this plan?";
@@ -328,7 +328,7 @@ fn plan_menu_allows_transcript_selection_and_copy_but_respects_popup_bounds() {
     s.assert_no_turn();
 }
 
-// ORACLE app/owned_transcript_input_tests.rs:450 empty_enter_returns_to_latest_with_contextual_hints kind=ui owner=chat-live
+// ORACLE app/owned_transcript_input_tests.rs:527 empty_enter_returns_to_latest_with_contextual_hints kind=ui owner=chat-live
 #[test]
 fn empty_enter_returns_to_latest_with_contextual_hints() {
     for (width, detailed) in [(80, false), (40, true)] {
@@ -366,7 +366,7 @@ fn empty_enter_returns_to_latest_with_contextual_hints() {
     }
 }
 
-// ORACLE app/owned_transcript_input_tests.rs:552 submitting_a_draft_from_history_queues_once_and_follows_immediately kind=ui owner=chat-live
+// ORACLE app/owned_transcript_input_tests.rs:629 submitting_a_draft_from_history_queues_once_and_follows_immediately kind=ui owner=chat-live
 #[test]
 fn submitting_a_draft_from_history_queues_once_and_follows_immediately() {
     const STARTED: &str = r#"{"step":"notify","message":{"method":"turn/started","params":{"threadId":"thread-1","turn":{"id":"turn-compact","items":[],"itemsView":"full","status":"inProgress"}}}}"#;
@@ -399,7 +399,7 @@ fn submitting_a_draft_from_history_queues_once_and_follows_immediately() {
     }
 }
 
-// ORACLE app/owned_transcript_input_tests.rs:594 enter_preserves_search_backtrack_and_modal_ownership_while_scrolled kind=ui owner=chat-live
+// ORACLE app/owned_transcript_input_tests.rs:671 enter_preserves_search_backtrack_and_modal_ownership_while_scrolled kind=ui owner=chat-live
 #[test]
 fn enter_preserves_search_backtrack_and_modal_ownership_while_scrolled() {
     let mut s = Screen::build(Owner::ChatLive)
@@ -416,7 +416,7 @@ fn enter_preserves_search_backtrack_and_modal_ownership_while_scrolled() {
     s.assert_contains("row 29");
 }
 
-// ORACLE app/owned_transcript_input_tests.rs:687 escape_returns_to_latest_without_changing_the_composer_draft kind=snap owner=chat-live snap=codex_tui__app__owned_transcript__input_tests__escape_returns_to_latest
+// ORACLE app/owned_transcript_input_tests.rs:764 escape_returns_to_latest_without_changing_the_composer_draft kind=snap owner=chat-live snap=codex_tui__app__owned_transcript__input_tests__escape_returns_to_latest
 #[test]
 fn escape_returns_to_latest_without_changing_the_composer_draft() {
     let mut s = Screen::build(Owner::ChatLive)
@@ -436,7 +436,7 @@ fn escape_returns_to_latest_without_changing_the_composer_draft() {
     s.assert_absent("edit previous message");
 }
 
-// ORACLE app/owned_transcript_input_tests.rs:762 raw_multiline_paste_defers_rendering_and_submits_once kind=snap owner=chat-live snap=codex_tui__app__owned_transcript__input_tests__raw_paste_burst_render
+// ORACLE app/owned_transcript_input_tests.rs:839 raw_multiline_paste_defers_rendering_and_submits_once kind=snap owner=chat-live snap=codex_tui__app__owned_transcript__input_tests__raw_paste_burst_render
 #[test]
 fn raw_multiline_paste_defers_rendering_and_submits_once() {
     kit::pending(
@@ -458,7 +458,7 @@ fn raw_multiline_paste_defers_rendering_and_submits_once() {
     s.keys("enter");
 }
 
-// ORACLE app/owned_transcript_input_tests.rs:835 accepted_find_defers_paste_rendering_but_keeps_enter kind=ui owner=chat-live
+// ORACLE app/owned_transcript_input_tests.rs:912 accepted_find_defers_paste_rendering_but_keeps_enter kind=ui owner=chat-live
 #[test]
 fn accepted_find_defers_paste_rendering_but_keeps_enter() {
     // the oracle's cell `Before paste needle` is the fixture's `needle in history`
@@ -482,7 +482,7 @@ fn accepted_find_defers_paste_rendering_but_keeps_enter() {
     s.assert_contains("log ebug log ebug log");
 }
 
-// ORACLE app/owned_transcript_input_tests.rs:899 composer_paste_releases_selection_and_retains_normal_cursor_movement kind=ui owner=chat-live
+// ORACLE app/owned_transcript_input_tests.rs:976 composer_paste_releases_selection_and_retains_normal_cursor_movement kind=ui owner=chat-live
 #[test]
 fn composer_paste_releases_selection_and_retains_normal_cursor_movement() {
     for detailed in [false, true] {
@@ -500,8 +500,17 @@ fn composer_paste_releases_selection_and_retains_normal_cursor_movement() {
     }
 }
 
-// ---- oracle: app/owned_transcript_tests.rs (23 screen-level tests here; 4 state tests left to chat-live)
-// ORACLE app/owned_transcript_tests.rs:78 external_writer_escape_returns_to_command_center_without_editing kind=snap owner=chat-live snap=external_writer_escape_command_center snap=external_writer_escape_offline_command_center
+// ORACLE app/owned_transcript_input_tests.rs:140 markdown_chord_and_remapped_find_work_in_transcript_selection kind=ui owner=chat-live
+#[test]
+fn markdown_chord_and_remapped_find_work_in_transcript_selection() {
+    kit::pending(
+        kit::Owner::ChatLive,
+        "oracle 0.172 (new test, the re-pin carries no feature work): the owned transcript's selection mode takes the markdown-copy chord and a remapped find key",
+    );
+}
+
+// ---- oracle: app/owned_transcript_tests.rs (27 screen-level tests here; 4 state tests left to chat-live)
+// ORACLE app/owned_transcript_tests.rs:81 external_writer_escape_returns_to_command_center_without_editing kind=snap owner=chat-live snap=external_writer_escape_command_center snap=external_writer_escape_offline_command_center
 #[test]
 fn external_writer_escape_returns_to_command_center_without_editing() {
     for (detailed, scrolled, offline) in [
@@ -560,7 +569,7 @@ fn external_writer_escape_returns_to_command_center_without_editing() {
     }
 }
 
-// ORACLE app/owned_transcript_tests.rs:153 list_spacing_completion_preserves_the_scrolled_reader kind=ui owner=chat-live
+// ORACLE app/owned_transcript_tests.rs:156 list_spacing_completion_preserves_the_scrolled_reader kind=ui owner=chat-live
 #[test]
 fn list_spacing_completion_preserves_the_scrolled_reader() {
     kit::pending(
@@ -577,7 +586,7 @@ fn list_spacing_completion_preserves_the_scrolled_reader() {
     s.assert_contains("• c");
 }
 
-// ORACLE app/owned_transcript_tests.rs:200 older_page_loading_uses_the_status_row_without_moving_content_or_cursor kind=snap owner=chat-live snap=owned_history_loading_footer
+// ORACLE app/owned_transcript_tests.rs:203 older_page_loading_uses_the_status_row_without_moving_content_or_cursor kind=snap owner=chat-live snap=owned_history_loading_footer
 #[test]
 fn older_page_loading_uses_the_status_row_without_moving_content_or_cursor() {
     // The snapshot is the status row alone, per width and state. Here the thread's own state is
@@ -614,7 +623,7 @@ fn older_page_loading_uses_the_status_row_without_moving_content_or_cursor() {
     }
 }
 
-// ORACLE app/owned_transcript_tests.rs:265 recap_spacing_belongs_to_the_transcript_tail kind=snap owner=chat-live snap=recap_tail_spacing
+// ORACLE app/owned_transcript_tests.rs:268 recap_spacing_belongs_to_the_transcript_tail kind=snap owner=chat-live snap=recap_tail_spacing
 #[test]
 fn recap_spacing_belongs_to_the_transcript_tail() {
     kit::pending(
@@ -645,7 +654,7 @@ fn recap_spacing_belongs_to_the_transcript_tail() {
     }
 }
 
-// ORACLE app/owned_transcript_tests.rs:328 owned_transcript_reserves_a_row_above_the_composer kind=snap owner=chat-live snap=owned_transcript_composer_gap
+// ORACLE app/owned_transcript_tests.rs:424 owned_transcript_reserves_a_row_above_the_composer kind=snap owner=chat-live snap=owned_transcript_composer_gap
 #[test]
 fn owned_transcript_reserves_a_row_above_the_composer() {
     kit::pending(
@@ -687,7 +696,7 @@ fn owned_transcript_reserves_a_row_above_the_composer() {
     }
 }
 
-// ORACLE app/owned_transcript_tests.rs:422 owned_drag_stops_when_focus_or_input_ownership_is_lost kind=ui owner=chat-live
+// ORACLE app/owned_transcript_tests.rs:518 owned_drag_stops_when_focus_or_input_ownership_is_lost kind=ui owner=chat-live
 #[test]
 fn owned_drag_stops_when_focus_or_input_ownership_is_lost() {
     let mut s = Screen::build(Owner::ChatLive)
@@ -703,7 +712,7 @@ fn owned_drag_stops_when_focus_or_input_ownership_is_lost() {
     }
 }
 
-// ORACLE app/owned_transcript_tests.rs:503 owned_details_keep_the_composer_cursor_and_screen kind=snap owner=chat-live snap=conversation_in_offset_rect
+// ORACLE app/owned_transcript_tests.rs:599 owned_details_keep_the_composer_cursor_and_screen kind=snap owner=chat-live snap=conversation_in_offset_rect
 #[test]
 fn owned_details_keep_the_composer_cursor_and_screen() {
     kit::pending(
@@ -724,7 +733,7 @@ fn owned_details_keep_the_composer_cursor_and_screen() {
     s.assert_link("manual", "https://example.com/docs");
 }
 
-// ORACLE app/owned_transcript_tests.rs:709 owned_transcript_keeps_text_out_of_the_pet_columns kind=ui owner=chat-live
+// ORACLE app/owned_transcript_tests.rs:812 owned_transcript_keeps_text_out_of_the_pet_columns kind=ui owner=chat-live
 #[test]
 fn owned_transcript_keeps_text_out_of_the_pet_columns() {
     let s = Screen::build(Owner::ChatLive)
@@ -734,7 +743,7 @@ fn owned_transcript_keeps_text_out_of_the_pet_columns() {
     s.assert_contains(&"x".repeat(60));
 }
 
-// ORACLE app/owned_transcript_tests.rs:851 cancelling_owned_backtrack_returns_arrow_keys_to_the_composer kind=ui owner=chat-live
+// ORACLE app/owned_transcript_tests.rs:954 cancelling_owned_backtrack_returns_arrow_keys_to_the_composer kind=ui owner=chat-live
 #[test]
 fn cancelling_owned_backtrack_returns_arrow_keys_to_the_composer() {
     let mut s = Screen::build(Owner::ChatLive)
@@ -750,7 +759,7 @@ fn cancelling_owned_backtrack_returns_arrow_keys_to_the_composer() {
     s.assert_contains("abXcY");
 }
 
-// ORACLE app/owned_transcript_tests.rs:918 owned_search_and_selection_consume_input_before_composer_and_backtrack kind=ui owner=chat-live
+// ORACLE app/owned_transcript_tests.rs:1021 owned_search_and_selection_consume_input_before_composer_and_backtrack kind=ui owner=chat-live
 #[test]
 fn owned_search_and_selection_consume_input_before_composer_and_backtrack() {
     let mut s = Screen::build(Owner::ChatLive)
@@ -765,7 +774,7 @@ fn owned_search_and_selection_consume_input_before_composer_and_backtrack() {
     s.assert_contains("composer draft");
 }
 
-// ORACLE app/owned_transcript_tests.rs:1024 keyboard_select_mode_preserves_the_draft_and_absorbs_enter_repeat kind=ui owner=chat-live
+// ORACLE app/owned_transcript_tests.rs:1127 keyboard_select_mode_preserves_the_draft_and_absorbs_enter_repeat kind=ui owner=chat-live
 #[test]
 fn keyboard_select_mode_preserves_the_draft_and_absorbs_enter_repeat() {
     let mut s = Screen::build(Owner::ChatLive)
@@ -781,7 +790,7 @@ fn keyboard_select_mode_preserves_the_draft_and_absorbs_enter_repeat() {
     s.assert_contains("composer draft");
 }
 
-// ORACLE app/owned_transcript_tests.rs:1156 inline_transcript_search_draws_and_escape_precedes_backtrack kind=ui owner=chat-live
+// ORACLE app/owned_transcript_tests.rs:1259 inline_transcript_search_draws_and_escape_precedes_backtrack kind=ui owner=chat-live
 #[test]
 fn inline_transcript_search_draws_and_escape_precedes_backtrack() {
     // the transcript's find key on the chat is F3 (`find_transcript`); the oracle's `/` is the
@@ -800,7 +809,7 @@ fn inline_transcript_search_draws_and_escape_precedes_backtrack() {
     s.assert_absent("esc latest");
 }
 
-// ORACLE app/owned_transcript_tests.rs:1208 find_owns_editor_chords_without_changing_the_composer_draft kind=ui owner=chat-live
+// ORACLE app/owned_transcript_tests.rs:1311 find_owns_editor_chords_without_changing_the_composer_draft kind=ui owner=chat-live
 #[test]
 fn find_owns_editor_chords_without_changing_the_composer_draft() {
     let mut s = Screen::build(Owner::ChatLive)
@@ -827,7 +836,7 @@ fn find_owns_editor_chords_without_changing_the_composer_draft() {
     s.assert_composer("draft remains intact");
 }
 
-// ORACLE app/owned_transcript_tests.rs:1317 offline_find_closes_before_the_next_ctrl_c_quits kind=ui owner=chat-live
+// ORACLE app/owned_transcript_tests.rs:1420 offline_find_closes_before_the_next_ctrl_c_quits kind=ui owner=chat-live
 #[test]
 fn offline_find_closes_before_the_next_ctrl_c_quits() {
     let mut s = Screen::build(Owner::ChatLive)
@@ -852,7 +861,7 @@ fn offline_find_closes_before_the_next_ctrl_c_quits() {
     s.assert_quitting(true);
 }
 
-// ORACLE app/owned_transcript_tests.rs:1461 slash_picker_overlays_history_without_moving_the_transcript_or_composer kind=snap owner=chat-live snap=slash_picker_overlays_history
+// ORACLE app/owned_transcript_tests.rs:1564 slash_picker_overlays_history_without_moving_the_transcript_or_composer kind=snap owner=chat-live snap=slash_picker_overlays_history
 #[test]
 fn slash_picker_overlays_history_without_moving_the_transcript_or_composer() {
     kit::pending(
@@ -868,7 +877,7 @@ fn slash_picker_overlays_history_without_moving_the_transcript_or_composer() {
     s.assert_snap("slash_picker_overlays_history");
 }
 
-// ORACLE app/owned_transcript_tests.rs:1576 double_escape_browses_prompts_without_reverting_and_explains_editing kind=snap owner=chat-live snap=prompt_navigation
+// ORACLE app/owned_transcript_tests.rs:1679 double_escape_browses_prompts_without_reverting_and_explains_editing kind=snap owner=chat-live snap=prompt_navigation
 #[test]
 fn double_escape_browses_prompts_without_reverting_and_explains_editing() {
     // the oracle's keymap: `open_transcript` on `ctrl+x h`, the editor's `move_left` unbound and
@@ -893,7 +902,7 @@ fn double_escape_browses_prompts_without_reverting_and_explains_editing() {
     s.assert_snap("prompt_navigation");
 }
 
-// ORACLE app/owned_transcript_tests.rs:1647 find_refreshes_live_details_before_searching_the_first_query kind=snap owner=chat-live snap=compact_overlay_finds_hidden_live_text
+// ORACLE app/owned_transcript_tests.rs:1750 find_refreshes_live_details_before_searching_the_first_query kind=snap owner=chat-live snap=compact_overlay_finds_hidden_live_text
 #[test]
 fn find_refreshes_live_details_before_searching_the_first_query() {
     let script = include_str!("fixtures/transcript_view_1/running_command.jsonl");
@@ -926,7 +935,7 @@ fn find_refreshes_live_details_before_searching_the_first_query() {
     overlay.assert_contains("printf needle");
 }
 
-// ORACLE app/owned_transcript_tests.rs:1750 fullscreen_composer_mouse_copy_and_input_ownership kind=snap owner=chat-live snap=fullscreen_composer_right_click_copy
+// ORACLE app/owned_transcript_tests.rs:1853 fullscreen_composer_mouse_copy_and_input_ownership kind=snap owner=chat-live snap=fullscreen_composer_right_click_copy
 #[test]
 fn fullscreen_composer_mouse_copy_and_input_ownership() {
     let mut s = Screen::build(Owner::ChatLive)
@@ -942,7 +951,7 @@ fn fullscreen_composer_mouse_copy_and_input_ownership() {
     s.assert_contains("hello world");
 }
 
-// ORACLE app/owned_transcript_tests.rs:1928 inline_confirmation_preserves_compact_viewport_without_replaying_history kind=ui owner=chat-live
+// ORACLE app/owned_transcript_tests.rs:2059 inline_confirmation_preserves_compact_viewport_without_replaying_history kind=ui owner=chat-live
 #[test]
 fn inline_confirmation_preserves_compact_viewport_without_replaying_history() {
     let mut s = Screen::build(Owner::ChatLive)
@@ -953,7 +962,7 @@ fn inline_confirmation_preserves_compact_viewport_without_replaying_history() {
     s.assert_contains("preserved draft");
 }
 
-// ORACLE app/owned_transcript_tests.rs:1961 fullscreen_composer_scrolls_without_moving_caret_or_transcript kind=snap owner=chat-live snap=fullscreen_prompt_wheel
+// ORACLE app/owned_transcript_tests.rs:2092 fullscreen_composer_scrolls_without_moving_caret_or_transcript kind=snap owner=chat-live snap=fullscreen_prompt_wheel
 #[test]
 fn fullscreen_composer_scrolls_without_moving_caret_or_transcript() {
     kit::pending(
@@ -1001,7 +1010,7 @@ fn fullscreen_composer_scrolls_without_moving_caret_or_transcript() {
     s.assert_sole_turn(kit::Turn::text(&format!("{edited} pasted here")));
 }
 
-// ORACLE app/owned_transcript_tests.rs:2055 composer_thumbnails_follow_draft_deletion_and_resize kind=snap owner=chat-live snap=composer_thumbnail_strip
+// ORACLE app/owned_transcript_tests.rs:2186 composer_thumbnails_follow_draft_deletion_and_resize kind=snap owner=chat-live snap=composer_thumbnail_strip
 #[test]
 fn composer_thumbnails_follow_draft_deletion_and_resize() {
     let clock = |millis| format!("{{\"step\":\"clock\",\"millis\":{millis}}}\n");
@@ -1061,7 +1070,7 @@ fn composer_thumbnails_follow_draft_deletion_and_resize() {
     }
 }
 
-// ORACLE app/owned_transcript_tests.rs:2158 fullscreen_composer_remote_images_leave_an_editable_prompt_row kind=snap owner=chat-live snap=fullscreen_prompt_remote_images
+// ORACLE app/owned_transcript_tests.rs:2289 fullscreen_composer_remote_images_leave_an_editable_prompt_row kind=snap owner=chat-live snap=fullscreen_prompt_remote_images
 #[test]
 fn fullscreen_composer_remote_images_leave_an_editable_prompt_row() {
     let urls: Vec<_> = (1..=12)
@@ -1129,7 +1138,7 @@ fn fullscreen_composer_remote_images_leave_an_editable_prompt_row() {
     s.assert_sole_turn(kit::Turn::text("Edit this prompt now").remote_images(&remaining));
 }
 
-// ORACLE app/owned_transcript_tests.rs:2212 footer_selection_defers_warning_clicks_and_preserves_the_draft kind=snap owner=chat-live snap=fullscreen_footer_selection
+// ORACLE app/owned_transcript_tests.rs:2471 footer_selection_defers_warning_clicks_and_preserves_the_draft kind=snap owner=chat-live snap=fullscreen_footer_selection
 #[test]
 fn footer_selection_defers_warning_clicks_and_preserves_the_draft() {
     let mut s = Screen::build(Owner::ChatLive)
@@ -1138,6 +1147,42 @@ fn footer_selection_defers_warning_clicks_and_preserves_the_draft() {
         .open();
     s.type_text("draft stays here");
     s.assert_contains("draft stays here");
+}
+
+// ORACLE app/owned_transcript_tests.rs:331 shortcut_action_list_leaves_room_for_the_owned_transcript kind=snap owner=chat-live
+#[test]
+fn shortcut_action_list_leaves_room_for_the_owned_transcript() {
+    kit::pending(
+        kit::Owner::ChatLive,
+        "oracle 0.172 (new test, the re-pin carries no feature work): app frames of the owned transcript: the clickable foreground follows mouse motion, the shortcut list and the 80x24 shortcut keyboard fit beside it, the redraw after a terminal shrink that sends no resize event",
+    );
+}
+
+// ORACLE app/owned_transcript_tests.rs:383 shortcut_keyboard_fits_in_owned_transcript_at_80x24 kind=snap owner=chat-live snap=shortcut_keyboard_owned_transcript
+#[test]
+fn shortcut_keyboard_fits_in_owned_transcript_at_80x24() {
+    kit::pending(
+        kit::Owner::ChatLive,
+        "oracle 0.172 (new test, the re-pin carries no feature work): app frames of the owned transcript: the clickable foreground follows mouse motion, the shortcut list and the 80x24 shortcut keyboard fit beside it, the redraw after a terminal shrink that sends no resize event",
+    );
+}
+
+// ORACLE app/owned_transcript_tests.rs:2031 user_turn_redraw_handles_terminal_shrink_without_resize_event kind=ui owner=chat-live
+#[test]
+fn user_turn_redraw_handles_terminal_shrink_without_resize_event() {
+    kit::pending(
+        kit::Owner::ChatLive,
+        "oracle 0.172 (new test, the re-pin carries no feature work): app frames of the owned transcript: the clickable foreground follows mouse motion, the shortcut list and the 80x24 shortcut keyboard fit beside it, the redraw after a terminal shrink that sends no resize event",
+    );
+}
+
+// ORACLE app/owned_transcript_tests.rs:2343 clickable_transcript_foreground_follows_mouse_motion kind=snap owner=chat-live snap=clickable_transcript_foreground_follows_mouse_motion
+#[test]
+fn clickable_transcript_foreground_follows_mouse_motion() {
+    kit::pending(
+        kit::Owner::ChatLive,
+        "oracle 0.172 (new test, the re-pin carries no feature work): app frames of the owned transcript: the clickable foreground follows mouse motion, the shortcut list and the 80x24 shortcut keyboard fit beside it, the redraw after a terminal shrink that sends no resize event",
+    );
 }
 
 // ---- oracle: transcript_view/activity_tests.rs (3 screen-level tests here; 0 state tests left to chat-live)

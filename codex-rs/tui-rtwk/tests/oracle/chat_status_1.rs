@@ -176,7 +176,7 @@ fn assert_popup(s: &Screen, name: &str, title: &str) {
 const WARNING: &str = "Heads up, you have less than";
 
 // ---- oracle: chatwidget/tests/computer_activity_tests.rs (4 screen-level tests here; 0 state tests left to ui-pane)
-// ORACLE chatwidget/tests/computer_activity_tests.rs:30 computer_activity_live_and_replay_group_identically kind=snap owner=ui-pane
+// ORACLE chatwidget/tests/computer_activity_tests.rs:31 computer_activity_live_and_replay_group_identically kind=snap owner=ui-pane
 #[test]
 fn computer_activity_live_and_replay_group_identically() {
     // oracle: four completed cua_repl calls live (started + completed) and replayed (ThreadSnapshot) draw one group;
@@ -216,7 +216,7 @@ fn computer_activity_live_and_replay_group_identically() {
     );
 }
 
-// ORACLE chatwidget/tests/computer_activity_tests.rs:63 computer_activity_keeps_reasoning_in_order_live_and_replayed kind=snap owner=ui-pane
+// ORACLE chatwidget/tests/computer_activity_tests.rs:64 computer_activity_keeps_reasoning_in_order_live_and_replayed kind=snap owner=ui-pane
 #[test]
 fn computer_activity_keeps_reasoning_in_order_live_and_replayed() {
     // oracle: computer calls 1 and 2 interleaved with reasoning summaries "Inspecting action N" and "Checking action N",
@@ -295,7 +295,7 @@ fn computer_activity_keeps_reasoning_in_order_live_and_replayed() {
     }
 }
 
-// ORACLE chatwidget/tests/computer_activity_tests.rs:127 computer_activity_preserves_boundaries_and_expanded_output kind=ui owner=ui-pane
+// ORACLE chatwidget/tests/computer_activity_tests.rs:128 computer_activity_preserves_boundaries_and_expanded_output kind=ui owner=ui-pane
 #[test]
 fn computer_activity_preserves_boundaries_and_expanded_output() {
     // oracle: computer call 1 completes -> "Used computer · 1 action"; a call from another server starts its own group
@@ -328,7 +328,7 @@ fn computer_activity_preserves_boundaries_and_expanded_output() {
     s.assert_contains("await cua.getState()");
 }
 
-// ORACLE chatwidget/tests/computer_activity_tests.rs:151 computer_activity_out_of_order_completion_and_interruption kind=snap owner=ui-pane
+// ORACLE chatwidget/tests/computer_activity_tests.rs:152 computer_activity_out_of_order_completion_and_interruption kind=snap owner=ui-pane
 #[test]
 fn computer_activity_out_of_order_completion_and_interruption() {
     // oracle: calls 1 and 2 start, 2 completes out of order; the active cell says "Using computer"; the turn is
@@ -771,7 +771,7 @@ fn dismissing_a_refusal_survives_switching_threads_and_allows_the_next_refusal()
     s.assert_composer("draft after return");
 }
 
-// ORACLE chatwidget/tests/status_and_layout.rs:370 app_server_model_verification_renders_warning kind=ui owner=ui-pane
+// ORACLE chatwidget/tests/status_and_layout.rs:373 app_server_model_verification_renders_warning kind=ui owner=ui-pane
 #[test]
 fn app_server_model_verification_renders_warning() {
     let mut s = Screen::build(Owner::UiPane).size(80, 24).live().open();
@@ -787,7 +787,7 @@ fn app_server_model_verification_renders_warning() {
     }
 }
 
-// ORACLE chatwidget/tests/status_and_layout.rs:464 status_line_git_summary_items_render_values kind=ui owner=ui-pane
+// ORACLE chatwidget/tests/status_and_layout.rs:489 status_line_git_summary_items_render_values kind=ui owner=ui-pane
 #[test]
 fn status_line_git_summary_items_render_values() {
     // oracle: git summary PR 20252 and +143 -22 render as the PR number and branch-changes status values.
@@ -800,7 +800,7 @@ fn status_line_git_summary_items_render_values() {
     s.assert_link("PR #20252", "https://github.com/openai/codex/pull/20252");
 }
 
-// ORACLE chatwidget/tests/status_and_layout.rs:505 status_line_branch_changes_render_no_changes kind=ui owner=ui-pane
+// ORACLE chatwidget/tests/status_and_layout.rs:530 status_line_branch_changes_render_no_changes kind=ui owner=ui-pane
 #[test]
 fn status_line_branch_changes_render_no_changes() {
     // oracle: a zero diff renders "No changes" in the branch-changes item.
@@ -811,7 +811,7 @@ fn status_line_branch_changes_render_no_changes() {
     s.assert_contains("No changes");
 }
 
-// ORACLE chatwidget/tests/status_and_layout.rs:546 raw_output_mode_can_change_without_inserting_notice kind=ui owner=ui-pane
+// ORACLE chatwidget/tests/status_and_layout.rs:571 raw_output_mode_can_change_without_inserting_notice kind=ui owner=ui-pane
 #[test]
 fn raw_output_mode_can_change_without_inserting_notice() {
     // oracle: enabling raw output inserts no history; disabling it inserts the notice.
@@ -830,7 +830,7 @@ fn raw_output_mode_can_change_without_inserting_notice() {
     s.assert_absent("raw output ");
 }
 
-// ORACLE chatwidget/tests/status_and_layout.rs:617 flush_answer_stream_requests_scrollback_reflow_for_tables kind=ui owner=ui-pane
+// ORACLE chatwidget/tests/status_and_layout.rs:642 flush_answer_stream_requests_scrollback_reflow_for_tables kind=ui owner=ui-pane
 #[test]
 fn flush_answer_stream_requests_scrollback_reflow_for_tables() {
     kit::na(
@@ -888,7 +888,7 @@ fn finalize_streamed_plan(s: &mut Screen) {
     s.assert_absent("Late row");
 }
 
-// ORACLE chatwidget/tests/status_and_layout.rs:688 completed_plan_table_tail_skips_provisional_history_insert kind=ui owner=ui-pane
+// ORACLE chatwidget/tests/status_and_layout.rs:713 completed_plan_table_tail_skips_provisional_history_insert kind=ui owner=ui-pane
 #[test]
 fn completed_plan_table_tail_skips_provisional_history_insert() {
     let mut s = Screen::build(Owner::UiPane)
@@ -950,7 +950,7 @@ fn native_nonempty_plan_layout_control() {
     }
 }
 
-// ORACLE chatwidget/tests/status_and_layout.rs:839 rate_limit_usage_warnings_early_threshold_is_scoped_and_deduplicated kind=snap owner=ui-pane
+// ORACLE chatwidget/tests/status_and_layout.rs:864 rate_limit_usage_warnings_early_threshold_is_scoped_and_deduplicated kind=snap owner=ui-pane
 #[test]
 fn rate_limit_usage_warnings_early_threshold_is_scoped_and_deduplicated() {
     for (plan, minutes, early) in [
@@ -999,7 +999,7 @@ fn rate_limit_usage_warnings_early_threshold_is_scoped_and_deduplicated() {
     }
 }
 
-// ORACLE chatwidget/tests/status_and_layout.rs:906 rate_limit_duration_labels_only_render_supported_windows kind=ui owner=ui-pane
+// ORACLE chatwidget/tests/status_and_layout.rs:931 rate_limit_duration_labels_only_render_supported_windows kind=ui owner=ui-pane
 #[test]
 fn rate_limit_duration_labels_only_render_supported_windows() {
     // oracle: a 2-hour window has no label (the generic `usage`); 24 hours is "daily"; 365 days is
@@ -1019,7 +1019,7 @@ fn rate_limit_duration_labels_only_render_supported_windows() {
     }
 }
 
-// ORACLE chatwidget/tests/status_and_layout.rs:1550 rate_limit_switch_prompt_clears_when_account_usage_recovers kind=snap owner=ui-pane snap=rate_limit_switch_prompt_recovered
+// ORACLE chatwidget/tests/status_and_layout.rs:1594 rate_limit_switch_prompt_clears_when_account_usage_recovers kind=snap owner=ui-pane snap=rate_limit_switch_prompt_recovered
 #[test]
 fn rate_limit_switch_prompt_clears_when_account_usage_recovers() {
     // oracle: a 95% snapshot shows the switch prompt; recovery to 0% starts the countdown "Dismissing in 1 second…";
@@ -1058,7 +1058,7 @@ fn rate_limit_switch_prompt_clears_when_account_usage_recovers() {
     s.assert_absent("no longer close");
 }
 
-// ORACLE chatwidget/tests/status_and_layout.rs:1585 rate_limit_recovery_prompt_can_be_dismissed_manually kind=ui owner=ui-pane
+// ORACLE chatwidget/tests/status_and_layout.rs:1629 rate_limit_recovery_prompt_can_be_dismissed_manually kind=ui owner=ui-pane
 #[test]
 fn rate_limit_recovery_prompt_can_be_dismissed_manually() {
     // oracle: Enter and Esc both dismiss the recovery prompt (each on a fresh chat).
@@ -1090,7 +1090,7 @@ fn rate_limit_recovery_prompt_can_be_dismissed_manually() {
     }
 }
 
-// ORACLE chatwidget/tests/status_and_layout.rs:1779 rate_limit_usage_warnings_keep_newly_reached_workspace_limit kind=ui owner=ui-pane
+// ORACLE chatwidget/tests/status_and_layout.rs:1823 rate_limit_usage_warnings_keep_newly_reached_workspace_limit kind=ui owner=ui-pane
 #[test]
 fn rate_limit_usage_warnings_keep_newly_reached_workspace_limit() {
     // oracle: a newly reached workspace limit on the codex limit id warns and shows the request popup; another limit id does not.
@@ -1123,7 +1123,7 @@ fn rate_limit_usage_warnings_keep_newly_reached_workspace_limit() {
     }
 }
 
-// ORACLE chatwidget/tests/status_and_layout.rs:1891 rolling_credits_preserve_depleted_workspace_error_routing kind=ui owner=ui-pane
+// ORACLE chatwidget/tests/status_and_layout.rs:1935 rolling_credits_preserve_depleted_workspace_error_routing kind=ui owner=ui-pane
 #[test]
 fn rolling_credits_preserve_depleted_workspace_error_routing() {
     // oracle: depleted workspace member credits route the error to the credits prompt, however a
@@ -1143,7 +1143,7 @@ fn rolling_credits_preserve_depleted_workspace_error_routing() {
     s.assert_contains("Ask your workspace owner to add more");
 }
 
-// ORACLE chatwidget/tests/status_and_layout.rs:2059 rate_limit_switch_prompt_popup_snapshot kind=snap owner=ui-pane snap=rate_limit_switch_prompt_popup
+// ORACLE chatwidget/tests/status_and_layout.rs:2103 rate_limit_switch_prompt_popup_snapshot kind=snap owner=ui-pane snap=rate_limit_switch_prompt_popup
 #[test]
 fn rate_limit_switch_prompt_popup_snapshot() {
     // oracle: a 92% snapshot shows the switch prompt popup at width 80, once the turn is over.
@@ -1161,7 +1161,7 @@ fn rate_limit_switch_prompt_popup_snapshot() {
     );
 }
 
-// ORACLE chatwidget/tests/status_and_layout.rs:2071 workspace_member_credits_depleted_prompts_and_sends_credits kind=snap owner=ui-pane snap=workspace_member_credits_depleted_prompt
+// ORACLE chatwidget/tests/status_and_layout.rs:2115 workspace_member_credits_depleted_prompts_and_sends_credits kind=snap owner=ui-pane snap=workspace_member_credits_depleted_prompt
 #[test]
 fn workspace_member_credits_depleted_prompts_and_sends_credits() {
     // oracle: the depleted-credits prompt at width 90; y sends the credits nudge.
@@ -1200,7 +1200,7 @@ fn promoted_owner_confirmation_uses_remapped_picker_keys_and_keeps_the_draft() {
     }
 }
 
-// ORACLE chatwidget/tests/status_and_layout.rs:2090 workspace_member_usage_limit_prompts_and_sends_usage_limit kind=snap owner=ui-pane snap=workspace_member_usage_limit_prompt
+// ORACLE chatwidget/tests/status_and_layout.rs:2134 workspace_member_usage_limit_prompts_and_sends_usage_limit kind=snap owner=ui-pane snap=workspace_member_usage_limit_prompt
 #[test]
 fn workspace_member_usage_limit_prompts_and_sends_usage_limit() {
     // oracle: the usage-limit prompt at width 100; y sends the usage-limit nudge.
@@ -1216,7 +1216,7 @@ fn workspace_member_usage_limit_prompts_and_sends_usage_limit() {
     s.assert_requests_of("account/sendAddCreditsNudgeEmail", 1);
 }
 
-// ORACLE chatwidget/tests/status_and_layout.rs:2109 sparse_rate_limit_snapshot_preserves_member_limit_type_for_error_prompt kind=ui owner=ui-pane
+// ORACLE chatwidget/tests/status_and_layout.rs:2153 sparse_rate_limit_snapshot_preserves_member_limit_type_for_error_prompt kind=ui owner=ui-pane
 #[test]
 fn sparse_rate_limit_snapshot_preserves_member_limit_type_for_error_prompt() {
     // oracle: a sparse rolling snapshot keeps the member limit type, so the usage-limit prompt still shows; y sends the usage nudge.
@@ -1233,7 +1233,7 @@ fn sparse_rate_limit_snapshot_preserves_member_limit_type_for_error_prompt() {
     s.assert_requests_of("account/sendAddCreditsNudgeEmail", 1);
 }
 
-// ORACLE chatwidget/tests/status_and_layout.rs:2136 usage_limit_error_remaps_stale_member_credits_state_to_usage_limit_prompt kind=ui owner=ui-pane
+// ORACLE chatwidget/tests/status_and_layout.rs:2180 usage_limit_error_remaps_stale_member_credits_state_to_usage_limit_prompt kind=ui owner=ui-pane
 #[test]
 fn usage_limit_error_remaps_stale_member_credits_state_to_usage_limit_prompt() {
     // oracle: a stale member-credits state is remapped to the usage-limit prompt by a usage-limit error; y sends the usage nudge.
@@ -1245,7 +1245,7 @@ fn usage_limit_error_remaps_stale_member_credits_state_to_usage_limit_prompt() {
     s.assert_requests_of("account/sendAddCreditsNudgeEmail", 1);
 }
 
-// ORACLE chatwidget/tests/status_and_layout.rs:2158 workspace_owner_limit_states_do_not_prompt_for_owner_nudge kind=ui owner=ui-pane
+// ORACLE chatwidget/tests/status_and_layout.rs:2202 workspace_owner_limit_states_do_not_prompt_for_owner_nudge kind=ui owner=ui-pane
 #[test]
 fn workspace_owner_limit_states_do_not_prompt_for_owner_nudge() {
     // oracle: each of the owner-depleted, owner-usage and plain rate-limit states (fresh chat each) shows no owner nudge.
@@ -1267,7 +1267,7 @@ fn workspace_owner_limit_states_do_not_prompt_for_owner_nudge() {
     }
 }
 
-// ORACLE chatwidget/tests/status_and_layout.rs:2186 workspace_owner_limit_states_render_state_specific_messages kind=snap owner=ui-pane snap=workspace_owner_limit_state_messages
+// ORACLE chatwidget/tests/status_and_layout.rs:2230 workspace_owner_limit_states_render_state_specific_messages kind=snap owner=ui-pane snap=workspace_owner_limit_state_messages
 #[test]
 fn workspace_owner_limit_states_render_state_specific_messages() {
     // oracle: each owner limit state renders its own message (the joined snapshot has one case per state),
@@ -1297,7 +1297,7 @@ fn workspace_owner_limit_states_render_state_specific_messages() {
     }
 }
 
-// ORACLE chatwidget/tests/status_and_layout.rs:2223 academic_researchers_usage_limit_renders_admin_guidance kind=snap owner=ui-pane
+// ORACLE chatwidget/tests/status_and_layout.rs:2267 academic_researchers_usage_limit_renders_admin_guidance kind=snap owner=ui-pane
 #[test]
 fn academic_researchers_usage_limit_renders_admin_guidance() {
     // oracle: a UsageLimit error on the research plan says to ask the admin. The words are codex-protocol's
@@ -1310,7 +1310,7 @@ fn academic_researchers_usage_limit_renders_admin_guidance() {
     );
 }
 
-// ORACLE chatwidget/tests/status_and_layout.rs:2246 missing_rate_limit_reached_type_does_not_prompt_or_refresh kind=ui owner=ui-pane
+// ORACLE chatwidget/tests/status_and_layout.rs:2290 missing_rate_limit_reached_type_does_not_prompt_or_refresh kind=ui owner=ui-pane
 #[test]
 fn missing_rate_limit_reached_type_does_not_prompt_or_refresh() {
     // oracle: without a rate_limit_reached_type no owner prompt shows (the refresh is an event, not drawn).
@@ -1324,7 +1324,7 @@ fn missing_rate_limit_reached_type_does_not_prompt_or_refresh() {
     s.assert_absent("Request a limit increase");
 }
 
-// ORACLE chatwidget/tests/status_and_layout.rs:2260 workspace_owner_nudge_default_no_dismisses_without_sending kind=ui owner=ui-pane
+// ORACLE chatwidget/tests/status_and_layout.rs:2304 workspace_owner_nudge_default_no_dismisses_without_sending kind=ui owner=ui-pane
 #[test]
 fn workspace_owner_nudge_default_no_dismisses_without_sending() {
     kit::na(
@@ -1333,7 +1333,7 @@ fn workspace_owner_nudge_default_no_dismisses_without_sending() {
     );
 }
 
-// ORACLE chatwidget/tests/status_and_layout.rs:2276 workspace_owner_nudge_reappears_after_dismissing_no kind=ui owner=ui-pane
+// ORACLE chatwidget/tests/status_and_layout.rs:2320 workspace_owner_nudge_reappears_after_dismissing_no kind=ui owner=ui-pane
 #[test]
 fn workspace_owner_nudge_reappears_after_dismissing_no() {
     // oracle: Enter dismisses the first nudge (no request); the next usage-limit error shows the request popup again.
@@ -1348,7 +1348,7 @@ fn workspace_owner_nudge_reappears_after_dismissing_no() {
     s.assert_contains("Request a limit increase from your owner");
 }
 
-// ORACLE chatwidget/tests/status_and_layout.rs:2301 workspace_owner_credits_nudge_completion_renders_feedback kind=snap owner=ui-pane snap=workspace_owner_credits_nudge_completion_feedback
+// ORACLE chatwidget/tests/status_and_layout.rs:2345 workspace_owner_credits_nudge_completion_renders_feedback kind=snap owner=ui-pane snap=workspace_owner_credits_nudge_completion_feedback
 #[test]
 fn workspace_owner_credits_nudge_completion_renders_feedback() {
     // oracle: the completed credits nudge says "Workspace owner notified.", the cooldown says "...already notified recently."
@@ -1374,7 +1374,7 @@ fn workspace_owner_credits_nudge_completion_renders_feedback() {
     }
 }
 
-// ORACLE chatwidget/tests/status_and_layout.rs:2339 workspace_owner_usage_limit_nudge_completion_renders_feedback kind=snap owner=ui-pane snap=workspace_owner_usage_limit_nudge_completion_feedback
+// ORACLE chatwidget/tests/status_and_layout.rs:2383 workspace_owner_usage_limit_nudge_completion_renders_feedback kind=snap owner=ui-pane snap=workspace_owner_usage_limit_nudge_completion_feedback
 #[test]
 fn workspace_owner_usage_limit_nudge_completion_renders_feedback() {
     // oracle: the completed usage-limit nudge says "Limit increase requested.", the cooldown "...already requested recently."
@@ -1400,7 +1400,7 @@ fn workspace_owner_usage_limit_nudge_completion_renders_feedback() {
     }
 }
 
-// ORACLE chatwidget/tests/status_and_layout.rs:2410 streaming_final_answer_keeps_task_running_state kind=ui owner=ui-pane
+// ORACLE chatwidget/tests/status_and_layout.rs:2454 streaming_final_answer_keeps_task_running_state kind=ui owner=ui-pane
 #[test]
 fn streaming_final_answer_keeps_task_running_state() {
     // oracle: a final answer streams while the task runs; the status indicator is hidden; Tab queues the composer text;
@@ -1413,7 +1413,7 @@ fn streaming_final_answer_keeps_task_running_state() {
     s.keys("ctrl+c");
 }
 
-// ORACLE chatwidget/tests/status_and_layout.rs:2442 answer_phase_controls_working_status_snapshot kind=snap owner=ui-pane snap=single_line_final_answer_hides_working_status snap=single_line_partial_answer_keeps_working_status
+// ORACLE chatwidget/tests/status_and_layout.rs:2486 answer_phase_controls_working_status_snapshot kind=snap owner=ui-pane snap=single_line_final_answer_hides_working_status snap=single_line_partial_answer_keeps_working_status
 #[test]
 fn answer_phase_controls_working_status_snapshot() {
     for (phase, working) in [
@@ -1463,7 +1463,7 @@ fn answer_phase_controls_working_status_snapshot() {
     }
 }
 
-// ORACLE chatwidget/tests/status_and_layout.rs:2490 ctrl_c_interrupt_pauses_active_goal_turn kind=ui owner=ui-pane
+// ORACLE chatwidget/tests/status_and_layout.rs:2534 ctrl_c_interrupt_pauses_active_goal_turn kind=ui owner=ui-pane
 #[test]
 fn ctrl_c_interrupt_pauses_active_goal_turn() {
     kit::na(
@@ -1472,7 +1472,7 @@ fn ctrl_c_interrupt_pauses_active_goal_turn() {
     );
 }
 
-// ORACLE chatwidget/tests/status_and_layout.rs:2501 program_status_stays_working_when_input_acknowledges_an_active_goal kind=ui owner=ui-pane
+// ORACLE chatwidget/tests/status_and_layout.rs:2545 program_status_stays_working_when_input_acknowledges_an_active_goal kind=ui owner=ui-pane
 #[test]
 fn program_status_stays_working_when_input_acknowledges_an_active_goal() {
     kit::na(
@@ -1481,7 +1481,7 @@ fn program_status_stays_working_when_input_acknowledges_an_active_goal() {
     );
 }
 
-// ORACLE chatwidget/tests/status_and_layout.rs:2532 esc_interrupt_pauses_active_goal_turn kind=snap owner=ui-pane snap=esc_interrupt_goal_paused_footer
+// ORACLE chatwidget/tests/status_and_layout.rs:2576 esc_interrupt_pauses_active_goal_turn kind=snap owner=ui-pane snap=esc_interrupt_goal_paused_footer
 #[test]
 fn esc_interrupt_pauses_active_goal_turn() {
     // oracle: Esc interrupts an active goal turn; the goal is paused (the server tells the new
@@ -1501,7 +1501,7 @@ fn esc_interrupt_pauses_active_goal_turn() {
     s.assert_snap_rows_from("esc_interrupt_goal_paused_footer", working - 1, 8, true);
 }
 
-// ORACLE chatwidget/tests/status_and_layout.rs:2559 request_user_input_interrupt_pauses_active_goal_turn kind=ui owner=ui-pane
+// ORACLE chatwidget/tests/status_and_layout.rs:2603 request_user_input_interrupt_pauses_active_goal_turn kind=ui owner=ui-pane
 #[test]
 fn request_user_input_interrupt_pauses_active_goal_turn() {
     kit::na(
@@ -1510,7 +1510,7 @@ fn request_user_input_interrupt_pauses_active_goal_turn() {
     );
 }
 
-// ORACLE chatwidget/tests/status_and_layout.rs:2644 final_answer_completion_restores_status_indicator_for_pending_steer kind=ui owner=ui-pane
+// ORACLE chatwidget/tests/status_and_layout.rs:2688 final_answer_completion_restores_status_indicator_for_pending_steer kind=ui owner=ui-pane
 #[test]
 fn final_answer_completion_restores_status_indicator_for_pending_steer() {
     // oracle: Enter during a running turn queues a steer; the final answer keeps the Working status; the steer's user message clears the queue.
@@ -1523,7 +1523,7 @@ fn final_answer_completion_restores_status_indicator_for_pending_steer() {
     s.assert_contains("Working");
 }
 
-// ORACLE chatwidget/tests/status_and_layout.rs:2732 ui_snapshots_small_heights_idle kind=snap owner=ui-pane
+// ORACLE chatwidget/tests/status_and_layout.rs:2776 ui_snapshots_small_heights_idle kind=snap owner=ui-pane
 #[test]
 fn ui_snapshots_small_heights_idle() {
     // oracle: width 40, heights 1, 2 and 3 for the idle chat.
@@ -1537,7 +1537,7 @@ fn ui_snapshots_small_heights_idle() {
     }
 }
 
-// ORACLE chatwidget/tests/status_and_layout.rs:2748 ui_small_heights_hide_running_state kind=ui owner=ui-pane
+// ORACLE chatwidget/tests/status_and_layout.rs:2792 ui_small_heights_hide_running_state kind=ui owner=ui-pane
 #[test]
 fn ui_small_heights_hide_running_state() {
     // oracle: at width 40 and heights 1, 2 and 3, the running chat (turn started, reasoning "**Thinking**") draws the same rows as the idle chat.
@@ -1552,7 +1552,7 @@ fn ui_small_heights_hide_running_state() {
     }
 }
 
-// ORACLE chatwidget/tests/status_and_layout.rs:2774 ambient_pet_stays_hidden_until_a_pet_is_selected kind=ui owner=ui-pane
+// ORACLE chatwidget/tests/status_and_layout.rs:2818 ambient_pet_stays_hidden_until_a_pet_is_selected kind=ui owner=ui-pane
 #[test]
 fn ambient_pet_stays_hidden_until_a_pet_is_selected() {
     let mut s = Screen::build(Owner::UiPane)
@@ -1572,7 +1572,7 @@ fn ambient_pet_stays_hidden_until_a_pet_is_selected() {
     s.assert_ambient_pet(Some((51, 14, 9, 5)));
 }
 
-// ORACLE chatwidget/tests/status_and_layout.rs:2815 ambient_pet_screen_bottom_anchor_uses_terminal_bottom kind=ui owner=ui-pane
+// ORACLE chatwidget/tests/status_and_layout.rs:2859 ambient_pet_screen_bottom_anchor_uses_terminal_bottom kind=ui owner=ui-pane
 #[test]
 fn ambient_pet_screen_bottom_anchor_uses_terminal_bottom() {
     let mut s = Screen::build(Owner::UiPane)
@@ -1584,7 +1584,7 @@ fn ambient_pet_screen_bottom_anchor_uses_terminal_bottom() {
     s.assert_ambient_pet(Some((71, 18, 9, 5)));
 }
 
-// ORACLE chatwidget/tests/status_and_layout.rs:2849 added_history_uses_pet_adjusted_terminal_width kind=snap owner=ui-pane
+// ORACLE chatwidget/tests/status_and_layout.rs:2893 added_history_uses_pet_adjusted_terminal_width kind=snap owner=ui-pane
 #[test]
 fn added_history_uses_pet_adjusted_terminal_width() {
     let mut s = Screen::build(Owner::UiPane)
@@ -1603,7 +1603,7 @@ fn added_history_uses_pet_adjusted_terminal_width() {
     s.assert_contains("wraps here finally.");
 }
 
-// ORACLE chatwidget/tests/status_and_layout.rs:2917 ambient_pet_reduces_stream_width_and_composer_text_width kind=ui owner=ui-pane
+// ORACLE chatwidget/tests/status_and_layout.rs:2961 ambient_pet_reduces_stream_width_and_composer_text_width kind=ui owner=ui-pane
 #[test]
 fn ambient_pet_reduces_stream_width_and_composer_text_width() {
     let mut s = Screen::build(Owner::UiPane)
@@ -1625,7 +1625,7 @@ fn ambient_pet_reduces_stream_width_and_composer_text_width() {
     s.assert_contains("proident labore.");
 }
 
-// ORACLE chatwidget/tests/status_and_layout.rs:2988 ambient_pet_draw_uses_terminal_screen_area_not_short_inline_viewport kind=ui owner=ui-pane
+// ORACLE chatwidget/tests/status_and_layout.rs:3032 ambient_pet_draw_uses_terminal_screen_area_not_short_inline_viewport kind=ui owner=ui-pane
 #[test]
 fn ambient_pet_draw_uses_terminal_screen_area_not_short_inline_viewport() {
     let mut small = Screen::build(Owner::UiPane)
@@ -1645,7 +1645,7 @@ fn ambient_pet_draw_uses_terminal_screen_area_not_short_inline_viewport() {
     full.assert_ambient_pet(Some((71, 18, 9, 5)));
 }
 
-// ORACLE chatwidget/tests/status_and_layout.rs:3019 ambient_pet_hides_notification_text_overlay kind=ui owner=ui-pane
+// ORACLE chatwidget/tests/status_and_layout.rs:3063 ambient_pet_hides_notification_text_overlay kind=ui owner=ui-pane
 #[test]
 fn ambient_pet_hides_notification_text_overlay() {
     let mut s = Screen::build(Owner::UiPane)
@@ -1664,7 +1664,7 @@ fn ambient_pet_hides_notification_text_overlay() {
     s.assert_absent("Blocked");
 }
 
-// ORACLE chatwidget/tests/status_and_layout.rs:3047 status_widget_and_approval_modal_snapshot kind=snap owner=ui-pane snap=status_widget_and_approval_modal
+// ORACLE chatwidget/tests/status_and_layout.rs:3091 status_widget_and_approval_modal_snapshot kind=snap owner=ui-pane snap=status_widget_and_approval_modal
 #[test]
 fn status_widget_and_approval_modal_snapshot() {
     // oracle: width 100 at the pane's desired height (14 rows); the modal replaces the status row.
@@ -1677,7 +1677,7 @@ fn status_widget_and_approval_modal_snapshot() {
     s.assert_snap("status_widget_and_approval_modal");
 }
 
-// ORACLE chatwidget/tests/status_and_layout.rs:3095 status_widget_active_snapshot kind=snap owner=ui-pane snap=status_widget_active
+// ORACLE chatwidget/tests/status_and_layout.rs:3139 status_widget_active_snapshot kind=snap owner=ui-pane snap=status_widget_active
 #[test]
 fn status_widget_active_snapshot() {
     // Probed colours keep the pulsing glyph fixed while the clock starts with this turn.
@@ -1694,7 +1694,7 @@ fn status_widget_active_snapshot() {
     s.assert_snap("status_widget_active");
 }
 
-// ORACLE chatwidget/tests/status_and_layout.rs:3157 warning_event_adds_warning_history_cell kind=ui owner=ui-pane
+// ORACLE chatwidget/tests/status_and_layout.rs:3201 warning_event_adds_warning_history_cell kind=ui owner=ui-pane
 #[test]
 fn warning_event_adds_warning_history_cell() {
     let mut s = Screen::build(Owner::UiPane).size(80, 24).live().open();

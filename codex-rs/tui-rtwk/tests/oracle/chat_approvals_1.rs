@@ -217,7 +217,7 @@ fn external_writer_snapshot_freezes_active_command_and_mcp_rows() {
     }
 }
 
-// ORACLE chatwidget/tests/exec_flow.rs:51 replayed_background_terminals_belong_to_the_displayed_thread kind=snap owner=dialogs-pane
+// ORACLE chatwidget/tests/exec_flow.rs:52 replayed_background_terminals_belong_to_the_displayed_thread kind=snap owner=dialogs-pane
 #[test]
 fn replayed_background_terminals_belong_to_the_displayed_thread() {
     // The fork replays the inherited command (`sleep 100`, a terminal of the parent) as history
@@ -264,7 +264,7 @@ fn replayed_background_terminals_belong_to_the_displayed_thread() {
     s.assert_contains("1 background terminal running");
 }
 
-// ORACLE chatwidget/tests/exec_flow.rs:95 replayed_command_completion_preserves_tracking_without_duplicate_starts kind=ui owner=dialogs-pane
+// ORACLE chatwidget/tests/exec_flow.rs:96 replayed_command_completion_preserves_tracking_without_duplicate_starts kind=ui owner=dialogs-pane
 #[test]
 fn replayed_command_completion_preserves_tracking_without_duplicate_starts() {
     // oracle: a replayed completion of a unified-exec startup writes one history cell and no
@@ -287,7 +287,7 @@ fn replayed_command_completion_preserves_tracking_without_duplicate_starts() {
     s.assert_absent("background terminal");
 }
 
-// ORACLE chatwidget/tests/exec_flow.rs:168 failed_exploration_keeps_overlapping_commands_active_until_all_finish kind=snap owner=dialogs-pane
+// ORACLE chatwidget/tests/exec_flow.rs:170 failed_exploration_keeps_overlapping_commands_active_until_all_finish kind=snap owner=dialogs-pane
 #[test]
 fn failed_exploration_keeps_overlapping_commands_active_until_all_finish() {
     // oracle: a failed `ls missing` and a running `cat foo.txt` stay one active Explored cell until all finish.
@@ -326,7 +326,7 @@ fn failed_exploration_keeps_overlapping_commands_active_until_all_finish() {
     );
 }
 
-// ORACLE chatwidget/tests/exec_flow.rs:207 exploration_nonzero_exits_remain_visible_beside_successful_reads kind=snap owner=dialogs-pane
+// ORACLE chatwidget/tests/exec_flow.rs:209 exploration_nonzero_exits_remain_visible_beside_successful_reads kind=snap owner=dialogs-pane
 #[test]
 fn exploration_nonzero_exits_remain_visible_beside_successful_reads() {
     // oracle: six exploration commands, the non-zero exits stay visible beside the successful reads.
@@ -350,7 +350,7 @@ fn exploration_nonzero_exits_remain_visible_beside_successful_reads() {
     s.assert_text_style("(exit 1)", "fg=Red");
 }
 
-// ORACLE chatwidget/tests/exec_flow.rs:258 exploration_reasoning_during_followup_command_stays_ordered kind=snap owner=dialogs-pane
+// ORACLE chatwidget/tests/exec_flow.rs:260 exploration_reasoning_during_followup_command_stays_ordered kind=snap owner=dialogs-pane
 #[test]
 fn exploration_reasoning_during_followup_command_stays_ordered() {
     // oracle: `ls` then reasoning "Read the file next.", `cat file.txt` with reasoning "Waiting for the file.";
@@ -371,7 +371,7 @@ fn exploration_reasoning_during_followup_command_stays_ordered() {
     );
 }
 
-// ORACLE chatwidget/tests/exec_flow.rs:274 adjacent_exploration_groups_across_reasoning_live_and_replayed kind=snap owner=dialogs-pane
+// ORACLE chatwidget/tests/exec_flow.rs:276 adjacent_exploration_groups_across_reasoning_live_and_replayed kind=snap owner=dialogs-pane
 #[test]
 fn adjacent_exploration_groups_across_reasoning_live_and_replayed() {
     // oracle: the live and the replayed screens render the same Compact (the inline stream), Expanded
@@ -418,7 +418,7 @@ fn adjacent_exploration_groups_across_reasoning_live_and_replayed() {
         .assert();
 }
 
-// ORACLE chatwidget/tests/exec_flow.rs:378 replayed_commands_preserve_individual_output_and_failure_status kind=snap owner=dialogs-pane
+// ORACLE chatwidget/tests/exec_flow.rs:380 replayed_commands_preserve_individual_output_and_failure_status kind=snap owner=dialogs-pane
 #[test]
 fn replayed_commands_preserve_individual_output_and_failure_status() {
     // oracle: four replayed command cells keep their own output; the failed and declined ones keep
@@ -477,7 +477,7 @@ fn replayed_commands_preserve_individual_output_and_failure_status() {
     ]);
 }
 
-// ORACLE chatwidget/tests/exec_flow.rs:493 unified_exec_begin_restores_working_status_snapshot kind=snap owner=dialogs-pane snap=unified_exec_begin_restores_working_status
+// ORACLE chatwidget/tests/exec_flow.rs:495 unified_exec_begin_restores_working_status_snapshot kind=snap owner=dialogs-pane snap=unified_exec_begin_restores_working_status
 #[test]
 fn unified_exec_begin_restores_working_status_snapshot() {
     // oracle: a preamble line, then a unified exec begin: the working status shows again, with the
@@ -496,7 +496,7 @@ fn unified_exec_begin_restores_working_status_snapshot() {
     );
 }
 
-// ORACLE chatwidget/tests/exec_flow.rs:517 exec_history_cell_shows_working_then_completed kind=ui owner=dialogs-pane
+// ORACLE chatwidget/tests/exec_flow.rs:519 exec_history_cell_shows_working_then_completed kind=ui owner=dialogs-pane
 #[test]
 fn exec_history_cell_shows_working_then_completed() {
     // oracle: nothing is flushed on begin; the end flushes one cell with "• Ran" and the command text.
@@ -512,7 +512,7 @@ fn exec_history_cell_shows_working_then_completed() {
     s.assert_contains("echo done");
 }
 
-// ORACLE chatwidget/tests/exec_flow.rs:547 exec_history_cell_shows_working_then_failed kind=ui owner=dialogs-pane
+// ORACLE chatwidget/tests/exec_flow.rs:549 exec_history_cell_shows_working_then_failed kind=ui owner=dialogs-pane
 #[test]
 fn exec_history_cell_shows_working_then_failed() {
     // oracle: the failed end flushes one cell with the command and its error text. The owned transcript draws the
@@ -528,7 +528,7 @@ fn exec_history_cell_shows_working_then_failed() {
     s.assert_screen_row_then("• Exited (status 2) false", &["  └ Bloop"]);
 }
 
-// ORACLE chatwidget/tests/exec_flow.rs:571 exec_end_without_begin_uses_event_command kind=ui owner=dialogs-pane
+// ORACLE chatwidget/tests/exec_flow.rs:573 exec_end_without_begin_uses_event_command kind=ui owner=dialogs-pane
 #[test]
 fn exec_end_without_begin_uses_event_command() {
     // oracle: an end with no begin renders from the event's command; the call id is not shown.
@@ -544,7 +544,7 @@ fn exec_end_without_begin_uses_event_command() {
     s.assert_absent("call-orphan");
 }
 
-// ORACLE chatwidget/tests/exec_flow.rs:617 exec_end_without_begin_does_not_flush_unrelated_running_exploring_cell kind=ui owner=dialogs-pane
+// ORACLE chatwidget/tests/exec_flow.rs:619 exec_end_without_begin_does_not_flush_unrelated_running_exploring_cell kind=ui owner=dialogs-pane
 #[test]
 fn exec_end_without_begin_does_not_flush_unrelated_running_exploring_cell() {
     // oracle: the orphan end renders its own entry; the running `cat /dev/null` stays the active exploring cell.
@@ -556,7 +556,7 @@ fn exec_end_without_begin_does_not_flush_unrelated_running_exploring_cell() {
     s.assert_absent("echo repro-marker\n• Exploring");
 }
 
-// ORACLE chatwidget/tests/exec_flow.rs:660 exec_end_without_begin_flushes_completed_unrelated_exploring_cell kind=ui owner=dialogs-pane
+// ORACLE chatwidget/tests/exec_flow.rs:662 exec_end_without_begin_flushes_completed_unrelated_exploring_cell kind=ui owner=dialogs-pane
 #[test]
 fn exec_end_without_begin_flushes_completed_unrelated_exploring_cell() {
     // oracle: the completed `ls -la` flushes as Explored, then the orphan `echo after` entry follows it.
@@ -565,7 +565,7 @@ fn exec_end_without_begin_flushes_completed_unrelated_exploring_cell() {
     s.assert_in_order(&["• Explored", "List ls -la", "• Ran echo after"]);
 }
 
-// ORACLE chatwidget/tests/exec_flow.rs:699 overlapping_exploring_exec_end_is_not_misclassified_as_orphan kind=ui owner=dialogs-pane
+// ORACLE chatwidget/tests/exec_flow.rs:701 overlapping_exploring_exec_end_is_not_misclassified_as_orphan kind=ui owner=dialogs-pane
 #[test]
 fn overlapping_exploring_exec_end_is_not_misclassified_as_orphan() {
     // oracle: the end of `ls -la` inside the grouped cell draws no history cell; both reads stay in the active cell.
@@ -586,7 +586,7 @@ fn overlapping_exploring_exec_end_is_not_misclassified_as_orphan() {
     );
 }
 
-// ORACLE chatwidget/tests/exec_flow.rs:731 exec_history_shows_unified_exec_startup_commands kind=ui owner=dialogs-pane
+// ORACLE chatwidget/tests/exec_flow.rs:733 exec_history_shows_unified_exec_startup_commands kind=ui owner=dialogs-pane
 #[test]
 fn exec_history_shows_unified_exec_startup_commands() {
     // oracle: the begin draws nothing; the end flushes one cell with the startup command.
@@ -601,7 +601,7 @@ fn exec_history_shows_unified_exec_startup_commands() {
     s.assert_contains("• Ran echo unified exec startup");
 }
 
-// ORACLE chatwidget/tests/exec_flow.rs:781 unified_exec_unknown_end_with_active_exploring_cell_snapshot kind=snap owner=dialogs-pane snap=unified_exec_unknown_end_with_active_exploring_cell
+// ORACLE chatwidget/tests/exec_flow.rs:783 unified_exec_unknown_end_with_active_exploring_cell_snapshot kind=snap owner=dialogs-pane snap=unified_exec_unknown_end_with_active_exploring_cell
 #[test]
 fn unified_exec_unknown_end_with_active_exploring_cell_snapshot() {
     // oracle: History (the orphan's entry) and Active (the exploring cell `cat /dev/null`) in one
@@ -614,7 +614,7 @@ fn unified_exec_unknown_end_with_active_exploring_cell_snapshot() {
     s.assert_in_order(&["• Exploring", "└ Read null"]);
 }
 
-// ORACLE chatwidget/tests/exec_flow.rs:852 unified_exec_wait_after_final_agent_message_snapshot kind=snap owner=dialogs-pane snap=unified_exec_wait_after_final_agent_message
+// ORACLE chatwidget/tests/exec_flow.rs:854 unified_exec_wait_after_final_agent_message_snapshot kind=snap owner=dialogs-pane snap=unified_exec_wait_after_final_agent_message
 #[test]
 fn unified_exec_wait_after_final_agent_message_snapshot() {
     // oracle: a unified exec wait, then the final message and the turn completion: the wait is
@@ -634,7 +634,7 @@ fn unified_exec_wait_after_final_agent_message_snapshot() {
     ]);
 }
 
-// ORACLE chatwidget/tests/exec_flow.rs:871 unified_exec_wait_before_streamed_agent_message_snapshot kind=snap owner=dialogs-pane snap=unified_exec_wait_before_streamed_agent_message
+// ORACLE chatwidget/tests/exec_flow.rs:873 unified_exec_wait_before_streamed_agent_message_snapshot kind=snap owner=dialogs-pane snap=unified_exec_wait_before_streamed_agent_message
 #[test]
 fn unified_exec_wait_before_streamed_agent_message_snapshot() {
     // oracle: a unified exec wait, then a streamed message "Streaming response." and the turn
@@ -652,7 +652,7 @@ fn unified_exec_wait_before_streamed_agent_message_snapshot() {
     ]);
 }
 
-// ORACLE chatwidget/tests/exec_flow.rs:895 final_worked_for_uses_cumulative_turn_duration_snapshot kind=snap owner=dialogs-pane snap=final_worked_for_uses_cumulative_turn_duration
+// ORACLE chatwidget/tests/exec_flow.rs:897 final_worked_for_uses_cumulative_turn_duration_snapshot kind=snap owner=dialogs-pane snap=final_worked_for_uses_cumulative_turn_duration
 #[test]
 fn final_worked_for_uses_cumulative_turn_duration_snapshot() {
     // oracle: the final separator says "Worked for 2m 5s" from the cumulative turn time (the
@@ -725,7 +725,7 @@ fn final_worked_for_uses_cumulative_turn_duration_snapshot() {
     }
 }
 
-// ORACLE chatwidget/tests/exec_flow.rs:983 unified_exec_waiting_multiple_empty_snapshots kind=snap owner=dialogs-pane snap=unified_exec_waiting_multiple_empty_after
+// ORACLE chatwidget/tests/exec_flow.rs:985 unified_exec_waiting_multiple_empty_snapshots kind=snap owner=dialogs-pane snap=unified_exec_waiting_multiple_empty_after
 #[test]
 fn unified_exec_waiting_multiple_empty_snapshots() {
     // oracle: two empty polls of `just fix` show the waiting status with the command as its detail;
@@ -746,7 +746,7 @@ fn unified_exec_waiting_multiple_empty_snapshots() {
     s.assert_text_count("Waited for background terminal", 1);
 }
 
-// ORACLE chatwidget/tests/exec_flow.rs:1032 unified_exec_wait_status_renders_command_in_single_details_row_snapshot kind=snap owner=dialogs-pane snap=unified_exec_wait_status_renders_command_in_single_details_row
+// ORACLE chatwidget/tests/exec_flow.rs:1034 unified_exec_wait_status_renders_command_in_single_details_row_snapshot kind=snap owner=dialogs-pane snap=unified_exec_wait_status_renders_command_in_single_details_row
 #[test]
 fn unified_exec_wait_status_renders_command_in_single_details_row_snapshot() {
     // oracle: a long command (cargo test ... --exact some::very::long::test::name) stays in one
@@ -762,7 +762,7 @@ fn unified_exec_wait_status_renders_command_in_single_details_row_snapshot() {
     );
 }
 
-// ORACLE chatwidget/tests/exec_flow.rs:1052 unified_exec_empty_then_non_empty_snapshot kind=snap owner=dialogs-pane snap=unified_exec_empty_then_non_empty_after
+// ORACLE chatwidget/tests/exec_flow.rs:1054 unified_exec_empty_then_non_empty_snapshot kind=snap owner=dialogs-pane snap=unified_exec_empty_then_non_empty_after
 #[test]
 fn unified_exec_empty_then_non_empty_snapshot() {
     // oracle: an empty poll then a poll with `ls`: the non-empty write settles the wait first, so
@@ -781,7 +781,7 @@ fn unified_exec_empty_then_non_empty_snapshot() {
     ]);
 }
 
-// ORACLE chatwidget/tests/exec_flow.rs:1069 unified_exec_non_empty_then_empty_snapshots kind=snap owner=dialogs-pane snap=unified_exec_non_empty_then_empty_active snap=unified_exec_non_empty_then_empty_after
+// ORACLE chatwidget/tests/exec_flow.rs:1071 unified_exec_non_empty_then_empty_snapshots kind=snap owner=dialogs-pane snap=unified_exec_non_empty_then_empty_active snap=unified_exec_non_empty_then_empty_after
 #[test]
 fn unified_exec_non_empty_then_empty_snapshots() {
     // oracle: a non-empty poll (`pwd`) then an empty one: the status waits with the command `just
@@ -808,7 +808,7 @@ fn unified_exec_non_empty_then_empty_snapshots() {
     ]);
 }
 
-// ORACLE chatwidget/tests/exec_flow.rs:1112 view_image_tool_call_adds_history_cell kind=ui owner=dialogs-pane
+// ORACLE chatwidget/tests/exec_flow.rs:1114 view_image_tool_call_adds_history_cell kind=ui owner=dialogs-pane
 #[test]
 fn view_image_tool_call_adds_history_cell() {
     // oracle: one history cell, exactly "• Viewed image example.png".
@@ -822,7 +822,7 @@ fn view_image_tool_call_adds_history_cell() {
     s.assert_has_row("• Viewed image example.png");
 }
 
-// ORACLE chatwidget/tests/exec_flow.rs:1125 view_image_tool_call_preserves_foreign_path kind=ui owner=dialogs-pane
+// ORACLE chatwidget/tests/exec_flow.rs:1127 view_image_tool_call_preserves_foreign_path kind=ui owner=dialogs-pane
 #[test]
 fn view_image_tool_call_preserves_foreign_path() {
     // oracle: the path C:\workspace\assets\example.png shows as "example.png".
@@ -837,9 +837,13 @@ fn view_image_tool_call_preserves_foreign_path() {
     s.assert_has_row("• Viewed image example.png");
 }
 
-// ORACLE chatwidget/tests/exec_flow.rs:1152 image_generation_call_adds_history_cell kind=snap owner=dialogs-pane snap=failed_image_generation_call_history_snapshot snap=image_generation_call_history_snapshot
+// ORACLE chatwidget/tests/exec_flow.rs:1154 image_generation_call_adds_history_cell kind=snap owner=dialogs-pane snap=failed_image_generation_call_history_snapshot snap=image_generation_call_history_snapshot
 #[test]
 fn image_generation_call_adds_history_cell() {
+    kit::pending(
+        kit::Owner::DialogsPane,
+        "oracle 0.172 changed the test body and the snapshot image_generation_call_history_snapshot; the port fails: image_generation_call_history_snapshot: ours (right) differs from the oracle (left)",
+    );
     // oracle: a completed generation cell (saved to file:///tmp/ig-1.png), then a failed one.
     let mut s = Screen::build(Owner::DialogsPane)
         .size(80, 24)
@@ -868,7 +872,7 @@ fn image_generation_call_adds_history_cell() {
     s.assert_snap_region("failed_image_generation_call_history_snapshot", at, 0);
 }
 
-// ORACLE chatwidget/tests/exec_flow.rs:1189 exec_history_extends_previous_when_consecutive kind=snap owner=dialogs-pane snap=exploring_step1_start_ls snap=exploring_step2_finish_ls snap=exploring_step3_start_cat_foo snap=exploring_step4_finish_cat_foo snap=exploring_step6_finish_cat_bar
+// ORACLE chatwidget/tests/exec_flow.rs:1208 exec_history_extends_previous_when_consecutive kind=snap owner=dialogs-pane snap=exploring_step1_start_ls snap=exploring_step2_finish_ls snap=exploring_step3_start_cat_foo snap=exploring_step4_finish_cat_foo snap=exploring_step6_finish_cat_bar
 #[test]
 fn exec_history_extends_previous_when_consecutive() {
     // oracle: each step's active cell is one snapshot; step 5 (sed -n on foo.txt) leaves step 4's cell unchanged.
@@ -916,7 +920,7 @@ fn exec_history_extends_previous_when_consecutive() {
     s.assert_snap_rows_at("exploring_step6_finish_cat_bar", cell(&s));
 }
 
-// ORACLE chatwidget/tests/exec_flow.rs:1239 user_shell_command_renders_output_not_exploring kind=snap owner=dialogs-pane snap=user_shell_ls_output
+// ORACLE chatwidget/tests/exec_flow.rs:1258 user_shell_command_renders_output_not_exploring kind=snap owner=dialogs-pane snap=user_shell_ls_output
 #[test]
 fn user_shell_command_renders_output_not_exploring() {
     // oracle: one history cell for the user's `ls` with file1 and file2 as its output.
@@ -935,7 +939,7 @@ fn user_shell_command_renders_output_not_exploring() {
     s.assert_snap_rows_at("user_shell_ls_output", row);
 }
 
-// ORACLE chatwidget/tests/exec_flow.rs:1267 bang_shell_enter_while_task_running_submits_run_user_shell_command kind=ui owner=dialogs-pane
+// ORACLE chatwidget/tests/exec_flow.rs:1286 bang_shell_enter_while_task_running_submits_run_user_shell_command kind=ui owner=dialogs-pane
 #[test]
 fn bang_shell_enter_while_task_running_submits_run_user_shell_command() {
     kit::na(
@@ -944,7 +948,7 @@ fn bang_shell_enter_while_task_running_submits_run_user_shell_command() {
     );
 }
 
-// ORACLE chatwidget/tests/exec_flow.rs:1316 user_message_during_user_shell_command_is_queued_not_steered kind=ui owner=dialogs-pane
+// ORACLE chatwidget/tests/exec_flow.rs:1338 user_message_during_user_shell_command_is_queued_not_steered kind=ui owner=dialogs-pane
 #[test]
 fn user_message_during_user_shell_command_is_queued_not_steered() {
     // oracle: a message sent while `sleep 10` (user shell) runs is queued, not steered; it is sent after the turn completes.
@@ -957,7 +961,7 @@ fn user_message_during_user_shell_command_is_queued_not_steered() {
     // needs feed: end `sleep 10`, final answer "done", turn completed; then the queued "hi" goes out as a user turn
 }
 
-// ORACLE chatwidget/tests/exec_flow.rs:1358 disabled_slash_command_while_task_running_snapshot kind=snap owner=dialogs-pane snap=disabled_slash_command_while_task_running_snapshot
+// ORACLE chatwidget/tests/exec_flow.rs:1380 disabled_slash_command_while_task_running_snapshot kind=snap owner=dialogs-pane snap=disabled_slash_command_while_task_running_snapshot
 #[test]
 fn disabled_slash_command_while_task_running_snapshot() {
     // oracle: the last history cell is the error line for /resume while the turn is active.
@@ -976,7 +980,7 @@ fn disabled_slash_command_while_task_running_snapshot() {
     s.assert_snap_region("disabled_slash_command_while_task_running_snapshot", row, 0);
 }
 
-// ORACLE chatwidget/tests/exec_flow.rs:1382 approval_modal_exec_snapshot kind=snap owner=dialogs-pane snap=approval_modal_exec
+// ORACLE chatwidget/tests/exec_flow.rs:1404 approval_modal_exec_snapshot kind=snap owner=dialogs-pane snap=approval_modal_exec
 #[test]
 fn approval_modal_exec_snapshot() {
     // oracle: the exec request (bash -lc 'echo hello world', reason, execpolicy echo hello world) at width 100.
@@ -988,7 +992,7 @@ fn approval_modal_exec_snapshot() {
     s.assert_snap("approval_modal_exec");
 }
 
-// ORACLE chatwidget/tests/exec_flow.rs:1443 approval_modal_exec_without_reason_snapshot kind=snap owner=dialogs-pane snap=approval_modal_exec_no_reason
+// ORACLE chatwidget/tests/exec_flow.rs:1465 approval_modal_exec_without_reason_snapshot kind=snap owner=dialogs-pane snap=approval_modal_exec_no_reason
 #[test]
 fn approval_modal_exec_without_reason_snapshot() {
     // oracle: the same command with no reason: the spacing of the modal without a reason line, width 100.
@@ -1001,7 +1005,7 @@ fn approval_modal_exec_without_reason_snapshot() {
     s.assert_snap("approval_modal_exec_no_reason");
 }
 
-// ORACLE chatwidget/tests/exec_flow.rs:1487 approval_modal_exec_multiline_prefix_hides_execpolicy_option_snapshot kind=snap owner=dialogs-pane snap=approval_modal_exec_multiline_prefix_no_execpolicy
+// ORACLE chatwidget/tests/exec_flow.rs:1509 approval_modal_exec_multiline_prefix_hides_execpolicy_option_snapshot kind=snap owner=dialogs-pane snap=approval_modal_exec_multiline_prefix_no_execpolicy
 #[test]
 fn approval_modal_exec_multiline_prefix_hides_execpolicy_option_snapshot() {
     // oracle: a multi-line prefix offers no "don't ask again" option; the modal is the snapshot, width 100.
@@ -1015,7 +1019,7 @@ fn approval_modal_exec_multiline_prefix_hides_execpolicy_option_snapshot() {
     s.assert_snap("approval_modal_exec_multiline_prefix_no_execpolicy");
 }
 
-// ORACLE chatwidget/tests/exec_flow.rs:1533 approval_modal_patch_snapshot kind=snap owner=dialogs-pane snap=approval_modal_patch
+// ORACLE chatwidget/tests/exec_flow.rs:1555 approval_modal_patch_snapshot kind=snap owner=dialogs-pane snap=approval_modal_patch
 #[test]
 fn approval_modal_patch_snapshot() {
     // oracle: the patch modal (README.md added, reason, destination /tmp/project/README.md) at the
@@ -1028,7 +1032,7 @@ fn approval_modal_patch_snapshot() {
     s.assert_snap("approval_modal_patch");
 }
 
-// ORACLE chatwidget/tests/exec_flow.rs:1573 interrupt_preserves_unified_exec_processes kind=ui owner=dialogs-pane
+// ORACLE chatwidget/tests/exec_flow.rs:1595 interrupt_preserves_unified_exec_processes kind=ui owner=dialogs-pane
 #[test]
 fn interrupt_preserves_unified_exec_processes() {
     // oracle: after the turn is interrupted, /ps still lists both running processes.
@@ -1045,7 +1049,7 @@ fn interrupt_preserves_unified_exec_processes() {
     s.assert_contains("sleep 6");
 }
 
-// ORACLE chatwidget/tests/exec_flow.rs:1604 interrupt_preserves_unified_exec_wait_streak_snapshot kind=snap owner=dialogs-pane snap=interrupt_preserves_unified_exec_wait_streak
+// ORACLE chatwidget/tests/exec_flow.rs:1626 interrupt_preserves_unified_exec_wait_streak_snapshot kind=snap owner=dialogs-pane snap=interrupt_preserves_unified_exec_wait_streak
 #[test]
 fn interrupt_preserves_unified_exec_wait_streak_snapshot() {
     // oracle: an interrupted turn with a waiting streak, then the exec end: one cell, the
@@ -1066,7 +1070,7 @@ fn interrupt_preserves_unified_exec_wait_streak_snapshot() {
     s.assert_absent("just fix");
 }
 
-// ORACLE chatwidget/tests/exec_flow.rs:1626 turn_complete_keeps_unified_exec_processes kind=ui owner=dialogs-pane
+// ORACLE chatwidget/tests/exec_flow.rs:1648 turn_complete_keeps_unified_exec_processes kind=ui owner=dialogs-pane
 #[test]
 fn turn_complete_keeps_unified_exec_processes() {
     // oracle: after the turn completes, /ps still lists both running processes.
@@ -1083,7 +1087,7 @@ fn turn_complete_keeps_unified_exec_processes() {
     s.assert_contains("sleep 6");
 }
 
-// ORACLE chatwidget/tests/exec_flow.rs:1657 apply_patch_events_emit_history_cells kind=snap owner=dialogs-pane
+// ORACLE chatwidget/tests/exec_flow.rs:1679 apply_patch_events_emit_history_cells kind=snap owner=dialogs-pane
 #[test]
 fn apply_patch_events_emit_history_cells() {
     // oracle: the approval adds no history cell; the apply begin draws the block "Added foo.txt (+16 -0)" with lines 1..16;
@@ -1100,7 +1104,7 @@ fn apply_patch_events_emit_history_cells() {
     s.assert_in_order(&["• Added foo.txt (+16 -0)", "1 +line 1", "16 +line 16"]);
 }
 
-// ORACLE chatwidget/tests/exec_flow.rs:1736 apply_patch_manual_approval_adjusts_header kind=ui owner=dialogs-pane
+// ORACLE chatwidget/tests/exec_flow.rs:1758 apply_patch_manual_approval_adjusts_header kind=ui owner=dialogs-pane
 #[test]
 fn apply_patch_manual_approval_adjusts_header() {
     // oracle: the apply block of the approved manual patch has the header "Added foo.txt" (or "Edited foo.txt").
@@ -1114,7 +1118,7 @@ fn apply_patch_manual_approval_adjusts_header() {
     s.assert_contains("Added foo.txt");
 }
 
-// ORACLE chatwidget/tests/exec_flow.rs:1778 apply_patch_manual_flow_snapshot kind=snap owner=dialogs-pane snap=apply_patch_manual_flow_history_approved
+// ORACLE chatwidget/tests/exec_flow.rs:1800 apply_patch_manual_flow_snapshot kind=snap owner=dialogs-pane snap=apply_patch_manual_flow_history_approved
 #[test]
 fn apply_patch_manual_flow_snapshot() {
     // oracle: the approval modal emits no history; the apply begin emits the approved cell.
@@ -1133,7 +1137,7 @@ fn apply_patch_manual_flow_snapshot() {
     s.assert_snap_region("apply_patch_manual_flow_history_approved", at, 0);
 }
 
-// ORACLE chatwidget/tests/exec_flow.rs:1824 apply_patch_approval_sends_op_with_call_id kind=ui owner=dialogs-pane
+// ORACLE chatwidget/tests/exec_flow.rs:1846 apply_patch_approval_sends_op_with_call_id kind=ui owner=dialogs-pane
 #[test]
 fn apply_patch_approval_sends_op_with_call_id() {
     kit::na(
@@ -1142,7 +1146,7 @@ fn apply_patch_approval_sends_op_with_call_id() {
     );
 }
 
-// ORACLE chatwidget/tests/exec_flow.rs:1867 apply_patch_full_flow_integration_like kind=ui owner=dialogs-pane
+// ORACLE chatwidget/tests/exec_flow.rs:1889 apply_patch_full_flow_integration_like kind=ui owner=dialogs-pane
 #[test]
 fn apply_patch_full_flow_integration_like() {
     kit::na(
@@ -1151,7 +1155,7 @@ fn apply_patch_full_flow_integration_like() {
     );
 }
 
-// ORACLE chatwidget/tests/exec_flow.rs:1937 apply_patch_untrusted_shows_approval_modal kind=ui owner=dialogs-pane
+// ORACLE chatwidget/tests/exec_flow.rs:1959 apply_patch_untrusted_shows_approval_modal kind=ui owner=dialogs-pane
 #[test]
 fn apply_patch_untrusted_shows_approval_modal() {
     // oracle: the modal shows its title "Would you like to make the following edits?" at width 80, height 12.
@@ -1164,7 +1168,7 @@ fn apply_patch_untrusted_shows_approval_modal() {
     s.assert_contains("Would you like to make the following edits?");
 }
 
-// ORACLE chatwidget/tests/exec_flow.rs:1988 apply_patch_request_omits_diff_summary_from_modal kind=ui owner=dialogs-pane
+// ORACLE chatwidget/tests/exec_flow.rs:2010 apply_patch_request_omits_diff_summary_from_modal kind=ui owner=dialogs-pane
 #[test]
 fn apply_patch_request_omits_diff_summary_from_modal() {
     // oracle: the request's modal shows no "README.md (+2 -0)" summary and no diff lines. The modal

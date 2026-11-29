@@ -300,7 +300,7 @@ fn spoken_artifacts_link_only_real_workspace_files_and_preserve_existing_urls() 
     s.assert_no_link("src/missing.rs:7");
 }
 
-// ORACLE history_cell/messages_tests.rs:416 spoken_windows_relative_paths_keep_original_text_and_link_the_workspace_file kind=snap owner=chat-live snap=spoken_windows_relative_paths_keep_original_text_and_link_the_workspace_file
+// ORACLE history_cell/messages_tests.rs:430 spoken_windows_relative_paths_keep_original_text_and_link_the_workspace_file kind=snap owner=chat-live snap=spoken_windows_relative_paths_keep_original_text_and_link_the_workspace_file
 #[test]
 fn spoken_windows_relative_paths_keep_original_text_and_link_the_workspace_file() {
     let workspace = kit::workspace(&[("src/lib.rs", "fn example() {}\n")]);
@@ -862,5 +862,5 @@ fn session_information_waits_for_older_pages_and_reappears_after_completion() {
     s.assert_absent("OpenAI Codex");
     s.history_page(rows(2), None);
     s.wheel_up(0, 0, 10);
-    s.assert_first_row(">_ OpenAI Codex (v0.170.0)");
+    s.assert_first_row(">_ OpenAI Codex (v0.172.0)");
 }

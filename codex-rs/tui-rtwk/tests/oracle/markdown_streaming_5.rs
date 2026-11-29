@@ -898,7 +898,7 @@ fn incremental_file_citations_preserve_metadata_unicode_and_markdown() {
     }
 }
 
-// ORACLE streaming/render_tests.rs:145 growing_single_top_level_blocks_render_and_scan_in_one_pass kind=ui owner=chat-live
+// ORACLE streaming/render_tests.rs:161 growing_single_top_level_blocks_render_and_scan_in_one_pass kind=ui owner=chat-live
 #[test]
 fn growing_single_top_level_blocks_render_and_scan_in_one_pass() {
     // The oracle's block-scan counters (last_top_level_block_start, stable_source_len) are internal;
@@ -916,7 +916,7 @@ fn growing_single_top_level_blocks_render_and_scan_in_one_pass() {
     assert_matches_whole(&s, 80, 24, &chunks);
 }
 
-// ORACLE streaming/render_tests.rs:181 incremental_raw_render_preserves_blank_lines kind=ui owner=chat-live
+// ORACLE streaming/render_tests.rs:197 incremental_raw_render_preserves_blank_lines kind=ui owner=chat-live
 #[test]
 fn incremental_raw_render_preserves_blank_lines() {
     // The oracle's raw render: the lines are "alpha", "", "beta", "".
@@ -929,7 +929,7 @@ fn incremental_raw_render_preserves_blank_lines() {
     s.assert_screen_row_then("alpha", &["", "beta"]);
 }
 
-// ORACLE streaming/render_tests.rs:205 compact_list_spacing_keeps_incremental_and_full_renders_aligned kind=ui owner=chat-live
+// ORACLE streaming/render_tests.rs:221 compact_list_spacing_keeps_incremental_and_full_renders_aligned kind=ui owner=chat-live
 #[test]
 fn compact_list_spacing_keeps_incremental_and_full_renders_aligned() {
     let chunks = [
@@ -946,7 +946,7 @@ fn compact_list_spacing_keeps_incremental_and_full_renders_aligned() {
     }
 }
 
-// ORACLE streaming/render_tests.rs:258 inline_visualization_context_without_directives_keeps_stable_prefix kind=ui owner=chat-live
+// ORACLE streaming/render_tests.rs:274 inline_visualization_context_without_directives_keeps_stable_prefix kind=ui owner=chat-live
 #[test]
 fn inline_visualization_context_without_directives_keeps_stable_prefix() {
     kit::na(
@@ -955,7 +955,7 @@ fn inline_visualization_context_without_directives_keeps_stable_prefix() {
     );
 }
 
-// ORACLE streaming/render_tests.rs:293 inline_visualizations_use_canonical_full_render kind=ui owner=chat-live
+// ORACLE streaming/render_tests.rs:309 inline_visualizations_use_canonical_full_render kind=ui owner=chat-live
 #[test]
 fn inline_visualizations_use_canonical_full_render() {
     let chunks = ["Before.\n\n", "::codex-inline-vis{file=\"missing.html\"}\n"];
@@ -971,7 +971,7 @@ fn inline_visualizations_use_canonical_full_render() {
     live.assert_has_row("Visualization unavailable on this device.");
 }
 
-// ORACLE streaming/render_tests.rs:328 inline_visualizations_without_context_use_canonical_full_render kind=snap owner=chat-live snap=inline_visualizations_without_context_use_canonical_full_render
+// ORACLE streaming/render_tests.rs:344 inline_visualizations_without_context_use_canonical_full_render kind=snap owner=chat-live snap=inline_visualizations_without_context_use_canonical_full_render
 #[test]
 fn inline_visualizations_without_context_use_canonical_full_render() {
     let chunks = ["Before.\n\n", "::codex-inline-vis{file=\"missing.html\"}\n"];
@@ -984,7 +984,7 @@ fn inline_visualizations_without_context_use_canonical_full_render() {
     s.assert_text_style("Visualization unavailable on this device.", "italic");
 }
 
-// ORACLE streaming/render_tests.rs:343 inline_visualization_content_references_use_canonical_full_render kind=ui owner=chat-live
+// ORACLE streaming/render_tests.rs:359 inline_visualization_content_references_use_canonical_full_render kind=ui owner=chat-live
 #[test]
 fn inline_visualization_content_references_use_canonical_full_render() {
     let chunks = [
@@ -997,7 +997,7 @@ fn inline_visualization_content_references_use_canonical_full_render() {
     s.assert_has_row("Visualization unavailable on this device.");
 }
 
-// ORACLE streaming/render_tests.rs:357 inline_visualization_directive_survives_raw_to_rich_render_mode_switch kind=ui owner=chat-live
+// ORACLE streaming/render_tests.rs:373 inline_visualization_directive_survives_raw_to_rich_render_mode_switch kind=ui owner=chat-live
 #[test]
 fn inline_visualization_directive_survives_raw_to_rich_render_mode_switch() {
     // The oracle streams the directive in Raw, then switches to Rich: the directive survives.
@@ -1013,7 +1013,7 @@ fn inline_visualization_directive_survives_raw_to_rich_render_mode_switch() {
     s.assert_has_row("• Visualization unavailable on this device.");
 }
 
-// ORACLE streaming/render_tests.rs:398 reference_link_definition_recomputes_earlier_and_later_blocks kind=ui owner=chat-live
+// ORACLE streaming/render_tests.rs:414 reference_link_definition_recomputes_earlier_and_later_blocks kind=ui owner=chat-live
 #[test]
 fn reference_link_definition_recomputes_earlier_and_later_blocks() {
     let chunks = [
@@ -1028,7 +1028,7 @@ fn reference_link_definition_recomputes_earlier_and_later_blocks() {
     s.assert_in_order(&["Earlier", "Later"]);
 }
 
-// ORACLE streaming/render_tests.rs:426 reference_link_definition_survives_raw_to_rich_render_mode_switch kind=ui owner=chat-live
+// ORACLE streaming/render_tests.rs:442 reference_link_definition_survives_raw_to_rich_render_mode_switch kind=ui owner=chat-live
 #[test]
 fn reference_link_definition_survives_raw_to_rich_render_mode_switch() {
     // Raw rows have no bullet column: the screen is read whole, not through `markdown()`.
@@ -1051,7 +1051,7 @@ fn reference_link_definition_survives_raw_to_rich_render_mode_switch() {
     ]);
 }
 
-// ORACLE streaming/render_tests.rs:455 incremental_render_does_not_add_blank_line_before_html_block kind=ui owner=chat-live
+// ORACLE streaming/render_tests.rs:471 incremental_render_does_not_add_blank_line_before_html_block kind=ui owner=chat-live
 #[test]
 fn incremental_render_does_not_add_blank_line_before_html_block() {
     let chunks = [
@@ -1063,7 +1063,7 @@ fn incremental_render_does_not_add_blank_line_before_html_block() {
     assert_matches_whole(&s, 80, 24, &chunks);
 }
 
-// ORACLE streaming/render_tests.rs:474 incremental_render_preserves_heading_and_normalized_html_seams kind=ui owner=chat-live
+// ORACLE streaming/render_tests.rs:490 incremental_render_preserves_heading_and_normalized_html_seams kind=ui owner=chat-live
 #[test]
 fn incremental_render_preserves_heading_and_normalized_html_seams() {
     let chunks = [
@@ -1081,7 +1081,7 @@ fn incremental_render_preserves_heading_and_normalized_html_seams() {
     assert_matches_whole(&s, 80, 24, &chunks);
 }
 
-// ORACLE streaming/render_tests.rs:495 paragraphs_after_unwrapped_table_fence_advance_stable_source kind=ui owner=chat-live
+// ORACLE streaming/render_tests.rs:511 paragraphs_after_unwrapped_table_fence_advance_stable_source kind=ui owner=chat-live
 #[test]
 fn paragraphs_after_unwrapped_table_fence_advance_stable_source() {
     // The oracle's stable_source_len advance is internal; the visible part is the whole render.
@@ -1096,7 +1096,7 @@ fn paragraphs_after_unwrapped_table_fence_advance_stable_source() {
     assert_matches_whole(&s, 80, 24, &chunks);
 }
 
-// ORACLE streaming/render_tests.rs:518 shell_pid_preserves_following_equations kind=ui owner=chat-live
+// ORACLE streaming/render_tests.rs:534 shell_pid_preserves_following_equations kind=ui owner=chat-live
 #[test]
 fn shell_pid_preserves_following_equations() {
     for shell in [
@@ -1118,7 +1118,7 @@ fn shell_pid_preserves_following_equations() {
     }
 }
 
-// ORACLE streaming/render_tests.rs:545 rejected_math_openers_allow_bounded_incremental_rendering kind=ui owner=chat-live
+// ORACLE streaming/render_tests.rs:561 rejected_math_openers_allow_bounded_incremental_rendering kind=ui owner=chat-live
 #[test]
 fn rejected_math_openers_allow_bounded_incremental_rendering() {
     for (open, close) in [

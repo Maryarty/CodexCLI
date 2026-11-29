@@ -6,8 +6,8 @@
 
 use crate::kit::{self, Owner, Screen};
 
-// ---- oracle: bottom_pane/list_selection_view.rs (38 screen-level tests here; 3 state tests left to ui-pane)
-// ORACLE bottom_pane/list_selection_view.rs:1982 secondary_action_respects_search_disabled_rows_and_dismissal kind=ui owner=ui-pane
+// ---- oracle: bottom_pane/list_selection_view.rs (39 screen-level tests here; 3 state tests left to ui-pane)
+// ORACLE bottom_pane/list_selection_view.rs:2001 secondary_action_respects_search_disabled_rows_and_dismissal kind=ui owner=ui-pane
 #[test]
 fn secondary_action_respects_search_disabled_rows_and_dismissal() {
     let mut s = Screen::build(Owner::UiPane)
@@ -31,7 +31,7 @@ fn secondary_action_respects_search_disabled_rows_and_dismissal() {
     // the search line shows the query `s` (the row format is the port's)
 }
 
-// ORACLE bottom_pane/list_selection_view.rs:2025 searchable_list_honors_configured_printable_accept_alternative kind=ui owner=ui-pane
+// ORACLE bottom_pane/list_selection_view.rs:2044 searchable_list_honors_configured_printable_accept_alternative kind=ui owner=ui-pane
 #[test]
 fn searchable_list_honors_configured_printable_accept_alternative() {
     let mut s = Screen::build(Owner::UiPane)
@@ -43,7 +43,7 @@ fn searchable_list_honors_configured_printable_accept_alternative() {
     s.assert_absent("z");
 }
 
-// ORACLE bottom_pane/list_selection_view.rs:2169 renders_blank_line_between_title_and_items_without_subtitle kind=snap owner=ui-pane snap=list_selection_spacing_without_subtitle
+// ORACLE bottom_pane/list_selection_view.rs:2188 renders_blank_line_between_title_and_items_without_subtitle kind=snap owner=ui-pane snap=list_selection_spacing_without_subtitle
 #[test]
 fn renders_blank_line_between_title_and_items_without_subtitle() {
     let s = Screen::build(Owner::UiPane)
@@ -53,7 +53,7 @@ fn renders_blank_line_between_title_and_items_without_subtitle() {
     s.assert_snap("list_selection_spacing_without_subtitle");
 }
 
-// ORACLE bottom_pane/list_selection_view.rs:2178 renders_blank_line_between_subtitle_and_items kind=snap owner=ui-pane snap=list_selection_spacing_with_subtitle
+// ORACLE bottom_pane/list_selection_view.rs:2197 renders_blank_line_between_subtitle_and_items kind=snap owner=ui-pane snap=list_selection_spacing_with_subtitle
 #[test]
 fn renders_blank_line_between_subtitle_and_items() {
     let s = Screen::build(Owner::UiPane)
@@ -63,7 +63,7 @@ fn renders_blank_line_between_subtitle_and_items() {
     s.assert_snap("list_selection_spacing_with_subtitle");
 }
 
-// ORACLE bottom_pane/list_selection_view.rs:2184 theme_picker_subtitle_uses_fallback_text_in_94x35_terminal kind=ui owner=ui-pane
+// ORACLE bottom_pane/list_selection_view.rs:2203 theme_picker_subtitle_uses_fallback_text_in_94x35_terminal kind=ui owner=ui-pane
 #[test]
 fn theme_picker_subtitle_uses_fallback_text_in_94x35_terminal() {
     let s = Screen::build(Owner::UiPane)
@@ -73,7 +73,7 @@ fn theme_picker_subtitle_uses_fallback_text_in_94x35_terminal() {
     s.assert_contains("Move up/down to live preview themes");
 }
 
-// ORACLE bottom_pane/list_selection_view.rs:2214 preserve_side_content_bg_keeps_rendered_background_colors kind=ui owner=ui-pane
+// ORACLE bottom_pane/list_selection_view.rs:2233 preserve_side_content_bg_keeps_rendered_background_colors kind=ui owner=ui-pane
 #[test]
 fn preserve_side_content_bg_keeps_rendered_background_colors() {
     let s = Screen::build(Owner::UiPane)
@@ -83,7 +83,7 @@ fn preserve_side_content_bg_keeps_rendered_background_colors() {
     s.assert_text_style("+", "bg=Blue");
 }
 
-// ORACLE bottom_pane/list_selection_view.rs:2257 snapshot_footer_note_wraps kind=snap owner=ui-pane snap=list_selection_footer_note_wraps
+// ORACLE bottom_pane/list_selection_view.rs:2276 snapshot_footer_note_wraps kind=snap owner=ui-pane snap=list_selection_footer_note_wraps
 #[test]
 fn snapshot_footer_note_wraps() {
     let s = Screen::build(Owner::UiPane)
@@ -93,7 +93,7 @@ fn snapshot_footer_note_wraps() {
     s.assert_snap("list_selection_footer_note_wraps");
 }
 
-// ORACLE bottom_pane/list_selection_view.rs:2289 renders_search_query_line_when_enabled kind=ui owner=ui-pane
+// ORACLE bottom_pane/list_selection_view.rs:2308 renders_search_query_line_when_enabled kind=ui owner=ui-pane
 #[test]
 fn renders_search_query_line_when_enabled() {
     let mut s = Screen::build(Owner::UiPane)
@@ -104,7 +104,7 @@ fn renders_search_query_line_when_enabled() {
     s.assert_contains("filters");
 }
 
-// ORACLE bottom_pane/list_selection_view.rs:2320 empty_searchable_list_keeps_search_and_no_matches_visible kind=snap owner=ui-pane snap=list_selection_empty_searchable
+// ORACLE bottom_pane/list_selection_view.rs:2339 empty_searchable_list_keeps_search_and_no_matches_visible kind=snap owner=ui-pane snap=list_selection_empty_searchable
 #[test]
 fn empty_searchable_list_keeps_search_and_no_matches_visible() {
     let s = Screen::build(Owner::UiPane)
@@ -114,7 +114,7 @@ fn empty_searchable_list_keeps_search_and_no_matches_visible() {
     s.assert_snap("list_selection_empty_searchable");
 }
 
-// ORACLE bottom_pane/list_selection_view.rs:2343 paste_appends_to_search_query_and_filters_items kind=ui owner=ui-pane
+// ORACLE bottom_pane/list_selection_view.rs:2362 paste_appends_to_search_query_and_filters_items kind=ui owner=ui-pane
 #[test]
 fn paste_appends_to_search_query_and_filters_items() {
     let mut s = Screen::build(Owner::UiPane)
@@ -127,7 +127,7 @@ fn paste_appends_to_search_query_and_filters_items() {
     s.assert_absent("main -> feature/other");
 }
 
-// ORACLE bottom_pane/list_selection_view.rs:2375 whitespace_only_paste_is_ignored kind=ui owner=ui-pane
+// ORACLE bottom_pane/list_selection_view.rs:2394 whitespace_only_paste_is_ignored kind=ui owner=ui-pane
 #[test]
 fn whitespace_only_paste_is_ignored() {
     let mut s = Screen::build(Owner::UiPane)
@@ -139,7 +139,7 @@ fn whitespace_only_paste_is_ignored() {
     s.assert_same_rows(&before);
 }
 
-// ORACLE bottom_pane/list_selection_view.rs:2398 switching_tabs_changes_visible_items_and_clears_search kind=ui owner=ui-pane
+// ORACLE bottom_pane/list_selection_view.rs:2417 switching_tabs_changes_visible_items_and_clears_search kind=ui owner=ui-pane
 #[test]
 fn switching_tabs_changes_visible_items_and_clears_search() {
     let mut s = Screen::build(Owner::UiPane)
@@ -157,7 +157,7 @@ fn switching_tabs_changes_visible_items_and_clears_search() {
     s.assert_contains("Alpha Item");
 }
 
-// ORACLE bottom_pane/list_selection_view.rs:2450 tabbed_view_preserves_current_row_on_initial_selection_and_tab_switch kind=ui owner=ui-pane
+// ORACLE bottom_pane/list_selection_view.rs:2469 tabbed_view_preserves_current_row_on_initial_selection_and_tab_switch kind=ui owner=ui-pane
 #[test]
 fn tabbed_view_preserves_current_row_on_initial_selection_and_tab_switch() {
     let mut s = Screen::build(Owner::UiPane)
@@ -169,7 +169,7 @@ fn tabbed_view_preserves_current_row_on_initial_selection_and_tab_switch() {
     s.assert_contains("› 2. Alpha Current");
 }
 
-// ORACLE bottom_pane/list_selection_view.rs:2510 space_appends_to_active_search_instead_of_toggling_selected_item kind=ui owner=ui-pane
+// ORACLE bottom_pane/list_selection_view.rs:2529 space_appends_to_active_search_instead_of_toggling_selected_item kind=ui owner=ui-pane
 #[test]
 fn space_appends_to_active_search_instead_of_toggling_selected_item() {
     let mut s = Screen::build(Owner::UiPane)
@@ -182,7 +182,7 @@ fn space_appends_to_active_search_instead_of_toggling_selected_item() {
     // the toggle stays off: the row shows it unchecked (the glyph is the port's toggle row)
 }
 
-// ORACLE bottom_pane/list_selection_view.rs:2550 configured_list_binding_takes_precedence_over_search_toggle_key kind=ui owner=ui-pane
+// ORACLE bottom_pane/list_selection_view.rs:2569 configured_list_binding_takes_precedence_over_search_toggle_key kind=ui owner=ui-pane
 #[test]
 fn configured_list_binding_takes_precedence_over_search_toggle_key() {
     let mut s = Screen::build(Owner::UiPane)
@@ -194,7 +194,7 @@ fn configured_list_binding_takes_precedence_over_search_toggle_key() {
     s.assert_contains("› Next");
 }
 
-// ORACLE bottom_pane/list_selection_view.rs:2598 configured_cancel_binding_takes_precedence_over_space_toggle kind=ui owner=ui-pane
+// ORACLE bottom_pane/list_selection_view.rs:2617 configured_cancel_binding_takes_precedence_over_space_toggle kind=ui owner=ui-pane
 #[test]
 fn configured_cancel_binding_takes_precedence_over_space_toggle() {
     let mut s = Screen::build(Owner::UiPane)
@@ -206,7 +206,7 @@ fn configured_cancel_binding_takes_precedence_over_space_toggle() {
     s.assert_absent("Animations");
 }
 
-// ORACLE bottom_pane/list_selection_view.rs:2635 single_line_row_display_truncates_instead_of_wrapping kind=ui owner=ui-pane
+// ORACLE bottom_pane/list_selection_view.rs:2654 single_line_row_display_truncates_instead_of_wrapping kind=ui owner=ui-pane
 #[test]
 fn single_line_row_display_truncates_instead_of_wrapping() {
     let s = Screen::build(Owner::UiPane)
@@ -216,7 +216,7 @@ fn single_line_row_display_truncates_instead_of_wrapping() {
     s.assert_contains("…");
 }
 
-// ORACLE bottom_pane/list_selection_view.rs:2690 name_column_width_override_moves_description_column_right kind=ui owner=ui-pane
+// ORACLE bottom_pane/list_selection_view.rs:2709 name_column_width_override_moves_description_column_right kind=ui owner=ui-pane
 #[test]
 fn name_column_width_override_moves_description_column_right() {
     let auto = Screen::build(Owner::UiPane)
@@ -232,7 +232,7 @@ fn name_column_width_override_moves_description_column_right() {
     // missed kit call: the column of `desc` in each frame (description_col); the kit has no column-of-text compare, so widened > auto is not written
 }
 
-// ORACLE bottom_pane/list_selection_view.rs:2757 enter_with_no_matches_triggers_cancel_callback kind=ui owner=ui-pane
+// ORACLE bottom_pane/list_selection_view.rs:2776 enter_with_no_matches_triggers_cancel_callback kind=ui owner=ui-pane
 #[test]
 fn enter_with_no_matches_triggers_cancel_callback() {
     let mut s = Screen::build(Owner::UiPane)
@@ -244,7 +244,7 @@ fn enter_with_no_matches_triggers_cancel_callback() {
     s.assert_absent("Read Only");
 }
 
-// ORACLE bottom_pane/list_selection_view.rs:2788 move_down_without_selection_change_does_not_fire_callback kind=ui owner=ui-pane
+// ORACLE bottom_pane/list_selection_view.rs:2807 move_down_without_selection_change_does_not_fire_callback kind=ui owner=ui-pane
 #[test]
 fn move_down_without_selection_change_does_not_fire_callback() {
     kit::na(
@@ -253,7 +253,7 @@ fn move_down_without_selection_change_does_not_fire_callback() {
     );
 }
 
-// ORACLE bottom_pane/list_selection_view.rs:2817 disabled_current_rows_skip_default_selection_and_number_shortcuts kind=ui owner=ui-pane
+// ORACLE bottom_pane/list_selection_view.rs:2836 disabled_current_rows_skip_default_selection_and_number_shortcuts kind=ui owner=ui-pane
 #[test]
 fn disabled_current_rows_skip_default_selection_and_number_shortcuts() {
     let mut s = Screen::build(Owner::UiPane)
@@ -268,7 +268,7 @@ fn disabled_current_rows_skip_default_selection_and_number_shortcuts() {
     s.assert_absent("Beta");
 }
 
-// ORACLE bottom_pane/list_selection_view.rs:2875 c0_ctrl_p_respects_unbound_list_move_up kind=ui owner=ui-pane
+// ORACLE bottom_pane/list_selection_view.rs:2918 c0_ctrl_p_respects_unbound_list_move_up kind=ui owner=ui-pane
 #[test]
 fn c0_ctrl_p_respects_unbound_list_move_up() {
     let mut s = Screen::build(Owner::UiPane)
@@ -280,7 +280,7 @@ fn c0_ctrl_p_respects_unbound_list_move_up() {
     s.assert_contains("› Second");
 }
 
-// ORACLE bottom_pane/list_selection_view.rs:2907 c0_ctrl_n_respects_unbound_list_move_down kind=ui owner=ui-pane
+// ORACLE bottom_pane/list_selection_view.rs:2950 c0_ctrl_n_respects_unbound_list_move_down kind=ui owner=ui-pane
 #[test]
 fn c0_ctrl_n_respects_unbound_list_move_down() {
     let mut s = Screen::build(Owner::UiPane)
@@ -292,7 +292,7 @@ fn c0_ctrl_n_respects_unbound_list_move_down() {
     s.assert_contains("› First");
 }
 
-// ORACLE bottom_pane/list_selection_view.rs:2938 c0_ctrl_p_respects_remapped_list_move_down kind=ui owner=ui-pane
+// ORACLE bottom_pane/list_selection_view.rs:2981 c0_ctrl_p_respects_remapped_list_move_down kind=ui owner=ui-pane
 #[test]
 fn c0_ctrl_p_respects_remapped_list_move_down() {
     let mut s = Screen::build(Owner::UiPane)
@@ -304,7 +304,7 @@ fn c0_ctrl_p_respects_remapped_list_move_down() {
     s.assert_contains("› Second");
 }
 
-// ORACLE bottom_pane/list_selection_view.rs:2969 list_selection_view_page_and_jump_navigation_use_list_keymap kind=ui owner=ui-pane
+// ORACLE bottom_pane/list_selection_view.rs:3012 list_selection_view_page_and_jump_navigation_use_list_keymap kind=ui owner=ui-pane
 #[test]
 fn list_selection_view_page_and_jump_navigation_use_list_keymap() {
     let mut s = Screen::build(Owner::UiPane)
@@ -329,7 +329,7 @@ fn list_selection_view_page_and_jump_navigation_use_list_keymap() {
     s.assert_contains("› 1. Item 0");
 }
 
-// ORACLE bottom_pane/list_selection_view.rs:3008 page_and_jump_navigation_skip_trailing_disabled_rows_without_wrapping kind=ui owner=ui-pane
+// ORACLE bottom_pane/list_selection_view.rs:3051 page_and_jump_navigation_skip_trailing_disabled_rows_without_wrapping kind=ui owner=ui-pane
 #[test]
 fn page_and_jump_navigation_skip_trailing_disabled_rows_without_wrapping() {
     let mut s = Screen::build(Owner::UiPane)
@@ -342,7 +342,7 @@ fn page_and_jump_navigation_skip_trailing_disabled_rows_without_wrapping() {
     s.assert_contains("› 8. Item 7");
 }
 
-// ORACLE bottom_pane/list_selection_view.rs:3040 wraps_long_option_without_overflowing_columns kind=ui owner=ui-pane
+// ORACLE bottom_pane/list_selection_view.rs:3083 wraps_long_option_without_overflowing_columns kind=ui owner=ui-pane
 #[test]
 fn wraps_long_option_without_overflowing_columns() {
     let s = Screen::build(Owner::UiPane)
@@ -354,7 +354,7 @@ fn wraps_long_option_without_overflowing_columns() {
     s.assert_contains("mixed-const-enum-exports.js");
 }
 
-// ORACLE bottom_pane/list_selection_view.rs:3081 width_changes_do_not_hide_rows kind=ui owner=ui-pane
+// ORACLE bottom_pane/list_selection_view.rs:3124 width_changes_do_not_hide_rows kind=ui owner=ui-pane
 #[test]
 fn width_changes_do_not_hide_rows() {
     let mut s = Screen::build(Owner::UiPane)
@@ -367,7 +367,7 @@ fn width_changes_do_not_hide_rows() {
     }
 }
 
-// ORACLE bottom_pane/list_selection_view.rs:3135 narrow_width_keeps_all_rows_visible kind=ui owner=ui-pane
+// ORACLE bottom_pane/list_selection_view.rs:3178 narrow_width_keeps_all_rows_visible kind=ui owner=ui-pane
 #[test]
 fn narrow_width_keeps_all_rows_visible() {
     let s = Screen::build(Owner::UiPane)
@@ -377,7 +377,7 @@ fn narrow_width_keeps_all_rows_visible() {
     s.assert_contains("3.");
 }
 
-// ORACLE bottom_pane/list_selection_view.rs:3163 snapshot_model_picker_width_80 kind=snap owner=ui-pane snap=list_selection_model_picker_width_80
+// ORACLE bottom_pane/list_selection_view.rs:3206 snapshot_model_picker_width_80 kind=snap owner=ui-pane snap=list_selection_model_picker_width_80
 #[test]
 fn snapshot_model_picker_width_80() {
     let s = Screen::build(Owner::UiPane)
@@ -387,7 +387,7 @@ fn snapshot_model_picker_width_80() {
     s.assert_snap("list_selection_model_picker_width_80");
 }
 
-// ORACLE bottom_pane/list_selection_view.rs:3210 snapshot_narrow_width_preserves_third_option kind=snap owner=ui-pane snap=list_selection_narrow_width_preserves_rows
+// ORACLE bottom_pane/list_selection_view.rs:3253 snapshot_narrow_width_preserves_third_option kind=snap owner=ui-pane snap=list_selection_narrow_width_preserves_rows
 #[test]
 fn snapshot_narrow_width_preserves_third_option() {
     let s = Screen::build(Owner::UiPane)
@@ -397,7 +397,7 @@ fn snapshot_narrow_width_preserves_third_option() {
     s.assert_snap("list_selection_narrow_width_preserves_rows");
 }
 
-// ORACLE bottom_pane/list_selection_view.rs:3237 snapshot_narrow_width_counts_halfwidth_sound_marks kind=snap owner=ui-pane snap=list_selection_halfwidth_sound_marks_narrow
+// ORACLE bottom_pane/list_selection_view.rs:3280 snapshot_narrow_width_counts_halfwidth_sound_marks kind=snap owner=ui-pane snap=list_selection_halfwidth_sound_marks_narrow
 #[test]
 fn snapshot_narrow_width_counts_halfwidth_sound_marks() {
     kit::delta(
@@ -414,7 +414,7 @@ fn snapshot_narrow_width_counts_halfwidth_sound_marks() {
     s.assert_snap_section("list_selection_halfwidth_sound_marks_narrow", "width 24:");
 }
 
-// ORACLE bottom_pane/list_selection_view.rs:3272 snapshot_auto_visible_col_width_mode_scroll_behavior kind=snap owner=ui-pane snap=list_selection_col_width_mode_auto_visible_scroll
+// ORACLE bottom_pane/list_selection_view.rs:3315 snapshot_auto_visible_col_width_mode_scroll_behavior kind=snap owner=ui-pane snap=list_selection_col_width_mode_auto_visible_scroll
 #[test]
 fn snapshot_auto_visible_col_width_mode_scroll_behavior() {
     kit::delta(
@@ -436,7 +436,7 @@ fn snapshot_auto_visible_col_width_mode_scroll_behavior() {
     );
 }
 
-// ORACLE bottom_pane/list_selection_view.rs:3280 snapshot_auto_all_rows_col_width_mode_scroll_behavior kind=snap owner=ui-pane snap=list_selection_col_width_mode_auto_all_rows_scroll
+// ORACLE bottom_pane/list_selection_view.rs:3323 snapshot_auto_all_rows_col_width_mode_scroll_behavior kind=snap owner=ui-pane snap=list_selection_col_width_mode_auto_all_rows_scroll
 #[test]
 fn snapshot_auto_all_rows_col_width_mode_scroll_behavior() {
     let mut s = Screen::build(Owner::UiPane)
@@ -454,7 +454,7 @@ fn snapshot_auto_all_rows_col_width_mode_scroll_behavior() {
     );
 }
 
-// ORACLE bottom_pane/list_selection_view.rs:3288 auto_all_rows_col_width_does_not_shift_when_scrolling kind=ui owner=ui-pane
+// ORACLE bottom_pane/list_selection_view.rs:3331 auto_all_rows_col_width_does_not_shift_when_scrolling kind=ui owner=ui-pane
 #[test]
 fn auto_all_rows_col_width_does_not_shift_when_scrolling() {
     let mut s = Screen::build(Owner::UiPane)
@@ -466,7 +466,7 @@ fn auto_all_rows_col_width_does_not_shift_when_scrolling() {
     // missed kit call: the description column of `8. Item 8` / `desc 8` before and after the scroll (no column-of-text compare)
 }
 
-// ORACLE bottom_pane/list_selection_view.rs:3375 stacked_side_content_is_used_when_side_by_side_does_not_fit kind=ui owner=ui-pane
+// ORACLE bottom_pane/list_selection_view.rs:3418 stacked_side_content_is_used_when_side_by_side_does_not_fit kind=ui owner=ui-pane
 #[test]
 fn stacked_side_content_is_used_when_side_by_side_does_not_fit() {
     let s = Screen::build(Owner::UiPane)
@@ -477,7 +477,7 @@ fn stacked_side_content_is_used_when_side_by_side_does_not_fit() {
     s.assert_absent("W");
 }
 
-// ORACLE bottom_pane/list_selection_view.rs:3413 side_content_clearing_resets_symbols_and_style kind=ui owner=ui-pane
+// ORACLE bottom_pane/list_selection_view.rs:3456 side_content_clearing_resets_symbols_and_style kind=ui owner=ui-pane
 #[test]
 fn side_content_clearing_resets_symbols_and_style() {
     kit::na(
@@ -486,7 +486,7 @@ fn side_content_clearing_resets_symbols_and_style() {
     );
 }
 
-// ORACLE bottom_pane/list_selection_view.rs:3472 side_content_clearing_handles_non_zero_buffer_origin kind=ui owner=ui-pane
+// ORACLE bottom_pane/list_selection_view.rs:3515 side_content_clearing_handles_non_zero_buffer_origin kind=ui owner=ui-pane
 #[test]
 fn side_content_clearing_handles_non_zero_buffer_origin() {
     kit::na(
@@ -495,8 +495,17 @@ fn side_content_clearing_handles_non_zero_buffer_origin() {
     );
 }
 
+// ORACLE bottom_pane/list_selection_view.rs:2894 automatic_shortcuts_stop_at_nine kind=ui owner=ui-pane
+#[test]
+fn automatic_shortcuts_stop_at_nine() {
+    kit::pending(
+        kit::Owner::UiPane,
+        "oracle 0.172 (new test, the re-pin carries no feature work): the automatic number shortcuts of a selection list stop at nine",
+    );
+}
+
 // ---- oracle: bottom_pane/multi_select_picker.rs (7 screen-level tests here; 0 state tests left to ui-pane)
-// ORACLE bottom_pane/multi_select_picker.rs:888 non_orderable_items_cannot_move_or_be_crossed kind=ui owner=ui-pane
+// ORACLE bottom_pane/multi_select_picker.rs:969 non_orderable_items_cannot_move_or_be_crossed kind=ui owner=ui-pane
 #[test]
 fn non_orderable_items_cannot_move_or_be_crossed() {
     let mut s = Screen::build(Owner::UiPane)
@@ -507,7 +516,7 @@ fn non_orderable_items_cannot_move_or_be_crossed() {
     s.assert_in_order(&["theme-colors", "model", "branch"]);
 }
 
-// ORACLE bottom_pane/multi_select_picker.rs:926 horizontal_list_keys_reorder_orderable_items kind=ui owner=ui-pane
+// ORACLE bottom_pane/multi_select_picker.rs:1008 horizontal_list_keys_reorder_orderable_items kind=ui owner=ui-pane
 #[test]
 fn horizontal_list_keys_reorder_orderable_items() {
     let mut s = Screen::build(Owner::UiPane)
@@ -520,7 +529,7 @@ fn horizontal_list_keys_reorder_orderable_items() {
     s.assert_in_order(&["model", "branch"]);
 }
 
-// ORACLE bottom_pane/multi_select_picker.rs:958 section_break_after_item_renders_separator_row kind=ui owner=ui-pane
+// ORACLE bottom_pane/multi_select_picker.rs:1040 section_break_after_item_renders_separator_row kind=ui owner=ui-pane
 #[test]
 fn section_break_after_item_renders_separator_row() {
     let s = Screen::build(Owner::UiPane)
@@ -534,7 +543,7 @@ fn section_break_after_item_renders_separator_row() {
     ]);
 }
 
-// ORACLE bottom_pane/multi_select_picker.rs:983 searchable_plain_j_updates_query_instead_of_navigating kind=ui owner=ui-pane
+// ORACLE bottom_pane/multi_select_picker.rs:1065 searchable_plain_j_updates_query_instead_of_navigating kind=ui owner=ui-pane
 #[test]
 fn searchable_plain_j_updates_query_instead_of_navigating() {
     let mut s = Screen::build(Owner::UiPane)
@@ -547,7 +556,7 @@ fn searchable_plain_j_updates_query_instead_of_navigating() {
     s.assert_contains("› [ ] jupiter");
 }
 
-// ORACLE bottom_pane/multi_select_picker.rs:1001 multi_select_picker_page_and_jump_navigation_use_list_keymap kind=ui owner=ui-pane
+// ORACLE bottom_pane/multi_select_picker.rs:1083 multi_select_picker_page_and_jump_navigation_use_list_keymap kind=ui owner=ui-pane
 #[test]
 fn multi_select_picker_page_and_jump_navigation_use_list_keymap() {
     let mut s = Screen::build(Owner::UiPane)
@@ -573,7 +582,7 @@ fn multi_select_picker_page_and_jump_navigation_use_list_keymap() {
     s.assert_contains("› [ ] item-0");
 }
 
-// ORACLE bottom_pane/multi_select_picker.rs:1045 short_picker_preserves_selected_row_when_overflow_spacers_yield kind=snap owner=ui-pane snap=short_picker_preserves_selected_row_when_overflow_spacers_yield
+// ORACLE bottom_pane/multi_select_picker.rs:1127 short_picker_preserves_selected_row_when_overflow_spacers_yield kind=snap owner=ui-pane snap=short_picker_preserves_selected_row_when_overflow_spacers_yield
 #[test]
 fn short_picker_preserves_selected_row_when_overflow_spacers_yield() {
     let mut s = Screen::build(Owner::UiPane)
@@ -595,7 +604,7 @@ fn short_picker_preserves_selected_row_when_overflow_spacers_yield() {
     s.assert_contains("[x] field-11");
 }
 
-// ORACLE bottom_pane/multi_select_picker.rs:1096 picker_appearance_renders_checkboxes_preview_and_overflow kind=snap owner=ui-pane snap=picker_appearance_renders_checkboxes_preview_and_overflow
+// ORACLE bottom_pane/multi_select_picker.rs:1178 picker_appearance_renders_checkboxes_preview_and_overflow kind=snap owner=ui-pane snap=picker_appearance_renders_checkboxes_preview_and_overflow
 #[test]
 fn picker_appearance_renders_checkboxes_preview_and_overflow() {
     kit::delta(
@@ -708,7 +717,7 @@ fn overflow_arrows_follow_the_painted_picker_surface() {
 }
 
 // ---- oracle: bottom_pane/selection_popup_common.rs (7 screen-level tests here; 2 state tests left to ui-pane)
-// ORACLE bottom_pane/selection_popup_common.rs:743 narrow_description_columns_hide_without_stacking kind=snap owner=ui-pane snap=description_column_visibility
+// ORACLE bottom_pane/selection_popup_common.rs:760 narrow_description_columns_hide_without_stacking kind=snap owner=ui-pane snap=description_column_visibility
 #[test]
 fn narrow_description_columns_hide_without_stacking() {
     let mut s = Screen::build(Owner::UiPane)
@@ -729,7 +738,7 @@ fn narrow_description_columns_hide_without_stacking() {
     }
 }
 
-// ORACLE bottom_pane/selection_popup_common.rs:816 exact_fit_description_reserves_only_the_rendered_row kind=snap owner=ui-pane
+// ORACLE bottom_pane/selection_popup_common.rs:833 exact_fit_description_reserves_only_the_rendered_row kind=snap owner=ui-pane
 #[test]
 fn exact_fit_description_reserves_only_the_rendered_row() {
     kit::pending(
@@ -743,7 +752,7 @@ fn exact_fit_description_reserves_only_the_rendered_row() {
     s.assert_row(0, "/model  fits exactly");
 }
 
-// ORACLE bottom_pane/selection_popup_common.rs:886 fuzzy_matched_emoji_graphemes_keep_description_alignment kind=snap owner=ui-pane snap=popup_fuzzy_matched_emoji_graphemes
+// ORACLE bottom_pane/selection_popup_common.rs:903 fuzzy_matched_emoji_graphemes_keep_description_alignment kind=snap owner=ui-pane snap=popup_fuzzy_matched_emoji_graphemes
 #[test]
 fn fuzzy_matched_emoji_graphemes_keep_description_alignment() {
     kit::pending(
@@ -759,7 +768,7 @@ fn fuzzy_matched_emoji_graphemes_keep_description_alignment() {
     s.assert_text_at(4, 1, "d");
 }
 
-// ORACLE bottom_pane/selection_popup_common.rs:928 wrapped_two_column_rows_count_halfwidth_sound_marks kind=snap owner=ui-pane
+// ORACLE bottom_pane/selection_popup_common.rs:945 wrapped_two_column_rows_count_halfwidth_sound_marks kind=snap owner=ui-pane
 #[test]
 fn wrapped_two_column_rows_count_halfwidth_sound_marks() {
     kit::pending(
@@ -774,7 +783,7 @@ fn wrapped_two_column_rows_count_halfwidth_sound_marks() {
     s.assert_row(1, "c     ﾊﾟ c");
 }
 
-// ORACLE bottom_pane/selection_popup_common.rs:965 wrapped_two_column_rows_preserve_hard_line_breaks kind=snap owner=ui-pane
+// ORACLE bottom_pane/selection_popup_common.rs:982 wrapped_two_column_rows_preserve_hard_line_breaks kind=snap owner=ui-pane
 #[test]
 fn wrapped_two_column_rows_preserve_hard_line_breaks() {
     kit::pending(
@@ -789,7 +798,7 @@ fn wrapped_two_column_rows_preserve_hard_line_breaks() {
     s.assert_row(1, "second  beta");
 }
 
-// ORACLE bottom_pane/selection_popup_common.rs:986 selection_preserves_semantic_spans_and_secondary_hierarchy kind=ui owner=ui-pane
+// ORACLE bottom_pane/selection_popup_common.rs:1003 selection_preserves_semantic_spans_and_secondary_hierarchy kind=ui owner=ui-pane
 #[test]
 fn selection_preserves_semantic_spans_and_secondary_hierarchy() {
     let s = Screen::build(Owner::UiPane)
@@ -802,7 +811,7 @@ fn selection_preserves_semantic_spans_and_secondary_hierarchy() {
     // missed kit call: the palette-seeded colours (with_test_default_colors) and the selection style cases
 }
 
-// ORACLE bottom_pane/selection_popup_common.rs:1089 selected_rows_use_the_shared_accent_style kind=ui owner=ui-pane
+// ORACLE bottom_pane/selection_popup_common.rs:1106 selected_rows_use_the_shared_accent_style kind=ui owner=ui-pane
 #[test]
 fn selected_rows_use_the_shared_accent_style() {
     let s = Screen::build(Owner::UiPane)

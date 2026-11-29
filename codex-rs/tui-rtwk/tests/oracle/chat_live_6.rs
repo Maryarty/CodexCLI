@@ -629,7 +629,7 @@ fn startup_reset_hint_waits_for_active_output_snapshot() {
     ]);
 }
 
-// ---- oracle: chatwidget/thread_usage_tests.rs (5 screen-level tests here; 12 state tests left to chat-live)
+// ---- oracle: chatwidget/thread_usage_tests.rs (6 screen-level tests here; 15 state tests left to chat-live)
 /// The account on Business, the status line asking for `items`, and the backend's answer to the
 /// thread usage read: a refusal (`None`) or `credits` and `usd` micros.
 fn billing_feed(items: &str, answer: Option<(u64, u64)>) -> String {
@@ -652,7 +652,7 @@ fn billing_answer(answer: Option<(u64, u64)>) -> String {
     }
 }
 
-// ORACLE chatwidget/thread_usage_tests.rs:104 status_history_survives_exhausted_billing_retries kind=ui owner=chat-live
+// ORACLE chatwidget/thread_usage_tests.rs:239 status_history_survives_exhausted_billing_retries kind=ui owner=chat-live
 #[test]
 fn status_history_survives_exhausted_billing_retries() {
     let mut s = Screen::build(Owner::ChatLive).size(90, 60).live().open();
@@ -681,7 +681,7 @@ fn status_history_survives_exhausted_billing_retries() {
     s.assert_rows_with("Thread usage:        50 credits · ~$2.10", 2);
 }
 
-// ORACLE chatwidget/thread_usage_tests.rs:169 status_history_updates_again_after_billing_settles kind=ui owner=chat-live
+// ORACLE chatwidget/thread_usage_tests.rs:304 status_history_updates_again_after_billing_settles kind=ui owner=chat-live
 #[test]
 fn status_history_updates_again_after_billing_settles() {
     // The oracle loops over three status-line selections with a stale figure after a turn and the
@@ -740,7 +740,7 @@ fn status_history_updates_again_after_billing_settles() {
     }
 }
 
-// ORACLE chatwidget/thread_usage_tests.rs:649 billing_surfaces_render_for_every_supported_enterprise_plan kind=snap owner=chat-live
+// ORACLE chatwidget/thread_usage_tests.rs:784 billing_surfaces_render_for_every_supported_enterprise_plan kind=snap owner=chat-live
 #[test]
 fn billing_surfaces_render_for_every_supported_enterprise_plan() {
     // The oracle loops over Business, EnterpriseCbpUsageBased, EnterpriseCbpAutomation and Ent26.
@@ -782,7 +782,7 @@ fn billing_surfaces_render_for_every_supported_enterprise_plan() {
     }
 }
 
-// ORACLE chatwidget/thread_usage_tests.rs:722 early_draw_rearms_thread_usage_retry_after_immediate_redraw kind=ui owner=chat-live
+// ORACLE chatwidget/thread_usage_tests.rs:864 early_draw_rearms_thread_usage_retry_after_immediate_redraw kind=ui owner=chat-live
 #[test]
 fn early_draw_rearms_thread_usage_retry_after_immediate_redraw() {
     kit::na(
@@ -791,12 +791,21 @@ fn early_draw_rearms_thread_usage_retry_after_immediate_redraw() {
     );
 }
 
-// ORACLE chatwidget/thread_usage_tests.rs:822 early_draw_rearms_thread_usage_settlement_after_immediate_redraw kind=ui owner=chat-live
+// ORACLE chatwidget/thread_usage_tests.rs:964 early_draw_rearms_thread_usage_settlement_after_immediate_redraw kind=ui owner=chat-live
 #[test]
 fn early_draw_rearms_thread_usage_settlement_after_immediate_redraw() {
     kit::na(
         Owner::ChatLive,
         "asserts the frame requester's scheduled deadlines and the settlement due time, frame scheduling, nothing drawn",
+    );
+}
+
+// ORACLE chatwidget/thread_usage_tests.rs:107 pending_status_card_uses_the_corrected_plan_for_its_usage_reply kind=snap owner=chat-live
+#[test]
+fn pending_status_card_uses_the_corrected_plan_for_its_usage_reply() {
+    kit::pending(
+        kit::Owner::ChatLive,
+        "oracle 0.172 (new test, the re-pin carries no feature work): the pending status card uses the corrected plan for its usage reply",
     );
 }
 

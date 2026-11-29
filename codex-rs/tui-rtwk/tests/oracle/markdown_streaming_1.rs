@@ -206,7 +206,7 @@ fn link_runs_share_destinations_and_bound_nested_formatting() {
 }
 
 // ---- oracle: markdown_render.rs (18 screen-level tests here; 17 state tests left to chat-live)
-// ORACLE markdown_render.rs:2684 wraps_plain_text_when_width_provided kind=ui owner=chat-live
+// ORACLE markdown_render.rs:2813 wraps_plain_text_when_width_provided kind=ui owner=chat-live
 #[test]
 fn wraps_plain_text_when_width_provided() {
     let s = Screen::build(Owner::ChatLive)
@@ -218,7 +218,7 @@ fn wraps_plain_text_when_width_provided() {
     s.assert_in_order(&["This is a simple", "sentence that", "should wrap."]);
 }
 
-// ORACLE markdown_render.rs:2699 wraps_list_items_preserving_indent kind=ui owner=chat-live
+// ORACLE markdown_render.rs:2828 wraps_list_items_preserving_indent kind=ui owner=chat-live
 #[test]
 fn wraps_list_items_preserving_indent() {
     let s = Screen::build(Owner::ChatLive)
@@ -230,7 +230,7 @@ fn wraps_list_items_preserving_indent() {
     s.assert_in_order(&["• first second", "  third fourth"]);
 }
 
-// ORACLE markdown_render.rs:2710 wraps_nested_lists kind=ui owner=chat-live
+// ORACLE markdown_render.rs:2839 wraps_nested_lists kind=ui owner=chat-live
 #[test]
 fn wraps_nested_lists() {
     kit::pending(
@@ -253,7 +253,7 @@ fn wraps_nested_lists() {
     ]);
 }
 
-// ORACLE markdown_render.rs:2729 wraps_ordered_lists kind=ui owner=chat-live
+// ORACLE markdown_render.rs:2858 wraps_ordered_lists kind=ui owner=chat-live
 #[test]
 fn wraps_ordered_lists() {
     let s = Screen::build(Owner::ChatLive)
@@ -270,7 +270,7 @@ fn wraps_ordered_lists() {
     ]);
 }
 
-// ORACLE markdown_render.rs:2745 wraps_blockquotes kind=ui owner=chat-live
+// ORACLE markdown_render.rs:2874 wraps_blockquotes kind=ui owner=chat-live
 #[test]
 fn wraps_blockquotes() {
     kit::pending(
@@ -292,7 +292,7 @@ fn wraps_blockquotes() {
     ]);
 }
 
-// ORACLE markdown_render.rs:2771 wraps_blockquotes_inside_lists kind=ui owner=chat-live
+// ORACLE markdown_render.rs:2900 wraps_blockquotes_inside_lists kind=ui owner=chat-live
 #[test]
 fn wraps_blockquotes_inside_lists() {
     kit::pending(
@@ -312,7 +312,7 @@ fn wraps_blockquotes_inside_lists() {
     ]);
 }
 
-// ORACLE markdown_render.rs:2786 wraps_list_items_containing_blockquotes kind=ui owner=chat-live
+// ORACLE markdown_render.rs:2915 wraps_list_items_containing_blockquotes kind=ui owner=chat-live
 #[test]
 fn wraps_list_items_containing_blockquotes() {
     kit::pending(
@@ -332,7 +332,7 @@ fn wraps_list_items_containing_blockquotes() {
     ]);
 }
 
-// ORACLE markdown_render.rs:2801 does_not_wrap_code_blocks kind=ui owner=chat-live
+// ORACLE markdown_render.rs:2930 does_not_wrap_code_blocks kind=ui owner=chat-live
 #[test]
 fn does_not_wrap_code_blocks() {
     kit::pending(
@@ -348,7 +348,7 @@ fn does_not_wrap_code_blocks() {
     s.assert_contains("fn main() { println!(\"hi from a long line\"); }");
 }
 
-// ORACLE markdown_render.rs:2812 does_not_split_long_url_like_token_without_scheme kind=ui owner=chat-live
+// ORACLE markdown_render.rs:2941 does_not_split_long_url_like_token_without_scheme kind=ui owner=chat-live
 #[test]
 fn does_not_split_long_url_like_token_without_scheme() {
     kit::pending(
@@ -366,7 +366,7 @@ fn does_not_split_long_url_like_token_without_scheme() {
     );
 }
 
-// ORACLE markdown_render.rs:2826 fenced_code_info_string_with_metadata_highlights kind=ui owner=chat-live
+// ORACLE markdown_render.rs:2955 fenced_code_info_string_with_metadata_highlights kind=ui owner=chat-live
 #[test]
 fn fenced_code_info_string_with_metadata_highlights() {
     // The oracle checks an Rgb foreground on some span for each info string. No kit call says
@@ -395,7 +395,7 @@ fn fenced_code_info_string_with_metadata_highlights() {
     title.assert_contains("fn main() {}");
 }
 
-// ORACLE markdown_render.rs:2852 crlf_code_block_no_extra_blank_lines kind=ui owner=chat-live
+// ORACLE markdown_render.rs:2981 crlf_code_block_no_extra_blank_lines kind=ui owner=chat-live
 #[test]
 fn crlf_code_block_no_extra_blank_lines() {
     let s = Screen::build(Owner::ChatLive)
@@ -407,7 +407,7 @@ fn crlf_code_block_no_extra_blank_lines() {
     s.assert_in_order(&["fn main() {}", "    line2"]);
 }
 
-// ORACLE markdown_render.rs:2867 wrap_cell_preserves_hard_break_lines kind=ui owner=chat-live
+// ORACLE markdown_render.rs:2996 wrap_cell_preserves_hard_break_lines kind=ui owner=chat-live
 #[test]
 fn wrap_cell_preserves_hard_break_lines() {
     // The oracle builds the table cell by hand (`TableCell::hard_break`). No markdown source is
@@ -423,7 +423,7 @@ fn wrap_cell_preserves_hard_break_lines() {
     s.assert_in_order(&["first line", "second line"]);
 }
 
-// ORACLE markdown_render.rs:2898 blank_table_continuations_do_not_repeat_the_first_cell kind=snap owner=chat-live snap=blank_table_continuations_do_not_repeat_the_first_cell snap=short
+// ORACLE markdown_render.rs:3027 blank_table_continuations_do_not_repeat_the_first_cell kind=snap owner=chat-live snap=blank_table_continuations_do_not_repeat_the_first_cell snap=short
 #[test]
 fn blank_table_continuations_do_not_repeat_the_first_cell() {
     // The oracle snapshot is a Debug list of the rendered table rows, not a screen: its rows are
@@ -439,7 +439,7 @@ fn blank_table_continuations_do_not_repeat_the_first_cell() {
     s.assert_in_order(&["short    first", "last"]);
 }
 
-// ORACLE markdown_render.rs:3228 annotates_explicit_web_link_label_and_visible_destination kind=ui owner=chat-live
+// ORACLE markdown_render.rs:3357 annotates_explicit_web_link_label_and_visible_destination kind=ui owner=chat-live
 #[test]
 fn annotates_explicit_web_link_label_and_visible_destination() {
     let s = Screen::build(Owner::ChatLive)
@@ -452,7 +452,7 @@ fn annotates_explicit_web_link_label_and_visible_destination() {
     s.assert_contains("https://example.com/reference");
 }
 
-// ORACLE markdown_render.rs:3248 wrapped_table_url_fragments_keep_complete_web_destination kind=ui owner=chat-live
+// ORACLE markdown_render.rs:3377 wrapped_table_url_fragments_keep_complete_web_destination kind=ui owner=chat-live
 #[test]
 fn wrapped_table_url_fragments_keep_complete_web_destination() {
     // The oracle asserts every linked row of the wrapped URL points at the full destination.
@@ -467,7 +467,7 @@ fn wrapped_table_url_fragments_keep_complete_web_destination() {
     s.assert_contains("report");
 }
 
-// ORACLE markdown_render.rs:3280 key_value_table_keeps_web_annotations kind=ui owner=chat-live
+// ORACLE markdown_render.rs:3409 key_value_table_keeps_web_annotations kind=ui owner=chat-live
 #[test]
 fn key_value_table_keeps_web_annotations() {
     // The oracle asserts every link of the key-value table points at the destination; a kit
@@ -485,7 +485,7 @@ fn key_value_table_keeps_web_annotations() {
     s.assert_contains("example.com");
 }
 
-// ORACLE markdown_render.rs:3300 does_not_annotate_code_or_non_web_markdown_links kind=ui owner=chat-live
+// ORACLE markdown_render.rs:3429 does_not_annotate_code_or_non_web_markdown_links kind=ui owner=chat-live
 #[test]
 fn does_not_annotate_code_or_non_web_markdown_links() {
     let s = Screen::build(Owner::ChatLive)
@@ -501,7 +501,7 @@ fn does_not_annotate_code_or_non_web_markdown_links() {
     s.assert_no_link("https://example.com/table-label");
 }
 
-// ORACLE markdown_render.rs:3312 pipe_table_fallback_keeps_web_annotations kind=ui owner=chat-live
+// ORACLE markdown_render.rs:3441 pipe_table_fallback_keeps_web_annotations kind=ui owner=chat-live
 #[test]
 fn pipe_table_fallback_keeps_web_annotations() {
     // The oracle asserts the links of the fallback pipe table: the destinations of the URL and
