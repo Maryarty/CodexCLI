@@ -3058,13 +3058,13 @@ fn apply_ev(model: &mut ThreadModel, ev: ThreadEv, fx: &mut ThreadFx<'_>) {
                 model.last_submit = Some(ticket);
                 return;
             }
-            // MCP servers still starting hold the message (oracle
-            // `maybe_send_next_queued_input`).
+            // Servers still starting hold nothing: the oracle's `is_user_turn_pending_or_running`
+            // leaves MCP startup out on purpose (`pending_mcp_startup_does_not_block_queued_follow_up`).
             let behind = !model.queue.is_empty() && !model.recovered;
             // a compaction asked for holds the thread as a running turn does, before its turn
             // begins (the oracle queues the message: `is_task_running`)
             let compacting = model.slots.chat.is_compacting();
-            if starting || compacting || model.slots.chat.mcp.is_starting() || behind {
+            if starting || compacting || behind {
                 enqueue(model, Queued::Message(message), fx);
                 return;
             }

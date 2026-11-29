@@ -208,6 +208,23 @@ fn review_and_fork_during_mcp_startup_preserve_drafts_when_foreground_work_is_pe
     }
 }
 
+// ORACLE chatwidget/tests/mcp_startup.rs:326 pending_mcp_startup_does_not_block_queued_follow_up kind=ui owner=chat-live
+#[test]
+fn pending_mcp_startup_does_not_block_queued_follow_up() {
+    let mut s = Screen::build(Owner::ChatLive).size(80, 24).live().open();
+    s.feed(&script_of(&[
+        mcp("slow", "starting"),
+        turn_note("turn/started", "turn-1", "inProgress"),
+    ]));
+    s.type_text("queued follow-up");
+    s.keys("tab");
+    s.assert_no_turn_text("queued follow-up");
+    s.feed(&turn_note("turn/completed", "turn-1", "completed"));
+    // oracle: the queue is empty and the follow-up went out as Op::UserTurn while the startup is
+    // still pending (`is_user_turn_pending_or_running` leaves MCP startup out).
+    s.assert_turn_texts(&["queued follow-up"]);
+}
+
 // ORACLE chatwidget/tests/mcp_startup.rs:351 pending_mcp_startup_dispatches_queued_slash_commands kind=ui owner=chat-live
 #[test]
 fn pending_mcp_startup_dispatches_queued_slash_commands() {
