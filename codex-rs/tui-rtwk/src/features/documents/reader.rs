@@ -3,7 +3,7 @@
 //! position and its focus are the dock's state (ADR-013), kept here as a value the dock holds.
 //! The dock says what closing the tab and tapping a link mean in its own messages.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use codex_tui_core::features::documents::{Destination, File, Location, is_markdown};
@@ -13,7 +13,7 @@ use rtwk::focus::{Focus, FocusNode, KeyEventResult};
 use rtwk::gestures::SelectionArea;
 use rtwk::layout::{Column, CrossAxisAlignment, EdgeInsets, Expanded, Padding};
 use rtwk::provider::Provider;
-use rtwk::scroll::SingleChildScrollView;
+use rtwk::scroll::{ScrollController, SingleChildScrollView};
 use rtwk::style::{Style, Theme};
 use rtwk::widgets::Text;
 use rtwk::{AnyWidget, Cx, Rebuild, State, Str};
@@ -56,21 +56,25 @@ pub(crate) struct Tab {
     pub source: Source,
     pub location: Option<Location>,
     pub name: Str,
+    /// The scroll of the Markdown reader. A tab that is not shown has no reader, so `park` hands
+    /// the next one a controller that starts where this one stood.
+    scroll: Rc<RefCell<ScrollController>>,
     pub controller: CodeViewController,
     /// The tab's own node, there from the first frame (waiting, failure and picture have no
     /// reader): the dock gives it the focus when the tab opens, and Esc closes from it.
     pub focus: FocusNode,
     /// The reader's node (the scrolling Markdown or source), below `focus`.
     pub reader: FocusNode,
-    /// The position of the link was taken (once per open).
-    pub positioned: Rc<Cell<bool>>,
+    /// The line the source reader is to show at its top, taken once the reader is there: the
+    /// link's line, or the line the reader stood at when the tab was parked.
+    goto: Rc<Cell<Option<i64>>>,
     /// The focus went from `focus` to the reader (once per open, when there is a reader).
     pub settled: Rc<Cell<bool>>,
 }
 
 impl Tab {
     pub(crate) fn new(id: u64, open: &Open) -> Self {
-        Self {
+        let mut tab = Self {
             id,
             source: Source {
                 thread: open.thread.clone(),
@@ -78,19 +82,50 @@ impl Tab {
                 image: open.file.is_image(),
                 nonce: id,
             },
-            location: open.file.location,
+            location: None,
             name: Str::copy(File::name(&open.file.path)),
+            scroll: Rc::new(RefCell::new(ScrollController::new())),
             controller: CodeViewController::new(),
             focus: FocusNode::new(),
             reader: FocusNode::new(),
-            positioned: Rc::new(Cell::new(false)),
+            goto: Rc::new(Cell::new(None)),
             settled: Rc::new(Cell::new(false)),
-        }
+        };
+        tab.open(open.file.location);
+        tab
     }
 
-    /// The tab is opened (again) or selected: the position and the focus are taken anew.
-    pub(crate) fn reopen(&self) {
-        self.positioned.set(false);
+    /// The link is tapped again (or the file chosen): the position it names is taken, and the
+    /// focus comes to the reader anew. A link with no position leaves the reader where it is.
+    pub(crate) fn open(&mut self, location: Option<Location>) {
+        self.location = location;
+        if let Some(location) = location {
+            self.goto
+                .set(Some(i64::try_from(location.line).unwrap_or(1)));
+        }
+        self.settled.set(false);
+    }
+
+    /// The tab is read again from a new start (its read failed and the link was tapped again).
+    pub(crate) fn read_again(&mut self, nonce: u64) {
+        self.source.nonce = nonce;
+    }
+
+    /// The dock stops showing the tab: where its reader stood is kept, for the reader that
+    /// shows it next. The loaded file is the feature's and stays while the tab is open.
+    pub(crate) fn park(&self) {
+        let offset = self
+            .scroll
+            .borrow()
+            .try_position()
+            .ok()
+            .map(|position| position.pixels());
+        if let Some(offset) = offset {
+            *self.scroll.borrow_mut() = ScrollController::with(offset, false);
+        }
+        if let Some((first, _)) = self.controller.lines_in_view() {
+            self.goto.set(Some(first));
+        }
         self.settled.set(false);
     }
 
@@ -231,18 +266,17 @@ fn body<S: State>(
                 let taps =
                     cx.map(move |tap: MarkdownLinkTap| link(thread.clone(), tap.destination));
                 tab.settle(cx);
-                let scroll = SingleChildScrollView::new(view).focus_node(tab.reader.clone());
+                let scroll = SingleChildScrollView::new(view)
+                    .controller(tab.scroll.borrow().clone())
+                    .focus_node(tab.reader.clone());
                 let reader = SelectionArea::new(scroll);
                 (
                     Provider::value(LinkTaps(taps)).child(reader).into(),
                     Some(strings::HINT_READ),
                 )
             } else {
-                if let Some(location) = tab.location
-                    && !tab.positioned.replace(true)
-                {
-                    tab.controller
-                        .scroll_to_line(i64::try_from(location.line).unwrap_or(1), Some(0.0));
+                if let Some(line) = tab.goto.take() {
+                    tab.controller.scroll_to_line(line, Some(0.0));
                 }
                 tab.settle(cx);
                 (
@@ -280,8 +314,7 @@ where
             Text::line(hint).style(theme.muted.clone()),
         ));
     }
-    let watched = documents::watch(tab.source.clone(), page.into());
-    Focus::new(watched)
+    Focus::new(page)
         .focus_node(tab.focus.clone())
         .skip_traversal(true)
         .on_key_event(move |_, key| match PaneActivationKey::of_press(&key) {

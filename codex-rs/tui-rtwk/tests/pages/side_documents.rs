@@ -1,6 +1,8 @@
 //! A file the conversation names opens in the side dock as its own tab: read through the thread's
 //! backend, shown as a document, kept apart from the side chats.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use codex_tui_core::app::AppEv;
 use codex_tui_core::fixtures::builders::{agent_completed, turn_completed, turn_started};
 use codex_tui_core::rpc::ServerError;
@@ -20,6 +22,9 @@ const GUIDE_LINK: &str = "IyBHdWlkZQoKU2VlIFt0aGUgbGliXShzcmMvbGliLnJzOjcpIGhlcm
 /// Sixty lines, `fn line01() {}` to `fn line60() {}`.
 const LIB: &str = "Zm4gbGluZTAxKCkge30KZm4gbGluZTAyKCkge30KZm4gbGluZTAzKCkge30KZm4gbGluZTA0KCkge30KZm4gbGluZTA1KCkge30KZm4gbGluZTA2KCkge30KZm4gbGluZTA3KCkge30KZm4gbGluZTA4KCkge30KZm4gbGluZTA5KCkge30KZm4gbGluZTEwKCkge30KZm4gbGluZTExKCkge30KZm4gbGluZTEyKCkge30KZm4gbGluZTEzKCkge30KZm4gbGluZTE0KCkge30KZm4gbGluZTE1KCkge30KZm4gbGluZTE2KCkge30KZm4gbGluZTE3KCkge30KZm4gbGluZTE4KCkge30KZm4gbGluZTE5KCkge30KZm4gbGluZTIwKCkge30KZm4gbGluZTIxKCkge30KZm4gbGluZTIyKCkge30KZm4gbGluZTIzKCkge30KZm4gbGluZTI0KCkge30KZm4gbGluZTI1KCkge30KZm4gbGluZTI2KCkge30KZm4gbGluZTI3KCkge30KZm4gbGluZTI4KCkge30KZm4gbGluZTI5KCkge30KZm4gbGluZTMwKCkge30KZm4gbGluZTMxKCkge30KZm4gbGluZTMyKCkge30KZm4gbGluZTMzKCkge30KZm4gbGluZTM0KCkge30KZm4gbGluZTM1KCkge30KZm4gbGluZTM2KCkge30KZm4gbGluZTM3KCkge30KZm4gbGluZTM4KCkge30KZm4gbGluZTM5KCkge30KZm4gbGluZTQwKCkge30KZm4gbGluZTQxKCkge30KZm4gbGluZTQyKCkge30KZm4gbGluZTQzKCkge30KZm4gbGluZTQ0KCkge30KZm4gbGluZTQ1KCkge30KZm4gbGluZTQ2KCkge30KZm4gbGluZTQ3KCkge30KZm4gbGluZTQ4KCkge30KZm4gbGluZTQ5KCkge30KZm4gbGluZTUwKCkge30KZm4gbGluZTUxKCkge30KZm4gbGluZTUyKCkge30KZm4gbGluZTUzKCkge30KZm4gbGluZTU0KCkge30KZm4gbGluZTU1KCkge30KZm4gbGluZTU2KCkge30KZm4gbGluZTU3KCkge30KZm4gbGluZTU4KCkge30KZm4gbGluZTU5KCkge30KZm4gbGluZTYwKCkge30K";
 
+/// `# Long`, then forty paragraphs `paragraph 01` to `paragraph 40`.
+const LONG: &str = "IyBMb25nCgpwYXJhZ3JhcGggMDEKCnBhcmFncmFwaCAwMgoKcGFyYWdyYXBoIDAzCgpwYXJhZ3JhcGggMDQKCnBhcmFncmFwaCAwNQoKcGFyYWdyYXBoIDA2CgpwYXJhZ3JhcGggMDcKCnBhcmFncmFwaCAwOAoKcGFyYWdyYXBoIDA5CgpwYXJhZ3JhcGggMTAKCnBhcmFncmFwaCAxMQoKcGFyYWdyYXBoIDEyCgpwYXJhZ3JhcGggMTMKCnBhcmFncmFwaCAxNAoKcGFyYWdyYXBoIDE1CgpwYXJhZ3JhcGggMTYKCnBhcmFncmFwaCAxNwoKcGFyYWdyYXBoIDE4CgpwYXJhZ3JhcGggMTkKCnBhcmFncmFwaCAyMAoKcGFyYWdyYXBoIDIxCgpwYXJhZ3JhcGggMjIKCnBhcmFncmFwaCAyMwoKcGFyYWdyYXBoIDI0CgpwYXJhZ3JhcGggMjUKCnBhcmFncmFwaCAyNgoKcGFyYWdyYXBoIDI3CgpwYXJhZ3JhcGggMjgKCnBhcmFncmFwaCAyOQoKcGFyYWdyYXBoIDMwCgpwYXJhZ3JhcGggMzEKCnBhcmFncmFwaCAzMgoKcGFyYWdyYXBoIDMzCgpwYXJhZ3JhcGggMzQKCnBhcmFncmFwaCAzNQoKcGFyYWdyYXBoIDM2CgpwYXJhZ3JhcGggMzcKCnBhcmFncmFwaCAzOAoKcGFyYWdyYXBoIDM5CgpwYXJhZ3JhcGggNDAKCg==";
+
 /// A picture of one pixel.
 const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
 
@@ -28,6 +33,17 @@ fn workspace(
     cwd: &'static str,
     environment: &'static str,
 ) -> Harness {
+    workspace_reading(move |_| file.clone(), cwd, environment)
+}
+
+/// A workspace whose files other than the two it knows answer `file(n)`, `n` being the number of
+/// reads of such files before.
+fn workspace_reading(
+    file: impl Fn(usize) -> Result<serde_json::Value, ServerError> + Send + Sync + 'static,
+    cwd: &'static str,
+    environment: &'static str,
+) -> Harness {
+    let reads = AtomicUsize::new(0);
     let mut h = configured_workspace(true, true, None);
     h.fake
         .respond(move |request| match request["method"].as_str() {
@@ -36,7 +52,7 @@ fn workspace(
             Some("fs/readFile") => match request["params"]["path"].as_str() {
                 Some("/w/src/lib.rs") => Some(Ok(json!({"dataBase64": LIB}))),
                 Some("/w/img/logo.png") => Some(Ok(json!({"dataBase64": PNG}))),
-                _ => Some(file.clone()),
+                _ => Some(file(reads.fetch_add(1, Ordering::SeqCst))),
             },
             Some("thread/fork") => {
                 let mut answer = forked();
@@ -272,4 +288,93 @@ fn a_link_tapped_in_a_markdown_document_opens_its_file_as_another_tab() {
         strip.contains("guide.md") && strip.contains("lib.rs"),
         "{strip}"
     );
+}
+
+fn missing() -> Result<serde_json::Value, ServerError> {
+    Err(ServerError {
+        code: None,
+        data: None,
+        message: "No such file or directory (os error 2)".to_owned(),
+    })
+}
+
+fn reads(h: &Harness) -> usize {
+    methods(h)
+        .iter()
+        .filter(|method| *method == "fs/readFile")
+        .count()
+}
+
+#[test]
+fn a_file_that_failed_is_read_again_when_its_link_is_tapped_again() {
+    let mut h = workspace_reading(
+        |n| {
+            if n == 0 {
+                missing()
+            } else {
+                Ok(json!({"dataBase64": GUIDE}))
+            }
+        },
+        "/w",
+        "local",
+    );
+    click_label(&mut h, "the guide");
+    h.advance(300);
+    let screen = h.t.screen();
+    assert!(screen.contains("File not found"), "{screen}");
+    assert_eq!(reads(&h), 1, "{screen}");
+    click_label(&mut h, "the guide");
+    h.advance(300);
+    let screen = h.t.screen();
+    assert_eq!(reads(&h), 2, "{screen}");
+    assert!(screen.contains("hello document"), "{screen}");
+    assert!(!screen.contains("File not found"), "{screen}");
+}
+
+#[test]
+fn the_chooser_opens_a_file_where_it_begins_whatever_position_a_link_gave() {
+    let mut h = workspace(Ok(json!({"dataBase64": GUIDE})), "/w", "local");
+    h.press("f12 t");
+    h.advance(150);
+    click_label(&mut h, "Files · lib.rs");
+    h.advance(300);
+    let screen = h.t.screen();
+    assert!(screen.contains("fn line01() {}"), "{screen}");
+    assert!(!screen.contains("fn line50() {}"), "{screen}");
+}
+
+fn paragraphs(screen: &str) -> Vec<String> {
+    screen
+        .split("paragraph ")
+        .skip(1)
+        .filter_map(|rest| rest.get(..2).map(str::to_owned))
+        .collect()
+}
+
+#[test]
+fn a_tab_selected_again_keeps_its_file_and_where_it_was_read() {
+    let mut h = workspace(Ok(json!({"dataBase64": LONG})), "/w", "local");
+    click_label(&mut h, "the guide");
+    h.advance(300);
+    for _ in 0..3 {
+        h.press("pagedown");
+        h.advance(60);
+    }
+    let before = paragraphs(&h.t.screen());
+    assert!(
+        !before.is_empty() && before.first().is_some_and(|first| first != "01"),
+        "{}",
+        h.t.screen()
+    );
+    click_label(&mut h, "the code");
+    h.advance(300);
+    assert!(h.t.screen().contains("fn line50() {}"), "{}", h.t.screen());
+    let asked = methods(&h).len();
+    click_in_row(&mut h, 0, "guide.md");
+    h.advance(300);
+    let screen = h.t.screen();
+    assert!(!screen.contains("Opening"), "{screen}");
+    assert_eq!(paragraphs(&screen), before, "{screen}");
+    assert_eq!(methods(&h).len(), asked, "no read again: {screen}");
+    assert_eq!(reads(&h), 2, "{screen}");
 }

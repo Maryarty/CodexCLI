@@ -1,6 +1,7 @@
 //! The two retained chats share the workspace. The model's active thread
 //! owns input while the other pane keeps its transcript and draft mounted.
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use codex_tui_core::features::FeatureStates;
@@ -29,7 +30,7 @@ use rtwk::semantics::{Semantics, SemanticsRole};
 use rtwk::style::Theme;
 use rtwk::widgets::Text;
 use rtwk::{
-    AnyWidget, Cx, GlobalKey, Handler, LayoutBuilder, Rebuild, State, StatefulWidget, Str,
+    AnyWidget, Cx, GlobalKey, Handler, Key, LayoutBuilder, Rebuild, State, StatefulWidget, Str,
     impl_widget,
 };
 use rtwk_core::input::InputEvent;
@@ -195,6 +196,8 @@ pub(super) struct DockState {
     close_pending: Option<PendingClose>,
     docs: Vec<features::DocumentTab>,
     viewed_doc: Option<u64>,
+    /// The tab the last build showed.
+    shown_doc: Cell<Option<u64>>,
     doc_next: u64,
 }
 
@@ -431,6 +434,7 @@ impl StatefulWidget for Dock {
             close_pending: None,
             docs: Vec::new(),
             viewed_doc: None,
+            shown_doc: Cell::new(None),
             doc_next: 0,
         }
     }
@@ -659,9 +663,14 @@ impl State for DockState {
                     tab.source.thread == open.thread && tab.source.path == open.file.path
                 });
                 let tab = if let Some(at) = at {
+                    // A file whose read failed is read again from the start (the oracle drops the
+                    // failed document and opens it anew).
+                    if features::document_failed(cx, &self.docs[at].source) {
+                        self.doc_next += 1;
+                        self.docs[at].read_again(self.doc_next);
+                    }
                     let tab = &mut self.docs[at];
-                    tab.location = open.file.location;
-                    tab.reopen();
+                    tab.open(open.file.location);
                     tab.clone()
                 } else {
                     self.doc_next += 1;
@@ -731,7 +740,10 @@ impl State for DockState {
                 if keyboard {
                     read::<PaneActivationGuard, _>(cx).arm(PaneActivationKey::Enter);
                 }
-                let open = Open::new(w.parent.model.id().clone(), *file);
+                // The chooser opens the file itself: the coordinates a link carried stay with it.
+                let mut file = *file;
+                file.location = None;
+                let open = Open::new(w.parent.model.id().clone(), file);
                 return self.update(Msg::OpenDocument(Rc::new(open)), w, cx);
             }
             Msg::Choose(choice, keyboard)
@@ -900,6 +912,14 @@ impl State for DockState {
             .viewed_doc
             .and_then(|id| self.docs.iter().find(|tab| tab.id == id))
             .cloned();
+        // The tab the dock stopped showing keeps where its reader stood (it is still mounted
+        // here: it goes with this build).
+        let before = self.shown_doc.replace(viewing.as_ref().map(|tab| tab.id));
+        if before != viewing.as_ref().map(|tab| tab.id)
+            && let Some(left) = before.and_then(|id| self.docs.iter().find(|tab| tab.id == id))
+        {
+            left.park();
+        }
         let child = w.child.as_ref().map(|child| {
             self.pane(
                 cx,
@@ -999,10 +1019,21 @@ impl State for DockState {
             }
             SizedBox::shrink().into()
         });
-        let shown = Stack::new()
-            .fit(StackFit::Expand)
-            .child(measure)
-            .child(shown);
+        // Every open tab reads its file for as long as it is open, shown or not.
+        let shown = self
+            .docs
+            .iter()
+            .fold(
+                Stack::new()
+                    .fit(StackFit::Expand)
+                    .child(measure)
+                    .child(shown),
+                |stack, tab| {
+                    stack.child(
+                        features::document_watch(tab.source.clone()).with_key(Key::value(tab.id)),
+                    )
+                },
+            );
         let keymap = crate::keymap::keymap(cx);
         let keys = ACTIONS
             .iter()

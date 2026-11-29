@@ -8,8 +8,9 @@ use std::collections::HashSet;
 use codex_tui_core::features::documents::{Documents, absolute};
 use codex_tui_core::features::{Feature, FeatureStates};
 use codex_tui_core::threads::{Item, ThreadModel};
-use rtwk::provider::select;
-use rtwk::{AnyWidget, Cx};
+use rtwk::layout::SizedBox;
+use rtwk::provider::{read, select};
+use rtwk::{AnyWidget, Cx, State};
 
 pub(crate) use codex_tui_core::features::documents::{Fail, File, Load, Source};
 
@@ -26,9 +27,18 @@ impl FeatureView for Documents {
     }
 }
 
-/// `child`, for as long as it is mounted, reads `source`.
-pub(crate) fn watch(source: Source, child: AnyWidget) -> AnyWidget {
-    Interest::new(source, child).into()
+/// Nothing to draw: for as long as it is mounted, the feature reads `source`. The dock holds
+/// one for each open tab, so a tab that is not shown keeps the file it loaded.
+pub(crate) fn watch(source: Source) -> AnyWidget {
+    Interest::new(source, SizedBox::shrink()).into()
+}
+
+/// Whether the read of `source` ended in a failure: opened again, it is read from the start.
+pub(crate) fn failed<S: State>(cx: &mut Cx<'_, S>, source: &Source) -> bool {
+    matches!(
+        read::<FeatureStates, _>(cx).documents.load(source),
+        Load::Failed { .. }
+    )
 }
 
 /// What the reader of `source` has now.
