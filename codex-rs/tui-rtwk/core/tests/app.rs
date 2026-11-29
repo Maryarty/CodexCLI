@@ -532,7 +532,7 @@ fn read_session(app: &mut CodexApp, cwd: &str) {
     };
     assert_eq!(thread, "saved-1");
     let mut saved = saved_thread("saved-1");
-    saved.cwd = cwd.try_into().expect("an absolute path");
+    saved.cwd = serde_json::from_value(serde_json::json!(cwd)).expect("an API path");
     let fx = run(
         app,
         AppEv::Reply(

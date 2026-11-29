@@ -14,33 +14,22 @@ use std::path::PathBuf;
 const MARKER: &str = "// oracle: ";
 
 /// Carried items the oracle changed at the 0.172 repin (oracle-0172: a repin
-/// takes no feature work and moves neither `BACKEND_REF` nor `RTWK_REF`):
+/// takes no feature work):
 /// `(file, kind, name, why the item stays as it is)`. An entry holds only
 /// while the drift does: the carried item still differs from the oracle's
 /// (or the oracle's item is gone), and the marker is still in `core/src`; a
 /// carried item that equals the oracle again, or a marker that went, fails
 /// here until its entry goes.
-const KNOWN_DRIFT: &[(&str, &str, &str, &str)] = &[
-    (
-        "agents_overview_discovery.rs",
-        "fn",
-        "matches_query",
-        "0.172 matches the thread id and the git branch too and formats `&thread.cwd` \
-         with `{}`; the backend pin (e8ddca3f, 0.170-780 + BP-1) has `Thread.cwd: \
-         AbsolutePathBuf`, which has no Display (0.172 protocol: `LegacyAppPathString`), \
-         so the item cannot be carried verbatim until the dependency migration",
-    ),
-    (
-        "agents_overview_discovery.rs",
-        "fn",
-        "is_overview_thread",
-        "0.172 split it into `is_visible_in_agents_overview` (hides a thread attached \
+const KNOWN_DRIFT: &[(&str, &str, &str, &str)] = &[(
+    "agents_overview_discovery.rs",
+    "fn",
+    "is_overview_thread",
+    "0.172 split it into `is_visible_in_agents_overview` (hides a thread attached \
          to another one) and `is_overview_root`, with `ThreadListParams.included_thread_ids` \
-         and the backend id of each search page beside them; the pin has no \
-         `included_thread_ids`, and the agents slice carries the new items with the \
-         dependency migration",
-    ),
-];
+         and the backend id of each search page beside them; the pin is 0.172 now, but the \
+         root predicate belongs to the agents slice's discovery pages (feature work, not \
+         a dependency step)",
+)];
 
 fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     for entry in fs::read_dir(dir).expect("read dir").flatten() {

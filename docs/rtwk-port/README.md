@@ -30,7 +30,7 @@ crate's manifest paths and in the checkout, together.
 
 Backend pin: the codex backend crates (`codex-core`, `codex-protocol`,
 `codex-app-server-*` and the rest) are path dependencies on one fixed checkout,
-`/Users/admin/.cache/codexcli/backend-pin-e8ddca3f` (a detached worktree of this
+`/Users/admin/.cache/codexcli/backend-pin-5ac295bf` (a detached worktree of this
 repository at the commit in [BACKEND_REF](BACKEND_REF); the directory carries the first 8 digits
 of the ref, as the rtwk pin does, so a new backend is a new directory and no flag day), not on `../..` of each
 worktree. Every worktree then names the same backend packages at the same absolute

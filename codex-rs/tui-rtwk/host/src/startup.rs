@@ -1009,7 +1009,9 @@ where
         codex_tui_core::rpc::RpcError::Malformed(message) => message,
         _ => "thread/read: unexpected reply".to_owned(),
     })? {
-        ThreadReply::Read { thread, .. } => Ok(thread.cwd),
+        ThreadReply::Read { thread, .. } => {
+            AbsolutePathBuf::try_from(thread.cwd).map_err(|error| error.to_string())
+        }
         _ => Err("thread/read: unexpected reply".to_owned()),
     }
 }

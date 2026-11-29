@@ -178,7 +178,7 @@ fn remove(model: &mut Model, thread: String, action: Action, outs: &mut Vec<Out>
 
 /// The directory of the task `at`, if there is one.
 fn cwd_of(model: &Model, at: Option<String>) -> Option<String> {
-    model.task(&at?).map(|task| task.cwd.display().to_string())
+    model.task(&at?).map(|task| task.cwd.to_string())
 }
 
 /// Whether the server's lock or the connection holds the intent back: while
@@ -242,11 +242,7 @@ pub fn wants_dirs(model: &Model) -> bool {
             .threads
             .iter()
             .chain(&model.search_matches)
-            .any(|thread| {
-                !model
-                    .dirs_asked
-                    .contains(thread.cwd.to_string_lossy().as_ref())
-            })
+            .any(|thread| !model.dirs_asked.contains(thread.cwd.as_str()))
 }
 
 pub fn wanted_dirs(model: &mut Model) -> Vec<String> {
@@ -255,10 +251,10 @@ pub fn wanted_dirs(model: &mut Model) -> Vec<String> {
     }
     let mut wanted = Vec::new();
     for thread in model.threads.iter().chain(&model.search_matches) {
-        let cwd = thread.cwd.to_string_lossy();
-        if !model.dirs_asked.contains(cwd.as_ref()) {
-            model.dirs_asked.insert(cwd.to_string());
-            wanted.push(cwd.into_owned());
+        let cwd = thread.cwd.as_str();
+        if !model.dirs_asked.contains(cwd) {
+            model.dirs_asked.insert(cwd.to_owned());
+            wanted.push(cwd.to_owned());
         }
     }
     wanted

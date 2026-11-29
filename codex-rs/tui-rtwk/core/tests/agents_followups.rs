@@ -201,6 +201,7 @@ fn an_account_update_changes_the_plan_and_drops_the_usage() {
             ServerNotification::AccountUpdated(AccountUpdatedNotification {
                 auth_mode: mode,
                 plan_type: plan.map(|p| serde_json::from_value(json!(p)).unwrap()),
+                reason: None,
             }),
         )))
     };

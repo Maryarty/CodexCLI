@@ -202,7 +202,7 @@ impl Step {
                 ),
             ) => {
                 let id = ThreadId::new(&thread.thread.id);
-                let cwd = thread.thread.cwd.display().to_string();
+                let cwd = thread.thread.cwd.to_string();
                 Self::Binding {
                     checkout: checkout.clone(),
                     thread: id.clone(),

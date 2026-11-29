@@ -89,6 +89,7 @@ pub fn request(setup: &Setup, request_id: RequestId) -> ClientRequest {
                     params: LoginAccountParams::AmazonBedrock {
                         api_key: api_key.clone(),
                         region,
+                        provider_id: None,
                     },
                 },
                 Credential::AccessKeys {
@@ -102,6 +103,7 @@ pub fn request(setup: &Setup, request_id: RequestId) -> ClientRequest {
                         secret_access_key: secret_access_key.clone(),
                         session_token: session_token.clone(),
                         region,
+                        provider_id: None,
                     },
                 },
                 Credential::Profile(profile) => ClientRequest::BedrockSetup {
@@ -109,11 +111,15 @@ pub fn request(setup: &Setup, request_id: RequestId) -> ClientRequest {
                     params: BedrockSetupParams::Profile {
                         profile: profile.clone(),
                         region,
+                        provider_id: None,
                     },
                 },
                 Credential::Environment => ClientRequest::BedrockSetup {
                     request_id,
-                    params: BedrockSetupParams::Environment { region },
+                    params: BedrockSetupParams::Environment {
+                        region,
+                        provider_id: None,
+                    },
                 },
             }
         }

@@ -35,6 +35,7 @@ crate::rpc_list! {
         cursor: Option<String>,
     }, Self::List { thread, full, cursor }
         => McpServerStatusList(ListMcpServerStatusParams {
+            environment_id: None,
             cursor: cursor.clone(),
             limit: Some(PAGE),
             detail: Some(if *full {

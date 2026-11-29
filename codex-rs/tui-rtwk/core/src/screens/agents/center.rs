@@ -34,8 +34,16 @@ pub struct CenterThreads {
 }
 
 impl CenterThreads {
-    pub fn new(active: Option<ThreadId>, previews: ThreadPreviews, requests: Rc<RequestQueue>) -> Self {
-        Self { active, previews, requests }
+    pub fn new(
+        active: Option<ThreadId>,
+        previews: ThreadPreviews,
+        requests: Rc<RequestQueue>,
+    ) -> Self {
+        Self {
+            active,
+            previews,
+            requests,
+        }
     }
 
     /// The thread the session is on (the live one): the page that lists threads marks it and a
@@ -51,7 +59,9 @@ impl CenterThreads {
     }
 
     pub(super) fn request(&self, id: &str) -> Option<&str> {
-        self.requests.preview(id).or_else(|| self.preview(id)?.seeded_request.as_deref())
+        self.requests
+            .preview(id)
+            .or_else(|| self.preview(id)?.seeded_request.as_deref())
     }
 }
 
@@ -226,16 +236,24 @@ impl Model {
                 thread: root.clone(),
                 name: root.name.clone(),
                 preview: root.preview.clone(),
-                cwd: root.cwd.display().to_string(),
+                cwd: root.cwd.to_string(),
                 updated_at: root.updated_at,
                 branch: root.git_info.as_ref().and_then(|git| git.branch.clone()),
-                reasoning_effort: root.reasoning_effort.as_ref().map(|e| e.as_str().to_owned()),
+                reasoning_effort: root
+                    .reasoning_effort
+                    .as_ref()
+                    .map(|e| e.as_str().to_owned()),
                 group,
                 unread: self.unread.contains(&root.id),
-                current: state.and_then(|state| state.active.as_ref()).map(ThreadId::as_str) == Some(root.id.as_str()),
+                current: state
+                    .and_then(|state| state.active.as_ref())
+                    .map(ThreadId::as_str)
+                    == Some(root.id.as_str()),
                 pinned: self.pin_rank(&root.id).is_some(),
                 has_voice: voice_session.is_some_and(|session| session == root.session_id),
-                details: state.map_or_else(Details::default, |state| self.details(root, &children, state)),
+                details: state.map_or_else(Details::default, |state| {
+                    self.details(root, &children, state)
+                }),
             })
             .collect()
     }
@@ -294,7 +312,7 @@ impl Model {
     /// The project of a thread: its repository and the path inside it, or
     /// its `cwd` (oracle: `AgentsOverviewProjectGroup::key`).
     fn project_key(&self, thread: &Thread) -> (String, String) {
-        let cwd = thread.cwd.display().to_string();
+        let cwd = thread.cwd.to_string();
         match self.dirs.get(&cwd).filter(|_| self.worktrees) {
             Some(keys) => keys.project.clone(),
             None => (cwd, String::new()),
@@ -302,7 +320,7 @@ impl Model {
     }
 
     fn project_heading(&self, thread: &Thread) -> String {
-        let cwd = thread.cwd.display().to_string();
+        let cwd = thread.cwd.to_string();
         match self.dirs.get(&cwd).filter(|_| self.worktrees) {
             Some(keys) => keys.heading.clone(),
             None => cwd,
@@ -312,7 +330,7 @@ impl Model {
     /// The directory of a thread, canonical when the shell could tell
     /// (oracle: `directory_group_key`).
     fn directory_key(&self, thread: &Thread) -> String {
-        let cwd = thread.cwd.display().to_string();
+        let cwd = thread.cwd.to_string();
         match self.dirs.get(&cwd).filter(|_| self.worktrees) {
             Some(keys) => keys.directory.clone(),
             None => cwd,
@@ -372,7 +390,7 @@ impl Model {
             Grouping::Status => GroupLabel::Status(row.group),
             _ if row.pinned => GroupLabel::Pinned,
             Grouping::Project => GroupLabel::Path(self.project_heading(&row.thread)),
-            Grouping::Directory => GroupLabel::Path(row.thread.cwd.display().to_string()),
+            Grouping::Directory => GroupLabel::Path(row.thread.cwd.to_string()),
             Grouping::Model => GroupLabel::Model(model_name(&row.thread).to_owned()),
         };
         let count = indices
@@ -414,7 +432,8 @@ impl Model {
 
     /// The text a confirmation uses for the task's name.
     pub fn task_name(&self, id: &str) -> Option<&str> {
-        self.task(id).map(|thread| thread.name.as_deref().unwrap_or(&thread.preview))
+        self.task(id)
+            .map(|thread| thread.name.as_deref().unwrap_or(&thread.preview))
     }
 
     /// Everything the view draws, with the highlight at the default row (the

@@ -557,6 +557,7 @@ fn format_network_constraints(network: &NetworkConstraints) -> String {
         enabled,
         http_port,
         socks_port,
+        transparent_tcp,
         allow_upstream_proxy,
         dangerously_allow_non_loopback_proxy,
         dangerously_allow_all_unix_sockets,
@@ -576,6 +577,9 @@ fn format_network_constraints(network: &NetworkConstraints) -> String {
     }
     if let Some(socks_port) = socks_port {
         parts.push(format!("socks_port={socks_port}"));
+    }
+    if let Some(transparent_tcp) = transparent_tcp {
+        parts.push(format!("transparent_tcp={transparent_tcp}"));
     }
     if let Some(allow_upstream_proxy) = allow_upstream_proxy {
         parts.push(format!("allow_upstream_proxy={allow_upstream_proxy}"));

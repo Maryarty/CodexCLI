@@ -70,7 +70,6 @@ pub(crate) fn request_target(request: &ServerRequest) -> (&'static str, &str) {
             ("item/permissions/requestApproval", &params.thread_id)
         }
         R::DynamicToolCall { params, .. } => ("item/tool/call", &params.thread_id),
-        R::CurrentTimeRead { params, .. } => ("currentTime/read", &params.thread_id),
         R::ChatgptAuthTokensRefresh { .. } => ("account/chatgptAuthTokens/refresh", ""),
         R::AttestationGenerate { .. } => ("attestation/generate", ""),
         R::ApplyPatchApproval { .. } => ("applyPatchApproval", ""),

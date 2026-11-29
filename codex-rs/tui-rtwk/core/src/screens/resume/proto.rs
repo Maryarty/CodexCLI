@@ -102,7 +102,7 @@ pub(super) fn decode(command: &Command, result: serde_json::Value) -> Result<Rep
             {
                 ThreadReply::Unarchived(thread) => Ok(Reply::Unarchived {
                     thread: ThreadId::new(&thread.id),
-                    cwd: Some(thread.cwd.display().to_string()),
+                    cwd: Some(thread.cwd.to_string()),
                 }),
                 _ => Err(RpcError::Mismatch),
             }
@@ -120,7 +120,7 @@ pub fn row_of(thread: &Thread, backend: BackendId) -> Row {
         thread_name: thread.name.clone(),
         created: Some(thread.created_at),
         updated: Some(thread.updated_at),
-        cwd: Some(thread.cwd.display().to_string()),
+        cwd: Some(thread.cwd.to_string()),
         branch: thread.git_info.as_ref().and_then(|git| git.branch.clone()),
         cloud: false,
         unread: false,
