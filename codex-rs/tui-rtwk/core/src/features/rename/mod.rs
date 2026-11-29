@@ -115,42 +115,38 @@ impl State {
     }
 }
 
-/// What the rename keeps of one thread.
+/// What the rename keeps of one thread: a rename is `(request, name)`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ThreadPart {
     prompt: Option<Gen>,
-    /// The latest rename asked of the server, until it is answered.
-    sent: Option<Sent>,
+    /// The one a prompt submitted: the queue waits until the server says its name or answers.
+    awaited: Option<(Gen, String)>,
+    /// The latest one asked, until it is answered: only it names the thread.
+    latest: Option<(Gen, String)>,
     requests: Gen,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct Sent {
-    request: Gen,
-    name: String,
-    /// A prompt submitted it: the queue waits until the server says the name.
-    waited: bool,
 }
 
 impl ThreadPart {
     pub(crate) fn holds_queue(&self) -> bool {
-        self.prompt.is_some() || self.sent.as_ref().is_some_and(|sent| sent.waited)
+        self.prompt.is_some() || self.awaited.is_some()
     }
 
     /// The server said the thread's name: true when it is the one the queue waited for.
     pub(crate) fn name_updated(&mut self, name: Option<&str>) -> bool {
-        match &mut self.sent {
-            Some(sent) if sent.waited && Some(sent.name.as_str()) == name => {
-                sent.waited = false;
-                true
-            }
-            _ => false,
+        let said = self
+            .awaited
+            .as_ref()
+            .is_some_and(|(_, asked)| Some(asked.as_str()) == name);
+        if said {
+            self.awaited = None;
         }
+        said
     }
 
     /// Only the submitted RPC depends on the transport.
     pub(crate) fn connection_lost(&mut self) {
-        self.sent = None;
+        self.awaited = None;
+        self.latest = None;
     }
 }
 
@@ -182,7 +178,13 @@ fn open(state: &mut State, cx: &mut AppCx<'_>, source: Option<ThreadId>) {
     state.prompts += 1;
     let generation = state.prompts;
     cx.thread(&thread, ThreadIntent::Prompt(generation));
-    cx.wish(thread, Wish { generation, existing });
+    cx.wish(
+        thread,
+        Wish {
+            generation,
+            existing,
+        },
+    );
 }
 
 /// The thread is renamed; an empty name is the error line.
@@ -231,7 +233,10 @@ fn suggestion(cx: &AppCx<'_>, thread: &ThreadId) -> Option<StructuredTurn> {
     let account = view.facts().status();
     let luna = provider == Some("openai")
         && account.has_chatgpt_account()
-        && account.catalog.iter().any(|model| model.model == title::MODEL);
+        && account
+            .catalog
+            .iter()
+            .any(|model| model.model == title::MODEL);
     Some(StructuredTurn {
         kind: StructuredKind::Title,
         source: thread.clone(),
@@ -333,7 +338,10 @@ feature! {
                 let request = part.requests + 1;
                 if cx.request(Ctx::SetName(request), Command::SetName(name.clone())).is_some() {
                     part.requests = request;
-                    part.sent = Some(Sent { request, name, waited: prompt.is_some() });
+                    if prompt.is_some() {
+                        part.awaited = Some((request, name.clone()));
+                    }
+                    part.latest = Some((request, name));
                 }
             }
 
@@ -344,11 +352,14 @@ feature! {
                 result: Result<Ack, RpcError>,
                 cx: &mut ThreadCx<'_, '_>,
             ) {
-                if let Ctx::SetName(request) = ctx
-                    && let Some(sent) = part.sent.take_if(|sent| sent.request == request)
+                let Ctx::SetName(request) = ctx else {
+                    return;
+                };
+                part.awaited.take_if(|(asked, _)| *asked == request);
+                if let Some((_, name)) = part.latest.take_if(|(asked, _)| *asked == request)
                     && result.is_ok()
                 {
-                    cx.publish_name(sent.name);
+                    cx.publish_name(name);
                 }
             }
 

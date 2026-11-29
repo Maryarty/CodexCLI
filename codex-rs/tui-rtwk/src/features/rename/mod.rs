@@ -65,13 +65,26 @@ impl State for NamePromptState {
     fn update(&mut self, name: Rc<str>, w: &NamePrompt, cx: &mut Cx<'_, Self>) -> Rebuild {
         let NamePrompt(thread, Wish { generation, .. }) = w.clone();
         let name = name.to_string();
-        verb(cx, Intent { thread, generation, name });
+        verb(
+            cx,
+            Intent {
+                thread,
+                generation,
+                name,
+            },
+        );
         close_dialog::<_, ()>(cx, None);
         Rebuild::No
     }
 
     fn build(&self, w: &NamePrompt, cx: &mut Cx<'_, Self>) -> AnyWidget {
-        let NamePrompt(thread, Wish { generation, existing }) = w.clone();
+        let NamePrompt(
+            thread,
+            Wish {
+                generation,
+                existing,
+            },
+        ) = w.clone();
         let suggest = select::<FeatureStates, Suggest, _>(cx, move |features| {
             match features.rename.title(generation) {
                 Some(Remote::Ready(title)) => Suggest::Ready(title.clone()),
@@ -80,8 +93,14 @@ impl State for NamePromptState {
             }
         });
         let title = strings::title(!existing.is_empty());
-        let prompt = TextPrompt::new(title, strings::PLACEHOLDER, existing, suggest, cx.map(std::convert::identity))
-            .keep_open();
+        let prompt = TextPrompt::new(
+            title,
+            strings::PLACEHOLDER,
+            existing,
+            suggest,
+            cx.map(std::convert::identity),
+        )
+        .keep_open();
         Wanted::new(Interest { thread, generation }, prompt).into()
     }
 }

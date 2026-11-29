@@ -80,7 +80,7 @@ fn rename(app: &mut CodexApp, name: Option<&str>) -> AppFx {
 
 /// What the name prompt of the UI says when the user submits it.
 fn submit(app: &mut CodexApp, name: &str) -> AppFx {
-    let intent = rename::Intent::Set {
+    let intent = rename::Intent {
         thread: ThreadId::new(T),
         generation: generation(app),
         name: name.to_owned(),
@@ -103,14 +103,14 @@ fn wishes(app: &CodexApp) -> Vec<rename::Wish> {
 }
 
 fn generation(app: &CodexApp) -> rename::Gen {
-    let Some(rename::Wish::Name { generation, .. }) = wishes(app).pop() else {
+    let Some(rename::Wish { generation, .. }) = wishes(app).pop() else {
         panic!("the name prompt has a generation");
     };
     generation
 }
 
 fn interested(app: &CodexApp) -> FeatureInterest {
-    FeatureInterest::Rename(Interest::Title {
+    FeatureInterest::Rename(Interest {
         thread: ThreadId::new(T),
         generation: generation(app),
     })
@@ -135,10 +135,7 @@ fn close_prompt(app: &mut CodexApp) {
 
 /// What the feature knows of the suggestion for the prompt of the thread.
 fn title(app: &CodexApp) -> Option<Remote<Option<String>>> {
-    app.features()
-        .rename
-        .title(&ThreadId::new(T), generation(app))
-        .cloned()
+    app.features().rename.title(generation(app)).cloned()
 }
 
 /// A conversation to name the thread by: one exchange.
@@ -213,8 +210,7 @@ fn a_bare_rename_wishes_the_prompt_with_the_name() {
     let fx = rename(&mut app, None);
     assert_eq!(
         wishes(&app),
-        [rename::Wish::Name {
-            thread: ThreadId::new(T),
+        [rename::Wish {
             generation: 1,
             existing: "Old name".to_owned(),
         }]
@@ -232,8 +228,7 @@ fn a_thread_without_a_name_wishes_an_empty_field() {
     rename(&mut app, None);
     assert_eq!(
         wishes(&app),
-        [rename::Wish::Name {
-            thread: ThreadId::new(T),
+        [rename::Wish {
             generation: 1,
             existing: String::new(),
         }]
@@ -439,7 +434,7 @@ fn a_cloud_conversation_has_no_suggestion() {
         AppEv::Backend(BackendEv::Notification(Box::new(note))),
         &mut fx,
     );
-    let cloud = FeatureInterest::Rename(Interest::Title {
+    let cloud = FeatureInterest::Rename(Interest {
         thread: ThreadId::new("cloud-1"),
         generation: 1,
     });
@@ -453,10 +448,7 @@ fn a_cloud_conversation_has_no_suggestion() {
         "the cloud names its own conversations"
     );
     assert_eq!(
-        app.features()
-            .rename
-            .title(&ThreadId::new("cloud-1"), 1)
-            .cloned(),
+        app.features().rename.title(1).cloned(),
         Some(Remote::Ready(None))
     );
 }
@@ -632,7 +624,7 @@ fn an_accepted_rename_leaves_no_failure() {
     let mut app = ready();
     let fx = rename(&mut app, Some("Direct"));
     let ticket = rename_ticket(&fx, T);
-    let ack = Reply::feature(FeatureReply::Rename(rename::Reply::Ack));
+    let ack = Reply::feature(FeatureReply::Rename(rename::Ack));
     run(&mut app, AppEv::Reply(ticket, ack));
     assert_eq!(app.active_thread().last_error(), None);
     assert_eq!(thread_name(&app, T), Some("Direct"));
