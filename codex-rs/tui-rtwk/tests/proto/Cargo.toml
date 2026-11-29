@@ -1,0 +1,20 @@
+# Executable proofs of the Session design v2 (docs/rtwk-port/research/session-design-2026-11-29.md
+# §2 "Proofs"): small tests of rtwk's own widgets on the pin, no Codex code. A package of its own
+# (its own workspace and target), so it is no test root of tui-rtwk and is not merged into r4:
+#   cd codex-rs/tui-rtwk/tests/proto && ~/.cache/rtwk/acargo test -q
+[package]
+name = "tui-rtwk-proto"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+rtwk = { path = "/Users/admin/.cache/codexcli/rtwk-pin-5001/crates/rtwk" }
+
+[dev-dependencies]
+rtwk-test = { path = "/Users/admin/.cache/codexcli/rtwk-pin-5001/crates/rtwk-test" }
