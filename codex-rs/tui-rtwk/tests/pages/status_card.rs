@@ -4,6 +4,8 @@
 //! `status/tests.rs`) that returned typed labels read the rows the card draws instead, named as
 //! the oracle's tests.
 
+#![allow(clippy::expect_used)]
+
 use serde_json::{Value, json};
 
 use crate::kit::{Owner, Screen};
@@ -463,7 +465,7 @@ fn the_disabled_profile_is_full_access_or_no_sandbox() {
     let named = Some(":danger-full-access");
     let off = json!({"disabled": true});
     assert_eq!(
-        permissions(named, "danger_full_access", false, off.clone()),
+        permissions(named, "danger_full_access", false, off),
         "No Sandbox (Ask for approval)"
     );
     let never = json!({"disabled": true, "approval": "never"});

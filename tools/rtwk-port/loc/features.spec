@@ -125,7 +125,10 @@ oracle tui/src/chatwidget/interaction.rs::show_rename_prompt
 port   tui-rtwk/core/src/threads/naming.rs tui-rtwk/core/src/threads/naming/** tui-rtwk/core/src/app/naming.rs
        tui-rtwk/src/pages/session/rename.rs
 
-# /status: the status card.
+# /status: the status card. The boundary is the card's own files (the snapshot, the owners of its
+# data, the view); the command and its one reader (`app/session.rs` `status_command`, `status_snapshot`),
+# the transcript accessors (`threads/status.rs`) and the copy wishes sit in shared files and are counted
+# apart (docs/rtwk-port/research/slices/status.md section 3, slice S3).
 [status]
 oracle tui/src/status/**
 port   tui-rtwk/core/src/screens/status.rs tui-rtwk/core/src/screens/status/**

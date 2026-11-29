@@ -187,11 +187,10 @@ fn label_types(files: &[(String, String)]) -> Vec<String> {
                 .filter(|(before, _)| {
                     before.is_empty() || before.ends_with(' ') || before.starts_with("pub")
                 })
-                .map(|(_, rest)| {
+                .and_then(|(_, rest)| {
                     rest.split(|c: char| !c.is_alphanumeric() && c != '_')
                         .next()
                 })
-                .flatten()
                 .filter(|ident| !ident.is_empty());
             let viewy_type = declared.is_some_and(|ident| {
                 ident.contains("Label") || VIEW_TYPE_SUFFIXES.iter().any(|s| ident.ends_with(s))
