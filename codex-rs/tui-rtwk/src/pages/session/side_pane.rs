@@ -1023,20 +1023,17 @@ impl State for DockState {
             SizedBox::shrink().into()
         });
         // Every open tab reads its file for as long as it is open, shown or not.
-        let shown = self
-            .docs
-            .iter()
-            .fold(
-                Stack::new()
-                    .fit(StackFit::Expand)
-                    .child(measure)
-                    .child(shown),
-                |stack, tab| {
-                    stack.child(
-                        features::document_watch(tab.source.clone()).with_key(Key::value(tab.id)),
-                    )
-                },
-            );
+        let shown = self.docs.iter().fold(
+            Stack::new()
+                .fit(StackFit::Expand)
+                .child(measure)
+                .child(shown),
+            |stack, tab| {
+                stack.child(
+                    features::document_watch(tab.source.clone()).with_key(Key::value(tab.id)),
+                )
+            },
+        );
         let keymap = crate::keymap::keymap(cx);
         let keys = ACTIONS
             .iter()

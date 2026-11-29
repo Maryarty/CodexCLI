@@ -102,7 +102,14 @@ pub(crate) fn file_label(file: &File, cwd: &str) -> String {
         .strip_suffix(name)
         .unwrap_or_default()
         .trim_end_matches('/');
-    strings::file_row(name, if folder.is_empty() { strings::PROJECT_ROOT } else { folder })
+    strings::file_row(
+        name,
+        if folder.is_empty() {
+            strings::PROJECT_ROOT
+        } else {
+            folder
+        },
+    )
 }
 
 /// The heading over the files of the chooser: how many, and whether they are all Markdown.
@@ -186,7 +193,10 @@ mod tests {
     #[test]
     fn the_files_heading_says_markdown_when_every_file_is() {
         let files = |paths: &[&str]| -> Vec<File> {
-            paths.iter().filter_map(|path| File::literal(path)).collect()
+            paths
+                .iter()
+                .filter_map(|path| File::literal(path))
+                .collect()
         };
         assert_eq!(
             files_heading(&files(&["/w/a.md", "/w/b.markdown"])),

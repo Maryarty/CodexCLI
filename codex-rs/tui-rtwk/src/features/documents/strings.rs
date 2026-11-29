@@ -15,7 +15,8 @@ pub(crate) const MISMATCH: &str = "The server answered another request.";
 pub(crate) const NOT_UTF8: &str = "Not a UTF-8 text file";
 pub(crate) const NOT_TEXT: &str = "Not a text file";
 pub(crate) const COULD_NOT_OPEN: &str = "Could not open file";
-/// The hint row under a document that read (the oracle's also names find, link and select).
+/// The hint row under a document that read. The oracle's also names find, link and select: those
+/// are not ported (docs/rtwk-port/rtwk-gaps.md, "Document reader"), so the row does not name them.
 pub(crate) const HINT_READ: &str = "↑/↓ read · Esc close";
 pub(crate) const HINT_FAILED: &str = "esc close";
 pub(crate) const HINT_IMAGE: &str = "←/→ tabs · Esc close";

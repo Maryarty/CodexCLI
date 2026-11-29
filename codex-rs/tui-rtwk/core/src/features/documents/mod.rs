@@ -18,9 +18,9 @@ mod target;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use codex_app_server_protocol::{ClientRequest, FsReadFileParams, RequestId, ThreadReadParams};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
+use codex_app_server_protocol::{ClientRequest, FsReadFileParams, RequestId, ThreadReadParams};
 use serde::Deserialize;
 
 use super::{AppCx, Connection};

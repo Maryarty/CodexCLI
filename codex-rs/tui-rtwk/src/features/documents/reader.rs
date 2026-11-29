@@ -10,11 +10,11 @@ use codex_tui_core::features::documents::{Destination, File, Location, is_markdo
 use codex_tui_core::ids::ThreadId;
 use rtwk::binding::AppBinding;
 use rtwk::focus::{Focus, FocusNode, KeyEventResult};
-use rtwk::gestures::SelectionArea;
 use rtwk::foundation::{ListenableBuilder, ValueNotifier};
+use rtwk::gestures::SelectionArea;
 use rtwk::layout::{Column, CrossAxisAlignment, EdgeInsets, Expanded, Padding, Row, SizedBox};
 use rtwk::provider::Provider;
-use rtwk::scroll::{ScrollController, ScrollNotification, SingleChildScrollView};
+use rtwk::scroll::{ScrollController, ScrollNotification, ScrollPosition, SingleChildScrollView};
 use rtwk::style::{Style, Theme};
 use rtwk::widgets::Text;
 use rtwk::{AnyWidget, Cx, NotificationListener, Rebuild, State, Str};
@@ -161,7 +161,7 @@ impl Tab {
                     None => scroll
                         .try_position()
                         .ok()
-                        .filter(|position| position.has_extents())
+                        .filter(ScrollPosition::has_extents)
                         .map(|position| {
                             (
                                 position.pixels() > 0,
@@ -244,15 +244,14 @@ fn with_arrows<S: State>(
 ) -> AnyWidget {
     let muted = Theme::of(cx).muted.clone();
     let (tell, read) = (reach.clone(), reach.clone());
-    let reader = NotificationListener::<ScrollNotification>::new(reader).on_notification(
-        move |note| {
+    let reader =
+        NotificationListener::<ScrollNotification>::new(reader).on_notification(move |note| {
             tell.set_value((
                 note.metrics.pixels > 0,
                 note.metrics.pixels < note.metrics.max_scroll_extent,
             ));
             false
-        },
-    );
+        });
     let arrows = ListenableBuilder::new(reach, move |_, _| {
         let (above, below) = read.value();
         let arrow = |shown: bool, glyph: &'static str| -> AnyWidget {

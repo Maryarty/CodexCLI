@@ -367,10 +367,10 @@ pub(crate) use documents::File as DocumentFile;
 pub(crate) use documents::file_label as document_row;
 pub(crate) use documents::files_heading as document_heading;
 pub(crate) use documents::inventory as document_files;
-pub(crate) use documents::{failed as document_failed, watch as document_watch};
 pub(crate) use documents::reader::{
     Open as DocumentOpen, Tab as DocumentTab, view as document_view,
 };
+pub(crate) use documents::{failed as document_failed, watch as document_watch};
 
 /// The browser action of a clicked link in a particular transcript.
 pub fn open_transcript_link<S: 'static>(cx: &mut Cx<'_, S>, thread: ThreadId, url: String) {
