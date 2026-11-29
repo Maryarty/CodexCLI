@@ -1785,13 +1785,13 @@ fn an_outcome_without_a_start_is_reported_at_once() {
 }
 
 #[test]
-fn a_message_sent_while_mcp_servers_start_waits_and_goes_out_when_they_settle() {
+fn mcp_servers_that_start_hold_no_message() {
+    // oracle `pending_mcp_startup_does_not_block_queued_follow_up`: `is_user_turn_pending_or_running`
+    // leaves MCP startup out, so an idle submit goes out at once and a queued follow-up goes out
+    // at the turn's end, the servers still starting
     let mut app = ready();
     notification(&mut app, mcp("slow", "starting", None));
     let fx = submit(&mut app, "hello");
-    assert!(start_turns(&fx).is_empty(), "{:?}", fx.commands());
-    assert_eq!(queued(&app), vec!["hello".to_string()]);
-    let fx = notification(&mut app, mcp("slow", "ready", None));
     assert_eq!(
         start_turns(&fx)
             .into_iter()
@@ -1799,6 +1799,26 @@ fn a_message_sent_while_mcp_servers_start_waits_and_goes_out_when_they_settle() 
             .collect::<Vec<_>>(),
         vec!["hello".to_string()]
     );
+    assert!(queued(&app).is_empty());
+}
+
+#[test]
+fn a_follow_up_queued_in_a_turn_goes_out_at_its_end_while_mcp_servers_start() {
+    let mut app = running();
+    notification(&mut app, mcp("slow", "starting", None));
+    chat_intent(
+        &mut app,
+        chat::ThreadIntent::Queue(UserMessage::text("queued follow-up").into()),
+    );
+    let fx = notification(&mut app, turn_completed(T, "turn-1"));
+    assert_eq!(
+        start_turns(&fx)
+            .into_iter()
+            .map(|(_, text)| text)
+            .collect::<Vec<_>>(),
+        vec!["queued follow-up".to_string()]
+    );
+    assert!(queued(&app).is_empty());
 }
 
 #[test]

@@ -628,7 +628,6 @@ pub(super) fn send_next(model: &mut ThreadModel, fx: &mut ThreadFx<'_>) {
         || model.reconciling_submissions
         || super::cloud_admission_pending(model, fx)
         || matches!(model.queue.first(), Some(Queued::Unconfirmed { .. }))
-        || model.slots.chat.mcp.is_starting()
         || model.safety.blocks_input()
         || model.safety.retrying()
         || model.slots.chat.provider_error.is_some()
