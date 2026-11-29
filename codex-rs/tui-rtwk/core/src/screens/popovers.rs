@@ -694,7 +694,7 @@ fn found(result: ThreadSearchResult) -> Found {
             ),
         id: ThreadId::new(&thread.id),
         title,
-        cwd: thread.cwd.to_string_lossy().into_owned(),
+        cwd: thread.cwd.to_string(),
         snippet: result.snippet,
     }
 }

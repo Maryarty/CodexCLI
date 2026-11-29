@@ -104,14 +104,20 @@ pub async fn status(config: &Config) -> StatusFacts {
             .permissions
             .active_permission_profile()
             .map(|profile| profile.id),
-        profile: match config.permissions.legacy_sandbox_policy(cwd) {
-            codex_protocol::protocol::SandboxPolicy::ReadOnly { .. } => {
+        // The legacy projection of the canonical profile; one that has no legacy spelling is
+        // what the compatibility projection called a workspace write.
+        profile: match config
+            .permissions
+            .effective_permission_profile()
+            .to_legacy_sandbox_policy(cwd)
+        {
+            Ok(codex_protocol::protocol::SandboxPolicy::ReadOnly { .. }) => {
                 codex_tui_core::screens::status::Profile::ReadOnly
             }
-            codex_protocol::protocol::SandboxPolicy::WorkspaceWrite { .. } => {
+            Ok(codex_protocol::protocol::SandboxPolicy::WorkspaceWrite { .. }) | Err(_) => {
                 codex_tui_core::screens::status::Profile::Workspace
             }
-            _ => codex_tui_core::screens::status::Profile::Full,
+            Ok(_) => codex_tui_core::screens::status::Profile::Full,
         },
         auto_review: matches!(
             config.approvals_reviewer,

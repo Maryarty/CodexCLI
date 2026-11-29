@@ -1137,6 +1137,7 @@ fn a_background_account_change_retires_its_redemption() {
             ServerNotification::AccountUpdated(AccountUpdatedNotification {
                 auth_mode: None,
                 plan_type: None,
+                reason: None,
             }),
         )));
         assert!(app.ingest(Ingress::new(epoch, changed)).is_some());

@@ -1637,6 +1637,7 @@ fn mcp(name: &str, status: &str, error: Option<&str>) -> BackendEv {
         McpServerStatusUpdatedNotification {
             thread_id: Some(T.to_string()),
             name: name.to_string(),
+            environment_id: None,
             status: match status {
                 "starting" => McpServerStartupState::Starting,
                 "ready" => McpServerStartupState::Ready,
@@ -2254,6 +2255,7 @@ fn an_account_update_drops_the_banner_and_the_nudge_in_flight() {
             ServerNotification::AccountUpdated(AccountUpdatedNotification {
                 auth_mode: None,
                 plan_type: None,
+                reason: None,
             }),
         ))),
     );

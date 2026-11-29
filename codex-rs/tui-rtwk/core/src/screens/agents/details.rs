@@ -118,7 +118,7 @@ impl Model {
             .and_then(|activity| activity.last_message.as_ref())
             .or_else(|| activity.and_then(|activity| activity.history_message.as_ref()))
             .filter(|message| !message.trim().is_empty())
-            .map(|message| (message.clone(), source.cwd.display().to_string()));
+            .map(|message| (message.clone(), source.cwd.to_string()));
         Details {
             latest_prompt: state
                 .preview(&root.id)

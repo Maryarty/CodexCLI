@@ -129,6 +129,7 @@ impl ListQuery {
             cursor: self.cursor.clone(),
             limit: self.limit,
             excluded_thread_ids: None,
+            included_thread_ids: None,
             sort_key: self.sort_key,
             sort_direction: self.sort_direction,
             model_providers: self.model_providers.clone(),

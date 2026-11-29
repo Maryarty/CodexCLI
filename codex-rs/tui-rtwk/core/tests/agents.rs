@@ -2416,7 +2416,7 @@ fn thread_settings_updated_changes_the_row_and_reads_it_again() {
     let notification = ServerNotification::ThreadSettingsUpdated(settings);
     let outs = observe(&mut m, &notification);
     let held = m.threads.iter().find(|held| held.id == target).unwrap();
-    assert_eq!(held.cwd.to_string_lossy(), "/tmp/elsewhere");
+    assert_eq!(held.cwd.as_str(), "/tmp/elsewhere");
     assert_eq!(held.model.as_deref(), Some("gpt-next"));
     assert_eq!(held.model_provider, "other");
     assert!(

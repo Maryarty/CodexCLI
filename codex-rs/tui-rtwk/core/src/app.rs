@@ -3388,7 +3388,7 @@ fn apply_reply(app: &mut CodexApp, ticket: Ticket, reply: Reply, fx: &mut AppFx)
                 let read = match answer {
                     Answer::Thread(ThreadReply::Read { thread, .. }) => {
                         Ok(crate::screens::onboarding::session::Found {
-                            cwd: Some(thread.cwd.display().to_string()),
+                            cwd: Some(thread.cwd.to_string()),
                             thread: Some(crate::screens::onboarding::session::Resumed {
                                 provider: thread.model_provider.clone(),
                                 loaded: thread.status

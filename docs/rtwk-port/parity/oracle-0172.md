@@ -156,6 +156,17 @@ The task keeps `BACKEND_REF` and `RTWK_REF`. The 0.172 oracle cannot be carried 
 The preflight's trial (`migrationTrial172`: the backend patch series cherry-picked onto 0.172, source and tests clean)
 says the migration itself is possible; it is a separate task with its own area.
 
+**Done (backend-0172, 2026-11-29).** `BACKEND_REF` is `5ac295bf0499a87e90bbef079332b0e73d16469a` (the series on
+`rust-v0.172.0`, branch `codex/backend-runtime-metrics-0.172`), the pin `backend-pin-5ac295bf`. The port follows the
+0.172 protocol: `Thread.cwd` is `LegacyAppPathString` everywhere (`.to_string()`/`.as_str()` for the text, the host's
+`task_folder` converts with `AbsolutePathBuf::try_from`), `ThreadListParams.included_thread_ids` is `None` as the
+oracle's lists set it, `matches_query` is carried verbatim, `ListMcpServerStatusParams.environment_id` and the Bedrock
+`provider_id` are `None`, `SandboxPolicy::try_to_core`, `ServerRequest::CurrentTimeRead` is gone from the protocol,
+the host's status profile reads the canonical profile's legacy projection, and `format_network_constraints` carries
+`transparent_tcp`. The patch tables of `Cargo.toml` are the pin's and the oracle tree's. The test
+`the_oracle_trees_patch_tables_still_differ_from_the_pin_until_the_migration` is deleted as designed; only
+`is_overview_thread` stays in `KNOWN_DRIFT` (the agents slice's discovery pages are feature work).
+
 ## Re-running
 
 From the repository root: `python3 -I tools/rtwk-port/oracle-0172/sync.py --check` (the shards are in step with the

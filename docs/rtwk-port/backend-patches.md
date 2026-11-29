@@ -11,7 +11,7 @@ exactly the rows below. `tests/rules/backend_patches.rs` fails when `BACKEND_REF
 
 | id | what the protocol lacks | base | tip (`BACKEND_REF`) | upstream proposal |
 |---|---|---|---|---|
-| [BP-1](#bp-1-turnruntimemetrics) | per-turn Responses WebSocket timing (`turn/runtimeMetrics`) | `97400b8a7da207a59f2fce7bcb320a6a2b4d4dc1` (rust-v0.170.0-780-g97400b8a7d) | `e8ddca3f2163186149ab1e79e132ce12f7e9e6b0` | none filed |
+| [BP-1](#bp-1-turnruntimemetrics) | per-turn Responses WebSocket timing (`turn/runtimeMetrics`) | `3d86e43b075adeba2193ec5c22ac92f55afd82e6` (rust-v0.172.0) | `5ac295bf0499a87e90bbef079332b0e73d16469a` | none filed |
 
 ## BP-1 turnruntimemetrics
 
@@ -38,17 +38,18 @@ events give nothing. The embedded bounded bridge keeps this low-rate event (deli
 other turn notifications). Legacy clients, a client that opts out of the method and
 `RuntimeMetrics` off get zero samples (wire matrix 6/0/0/0).
 
-**Commits** (branch `origin/codex/backend-runtime-metrics-0.170`, series file in
+**Commits** (branch `codex/backend-runtime-metrics-0.172`, series file in
 `tools/rtwk-port/backend-patches/series/`; `generated` patches are not applied to a new base,
-the release's generators write those files again):
+the release's generators write those files again). The 0.170 series (base
+`97400b8a7da207a59f2fce7bcb320a6a2b4d4dc1`, tip `e8ddca3f2163186149ab1e79e132ce12f7e9e6b0`, branch
+`codex/backend-runtime-metrics-0.170`) had five patches: the two generated ones are one commit on 0.172:
 
 | # | commit | kind | series file | what |
 |---|---|---|---|---|
-| 1 | `63ddeb2e1e4ff621852f6cc60797ca08646274f3` | source | `0001-s10-websocket-timing-backend-publish-addressed-runti.patch` | the event and notification, the WebSocket client parser and response window, the core hook |
-| 2 | `c55e62a4960b6514e8ecb389a96afe90ee57fd3b` | source + test | `0002-s10-websocket-timing-backend-preserve-timing-across-.patch` | the embedded bridge keeps it under backpressure; the app-server integration test |
-| 3 | `4f79b980f0311f84d3f1b18b6ef56e46ec38b288` | generated | `0003-s10-websocket-timing-backend-regenerate-experimental.patch` | `app-server-exports-experimental.json.zst` |
-| 4 | `6a7dfdb595c5d0a37b0c5a80d3608f82b2821adb` | generated | `0004-s10-websocket-timing-backend-refresh-stable-protocol.patch` | stable JSON/TS schema, `app-server-exports-stable.json.zst`, Python SDK types |
-| 5 | `e8ddca3f2163186149ab1e79e132ce12f7e9e6b0` | test | `0005-s10-websocket-timing-backend-exercise-legacy-thread-.patch` | the legacy-client case starts the thread without experimental params |
+| 1 | `3a9edb605ee564cbfe05773a1f85bd48b8db7066` | source | `0001-s10-websocket-timing-backend-publish-addressed-runti.patch` | the event and notification, the WebSocket client parser and response window, the core hook |
+| 2 | `d342feab9ff170ba160831c96fd020b66e443b47` | source + test | `0002-s10-websocket-timing-backend-preserve-timing-across-.patch` | the embedded bridge keeps it under backpressure; the app-server integration test |
+| 3 | `3b50b15041ee7ac0d7dd180d354e581ab04c5bb1` | test | `0003-s10-websocket-timing-backend-exercise-legacy-thread-.patch` | the legacy-client case starts the thread without experimental params |
+| 4 | `5ac295bf0499a87e90bbef079332b0e73d16469a` | generated | `0004-backend-patches-regenerate-app-server-schema-and-SDK.patch` | stable and experimental JSON/TS schema, `app-server-exports-*.json.zst`, Python SDK types (the 0.170 patches 3 and 4, written by the release's generators) |
 
 **Crates touched** (all under `codex-rs/`): `app-server-protocol` (`protocol/common.rs`,
 `protocol/v2/turn.rs`), `app-server` (`bespoke_event_handling.rs`, `in_process.rs`,
@@ -134,6 +135,12 @@ until upstream publishes a per-turn timing event; then this row is dropped (dele
   the worktree on the last good tree.
 - `apply.sh 97400b8a7da207a59f2fce7bcb320a6a2b4d4dc1 --verbatim` reproduces the tree of
   `e8ddca3f` (the series is complete).
+
+- 2026-11-29 (backend-0172): the port moved onto this tip. `BACKEND_REF` is `5ac295bf0499a87e90bbef079332b0e73d16469a`,
+  the pin `~/.cache/codexcli/backend-pin-5ac295bf`, `series/` exported from `3d86e43b0..5ac295bf0`
+  (four files), the `[patch]` tables of the port's `Cargo.toml` are the pin's (and the oracle tree's:
+  crossterm `37ca4a27`, tokio-tungstenite `7a920470`, tungstenite `e19950ef`), `Thread.cwd` is
+  `LegacyAppPathString` and `ThreadListParams.included_thread_ids` is carried as the oracle sets it.
 
 ## Known gaps
 

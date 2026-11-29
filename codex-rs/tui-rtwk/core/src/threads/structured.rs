@@ -114,8 +114,12 @@ impl Temporary {
                 .as_ref()
                 .is_some_and(|profile| profile.id == expected);
         }
-        let profile =
-            PermissionProfile::from_legacy_sandbox_policy_template(&response.sandbox.to_core());
+        // A policy that does not resolve on this host (a writable root that is no path of it) is
+        // not the read-only one asked for.
+        let Ok(sandbox) = response.sandbox.try_to_core() else {
+            return false;
+        };
+        let profile = PermissionProfile::from_legacy_sandbox_policy_template(&sandbox);
         matches!(profile, PermissionProfile::Managed { .. })
             && !profile
                 .file_system_sandbox_policy()

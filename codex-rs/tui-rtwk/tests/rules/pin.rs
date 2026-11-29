@@ -119,9 +119,8 @@ const PATCH_HEADERS: [&str; 2] = [
 
 /// ADR-001: the patches of the workspace the port builds against are not applied to ours, so ours
 /// copies them verbatim and this test diffs the two. That workspace is the backend pin (`codex-rs`
-/// at `BACKEND_REF`), not `codex-rs/` of this tree: since the oracle re-pin to 0.172 (oracle-0172)
-/// the tree holds the tag's `codex-rs`, whose tables are newer than the pin's, and the pin does not
-/// move with the oracle.
+/// at `BACKEND_REF`, a pin of the oracle's own release since backend-0172: the tables are the ones
+/// of `codex-rs/Cargo.toml` of this tree too).
 #[test]
 fn the_patch_tables_are_the_backend_pins_verbatim() {
     let pin = std::fs::read_to_string(backend_root().join("Cargo.toml")).expect("pin Cargo.toml");
@@ -130,26 +129,6 @@ fn the_patch_tables_are_the_backend_pins_verbatim() {
         assert!(theirs.lines().count() > 1, "{header} missing in the pin");
         assert_eq!(table(&manifest(), header), theirs, "{header} differs");
     }
-}
-
-/// The blocker of the dependency migration, kept visible (oracle-0172): `codex-rs/` of this tree is
-/// the oracle's tag (0.172) and its patch tables (crossterm, tokio-tungstenite, tungstenite
-/// revisions) are not the pin's, which is the port's. This fails when the two agree again, i.e.
-/// when `BACKEND_REF` has moved to a pin of the oracle's release: then the test goes and
-/// `the_patch_tables_are_the_backend_pins_verbatim` is the only one left.
-#[test]
-fn the_oracle_trees_patch_tables_still_differ_from_the_pin_until_the_migration() {
-    let outer =
-        std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../Cargo.toml"))
-            .expect("codex-rs/Cargo.toml");
-    let differing = PATCH_HEADERS
-        .iter()
-        .filter(|header| table(&outer, header) != table(&manifest(), header))
-        .count();
-    assert!(
-        differing > 0,
-        "codex-rs/ of this tree and the pin agree: drop this test"
-    );
 }
 
 /// The backend pin (docs/rtwk-port/README.md): every codex backend crate is a

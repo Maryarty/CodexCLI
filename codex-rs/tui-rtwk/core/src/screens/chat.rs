@@ -1085,7 +1085,7 @@ pub(crate) fn metadata(thread: &codex_app_server_protocol::Thread) -> ThreadEv {
     ThreadEv::Metadata {
         name: thread.name.clone(),
         forked_from: thread.forked_from_id.clone(),
-        cwd: thread.cwd.display().to_string(),
+        cwd: thread.cwd.to_string(),
         path: thread.path.as_ref().map(|path| path.display().to_string()),
         parent_owned: blocks_direct_input(thread),
         ephemeral: thread.ephemeral,
@@ -1117,7 +1117,7 @@ pub(crate) fn project(
             (
                 &note.thread_id,
                 ThreadEv::Settings {
-                    cwd: settings.cwd.display().to_string(),
+                    cwd: settings.cwd.to_string(),
                     model: settings.model.clone(),
                     effort: settings
                         .effort
