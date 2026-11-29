@@ -1762,7 +1762,7 @@ impl ThreadModel {
     /// The queued command the screen runs now: it dispatches the line (`dispatch_queued`) and
     /// reports `QueueEvent::Ran`. A change of `seq` is a new command.
     pub fn due_command(&self) -> Option<&DueCommand> {
-        self.due.as_ref().filter(|due| due.issued())
+        self.due.as_ref()
     }
 
     /// What waits in the queue is held back: it goes out only when the user sends again
@@ -3271,7 +3271,7 @@ fn apply_ev(model: &mut ThreadModel, ev: ThreadEv, fx: &mut ThreadFx<'_>) {
                     };
                     screens::apply_reply(&mut model.slots, ctx, result, fx);
                     if let Some(operation) = operation {
-                        finish_plan_effort_pick(model, operation, fx);
+                        finish_plan_effort_pick(model, *operation, fx);
                     }
                 }
                 (ThreadCtx::Feature(ctx), Answer::Feature(reply)) => {
@@ -3984,11 +3984,11 @@ fn switch_mode(
 
 fn finish_plan_effort_pick(
     model: &mut ThreadModel,
-    operation: queue::QueueOperation,
+    operation: queue::ModalOperation,
     fx: &mut ThreadFx<'_>,
 ) {
     let intent = ScreenThreadIntent::Chat(screens::chat::ThreadIntent::QueueEvent(
-        queue::QueueEvent::ModelApplied(operation),
+        queue::QueueEvent::acknowledged_modal(operation),
     ));
     apply_ev(model, ThreadEv::ScreenIntent(intent), fx);
 }

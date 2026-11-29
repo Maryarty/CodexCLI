@@ -29,7 +29,7 @@ use codex_tui_core::screens::select::models::{
 };
 use codex_tui_core::screens::select::{Intent, ModelCompletion, ModelResult, Opening};
 use codex_tui_core::screens::{ScreenIntent, ScreenStates};
-use codex_tui_core::threads::queue::QueueOperation;
+use codex_tui_core::threads::queue::{ModalOperation, ModalToken};
 
 use super::strings;
 use crate::app::debug::seeded::Seeded;
@@ -74,7 +74,7 @@ pub fn options() -> DialogOptions {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Completion {
     Intent,
-    Dialog(QueueOperation),
+    Dialog(ModalToken<ModelResult>),
 }
 
 fn route(menu: ModelMenu, completion: Completion) -> PageRoute<()> {
@@ -157,7 +157,7 @@ fn finish(
     match completion {
         Completion::Intent => {
             let intent = match result {
-                ModelResult::Picked(selection) => Intent::settle_model(selection, scope.cloned()),
+                ModelResult::Picked(selection) => Intent::settle_model(*selection, scope.cloned()),
                 ModelResult::GaveUp(why) => Intent::GiveUp(why),
             };
             say(cx, intent);
@@ -192,7 +192,7 @@ impl PageState {
                     cx,
                     &completion,
                     w.menu.scope(),
-                    ModelResult::Picked(selection),
+                    ModelResult::Picked(Box::new(selection)),
                 );
             }
             // The plan scope question stands alone: every page under it goes.
@@ -212,12 +212,10 @@ impl PageState {
             Some(route) if nav.can_pop() => {
                 let intent = match completion {
                     Completion::Intent => Intent::GiveUp(why),
-                    Completion::Dialog(operation) => {
-                        Intent::Settle(ModelCompletion::QueuedPageGaveUp {
-                            operation: operation.clone(),
-                            why,
-                        })
-                    }
+                    Completion::Dialog(token) => Intent::Settle(ModelCompletion::PageGaveUp {
+                        operation: ModalOperation::Model(token.clone()),
+                        why,
+                    }),
                 };
                 say(cx, intent);
                 if nav.routes().contains(route) {

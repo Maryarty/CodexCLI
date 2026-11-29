@@ -19,8 +19,7 @@ use crate::threads::UserMessage;
 
 mod modal;
 
-pub(crate) use modal::ModalKind;
-pub use modal::{CopyChoice, ModalOperation, ModalReceipt, ModalToken, StatusLineChoice};
+pub use modal::{CopyChoice, ModalKind, ModalOperation, ModalToken};
 
 /// A line of the queue.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -129,15 +128,6 @@ impl From<UserMessage> for Queued {
 pub struct DueCommand {
     operation: QueueOperation,
     line: UserMessage,
-    phase: Phase,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Phase {
-    Issued,
-    AwaitingModelPicker,
-    ModelPickerOpen,
-    ApplyingModel,
 }
 
 /// A queued command belongs to one thread and one generation of its queue.
@@ -161,19 +151,15 @@ impl QueueOperation {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum QueueEvent {
     Ran(QueueRan),
-    PickerOpened(QueueOperation),
-    PickerClosed(QueueOperation),
-    PickerAccepted(QueueOperation),
-    ModelApplied(QueueOperation),
     ModalOpening(ModalOpening),
     ModalOwnerLeft(ModalOwnerLeft),
     ModalOpened(ModalOperation),
-    ModalFinished(ModalReceipt),
+    ModalFinished(ModalOperation),
     ModalApplying(ModalApplying),
     ModalAcknowledged(ModalAcknowledged),
 }
 
-/// The queue owner (or the page that runs the command it issued) says a modal opens.
+/// Issued only by the queue owner before asking the UI to show a modal.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ModalOpening {
     operation: ModalOperation,
@@ -192,8 +178,7 @@ pub struct ModalApplying(ModalOperation);
 pub struct ModalAcknowledged(ModalOperation);
 
 impl QueueEvent {
-    /// The modal of `operation` is opening: the queue holds until it is finished.
-    pub fn opening_modal(operation: ModalOperation) -> Self {
+    pub(crate) fn opening_modal(operation: ModalOperation) -> Self {
         Self::ModalOpening(ModalOpening { operation })
     }
 
@@ -255,9 +240,13 @@ pub(crate) fn modal_is_open(
 }
 
 fn dialog_phase<'a>(model: &'a ThreadModel, operation: &ModalOperation) -> Option<&'a ModalPhase> {
-    if model.id() != operation.thread()
-        || (operation.kind() == ModalKind::Preset && (!model.has_writer() || model.stream_lost()))
-    {
+    // a dialog that writes through the thread needs its writer to be shown or to apply
+    let detached = match operation.kind() {
+        ModalKind::Preset => !model.has_writer() || model.stream_lost(),
+        ModalKind::Model => !model.has_writer(),
+        ModalKind::Copy | ModalKind::Permissions => false,
+    };
+    if model.id() != operation.thread() || detached {
         return None;
     }
     model.queue_modals.get(&operation.operation().seq)
@@ -277,36 +266,27 @@ pub(crate) fn modal_is_applying(
             })
 }
 
-fn holds_picker(due: &DueCommand, operation: &QueueOperation) -> bool {
-    due.operation == *operation
-        && matches!(
-            due.phase,
-            Phase::AwaitingModelPicker | Phase::ModelPickerOpen
-        )
-}
-
-pub(crate) fn can_apply_model(model: &ThreadModel, operation: &QueueOperation) -> bool {
-    model.has_writer() && has_model_picker(model, operation)
-}
-
-pub(crate) fn has_model_picker(model: &ThreadModel, operation: &QueueOperation) -> bool {
-    model
-        .due
-        .as_ref()
-        .is_some_and(|due| holds_picker(due, operation))
+/// The hold of `operation` is still the thread's: its dialog is up or its answer is not in yet,
+/// though the displayed conversation may have changed.
+pub(crate) fn modal_is_held(model: &ThreadModel, operation: &ModalOperation) -> bool {
+    model.id() == operation.thread()
+        && model
+            .queue_modals
+            .get(&operation.operation().seq)
+            .is_some_and(|phase| match phase {
+                ModalPhase::Opening(_, kind) | ModalPhase::Open(_, kind) => {
+                    *kind == operation.kind()
+                }
+                ModalPhase::OwnerLeft => true,
+                ModalPhase::Applying { .. } => false,
+            })
 }
 
 /// A report can advance only the operation that issued it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct QueueRan {
     operation: QueueOperation,
-    outcome: Report,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum Report {
-    Ran(Ran),
-    OpeningModelPicker,
+    outcome: Ran,
 }
 
 impl DueCommand {
@@ -314,12 +294,7 @@ impl DueCommand {
         Self {
             operation: QueueOperation { thread, seq },
             line,
-            phase: Phase::Issued,
         }
-    }
-
-    pub(super) fn issued(&self) -> bool {
-        self.phase == Phase::Issued
     }
 
     /// A new generation is a new command for the screen to run.
@@ -334,21 +309,7 @@ impl DueCommand {
     pub fn report(&self, outcome: Ran) -> QueueEvent {
         QueueEvent::Ran(QueueRan {
             operation: self.operation.clone(),
-            outcome: Report::Ran(outcome),
-        })
-    }
-
-    /// The queued `/rename` opens its name dialog: the hold the queue keeps until the dialog
-    /// closes (`ModalKind::Rename`, the protocol of every queued modal). A typed `/rename` has
-    /// none (oracle: only the queue's drain looks at an open popup).
-    pub fn rename_hold(&self) -> ModalOperation {
-        ModalOperation::new(ModalKind::Rename, self.operation.clone())
-    }
-
-    pub(crate) fn opening_model_picker(&self) -> QueueEvent {
-        QueueEvent::Ran(QueueRan {
-            operation: self.operation.clone(),
-            outcome: Report::OpeningModelPicker,
+            outcome,
         })
     }
 
@@ -400,19 +361,13 @@ impl Dispatched {
     }
 }
 
-/// A picker or modal receipt can settle its operation even when the writer has detached.
+/// A modal receipt can settle its operation even when the writer has detached.
 pub(super) fn is_queue_settlement(intent: &ScreenThreadIntent) -> bool {
     use screens::chat::ThreadIntent as Chat;
     matches!(
         intent,
         ScreenThreadIntent::Chat(Chat::QueueEvent(
-            QueueEvent::Ran(QueueRan {
-                outcome: Report::OpeningModelPicker,
-                ..
-            }) | QueueEvent::PickerOpened(_)
-                | QueueEvent::PickerClosed(_)
-                | QueueEvent::ModelApplied(_)
-                | QueueEvent::ModalOpening(_)
+            QueueEvent::ModalOpening(_)
                 | QueueEvent::ModalOwnerLeft(_)
                 | QueueEvent::ModalOpened(_)
                 | QueueEvent::ModalFinished(_)
@@ -463,7 +418,7 @@ pub(super) fn apply(
                     if model
                         .due
                         .as_ref()
-                        .is_some_and(|due| &due.operation == operation && due.issued())
+                        .is_some_and(|due| &due.operation == operation)
                     {
                         model.due = None;
                     }
@@ -486,16 +441,10 @@ pub(super) fn apply(
                     }
                 }
             }
-            QueueEvent::ModalFinished(receipt) => {
-                let seq = receipt.operation().seq;
-                if model.id() == receipt.thread()
-                    && model.queue_modals.get(&seq).is_some_and(|phase| {
-                        matches!(phase, ModalPhase::Opening(_, kind) | ModalPhase::Open(_, kind) if *kind == receipt.kind())
-                            || matches!(phase, ModalPhase::OwnerLeft)
-                    })
-                {
-                    model.queue_modals.remove(&seq);
-                    send_next(model, fx);
+            QueueEvent::ModalFinished(operation) => {
+                if modal_is_held(model, &operation) {
+                    model.queue_modals.remove(&operation.operation().seq);
+                    release(model, fx);
                 }
             }
             QueueEvent::ModalApplying(ModalApplying(operation)) => {
@@ -517,68 +466,24 @@ pub(super) fn apply(
                     && matches!(model.queue_modals.get(&seq), Some(ModalPhase::Applying { kind, .. }) if *kind == operation.kind())
                 {
                     model.queue_modals.remove(&seq);
-                    send_next(model, fx);
+                    release(model, fx);
                 }
             }
             QueueEvent::Ran(report) => {
-                let Some(due) = model
+                if !model
                     .due
-                    .as_mut()
-                    .filter(|due| due.issued() && due.operation == report.operation)
-                else {
+                    .as_ref()
+                    .is_some_and(|due| due.operation == report.operation)
+                {
                     return Ok(());
-                };
+                }
                 let stop = match report.outcome {
-                    Report::Ran(Ran::Submitted) => true,
-                    Report::Ran(Ran::Dispatched(ran)) => {
-                        ran.drain(model.busy()) == QueueDrain::Stop
-                    }
-                    Report::OpeningModelPicker => {
-                        due.phase = Phase::AwaitingModelPicker;
-                        return Ok(());
-                    }
+                    Ran::Submitted => true,
+                    Ran::Dispatched(ran) => ran.drain(model.busy()) == QueueDrain::Stop,
                 };
                 model.due = None;
                 if !stop {
                     send_next(model, fx);
-                }
-            }
-            QueueEvent::PickerOpened(operation) => {
-                if let Some(due) = model.due.as_mut().filter(|due| {
-                    due.operation == operation && due.phase == Phase::AwaitingModelPicker
-                }) {
-                    due.phase = Phase::ModelPickerOpen;
-                }
-            }
-            QueueEvent::PickerClosed(operation) => {
-                if model
-                    .due
-                    .as_ref()
-                    .is_some_and(|due| holds_picker(due, &operation))
-                {
-                    model.due = None;
-                    if !model.busy() {
-                        send_next(model, fx);
-                    }
-                }
-            }
-            QueueEvent::PickerAccepted(operation) => {
-                if let Some(due) = model
-                    .due
-                    .as_mut()
-                    .filter(|due| holds_picker(due, &operation))
-                {
-                    due.phase = Phase::ApplyingModel;
-                }
-            }
-            QueueEvent::ModelApplied(operation) => {
-                if model.due.as_ref().is_some_and(|due| {
-                    due.operation == operation && due.phase == Phase::ApplyingModel
-                }) {
-                    model.due = None;
-                    if !model.busy() {
-                        send_next(model, fx);
-                    }
                 }
             }
         },
@@ -611,6 +516,14 @@ pub(super) fn apply(
         other => return Err(ScreenThreadIntent::Chat(other)),
     }
     Ok(())
+}
+
+/// A dialog's hold is gone: the queue goes on once no turn is running
+/// (`on_modal_or_popup_closed` → `maybe_send_next_queued_input`).
+fn release(model: &mut ThreadModel, fx: &mut ThreadFx<'_>) {
+    if !model.busy() {
+        send_next(model, fx);
+    }
 }
 
 /// A message to the queue, behind the running turn; with none running and

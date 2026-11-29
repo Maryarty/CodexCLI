@@ -7,7 +7,7 @@
 use std::sync::OnceLock;
 
 use super::lifecycle::{Lifecycle, ThreadSpawn};
-use super::surface::{QueueModal, Scope};
+use super::surface::Scope;
 use super::verb::PublicVerb;
 use super::{
     FeatureCommand, FeatureCtx, FeatureNote, FeatureThreadIntent, FeatureThreadParts, FeatureWish,
@@ -24,7 +24,7 @@ use crate::screens::chat::facts::SideFooter;
 use crate::screens::select::collaboration::Mask;
 use crate::screens::status;
 use crate::threads::daybreak::Access;
-use crate::threads::queue::{ModalKind, QueueOperation};
+use crate::threads::queue::ModalKind;
 use crate::threads::structured::StructuredTurn;
 use crate::threads::{ThreadCore, ThreadFx, ThreadSet, UserMessage};
 
@@ -398,7 +398,8 @@ pub enum Out {
     Wish {
         scope: Scope,
         wish: FeatureWish,
-        queue_modal: Option<QueueModal>,
+        /// The modal this wish opens holds the queue: its kind.
+        queue_modal: Option<ModalKind>,
     },
     /// What a feature asked of a thread's life (open, spawn, discard, submit, give back, a
     /// structured question): the app's own steps carry it out (`lifecycle.rs`).
@@ -528,40 +529,8 @@ impl<'a> AppCx<'a> {
         self.out.push(Out::Wish {
             scope: Scope::Thread(thread),
             wish: wish.into(),
-            queue_modal: Some(QueueModal {
-                operation: None,
-                kind,
-            }),
+            queue_modal: Some(kind),
         });
-    }
-
-    /// Carries the operation already issued for the queued command that opened the modal.
-    pub(super) fn wish_for_queued_operation(
-        &mut self,
-        operation: QueueOperation,
-        kind: ModalKind,
-        wish: impl Into<FeatureWish>,
-    ) -> bool {
-        let thread = operation.thread();
-        if !self
-            .view
-            .threads
-            .get(thread)
-            .and_then(|model| model.due_command())
-            .is_some_and(|due| due.operation() == &operation)
-        {
-            return false;
-        }
-        let visible = self.view.active() == Some(thread);
-        self.out.push(Out::Wish {
-            scope: Scope::Thread(thread.clone()),
-            wish: wish.into(),
-            queue_modal: Some(QueueModal {
-                operation: Some(operation),
-                kind,
-            }),
-        });
-        visible
     }
 
     /// Asks the app for one of its public verbs (`PublicVerb`): the app carries it out in the

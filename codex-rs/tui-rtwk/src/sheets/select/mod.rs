@@ -25,7 +25,6 @@ use rtwk::overlay::DialogOptions;
 
 use codex_tui_core::screens::select::Opening;
 use codex_tui_core::screens::select::apps::Link;
-use codex_tui_core::threads::queue::QueueOperation;
 
 use crate::app::debug::DebugEntry;
 use crate::app::debug::DebugOpen;
@@ -576,28 +575,15 @@ pub(crate) fn owned(
             permissions::owned_sheet(menu.clone(), token.clone()),
             permissions::options(),
         )),
-        (Opening::Apps, ModalOperation::Apps(token)) => {
-            Some((apps::owned_sheet(token.clone()), apps::options()))
-        }
         (Opening::Quick(menu), ModalOperation::Preset(_)) => {
             Some((quick::queued_sheet(menu), quick::options()))
         }
+        (Opening::Models(menu), ModalOperation::Model(token)) => Some((
+            models::sheet(menu.clone(), models::Completion::Dialog(token.clone())),
+            models::options(),
+        )),
         _ => None,
     }
-}
-
-/// A queued model sheet returns its result to the native dialog's scoped callback.
-pub(crate) fn queued_model(
-    opening: &Opening,
-    operation: &QueueOperation,
-) -> Option<(AnyWidget, DialogOptions)> {
-    let Opening::Models(menu) = opening else {
-        return None;
-    };
-    Some((
-        models::sheet(menu.clone(), models::Completion::Dialog(operation.clone())),
-        models::options(),
-    ))
 }
 
 /// Opens the first parameterisation (debug menu, no seeded model).

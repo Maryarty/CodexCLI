@@ -14,7 +14,7 @@ use codex_protocol::config_types::{CollaborationMode, ModeKind, Settings};
 use codex_protocol::openai_models::ReasoningEffort;
 
 use crate::ids::{BackendId, ThreadId, Ticket};
-use crate::threads::queue::QueueOperation;
+use crate::threads::queue::ModalOperation;
 
 use super::models::{PlanSource, Selection};
 
@@ -91,7 +91,9 @@ pub enum Change {
     PlanEffort {
         effort: Option<ReasoningEffort>,
         scope: ReasoningScope,
-        operation: Option<QueueOperation>,
+        /// The queued `/model` pick whose hold waits for this write (boxed: `ThreadIntent`
+        /// stays small).
+        operation: Option<Box<ModalOperation>>,
     },
 }
 
@@ -109,7 +111,7 @@ pub struct PlanWrite {
     pub(crate) backend: BackendId,
     pub(crate) issued: Ticket,
     pub(crate) selection: Selection,
-    pub(crate) operation: Option<QueueOperation>,
+    pub(crate) operation: Option<ModalOperation>,
 }
 
 /// The accepted Plan override or the catalog preset underneath it.

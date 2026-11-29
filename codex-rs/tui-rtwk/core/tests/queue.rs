@@ -15,11 +15,10 @@ use codex_tui_core::app::{
     AppEv, AppFx, CodexApp, Command, Ingress, Intent, apply_app, apply_app_from,
 };
 use codex_tui_core::commands::{
-    DispatchCx, Outcome, QueueDrain, SlashCommand, Target, dispatch_queued,
+    DispatchCx, Outcome, QueueDrain, SessionIntent, SlashCommand, Target, dispatch_queued,
 };
-use codex_tui_core::features::settings;
 use codex_tui_core::fixtures::builders::{
-    history_turn, turn_completed, turn_started, user_item_with_receipt,
+    agent_completed, history_turn, turn_completed, turn_started, user_item_with_receipt,
 };
 use codex_tui_core::ids::{BackendId, ThreadId, Ticket};
 use codex_tui_core::rpc::{CloudSubmission, Reply};
@@ -28,7 +27,7 @@ use codex_tui_core::screens::{
 };
 use codex_tui_core::threads::ThreadAsk;
 use codex_tui_core::threads::queue::{
-    Dispatched, ModalOperation, ModalReceipt, QueueEvent, QueueOperation, StatusLineChoice,
+    CopyChoice, Dispatched, ModalOperation, QueueEvent, QueueOperation,
 };
 use codex_tui_core::threads::{Item, Notice, Queued, Ran, ThreadModel, UserMessage};
 use pretty_assertions::assert_eq;
@@ -276,16 +275,14 @@ fn a_menu_command_stops_the_queue_until_the_screen_resumes_it() {
     tab(&mut app, "hello after selection", false);
     notify(&mut app, turn_completed(T, "turn-1"));
     let operation = issued_operation(&app);
-    let fx = open_queued_picker(&mut app, operation.clone());
+    let fx = open_queued_picker(&mut app, operation);
     assert!(started_texts(&fx).is_empty(), "the picker opened first");
     assert_eq!(queued(&app), ["hello after selection"]);
     // A generic nudge can reconsider admission but the picker still owns this operation.
     let fx = intent(&mut app, chat::ThreadIntent::QueueResume);
     assert!(started_texts(&fx).is_empty());
-    let fx = intent(
-        &mut app,
-        chat::ThreadIntent::QueueEvent(QueueEvent::PickerClosed(operation)),
-    );
+    let modal = picker_modal(&app);
+    let fx = picker_closed(&mut app, &modal);
     assert_eq!(started_texts(&fx), ["hello after selection"]);
 }
 
@@ -297,15 +294,43 @@ fn issued_operation(app: &CodexApp) -> QueueOperation {
         .clone()
 }
 
-fn open_queued_picker(app: &mut CodexApp, operation: QueueOperation) -> AppFx {
+/// What a queued `/model` asks of the app (`scope_select`): the picker under the operation the
+/// queue issued for the command.
+fn open_queued_picker(app: &mut CodexApp, issued: QueueOperation) -> AppFx {
     run(
         app,
         AppEv::Intent(Intent::Screen(ScreenIntent::Select(
-            select::Intent::OpenModels(Box::new(select::ModelOpen {
-                operation: Some(operation),
-                current: select::Current::new("gpt-5.6"),
+            select::Intent::OpenQueueDialog(Box::new(select::QueueOpen {
+                thread: issued.thread().clone(),
+                issued: Some(issued),
+                dialog: select::QueueDialog::Model(select::Current::new("gpt-5.6")),
             })),
         ))),
+    )
+}
+
+/// The hold the newest picker's show carries: the presenter gives it to the dialog it mounts.
+fn picker_modal(app: &CodexApp) -> ModalOperation {
+    app.screens()
+        .select
+        .shows
+        .pending()
+        .filter_map(|show| show.queue_modal.clone())
+        .last()
+        .expect("the picker's show")
+}
+
+fn picker_opened(app: &mut CodexApp, modal: &ModalOperation) -> AppFx {
+    intent(
+        app,
+        chat::ThreadIntent::QueueEvent(QueueEvent::ModalOpened(modal.clone())),
+    )
+}
+
+fn picker_closed(app: &mut CodexApp, modal: &ModalOperation) -> AppFx {
+    intent(
+        app,
+        chat::ThreadIntent::QueueEvent(QueueEvent::ModalFinished(modal.clone())),
     )
 }
 
@@ -331,20 +356,15 @@ fn only_the_matching_picker_close_releases_the_queue_in_each_event_order() {
         tab(&mut app, "/model", false);
         tab(&mut app, "after both pickers", false);
         notify(&mut app, turn_completed(T, "turn-1"));
-        let first = issued_operation(&app);
+        let issued = issued_operation(&app);
         let stale_ack = report_due(&app, dispatched(Some(SlashCommand::Model), false));
-        assert!(started_texts(&open_queued_picker(&mut app, first.clone())).is_empty());
+        assert!(started_texts(&open_queued_picker(&mut app, issued.clone())).is_empty());
         assert!(
             thread(&app).due_command().is_none(),
             "owned picker is not issued again"
         );
-        assert!(
-            started_texts(&intent(
-                &mut app,
-                chat::ThreadIntent::QueueEvent(QueueEvent::PickerOpened(first.clone()))
-            ))
-            .is_empty()
-        );
+        let first = picker_modal(&app);
+        assert!(started_texts(&picker_opened(&mut app, &first)).is_empty());
 
         for event in events {
             let fx = match event {
@@ -361,45 +381,20 @@ fn only_the_matching_picker_close_releases_the_queue_in_each_event_order() {
             );
         }
         assert!(started_texts(&intent(&mut app, stale_ack.clone())).is_empty());
-        assert!(
-            started_texts(&intent(
-                &mut app,
-                chat::ThreadIntent::QueueEvent(QueueEvent::PickerClosed(first.clone()))
-            ))
-            .is_empty()
-        );
+        // the first picker closes: the second command is next, and waits for the screen
+        assert!(started_texts(&picker_closed(&mut app, &first)).is_empty());
         let second = issued_operation(&app);
-        assert_ne!(first, second);
-        assert!(started_texts(&open_queued_picker(&mut app, second.clone())).is_empty());
-        assert!(
-            started_texts(&intent(
-                &mut app,
-                chat::ThreadIntent::QueueEvent(QueueEvent::PickerClosed(first))
-            ))
-            .is_empty()
-        );
+        assert_ne!(issued, second);
+        assert!(started_texts(&open_queued_picker(&mut app, second)).is_empty());
+        let second = picker_modal(&app);
+        assert!(started_texts(&picker_closed(&mut app, &first)).is_empty());
         assert!(started_texts(&intent(&mut app, stale_ack)).is_empty());
         assert_eq!(
-            started_texts(&intent(
-                &mut app,
-                chat::ThreadIntent::QueueEvent(QueueEvent::PickerClosed(second.clone()))
-            )),
+            started_texts(&picker_closed(&mut app, &second)),
             ["after both pickers"]
         );
-        assert!(
-            started_texts(&intent(
-                &mut app,
-                chat::ThreadIntent::QueueEvent(QueueEvent::PickerOpened(second.clone()))
-            ))
-            .is_empty()
-        );
-        assert!(
-            started_texts(&intent(
-                &mut app,
-                chat::ThreadIntent::QueueEvent(QueueEvent::PickerClosed(second))
-            ))
-            .is_empty()
-        );
+        assert!(started_texts(&picker_opened(&mut app, &second)).is_empty());
+        assert!(started_texts(&picker_closed(&mut app, &second)).is_empty());
     }
 }
 
@@ -432,25 +427,21 @@ fn a_picker_closed_while_detached_releases_the_hold_when_the_writer_returns() {
         let operation = issued_operation(&app);
         if opened {
             open_queued_picker(&mut app, operation.clone());
-            intent(
-                &mut app,
-                chat::ThreadIntent::QueueEvent(QueueEvent::PickerOpened(operation.clone())),
-            );
+            let modal = picker_modal(&app);
+            picker_opened(&mut app, &modal);
         }
         run(
             &mut app,
             AppEv::Screen(ScreenEv::Agents(agents::Ev::Reconnecting)),
         );
-        let fx = if opened {
-            intent(
-                &mut app,
-                chat::ThreadIntent::QueueEvent(QueueEvent::PickerClosed(operation)),
-            )
-        } else {
-            let declined = open_queued_picker(&mut app, operation);
-            assert!(app.screens().select.shows.pending().next().is_none());
-            declined
-        };
+        if !opened {
+            open_queued_picker(&mut app, operation);
+        }
+        // detached, the dialog is not visible: the presenter closes the one it holds or never
+        // mounts the one it was asked for, and says so
+        let modal = picker_modal(&app);
+        assert!(!app.queue_modal_visible(&modal));
+        let fx = picker_closed(&mut app, &modal);
         assert!(thread(&app).due_command().is_none());
         assert!(started_texts(&fx).is_empty());
         let history = reattach(&mut app);
@@ -468,13 +459,11 @@ fn a_picker_close_is_addressed_to_its_original_thread() {
     tab(&mut app, "/model", false);
     tab(&mut app, "for original thread", false);
     notify(&mut app, turn_completed(T, "turn-1"));
-    let original = issued_operation(&app);
+    let issued = issued_operation(&app);
     let stale_ack = report_due(&app, dispatched(Some(SlashCommand::Model), false));
-    open_queued_picker(&mut app, original.clone());
-    intent(
-        &mut app,
-        chat::ThreadIntent::QueueEvent(QueueEvent::PickerOpened(original.clone())),
-    );
+    open_queued_picker(&mut app, issued);
+    let original = picker_modal(&app);
+    picker_opened(&mut app, &original);
 
     open_listed_thread(&mut app, B);
     let on_second = |app: &mut CodexApp, intent: chat::ThreadIntent| {
@@ -497,18 +486,16 @@ fn a_picker_close_is_addressed_to_its_original_thread() {
     let second = issued_operation(&app);
     assert!(started_texts(&on_second(&mut app, stale_ack)).is_empty());
     assert_eq!(issued_operation(&app), second);
-    open_queued_picker(&mut app, second.clone());
+    open_queued_picker(&mut app, second);
+    let second = picker_modal(&app);
     assert!(
         started_texts(&on_second(
             &mut app,
-            chat::ThreadIntent::QueueEvent(QueueEvent::PickerClosed(original.clone()))
+            chat::ThreadIntent::QueueEvent(QueueEvent::ModalFinished(original.clone()))
         ))
         .is_empty()
     );
-    let fx = intent(
-        &mut app,
-        chat::ThreadIntent::QueueEvent(QueueEvent::PickerClosed(original)),
-    );
+    let fx = picker_closed(&mut app, &original);
     assert_eq!(started_texts(&fx), ["for original thread"]);
     assert!(
         fx.commands()
@@ -517,7 +504,7 @@ fn a_picker_close_is_addressed_to_its_original_thread() {
     );
     let fx = on_second(
         &mut app,
-        chat::ThreadIntent::QueueEvent(QueueEvent::PickerClosed(second)),
+        chat::ThreadIntent::QueueEvent(QueueEvent::ModalFinished(second)),
     );
     assert_eq!(started_texts(&fx), ["for second thread"]);
     assert!(
@@ -564,34 +551,29 @@ fn open_listed_thread(app: &mut CodexApp, name: &str) {
     assert_eq!(thread(app).id().as_str(), name);
 }
 
-fn drain_to_status_line(app: &mut CodexApp, receiver: &str, turn: &str) -> ModalOperation {
-    assert!(started_texts(&notify(app, turn_completed(receiver, turn))).is_empty());
-    let due = app
-        .thread(&ThreadId::new(receiver))
-        .and_then(|model| model.due_command())
-        .cloned()
-        .expect("queued status editor");
-    let operation = due.operation().clone();
+/// `/copy` typed over the turn `turn` of `receiver`: its picker is wished for with the hold the
+/// queue keeps while the dialog is up, and the turn's end goes on holding.
+fn copy_picker(app: &mut CodexApp, receiver: &str, turn: &str) -> ModalOperation {
+    notify(app, agent_completed(receiver, turn, "answer", "the answer"));
     run(
         app,
-        AppEv::Intent(Intent::Feature(
-            settings::Intent::OpenQueuedStatusLine(operation).into(),
-        )),
+        AppEv::Intent(Intent::Screen(ScreenIntent::Chat(chat::Intent::Session {
+            thread: Some(ThreadId::new(receiver)),
+            command: SlashCommand::Copy,
+            intent: SessionIntent::Feature {
+                args: String::new(),
+            },
+        }))),
     );
     let modal = app
         .wishes()
         .pending()
         .last()
         .and_then(|wish| wish.queue_operation.clone())
-        .expect("the editor must open with its typed token");
-    assert!(matches!(modal, ModalOperation::StatusLine(_)));
+        .expect("the picker must open with its typed token");
+    assert!(matches!(modal, ModalOperation::Copy(_)));
     assert_eq!(modal.thread().as_str(), receiver);
-    assert!(
-        app.thread(&ThreadId::new(receiver))
-            .unwrap()
-            .due_command()
-            .is_none()
-    );
+    assert!(started_texts(&notify(app, turn_completed(receiver, turn))).is_empty());
     modal
 }
 
@@ -605,22 +587,23 @@ fn modal_receipt(app: &mut CodexApp, receiver: &str, event: QueueEvent) -> AppFx
     )
 }
 
-fn saved_status(operation: ModalOperation) -> QueueEvent {
-    let ModalOperation::StatusLine(token) = operation else {
-        panic!("the status editor owns a StatusLine token");
+/// The dialog's answer: its token carries the choice.
+fn picked(operation: ModalOperation) -> QueueEvent {
+    let ModalOperation::Copy(token) = operation else {
+        panic!("the copy picker owns a Copy token");
     };
-    let choice = StatusLineChoice::new(vec!["model".to_owned()], false).expect("offered field");
-    QueueEvent::ModalFinished(ModalReceipt::StatusLine(token, Some(choice)))
+    let choice = CopyChoice::plain_text("the answer".to_owned(), "Last response".to_owned());
+    QueueEvent::ModalFinished(ModalOperation::Copy(token.answered(Some(choice))))
 }
 
-fn config_writes(fx: &AppFx) -> usize {
+fn copies(fx: &AppFx) -> usize {
     fx.commands()
         .iter()
         .filter(|command| {
             matches!(
                 command,
                 Command::Effect {
-                    ask: Ask::ConfigWrite { .. },
+                    ask: Ask::Copy { .. },
                     ..
                 }
             )
@@ -629,145 +612,69 @@ fn config_writes(fx: &AppFx) -> usize {
 }
 
 #[test]
-fn a_status_line_modal_cannot_save_ids_from_other_settings() {
-    let mut app = running();
-    tab(&mut app, "/statusline", false);
-    tab(&mut app, "after cancel", false);
-    let operation = drain_to_status_line(&mut app, T, "turn-1");
-    modal_receipt(&mut app, T, QueueEvent::ModalOpened(operation.clone()));
-    assert!(StatusLineChoice::new(vec!["activity".to_owned()], true).is_none());
-    let closed = modal_receipt(
-        &mut app,
-        T,
-        QueueEvent::ModalFinished(operation.cancelled()),
-    );
-    assert_eq!(config_writes(&closed), 0);
-    assert_eq!(started_texts(&closed), ["after cancel"]);
-}
-
-#[test]
 fn an_unopened_modal_releases_its_queue_without_applying_a_selection() {
     let mut app = running();
-    tab(&mut app, "/statusline", false);
     tab(&mut app, "after the failed opening", false);
-    let operation = drain_to_status_line(&mut app, T, "turn-1");
+    let operation = copy_picker(&mut app, T, "turn-1");
     assert!(started_texts(&intent(&mut app, chat::ThreadIntent::QueueResume)).is_empty());
 
-    let closed = modal_receipt(&mut app, T, saved_status(operation.clone()));
-    assert_eq!(config_writes(&closed), 0);
+    let closed = modal_receipt(&mut app, T, picked(operation.clone()));
+    assert_eq!(copies(&closed), 0);
     assert_eq!(started_texts(&closed), ["after the failed opening"]);
     assert!(
-        modal_receipt(&mut app, T, saved_status(operation))
+        modal_receipt(&mut app, T, picked(operation))
             .commands()
             .is_empty()
     );
-}
-
-/// A queued bare `/rename` (oracle `queued_bare_rename_drains_next_input_after_name_update`): the
-/// queue waits while the name dialog is open and goes on when it closes, as for every queued modal.
-/// The page says the dialog opens with the hold the queue issued (`DueCommand::rename_hold`) and
-/// finishes it when the dialog is gone.
-#[test]
-fn a_queued_bare_rename_holds_the_queue_until_its_dialog_closes() {
-    let mut app = running();
-    tab(&mut app, "/rename", false);
-    tab(&mut app, "after rename", false);
-    assert!(started_texts(&notify(&mut app, turn_completed(T, "turn-1"))).is_empty());
-    let hold = thread(&app)
-        .due_command()
-        .expect("the queued rename is due")
-        .rename_hold();
-    assert!(matches!(hold, ModalOperation::Rename(_)));
-    modal_receipt(&mut app, T, QueueEvent::opening_modal(hold.clone()));
-    assert!(thread(&app).due_command().is_none(), "the opening took it");
-    assert!(started_texts(&intent(&mut app, chat::ThreadIntent::QueueResume)).is_empty());
-
-    let closed = modal_receipt(
-        &mut app,
-        T,
-        QueueEvent::ModalFinished(hold.clone().cancelled()),
-    );
-    assert_eq!(started_texts(&closed), ["after rename"]);
-    assert!(
-        modal_receipt(&mut app, T, QueueEvent::ModalFinished(hold.cancelled()))
-            .commands()
-            .is_empty(),
-        "a hold is finished once"
-    );
-}
-
-/// The conversation on show changes while the name dialog is open: the dialog still closes the
-/// hold it was given, and only that.
-#[test]
-fn a_rename_dialog_left_open_by_a_thread_switch_still_releases_its_queue() {
-    let mut app = running();
-    tab(&mut app, "/rename", false);
-    tab(&mut app, "after switching", false);
-    notify(&mut app, turn_completed(T, "turn-1"));
-    let hold = thread(&app).due_command().expect("due").rename_hold();
-    modal_receipt(&mut app, T, QueueEvent::opening_modal(hold.clone()));
-
-    open_listed_thread(&mut app, "thread-2");
-    run(
-        &mut app,
-        AppEv::Intent(Intent::OpenThread(ThreadId::new(T))),
-    );
-    assert!(started_texts(&intent(&mut app, chat::ThreadIntent::QueueResume)).is_empty());
-
-    let closed = modal_receipt(&mut app, T, QueueEvent::ModalFinished(hold.cancelled()));
-    assert_eq!(started_texts(&closed), ["after switching"]);
 }
 
 #[test]
 fn a_modal_result_only_settles_the_queue_of_its_original_thread() {
     const B: &str = "thread-2";
     let mut app = running();
-    tab(&mut app, "/statusline", false);
     tab(&mut app, "for the original thread", false);
-    let original = drain_to_status_line(&mut app, T, "turn-1");
+    let original = copy_picker(&mut app, T, "turn-1");
     modal_receipt(&mut app, T, QueueEvent::ModalOpened(original.clone()));
     assert!(started_texts(&notify(&mut app, lost(T))).is_empty());
     assert!(started_texts(&notify(&mut app, restored(T))).is_empty());
 
     open_listed_thread(&mut app, B);
     notify(&mut app, turn_started(B, "second-turn"));
-    for text in ["/statusline", "for the second thread"] {
-        run(
-            &mut app,
-            AppEv::Intent(Intent::ThreadScreen {
-                thread: ThreadId::new(B),
-                intent: ScreenThreadIntent::Chat(chat::ThreadIntent::Queue(Queued::of(
-                    UserMessage::text(text),
-                    false,
-                ))),
-            }),
-        );
-    }
-    let second = drain_to_status_line(&mut app, B, "second-turn");
+    run(
+        &mut app,
+        AppEv::Intent(Intent::ThreadScreen {
+            thread: ThreadId::new(B),
+            intent: ScreenThreadIntent::Chat(chat::ThreadIntent::Queue(Queued::of(
+                UserMessage::text("for the second thread"),
+                false,
+            ))),
+        }),
+    );
+    let second = copy_picker(&mut app, B, "second-turn");
     modal_receipt(&mut app, B, QueueEvent::ModalOpened(second.clone()));
 
-    let wrong_owner = modal_receipt(&mut app, B, saved_status(original.clone()));
+    let wrong_owner = modal_receipt(&mut app, B, picked(original.clone()));
     assert!(wrong_owner.commands().is_empty());
-    let closed = modal_receipt(&mut app, T, saved_status(original.clone()));
-    assert_eq!(config_writes(&closed), 0);
+    let closed = modal_receipt(&mut app, T, picked(original.clone()));
+    assert_eq!(copies(&closed), 0);
     assert_eq!(started_texts(&closed), ["for the original thread"]);
     assert!(closed.commands().iter().any(|command| {
         matches!(command, Command::StartTurn {thread, ..} if thread.as_str() == T)
     }));
     assert!(
-        modal_receipt(&mut app, T, saved_status(original))
+        modal_receipt(&mut app, T, picked(original))
             .commands()
             .is_empty()
     );
 
-    let accepted = modal_receipt(&mut app, B, saved_status(second.clone()));
-    assert_eq!(config_writes(&accepted), 1);
+    let accepted = modal_receipt(&mut app, B, picked(second.clone()));
+    assert_eq!(copies(&accepted), 1);
     assert_eq!(started_texts(&accepted), ["for the second thread"]);
     assert!(accepted.commands().iter().any(|command| {
         matches!(command, Command::StartTurn {thread, ..} if thread.as_str() == B)
     }));
     assert!(
-        modal_receipt(&mut app, B, saved_status(second))
+        modal_receipt(&mut app, B, picked(second))
             .commands()
             .is_empty()
     );
@@ -776,9 +683,8 @@ fn a_modal_result_only_settles_the_queue_of_its_original_thread() {
 #[test]
 fn returning_to_a_thread_does_not_revive_its_old_modal_choice() {
     let mut app = running();
-    tab(&mut app, "/statusline", false);
     tab(&mut app, "after returning", false);
-    let operation = drain_to_status_line(&mut app, T, "turn-1");
+    let operation = copy_picker(&mut app, T, "turn-1");
     modal_receipt(&mut app, T, QueueEvent::ModalOpened(operation.clone()));
 
     open_listed_thread(&mut app, "thread-2");
@@ -793,11 +699,11 @@ fn returning_to_a_thread_does_not_revive_its_old_modal_choice() {
             .is_empty()
     );
 
-    let closed = modal_receipt(&mut app, T, saved_status(operation.clone()));
-    assert_eq!(config_writes(&closed), 0);
+    let closed = modal_receipt(&mut app, T, picked(operation.clone()));
+    assert_eq!(copies(&closed), 0);
     assert_eq!(started_texts(&closed), ["after returning"]);
     assert!(
-        modal_receipt(&mut app, T, saved_status(operation))
+        modal_receipt(&mut app, T, picked(operation))
             .commands()
             .is_empty()
     );
@@ -806,9 +712,8 @@ fn returning_to_a_thread_does_not_revive_its_old_modal_choice() {
 #[test]
 fn a_modal_result_cannot_apply_its_choice_after_transport_replacement() {
     let mut app = running();
-    tab(&mut app, "/statusline", false);
     tab(&mut app, "after reattach", false);
-    let operation = drain_to_status_line(&mut app, T, "turn-1");
+    let operation = copy_picker(&mut app, T, "turn-1");
     modal_receipt(&mut app, T, QueueEvent::ModalOpened(operation.clone()));
     let epoch = app.epoch();
     app.ingest(Ingress::transport_replaced(
@@ -819,8 +724,8 @@ fn a_modal_result_cannot_apply_its_choice_after_transport_replacement() {
     .expect("the replacement transport");
     assert_eq!(app.session().active, Some(ThreadId::new(T)));
 
-    let closed = modal_receipt(&mut app, T, saved_status(operation.clone()));
-    assert_eq!(config_writes(&closed), 0);
+    let closed = modal_receipt(&mut app, T, picked(operation.clone()));
+    assert_eq!(copies(&closed), 0);
     assert!(started_texts(&closed).is_empty());
     let history = reattach(&mut app);
     assert_eq!(
@@ -828,7 +733,7 @@ fn a_modal_result_cannot_apply_its_choice_after_transport_replacement() {
         ["after reattach"]
     );
     assert!(
-        modal_receipt(&mut app, T, saved_status(operation))
+        modal_receipt(&mut app, T, picked(operation))
             .commands()
             .is_empty()
     );

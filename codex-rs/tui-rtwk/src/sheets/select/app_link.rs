@@ -31,7 +31,7 @@ use codex_tui_core::keymap::actions::{
 use codex_tui_core::keymap::fixed;
 use codex_tui_core::screens::ScreenIntent;
 use codex_tui_core::screens::approvals::{self, Decision};
-use codex_tui_core::screens::select::apps::{Link, ModalAction, ModalChoice};
+use codex_tui_core::screens::select::apps::{Link, ModalAction};
 
 use crate::app::theme::Tokens;
 use crate::app::view::Hs;
@@ -195,7 +195,7 @@ impl State for AppLinkState {
             Action::Done => {
                 match &w.target {
                     Target::Apps(_) => {
-                        super::apps::finish(cx, Some(ModalChoice::RefreshAfterVisit));
+                        super::apps::finish(cx, Some(ModalAction::Retry));
                     }
                     Target::Request(key, _) => {
                         ask(cx, approvals::Intent::LinkDone { key: key.clone() })

@@ -19,13 +19,12 @@ use std::rc::Rc;
 
 use rtwk::navigation::{Navigator, PageRoute};
 use rtwk::overlay::{DialogOptions, close_dialog};
-use rtwk::provider::{Provider, read, select};
+use rtwk::provider::{read, select};
 use rtwk::{AnyWidget, Cx, Rebuild, State, StatefulWidget, impl_widget};
 
 use codex_tui_core::screens::select::Intent;
-use codex_tui_core::screens::select::apps::{self, Link, ModalAction, ModalChoice};
+use codex_tui_core::screens::select::apps::{self, Link, ModalAction};
 use codex_tui_core::screens::{ScreenIntent, ScreenStates};
-use codex_tui_core::threads::queue::ModalToken;
 
 use super::app_link::AppLinkView;
 use super::strings::{self, Strings};
@@ -41,11 +40,6 @@ pub fn sheet() -> AnyWidget {
         .home(bottom(Directory))
         .back_key(None)
         .into()
-}
-
-/// The owned directory shares its issued token with the nested link route.
-pub(crate) fn owned_sheet(token: ModalToken<ModalChoice>) -> AnyWidget {
-    Provider::value(token).child(sheet()).into()
 }
 
 /// The sheet of one app's link dialog, with no directory under it (the debug entries of the
@@ -100,21 +94,12 @@ fn say<S: 'static>(cx: &mut Cx<'_, S>, intent: Intent) {
 }
 
 pub(super) fn act<S: 'static>(cx: &mut Cx<'_, S>, action: ModalAction) {
-    let token =
-        Provider::<ModalToken<ModalChoice>>::maybe_of(cx, false).map(|token| (*token).clone());
-    say(cx, Intent::ActInApps { token, action });
+    say(cx, Intent::ActInApps(action));
 }
 
-pub(super) fn finish<S: 'static>(cx: &mut Cx<'_, S>, choice: Option<ModalChoice>) {
-    if Provider::<ModalToken<ModalChoice>>::maybe_of(cx, false).is_some() {
-        close_dialog::<_, ModalChoice>(cx, choice);
-        return;
-    }
-    if let Some(choice) = choice {
-        let action = match choice {
-            ModalChoice::Unlinked(id) => ModalAction::Unlinked(id),
-            ModalChoice::RefreshAfterVisit => ModalAction::Retry,
-        };
+/// The dialog is done: what it ended on is done, then it closes.
+pub(super) fn finish<S: 'static>(cx: &mut Cx<'_, S>, action: Option<ModalAction>) {
+    if let Some(action) = action {
         act(cx, action);
     }
     close_dialog::<_, ()>(cx, None);
@@ -150,7 +135,7 @@ impl State for DirectoryState {
                     Some(Some(link)) => drop(Navigator::of(cx).push::<()>(route(link))),
                     // An app with no page: the note says why, the list is gone.
                     Some(None) => {
-                        finish(cx, Some(ModalChoice::Unlinked(id)));
+                        finish(cx, Some(ModalAction::Unlinked(id)));
                     }
                     None => {}
                 }

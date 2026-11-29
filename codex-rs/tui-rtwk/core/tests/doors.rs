@@ -20,7 +20,7 @@ use codex_tui_core::screens::agents::CenterThreads;
 use codex_tui_core::screens::select::permissions::{Label, Preset, Reviewer, Selection};
 use codex_tui_core::screens::select::{self, Note, QueueDialog, QueueOpen};
 use codex_tui_core::screens::{ScreenCommand, ScreenIntent, ScreenThreadIntent, chat};
-use codex_tui_core::threads::queue::{ModalOperation, ModalReceipt, ModalToken, QueueEvent};
+use codex_tui_core::threads::queue::{ModalOperation, ModalToken, QueueEvent};
 use codex_tui_core::threads::{NoteKey, Queued, ThreadPreviews, UserMessage};
 
 #[test]
@@ -178,9 +178,8 @@ fn owned_windows_permission(app: &mut CodexApp, thread: &ThreadId) -> ModalToken
     };
     let fx = say(
         app,
-        chat::ThreadIntent::QueueEvent(QueueEvent::ModalFinished(ModalReceipt::Permissions(
-            token.clone(),
-            Some(selection),
+        chat::ThreadIntent::QueueEvent(QueueEvent::ModalFinished(ModalOperation::Permissions(
+            token.clone().answered(Some(selection)),
         ))),
     );
     assert!(!fx.commands().iter().any(permission_settings));

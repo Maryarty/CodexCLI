@@ -49,11 +49,7 @@ impl FeatureView for Settings {
         let (context, action, key, intent, error) = match wish.clone() {
             // The dialog has its catalogue: the sheet opens (Esc is its own key when one is up;
             // the barrier closes it, the theme picker restores its preview as it goes).
-            Wish::Show {
-                which,
-                inspect,
-                queued,
-            } => {
+            Wish::Show { which, inspect } => {
                 return Some(Shown {
                     held_by: None,
                     open: Rc::new(move || -> AnyWidget {
@@ -62,7 +58,6 @@ impl FeatureView for Settings {
                             confirm_reset: false,
                             inspect,
                             live: true,
-                            queued,
                         }
                         .into()
                     }),

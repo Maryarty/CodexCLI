@@ -14,9 +14,7 @@ use crate::screens::select::collaboration::{Change, PlanWrite, ReasoningScope};
 use crate::screens::select::models::{Apply, Current, Effort, Scope};
 use crate::screens::select::{self, apps, permissions, review};
 use crate::screens::{ScreenCommand, ScreenReply, ScreenThreadIntent, agents, chat, startup};
-use crate::threads::queue::{
-    self, ModalKind, ModalOperation, ModalToken, QueueEvent, QueueOperation,
-};
+use crate::threads::queue::{self, ModalKind, ModalOperation, ModalToken};
 use crate::threads::{ThreadEv, ThreadReply};
 
 use super::features::{
@@ -91,19 +89,8 @@ fn permission_catalog_current(app: &CodexApp, request: u64) -> bool {
 
 /// An intent of the select screen, and the asks it left open.
 pub(super) fn intent(app: &mut CodexApp, mut intent: select::Intent, fx: &mut AppFx) {
-    if let select::Intent::ActInApps { token, action } = intent {
-        let operation = token.map(ModalOperation::Apps);
-        if operation
-            .as_ref()
-            .is_none_or(|operation| queue_modal_is_current(app, operation))
-        {
-            act_in_apps(
-                app,
-                operation.as_ref().map(ModalOperation::thread),
-                action,
-                fx,
-            );
-        }
+    if let select::Intent::ActInApps(action) = intent {
+        act_in_apps(app, action, fx);
         return;
     }
     if let select::Intent::RetryOwnedPermissions(token) = intent {
@@ -137,65 +124,15 @@ pub(super) fn intent(app: &mut CodexApp, mut intent: select::Intent, fx: &mut Ap
         }
         _ => {}
     }
-    match intent {
-        select::Intent::Settle(select::ModelCompletion::Queued { operation, result }) => {
-            match result {
-                select::ModelResult::Picked(selection) => {
-                    settle_queued_picker(app, operation, selection, fx)
-                }
-                select::ModelResult::GaveUp(why) => {
-                    model_picker_gave_up(app, &operation, why, fx);
-                    queued_picker_event(app, &operation, QueueEvent::PickerClosed, fx);
-                }
-            }
-            return;
-        }
-        select::Intent::Settle(select::ModelCompletion::QueuedPageGaveUp { operation, why }) => {
-            model_picker_gave_up(app, &operation, why, fx);
-            return;
-        }
-        _ => {}
-    }
-    let queued = if let select::Intent::OpenModels(request) = &intent
-        && let Some(operation) = &request.operation
-    {
-        if !begin_queued_picker(app, operation, fx) {
-            return;
-        }
-        if app.session.active.as_ref() != Some(operation.thread())
-            || !app
-                .threads
-                .get(operation.thread())
-                .is_some_and(|thread| thread.has_writer())
-        {
-            queued_picker_event(app, operation, QueueEvent::PickerClosed, fx);
-            return;
-        }
-        Some(operation.clone())
-    } else {
-        None
-    };
-    if let select::Intent::OpenModels(request) = &mut intent
-        && request.current.scope.is_some()
-    {
-        let Some(mut current) = live_current(app, &request.current) else {
-            if let Some(operation) = queued {
-                queued_picker_event(app, &operation, QueueEvent::PickerClosed, fx);
-            }
-            return;
-        };
-        retire_model_picker(app);
-        if let Some(scope) = &mut current.scope {
-            scope.visit = app.screens.select.model_visit;
-            scope.address = Some(app.address(app.screens.agents.owner_of(scope.thread.as_str())));
-        }
-        request.current = current;
+    if let select::Intent::Settle(select::ModelCompletion::PageGaveUp { operation, why }) = intent {
+        model_gave_up(app, &operation, why, fx);
+        return;
     }
     let modal = if let select::Intent::OpenQueueDialog(open) = &intent {
         let kind = match open.dialog {
             select::QueueDialog::Permissions(_) => ModalKind::Permissions,
-            select::QueueDialog::Apps { .. } => ModalKind::Apps,
             select::QueueDialog::Preset { .. } => ModalKind::Preset,
+            select::QueueDialog::Model(_) => ModalKind::Model,
         };
         let Some(operation) =
             register_queue_modal(app, &open.thread, open.issued.clone(), kind, fx)
@@ -206,6 +143,23 @@ pub(super) fn intent(app: &mut CodexApp, mut intent: select::Intent, fx: &mut Ap
     } else {
         None
     };
+    // `/model` opens on what its thread has now, under a new visit of the picker.
+    let models = match &mut intent {
+        select::Intent::OpenModels(current) => Some(&mut **current),
+        select::Intent::OpenQueueDialog(open) => match &mut open.dialog {
+            select::QueueDialog::Model(current) => Some(current),
+            _ => None,
+        },
+        _ => None,
+    };
+    if let Some(current) = models
+        && !visit_models(app, current)
+    {
+        if let Some(operation) = modal {
+            cancel_queue_modal(app, operation, fx);
+        }
+        return;
+    }
     let address = permissions_address(app);
     let reads_permissions = permission_catalog_intent(&intent);
     let screens = Rc::make_mut(&mut app.screens);
@@ -237,13 +191,6 @@ pub(super) fn intent(app: &mut CodexApp, mut intent: select::Intent, fx: &mut Ap
             .pending()
             .any(|show| show.queue_modal.as_ref() == Some(operation))
     });
-    let declined = queued.filter(|operation| {
-        !screens.select.shows.pending().any(|show| {
-            show.queued_model
-                .as_ref()
-                .is_some_and(|queued| queued.operation() == operation)
-        })
-    });
     let after = (
         screens.select.catalog.pending,
         screens.select.profiles.pending,
@@ -271,38 +218,24 @@ pub(super) fn intent(app: &mut CodexApp, mut intent: select::Intent, fx: &mut Ap
     quick_asked(app, fx);
     picks(app, fx);
     drain(app, fx);
-    if let Some(operation) = declined {
-        queued_picker_event(app, &operation, QueueEvent::PickerClosed, fx);
-    }
     if let Some(operation) = declined_modal {
         cancel_queue_modal(app, operation, fx);
     }
 }
 
-fn set_app(
-    app: &mut CodexApp,
-    id: String,
-    enabled: bool,
-    owner: Option<apps::ModalWriteOwner>,
-    fx: &mut AppFx,
-) {
+fn set_app(app: &mut CodexApp, id: String, enabled: bool, fx: &mut AppFx) {
     ask(
         app,
         select::Command::SetApp {
             id: id.clone(),
             enabled,
         },
-        select::Ctx::App { id, enabled, owner },
+        select::Ctx::App { id, enabled },
         fx,
     );
 }
 
-fn act_in_apps(
-    app: &mut CodexApp,
-    thread: Option<&ThreadId>,
-    action: apps::ModalAction,
-    fx: &mut AppFx,
-) {
+fn act_in_apps(app: &mut CodexApp, action: apps::ModalAction, fx: &mut AppFx) {
     match action {
         apps::ModalAction::Retry => intent(app, select::Intent::RefreshApps, fx),
         apps::ModalAction::Visit(id) => {
@@ -316,29 +249,12 @@ fn act_in_apps(
                 fx.host(crate::app::effects::Ask::open_url_or_report(url));
             }
         }
-        apps::ModalAction::Enable { id, enabled } => {
-            if thread.is_some() && !app.screens.select.app_installed(&id) {
-                return;
-            }
-            let owner = thread.map(|thread| apps::ModalWriteOwner {
-                thread: thread.clone(),
-                scope: app.screens.select.apps.scope(),
-            });
-            set_app(app, id, enabled, owner, fx);
-        }
+        apps::ModalAction::Enable { id, enabled } => set_app(app, id, enabled, fx),
         apps::ModalAction::Unlinked(id) => {
             Rc::make_mut(&mut app.screens).select.app_unlinked(&id);
             drain(app, fx);
         }
     }
-}
-
-pub(super) fn finish_owned_apps(app: &mut CodexApp, choice: apps::ModalChoice, fx: &mut AppFx) {
-    let action = match choice {
-        apps::ModalChoice::Unlinked(id) => apps::ModalAction::Unlinked(id),
-        apps::ModalChoice::RefreshAfterVisit => apps::ModalAction::Retry,
-    };
-    act_in_apps(app, None, action, fx);
 }
 
 fn live_current(app: &CodexApp, asked: &Current) -> Option<Current> {
@@ -391,63 +307,47 @@ pub(super) fn configured_plan(app: &mut CodexApp, backend: BackendId, effort: Op
     }
 }
 
-/// The command must still be issued for this thread. Keep its continuation before asking the
-/// catalog or handing the picker to the presenter.
-fn begin_queued_picker(app: &mut CodexApp, operation: &QueueOperation, fx: &mut AppFx) -> bool {
-    let report = app
-        .threads
-        .get(operation.thread())
-        .and_then(|thread| thread.due_command())
-        .filter(|due| due.operation() == operation)
-        .map(crate::threads::DueCommand::opening_model_picker);
-    let Some(report) = report else {
+/// A `/model` picker opens on what its thread has now and retires the pickers before it. False
+/// when the thread is not the displayed one any more.
+fn visit_models(app: &mut CodexApp, current: &mut Current) -> bool {
+    if current.scope.is_none() {
+        return true;
+    }
+    let Some(mut live) = live_current(app, current) else {
         return false;
     };
-    let intent = ScreenThreadIntent::Chat(chat::ThreadIntent::QueueEvent(report));
-    super::apply_thread(app, operation.thread(), ThreadEv::ScreenIntent(intent), fx);
+    retire_model_picker(app);
+    if let Some(scope) = &mut live.scope {
+        scope.visit = app.screens.select.model_visit;
+        scope.address = Some(app.address(app.screens.agents.owner_of(scope.thread.as_str())));
+    }
+    *current = live;
     true
 }
 
-fn queued_picker_event(
+/// A queued `/model` dialog answered with a pick: it applies as an inline one does, and its hold
+/// stays until the writes it asks for are acknowledged.
+pub(super) fn apply_owned_model(
     app: &mut CodexApp,
-    operation: &QueueOperation,
-    event: impl FnOnce(QueueOperation) -> QueueEvent,
-    fx: &mut AppFx,
-) {
-    let intent = ScreenThreadIntent::Chat(chat::ThreadIntent::QueueEvent(event(operation.clone())));
-    super::apply_thread(app, operation.thread(), ThreadEv::ScreenIntent(intent), fx);
-}
-
-fn settle_queued_picker(
-    app: &mut CodexApp,
-    operation: QueueOperation,
+    token: ModalToken<select::ModelResult>,
     selection: select::Selection,
     fx: &mut AppFx,
 ) {
-    let applicable = app.session.active.as_ref() == Some(operation.thread())
-        && app
-            .threads
-            .get(operation.thread())
-            .is_some_and(|thread| queue::can_apply_model(thread, &operation));
-    if !applicable {
-        queued_picker_event(app, &operation, QueueEvent::PickerClosed, fx);
-        return;
-    }
-    queued_picker_event(app, &operation, QueueEvent::PickerAccepted, fx);
-    model_pick(app, selection, Some(operation), fx);
+    model_pick(app, selection, Some(ModalOperation::Model(token)), fx);
     drain(app, fx);
 }
 
-fn model_picker_gave_up(
+/// A picker that gave up says why in the thread it was opened for, while that hold is its own.
+pub(super) fn model_gave_up(
     app: &mut CodexApp,
-    operation: &QueueOperation,
+    operation: &ModalOperation,
     why: select::models::GaveUp,
     fx: &mut AppFx,
 ) {
     if app
         .threads
         .get(operation.thread())
-        .is_some_and(|thread| queue::has_model_picker(thread, operation))
+        .is_some_and(|thread| queue::modal_is_held(thread, operation))
     {
         write_notes(app, Some(operation), [select::model_picker_note(why)], fx);
     }
@@ -741,7 +641,7 @@ fn show_owned_note(app: &mut CodexApp, thread: ThreadId, note: select::Note, fx:
 
 fn write_notes(
     app: &mut CodexApp,
-    operation: Option<&QueueOperation>,
+    operation: Option<&ModalOperation>,
     said: impl IntoIterator<Item = select::Note>,
     fx: &mut AppFx,
 ) {
@@ -774,12 +674,12 @@ fn settings(
     patch: crate::threads::SettingsPatch,
     setting: select::Setting,
     then: Option<select::Note>,
-    operation: Option<QueueOperation>,
+    operation: Option<ModalOperation>,
     fx: &mut AppFx,
 ) -> bool {
     let Some(thread) = operation
         .as_ref()
-        .map(QueueOperation::thread)
+        .map(ModalOperation::thread)
         .or(app.session.active.as_ref())
         .map(ToString::to_string)
     else {
@@ -823,7 +723,7 @@ pub(super) fn model_verb(app: &mut CodexApp, selection: select::Selection, fx: &
 fn model_pick(
     app: &mut CodexApp,
     selection: select::Selection,
-    operation: Option<QueueOperation>,
+    operation: Option<ModalOperation>,
     fx: &mut AppFx,
 ) {
     let effects = select::persist::effects(&selection);
@@ -833,13 +733,13 @@ fn model_pick(
     if matches!(selection.apply, Apply::PlanOnly | Apply::AllModes) {
         let thread = operation
             .as_ref()
-            .map(QueueOperation::thread)
+            .map(ModalOperation::thread)
             .or(app.session.active.as_ref())
             .filter(|thread| plan_thread(app, thread, &selection.model))
             .cloned();
         let Some(thread) = thread else {
             if let Some(operation) = operation {
-                queued_picker_event(app, &operation, QueueEvent::ModelApplied, fx);
+                acknowledge_queue_modal(app, operation, fx);
             }
             return;
         };
@@ -921,13 +821,13 @@ fn plan_effort(
     thread: &ThreadId,
     effort: Option<Effort>,
     scope: ReasoningScope,
-    operation: Option<QueueOperation>,
+    operation: Option<ModalOperation>,
     fx: &mut AppFx,
 ) {
     let intent = ScreenThreadIntent::Chat(chat::ThreadIntent::SetMask(Change::PlanEffort {
         effort,
         scope,
-        operation,
+        operation: operation.map(Box::new),
     }));
     super::apply_thread(app, thread, ThreadEv::ScreenIntent(intent), fx);
 }
@@ -1008,7 +908,7 @@ fn plan_written(
             );
         }
         if let Some(operation) = operation {
-            queued_picker_event(app, &operation, QueueEvent::ModelApplied, fx);
+            acknowledge_queue_modal(app, operation, fx);
         }
     }
 }
@@ -1442,9 +1342,6 @@ pub(in crate::app) fn ask(
         select::Ctx::PlanWrite(write) => write.thread.clone(),
         select::Ctx::OwnedPermissionWrite { token, .. } => token.thread().clone(),
         select::Ctx::OwnedPreset { token, .. } => token.thread().clone(),
-        select::Ctx::App {
-            owner: Some(owner), ..
-        } => owner.thread.clone(),
         _ => ThreadId::default(),
     };
     fx.ask(app, AppCtx::Select(ctx), |_, ticket| Command::Screen {
@@ -1485,7 +1382,7 @@ pub(super) fn answer(app: &mut CodexApp, ctx: select::Ctx, answer: Answer, fx: &
     picks(app, fx);
     drain(app, fx);
     if let Some(operation) = operation {
-        queued_picker_event(app, &operation, QueueEvent::ModelApplied, fx);
+        acknowledge_queue_modal(app, operation, fx);
     }
 }
 
@@ -1552,26 +1449,17 @@ fn answered(app: &mut CodexApp, ctx: select::Ctx, answer: Answer, fx: &mut AppFx
         }
         // `SetAppEnabled`: the directory takes the switch once the config has it; a refused
         // write leaves it as it was.
-        (select::Ctx::App { id, enabled, owner }, Ok(select::Reply::Written { .. })) => {
-            if owner.is_none_or(|owner| {
-                app.session.active.as_ref() == Some(&owner.thread)
-                    && app.screens.select.apps.scope() == owner.scope
-            }) {
-                event(app, select::Ev::AppSwitched { id, enabled }, fx);
-            }
+        (select::Ctx::App { id, enabled }, Ok(select::Reply::Written { .. })) => {
+            event(app, select::Ev::AppSwitched { id, enabled }, fx);
         }
         // `SetAppEnabled` refused: said as an error line; the dialog keeps its switch (the oracle's
         // view does too).
-        (select::Ctx::App { id, owner, .. }, Err(error)) => {
+        (select::Ctx::App { id, .. }, Err(error)) => {
             let note = select::Note::SaveFailed {
                 setting: select::Setting::App(id),
                 error: text(error),
             };
-            if let Some(owner) = owner {
-                show_owned_note(app, owner.thread, note, fx);
-            } else {
-                notes(app, [note]);
-            }
+            notes(app, [note]);
         }
         (select::Ctx::App { .. }, Ok(_)) => {}
         // `save_quick_dial`: the slot follows a saved write; a refused one is said, with the

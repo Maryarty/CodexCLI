@@ -20,14 +20,11 @@ use codex_tui_core::app::{AppEv, Intent};
 use codex_tui_core::features::Scope;
 use codex_tui_core::ids::ThreadId;
 use codex_tui_core::screens::select::{
-    Intent as SelectIntent, ModelCompletion, ModelResult, QueuedModelShow, apps, permissions,
-    quick_dials,
+    Intent as SelectIntent, ModelResult, permissions, quick_dials,
 };
 use codex_tui_core::screens::transcript::Intent as TranscriptIntent;
 use codex_tui_core::screens::{ScreenIntent, ScreenThreadIntent, chat};
-use codex_tui_core::threads::queue::{
-    CopyChoice, ModalOperation, ModalReceipt, QueueEvent, QueueOperation, StatusLineChoice,
-};
+use codex_tui_core::threads::queue::{CopyChoice, ModalOperation, QueueEvent};
 
 use crate::app::UiApp;
 use crate::features::InPlace;
@@ -48,10 +45,9 @@ pub struct Presenters {
 /// The result type of each native dialog is the one its issued token accepts.
 enum QueueDialog {
     Copy(AppDialog<CopyChoice>),
-    StatusLine(AppDialog<StatusLineChoice>),
     Permissions(AppDialog<permissions::Selection>),
-    Apps(AppDialog<apps::ModalChoice>),
     Preset(AppDialog<quick_dials::Write>),
+    Model(AppDialog<ModelResult>),
 }
 
 impl QueueDialog {
@@ -65,10 +61,9 @@ impl QueueDialog {
 
         match self {
             Self::Copy(dialog) => open(dialog, active),
-            Self::StatusLine(dialog) => open(dialog, active),
             Self::Permissions(dialog) => open(dialog, active),
-            Self::Apps(dialog) => open(dialog, active),
             Self::Preset(dialog) => open(dialog, active),
+            Self::Model(dialog) => open(dialog, active),
         }
     }
 }
@@ -132,7 +127,7 @@ fn present_shows(app: &mut UiApp, cx: &mut AppCx<'_, '_, UiApp>) {
     for show in shows {
         if let Some(operation) = show.queue_modal {
             if !app.core.queue_modal_visible(&operation) {
-                finish_queue_modal(app, operation.cancelled());
+                finish_queue_modal(app, operation);
             } else if let Some((sheet, options)) =
                 crate::sheets::select::owned(&show.opening, &operation)
             {
@@ -141,7 +136,7 @@ fn present_shows(app: &mut UiApp, cx: &mut AppCx<'_, '_, UiApp>) {
                 };
                 show_queue_modal(app, cx, place, operation, move || sheet.clone(), options);
             } else {
-                finish_queue_modal(app, operation.cancelled());
+                finish_queue_modal(app, operation);
             }
             app.ui.presenters.taken_select = show.seq;
             app.send(AppEv::Intent(Intent::Screen(ScreenIntent::Select(
@@ -149,82 +144,27 @@ fn present_shows(app: &mut UiApp, cx: &mut AppCx<'_, '_, UiApp>) {
             ))));
             continue;
         }
-        let operation = show
-            .queued_model
-            .as_ref()
-            .map(|queued| queued.operation().clone());
-        let admissible = match &show.queued_model {
-            Some(QueuedModelShow::Requested(operation)) => {
-                app.core.session().active.as_ref() == Some(operation.thread())
-            }
-            Some(QueuedModelShow::Withdrawn(_)) => false,
-            None => true,
-        };
-        let opened = if let Some(place) = app.ui.presenter.place().get()
-            && admissible
-        {
-            if let Some(operation) = operation.clone() {
-                if let Some((sheet, options)) =
-                    crate::sheets::select::queued_model(&show.opening, &operation)
-                {
-                    let dialog = cx.show_dialog_from::<ModelResult>(
-                        place,
-                        move |_| sheet.clone(),
-                        options,
-                        move |app, answer, _cx| match answer {
-                            Some(result) => {
-                                app.send(AppEv::Intent(Intent::Screen(ScreenIntent::Select(
-                                    SelectIntent::Settle(ModelCompletion::Queued {
-                                        operation,
-                                        result,
-                                    }),
-                                ))));
-                            }
-                            None => queue_receipt(app, operation, QueueEvent::PickerClosed),
-                        },
-                    );
-                    !dialog.is_closed()
-                } else {
-                    false
-                }
-            } else {
-                let opening = show.opening;
-                let options = crate::sheets::select::shown(&opening).1;
-                let dialog = cx.show_dialog_from::<()>(
-                    place,
-                    move |_| crate::sheets::select::shown(&opening).0,
-                    options,
-                    |_app, _answer, _cx| {},
-                );
-                !dialog.is_closed()
-            }
+        let opened = if let Some(place) = app.ui.presenter.place().get() {
+            let opening = show.opening;
+            let options = crate::sheets::select::shown(&opening).1;
+            let dialog = cx.show_dialog_from::<()>(
+                place,
+                move |_| crate::sheets::select::shown(&opening).0,
+                options,
+                |_app, _answer, _cx| {},
+            );
+            !dialog.is_closed()
         } else {
             false
         };
-        if !opened && operation.is_none() {
+        if !opened {
             return;
         }
         app.ui.presenters.taken_select = show.seq;
         app.send(AppEv::Intent(Intent::Screen(ScreenIntent::Select(
             SelectIntent::Shown(show.seq),
         ))));
-        if let Some(operation) = operation {
-            if opened {
-                queue_receipt(app, operation, QueueEvent::PickerOpened);
-            } else {
-                queue_receipt(app, operation, QueueEvent::PickerClosed);
-            }
-        }
     }
-}
-
-fn queue_receipt(
-    app: &mut UiApp,
-    operation: QueueOperation,
-    receipt: impl FnOnce(QueueOperation) -> QueueEvent,
-) {
-    let thread = operation.thread().clone();
-    thread_queue_event(app, thread, receipt(operation));
 }
 
 fn thread_queue_event(app: &mut UiApp, thread: ThreadId, event: QueueEvent) {
@@ -254,7 +194,7 @@ fn present_wishes(app: &mut UiApp, cx: &mut AppCx<'_, '_, UiApp>) {
         if let Some(operation) = &operation
             && !app.core.queue_modal_visible(operation)
         {
-            finish_queue_modal(app, operation.clone().cancelled());
+            finish_queue_modal(app, operation.clone());
             app.ui.presenters.taken = seq;
             app.send(AppEv::Intent(Intent::WishShown(seq)));
             continue;
@@ -303,7 +243,7 @@ fn present_wishes(app: &mut UiApp, cx: &mut AppCx<'_, '_, UiApp>) {
                 }
             }
         } else if let Some(operation) = operation {
-            finish_queue_modal(app, operation.cancelled());
+            finish_queue_modal(app, operation);
         }
         app.ui.presenters.taken = seq;
         app.send(AppEv::Intent(Intent::WishShown(seq)));
@@ -324,34 +264,34 @@ fn show_queue_modal(
             place,
             move |_| open(),
             options,
-            move |app, answer, _| finish_queue_modal(app, ModalReceipt::Copy(token, answer)),
-        )),
-        ModalOperation::StatusLine(token) => QueueDialog::StatusLine(cx.show_dialog_from(
-            place,
-            move |_| open(),
-            options,
-            move |app, answer, _| finish_queue_modal(app, ModalReceipt::StatusLine(token, answer)),
+            move |app, answer, _| {
+                finish_queue_modal(app, ModalOperation::Copy(token.answered(answer)));
+            },
         )),
         ModalOperation::Permissions(token) => QueueDialog::Permissions(cx.show_dialog_from(
             place,
             move |_| open(),
             options,
-            move |app, answer, _| finish_queue_modal(app, ModalReceipt::Permissions(token, answer)),
-        )),
-        ModalOperation::Apps(token) => QueueDialog::Apps(cx.show_dialog_from(
-            place,
-            move |_| open(),
-            options,
-            move |app, answer, _| finish_queue_modal(app, ModalReceipt::Apps(token, answer)),
+            move |app, answer, _| {
+                finish_queue_modal(app, ModalOperation::Permissions(token.answered(answer)));
+            },
         )),
         ModalOperation::Preset(token) => QueueDialog::Preset(cx.show_dialog_from(
             place,
             move |_| open(),
             options,
-            move |app, answer, _| finish_queue_modal(app, ModalReceipt::Preset(token, answer)),
+            move |app, answer, _| {
+                finish_queue_modal(app, ModalOperation::Preset(token.answered(answer)));
+            },
         )),
-        // the chat page shows the name dialog of `/rename` and finishes its hold itself
-        ModalOperation::Rename(_) => return,
+        ModalOperation::Model(token) => QueueDialog::Model(cx.show_dialog_from(
+            place,
+            move |_| open(),
+            options,
+            move |app, answer, _| {
+                finish_queue_modal(app, ModalOperation::Model(token.answered(answer)));
+            },
+        )),
     };
     if dialog.retain(true) {
         app.ui
@@ -362,7 +302,7 @@ fn show_queue_modal(
     }
 }
 
-fn finish_queue_modal(app: &mut UiApp, receipt: ModalReceipt) {
-    let thread = receipt.thread().clone();
-    thread_queue_event(app, thread, QueueEvent::ModalFinished(receipt));
+fn finish_queue_modal(app: &mut UiApp, operation: ModalOperation) {
+    let thread = operation.thread().clone();
+    thread_queue_event(app, thread, QueueEvent::ModalFinished(operation));
 }
