@@ -20,8 +20,8 @@ use codex_tui_core::commands::SlashCommand;
 use codex_tui_core::ids::ThreadId;
 use codex_tui_core::screens::{ScreenThreadIntent, chat};
 use codex_tui_core::threads::naming::Step;
-use codex_tui_core::threads::{Ran, ThreadModel};
 use codex_tui_core::threads::queue::{ModalOperation, QueueEvent};
+use codex_tui_core::threads::{Ran, ThreadModel};
 
 use super::composer::queue::{self, DeferredLine};
 use super::session_page::ChatState;
