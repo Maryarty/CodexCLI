@@ -1494,9 +1494,13 @@ impl CodexApp {
 
     /// The model of a thread this process holds.
     /// A native dialog can keep its keys while its original visit and connection are current.
+    /// The model picker goes while the default provider is written (`dismiss_stale_model_picker`).
     pub fn queue_modal_visible(&self, operation: &crate::threads::queue::ModalOperation) -> bool {
         let thread = operation.thread();
-        self.session.active.as_ref() == Some(thread)
+        let provider_blocks = matches!(operation, crate::threads::queue::ModalOperation::Model(_))
+            && self.screens.select.catalog.unavailable().is_some();
+        !provider_blocks
+            && self.session.active.as_ref() == Some(thread)
             && self.threads.get(thread).is_some_and(|model| {
                 crate::threads::queue::modal_is_visible(
                     model,

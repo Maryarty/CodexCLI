@@ -15,6 +15,7 @@ use crate::features::{ChatFacts, Connection, FeatureStates, Out, Refusal};
 use crate::ids::{BackendId, ThreadId};
 use crate::rpc::{Address, Answer, RpcError};
 use crate::screens::chat::{facts, plan_mode::PromptPriority};
+use crate::screens::select::ModelResult;
 use crate::screens::status::RateRead;
 use crate::screens::{ScreenThreadIntent, chat};
 use crate::threads::queue::{
@@ -402,6 +403,23 @@ pub(super) fn finish_queue_modal(
                 return Ok(());
             }
             ModalOperation::Preset(token)
+        }
+        ModalOperation::Model(token) => {
+            let (token, choice) = token.into_choice();
+            match choice {
+                Some(ModelResult::Picked(selection)) if current => {
+                    let operation = ModalOperation::Model(token.clone());
+                    queue_event(app, thread, QueueEvent::applying_modal(operation), fx);
+                    super::select::apply_owned_model(app, token, selection, fx);
+                    return Ok(());
+                }
+                Some(ModelResult::GaveUp(why)) => {
+                    let operation = ModalOperation::Model(token.clone());
+                    super::select::model_gave_up(app, &operation, why, fx);
+                }
+                _ => {}
+            }
+            ModalOperation::Model(token)
         }
     };
     queue_event(app, thread, QueueEvent::ModalFinished(operation), fx);

@@ -4,7 +4,7 @@
 use super::QueueOperation;
 use crate::app::effects::CopyFormat;
 use crate::ids::ThreadId;
-use crate::screens::select::{permissions, quick_dials};
+use crate::screens::select::{ModelResult, permissions, quick_dials};
 
 /// A picker can choose a clipboard value. The thread and destination belong to its owner.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -38,6 +38,7 @@ pub enum ModalKind {
     Copy,
     Permissions,
     Preset,
+    Model,
 }
 
 /// An operation issued by the queue owner. `C` fixes the result type of the native dialog, which
@@ -81,6 +82,7 @@ pub enum ModalOperation {
     Copy(ModalToken<CopyChoice>),
     Permissions(ModalToken<permissions::Selection>),
     Preset(ModalToken<quick_dials::Write>),
+    Model(ModalToken<ModelResult>),
 }
 
 impl ModalOperation {
@@ -89,6 +91,7 @@ impl ModalOperation {
             ModalKind::Copy => Self::Copy(ModalToken::new(operation)),
             ModalKind::Permissions => Self::Permissions(ModalToken::new(operation)),
             ModalKind::Preset => Self::Preset(ModalToken::new(operation)),
+            ModalKind::Model => Self::Model(ModalToken::new(operation)),
         }
     }
 
@@ -101,6 +104,7 @@ impl ModalOperation {
             Self::Copy(token) => &token.operation,
             Self::Permissions(token) => &token.operation,
             Self::Preset(token) => &token.operation,
+            Self::Model(token) => &token.operation,
         }
     }
 
@@ -109,6 +113,7 @@ impl ModalOperation {
             Self::Copy(_) => ModalKind::Copy,
             Self::Permissions(_) => ModalKind::Permissions,
             Self::Preset(_) => ModalKind::Preset,
+            Self::Model(_) => ModalKind::Model,
         }
     }
 }

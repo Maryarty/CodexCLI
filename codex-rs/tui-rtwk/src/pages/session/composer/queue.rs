@@ -124,10 +124,8 @@ pub(in crate::pages::session) fn scope_select(
         return intent;
     };
     let dialog = match intent {
-        select::Intent::OpenModels(mut request) if issued.is_some() => {
-            request.operation = issued.cloned();
-            *ran = None;
-            return select::Intent::OpenModels(request);
+        select::Intent::OpenModels(current) if issued.is_some() => {
+            select::QueueDialog::Model(*current)
         }
         select::Intent::OpenPermissions(current) => select::QueueDialog::Permissions(current),
         other => return other,

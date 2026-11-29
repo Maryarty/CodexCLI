@@ -62,23 +62,8 @@ pub struct Show {
     /// Numbers the shows in the order they were made; what a presenter says it showed.
     pub seq: u64,
     pub opening: Opening,
-    /// Only the queued model picker carries a continuation back to the thread owner.
-    pub queued_model: Option<QueuedModelShow>,
+    /// The queue's hold of the dialog this show opens, when a queued command asked for it.
     pub queue_modal: Option<ModalOperation>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum QueuedModelShow {
-    Requested(QueueOperation),
-    Withdrawn(QueueOperation),
-}
-
-impl QueuedModelShow {
-    pub fn operation(&self) -> &QueueOperation {
-        match self {
-            Self::Requested(operation) | Self::Withdrawn(operation) => operation,
-        }
-    }
 }
 
 /// What a show opens.
@@ -121,28 +106,14 @@ pub struct Shows {
 
 impl Shows {
     fn push(&mut self, opening: Opening) {
-        self.push_show(opening, None, None);
+        self.push_modal(opening, None);
     }
 
-    fn push_owned(&mut self, opening: Opening, operation: Option<QueueOperation>) {
-        self.push_show(opening, operation, None);
-    }
-
-    pub(crate) fn push_modal(&mut self, opening: Opening, modal: Option<ModalOperation>) {
-        self.push_show(opening, None, modal);
-    }
-
-    fn push_show(
-        &mut self,
-        opening: Opening,
-        operation: Option<QueueOperation>,
-        queue_modal: Option<ModalOperation>,
-    ) {
+    pub(crate) fn push_modal(&mut self, opening: Opening, queue_modal: Option<ModalOperation>) {
         self.seq += 1;
         self.queue.push_back(Show {
             seq: self.seq,
             opening,
-            queued_model: operation.map(QueuedModelShow::Requested),
             queue_modal,
         });
     }
@@ -153,18 +124,11 @@ impl Shows {
     }
 
     /// The shows of the `/model` family not shown yet are given up (a provider write came first).
+    /// One that holds the queue stays for the presenter, which releases the hold: the dialog is
+    /// not visible while the provider is written (`CodexApp::queue_modal_visible`).
     fn forget_models(&mut self) {
-        self.queue.retain_mut(|show| {
-            if !matches!(show.opening, Opening::Models(_)) {
-                return true;
-            }
-            if let Some(QueuedModelShow::Requested(operation)) = &show.queued_model {
-                show.queued_model = Some(QueuedModelShow::Withdrawn(operation.clone()));
-            }
-            // The presenter must settle an owned show it has not already mounted. If it
-            // is mounted, the picker sees the provider change and its own close settles.
-            show.queued_model.is_some()
-        });
+        self.queue
+            .retain(|show| !matches!(show.opening, Opening::Models(_)) || show.queue_modal.is_some());
     }
 
     /// The shows still to show, oldest first.
@@ -633,6 +597,7 @@ impl Model {
                 self.open_permissions_modal(current, Some(operation))
             }
             QueueDialog::Preset { gate, open } => self.open_quick(gate, open, Some(operation)),
+            QueueDialog::Model(current) => self.open_models(current, Some(operation)),
         }
     }
 
@@ -651,7 +616,7 @@ impl Model {
 
     /// `open_model_popup_with_presets`: the quick menu, or a note when the
     /// catalog has nothing to offer.
-    fn open_models(&mut self, current: Current, operation: Option<QueueOperation>) {
+    fn open_models(&mut self, current: Current, modal: Option<ModalOperation>) {
         if let Some(why) = self.catalog.unavailable() {
             self.notes.push(Note::ModelPickerUnavailable(why));
             return;
@@ -671,7 +636,7 @@ impl Model {
             }
             menu
         };
-        self.shows.push_owned(Opening::Models(menu), operation);
+        self.shows.push_modal(Opening::Models(menu), modal);
     }
 
     /// A catalog arrived (the startup one, or the answer of a request): a
@@ -761,13 +726,6 @@ pub enum Ev {
     AppSwitched { id: String, enabled: bool },
 }
 
-/// A model request may belong to one issued command of a thread's queue.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ModelOpen {
-    pub operation: Option<QueueOperation>,
-    pub current: Current,
-}
-
 /// A result returned when a model sheet closes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ModelResult {
@@ -782,12 +740,9 @@ pub enum ModelCompletion {
         selection: Selection,
         scope: Option<models::Scope>,
     },
-    Queued {
-        operation: QueueOperation,
-        result: ModelResult,
-    },
-    QueuedPageGaveUp {
-        operation: QueueOperation,
+    /// A page of a dialog the queue holds left while another page remains.
+    PageGaveUp {
+        operation: ModalOperation,
         why: GaveUp,
     },
 }
@@ -803,12 +758,12 @@ pub(crate) fn model_picker_note(why: GaveUp) -> Note {
 /// A queued model pick may have a config write in addition to its thread update.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum QueuedModelWrite {
-    Applying(QueueOperation),
-    SavingDefault(QueueOperation),
+    Applying(ModalOperation),
+    SavingDefault(ModalOperation),
 }
 
 impl QueuedModelWrite {
-    pub(crate) fn operation(&self) -> &QueueOperation {
+    pub(crate) fn operation(&self) -> &ModalOperation {
         match self {
             Self::Applying(operation) | Self::SavingDefault(operation) => operation,
         }
@@ -823,6 +778,8 @@ pub enum QueueDialog {
         gate: quick_dials::Gate,
         open: quick_dials::Open,
     },
+    /// `/model` of a queued command.
+    Model(Current),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -844,7 +801,7 @@ pub enum Intent {
     /// `/model`: the quick menu on the catalog held (`Loading models…` while
     /// it is empty), and the catalog is asked for again: the request is
     /// `Catalog::pending`.
-    OpenModels(Box<ModelOpen>),
+    OpenModels(Box<Current>),
     /// A model sheet settled on a choice or an owned picker reported its result.
     Settle(ModelCompletion),
     /// An inline model sheet gave up because its models failed to load or there were no choices.
@@ -946,10 +903,7 @@ impl Intent {
     }
 
     pub fn open_models(current: Current) -> Self {
-        Self::OpenModels(Box::new(ModelOpen {
-            operation: None,
-            current,
-        }))
+        Self::OpenModels(Box::new(current))
     }
 
     pub fn settle(selection: Selection) -> Self {
@@ -1062,10 +1016,7 @@ pub fn apply_intent(model: &mut Model, intent: Intent, fx: &mut AppFx) {
         Intent::Confirm(confirm) => model.shows.push(Opening::Confirm(confirm)),
         Intent::Confirmed(confirm) => model.picked.push(Picked::Confirmed(confirm)),
         Intent::Shown(seq) => model.shows.shown(seq),
-        Intent::OpenModels(request) => {
-            let ModelOpen { operation, current } = *request;
-            model.open_models(current, operation);
-        }
+        Intent::OpenModels(current) => model.open_models(*current, None),
         Intent::Settle(ModelCompletion::Inline { selection, .. }) => {
             model.picked.push(Picked::Selection(selection))
         }
@@ -1279,7 +1230,7 @@ pub enum Ctx {
     Settings {
         setting: Setting,
         then: Option<Note>,
-        operation: Option<QueueOperation>,
+        operation: Option<ModalOperation>,
     },
     /// The settings request of a typed permissions dialog.
     OwnedPermissionWrite {
