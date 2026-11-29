@@ -3590,7 +3590,7 @@ mod text_contract {
             Item::Decision(Decided::Permissions(Grant::Session)),
             Item::Review(ReviewLine::NoDenials),
         ];
-        for width in [80, 12] {
+        for width in [80, 44, 30, 12] {
             use codex_tui_core::app::AppEv;
             use codex_tui_rtwk::pages::session::cells::status::StatusCell;
             let mut h = crate::common::start_driven_clipping(false, width, 60);
@@ -3605,10 +3605,17 @@ mod text_contract {
                     .find(|element| tree.widget(*element).is::<StatusCell>())
                     .expect("status cell");
             let render = tree.render_object_of(cell).expect("status render");
+            let nodes = rendered_nodes(tree.render_tree(), render);
             assert_eq!(
                 model_nodes(&status, width, false, false),
-                rendered_nodes(tree.render_tree(), render),
+                nodes,
                 "status width={width}"
+            );
+            // the limit's bar is a span of its row's text, as the oracle's: selected and copied
+            assert_eq!(
+                nodes.iter().any(|node| node.contains("[██")),
+                width == 80,
+                "bar width={width}: {nodes:?}"
             );
             for item in &items {
                 assert_eq!(
