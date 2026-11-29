@@ -210,6 +210,35 @@ fn queued_model_picker_waits_for_the_settings_acknowledgement() {
     }
 }
 
+// port test of oracle behaviour (chatwidget/slash_dispatch.rs:377, `defer_input_until_settings_applied`)
+#[test]
+fn typed_model_picker_holds_the_queue_until_cancel_or_the_settings_acknowledgement() {
+    for choose in [false, true] {
+        let mut s = running_with_model_picker_catalog();
+        s.type_text("after the model picker").keys("tab");
+        let settings = s.hold_request("thread/settings/update");
+        s.type_text("/model").keys("enter");
+        s.assert_contains("Select Model and Effort");
+        s.feed(DONE);
+        s.assert_contains("Select Model and Effort");
+        s.assert_no_turn();
+        if !choose {
+            s.keys("esc");
+            s.assert_absent("Select Model and Effort");
+            s.assert_turn_texts(&["after the model picker"]);
+            continue;
+        }
+        s.keys("enter").keys("enter");
+        s.assert_absent("Select Model and Effort");
+        s.assert_thread_model_patch("thread-1", "gpt-5.5");
+        s.assert_no_turn();
+        s.feed(r#"{"step":"lagged","skipped":1}"#);
+        s.assert_no_turn();
+        s.release(&settings);
+        s.assert_turn_texts(&["after the model picker"]);
+    }
+}
+
 #[test]
 fn queued_model_picker_keeps_late_result_notes_in_the_original_thread() {
     let mut s = running_with_model_picker_catalog();
