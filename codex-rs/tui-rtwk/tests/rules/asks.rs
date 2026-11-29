@@ -161,7 +161,11 @@ fn queued_modal_results_keep_their_issued_types() {
         !variants.contains("FeatureIntent"),
         "terminal modal results must carry only their domain choice"
     );
-    for line in variants.lines().map(str::trim).filter(|line| !line.is_empty()) {
+    for line in variants
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+    {
         assert!(
             line.contains("(ModalToken<") && line.ends_with(">),"),
             "a modal operation variant holds exactly its typed token: {line}"

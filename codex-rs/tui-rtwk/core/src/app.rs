@@ -1719,6 +1719,7 @@ impl CodexApp {
             features::reconnect_images(self, ingress.backend, &mut fx);
             host_asks::transport_replaced(self, ingress.backend, &mut fx);
             if ingress.backend == BackendId::default() {
+                select::event(self, screens::select::Ev::TransportReplaced, &mut fx);
                 read_session(self, &mut fx);
             }
             finish_apply(self, false, &mut fx);

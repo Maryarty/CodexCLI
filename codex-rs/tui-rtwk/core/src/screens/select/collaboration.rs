@@ -91,7 +91,9 @@ pub enum Change {
     PlanEffort {
         effort: Option<ReasoningEffort>,
         scope: ReasoningScope,
-        operation: Option<ModalOperation>,
+        /// The queued `/model` pick whose hold waits for this write (boxed: `ThreadIntent`
+        /// stays small).
+        operation: Option<Box<ModalOperation>>,
     },
 }
 

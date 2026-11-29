@@ -3271,7 +3271,7 @@ fn apply_ev(model: &mut ThreadModel, ev: ThreadEv, fx: &mut ThreadFx<'_>) {
                     };
                     screens::apply_reply(&mut model.slots, ctx, result, fx);
                     if let Some(operation) = operation {
-                        finish_plan_effort_pick(model, operation, fx);
+                        finish_plan_effort_pick(model, *operation, fx);
                     }
                 }
                 (ThreadCtx::Feature(ctx), Answer::Feature(reply)) => {

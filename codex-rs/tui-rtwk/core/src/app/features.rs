@@ -18,9 +18,7 @@ use crate::screens::chat::{facts, plan_mode::PromptPriority};
 use crate::screens::select::ModelResult;
 use crate::screens::status::RateRead;
 use crate::screens::{ScreenThreadIntent, chat};
-use crate::threads::queue::{
-    self, ModalKind, ModalOperation, QueueEvent, QueueOperation,
-};
+use crate::threads::queue::{self, ModalKind, ModalOperation, QueueEvent, QueueOperation};
 use crate::threads::{Note, NoteKey, ThreadEv};
 use codex_app_server_protocol::{ErrorNotification, ServerNotification, ServerRequest};
 
@@ -410,7 +408,7 @@ pub(super) fn finish_queue_modal(
                 Some(ModelResult::Picked(selection)) if current => {
                     let operation = ModalOperation::Model(token.clone());
                     queue_event(app, thread, QueueEvent::applying_modal(operation), fx);
-                    super::select::apply_owned_model(app, token, selection, fx);
+                    super::select::apply_owned_model(app, token, *selection, fx);
                     return Ok(());
                 }
                 Some(ModelResult::GaveUp(why)) => {

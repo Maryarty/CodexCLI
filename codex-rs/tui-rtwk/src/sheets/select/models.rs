@@ -157,7 +157,7 @@ fn finish(
     match completion {
         Completion::Intent => {
             let intent = match result {
-                ModelResult::Picked(selection) => Intent::settle_model(selection, scope.cloned()),
+                ModelResult::Picked(selection) => Intent::settle_model(*selection, scope.cloned()),
                 ModelResult::GaveUp(why) => Intent::GiveUp(why),
             };
             say(cx, intent);
@@ -192,7 +192,7 @@ impl PageState {
                     cx,
                     &completion,
                     w.menu.scope(),
-                    ModelResult::Picked(selection),
+                    ModelResult::Picked(Box::new(selection)),
                 );
             }
             // The plan scope question stands alone: every page under it goes.

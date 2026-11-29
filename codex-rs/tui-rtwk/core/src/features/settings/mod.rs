@@ -100,10 +100,7 @@ pub enum Wish {
     /// The dialog of this kind has its catalogue now (`Intent::Open` built it, or the server's
     /// answer did): the presenter shows its sheet. The keymap editor opens on its inspector
     /// when `inspect` says so.
-    Show {
-        which: Which,
-        inspect: bool,
-    },
+    Show { which: Which, inspect: bool },
     /// The captured key cannot be bound: the keymap with it does not resolve (the conflict
     /// sheet: pick another key, or cancel).
     KeymapConflict {
@@ -468,10 +465,7 @@ impl State {
     /// The dialog of kind `which` has its catalogue: its sheet is wished for (ADR-013), once.
     fn show(&mut self, which: Which, inspect: bool, cx: &mut AppCx<'_>) {
         let scope = cx.view().active().cloned().unwrap_or_default();
-        cx.wish(
-            scope,
-            Wish::Show { which, inspect },
-        );
+        cx.wish(scope, Wish::Show { which, inspect });
     }
 
     /// `/experimental`: the dialog opens loading and the first page is asked for the active

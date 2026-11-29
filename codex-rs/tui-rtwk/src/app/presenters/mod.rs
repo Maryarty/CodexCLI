@@ -19,7 +19,9 @@ use rtwk::overlay::DialogOptions;
 use codex_tui_core::app::{AppEv, Intent};
 use codex_tui_core::features::Scope;
 use codex_tui_core::ids::ThreadId;
-use codex_tui_core::screens::select::{Intent as SelectIntent, ModelResult, permissions, quick_dials};
+use codex_tui_core::screens::select::{
+    Intent as SelectIntent, ModelResult, permissions, quick_dials,
+};
 use codex_tui_core::screens::transcript::Intent as TranscriptIntent;
 use codex_tui_core::screens::{ScreenIntent, ScreenThreadIntent, chat};
 use codex_tui_core::threads::queue::{CopyChoice, ModalOperation, QueueEvent};

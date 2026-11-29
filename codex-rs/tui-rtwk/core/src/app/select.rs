@@ -827,7 +827,7 @@ fn plan_effort(
     let intent = ScreenThreadIntent::Chat(chat::ThreadIntent::SetMask(Change::PlanEffort {
         effort,
         scope,
-        operation,
+        operation: operation.map(Box::new),
     }));
     super::apply_thread(app, thread, ThreadEv::ScreenIntent(intent), fx);
 }

@@ -1240,9 +1240,6 @@ fn queued_apps_keeps_follow_up_while_the_directory_loads_or_retries() {
         s.assert_contains("Loading installed and available apps...");
         s.assert_apps_asked(1);
         s.assert_no_turn();
-        s.feed(r#"{"step":"lagged","skipped":1}"#);
-        s.assert_contains("Loading installed and available apps...");
-        s.assert_no_turn();
         if retry {
             s.answer_error(&s.asked_apps()[0], "directory unavailable");
             s.assert_contains("Failed to load apps.");

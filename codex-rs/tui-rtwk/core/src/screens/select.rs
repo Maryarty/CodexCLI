@@ -127,8 +127,9 @@ impl Shows {
     /// One that holds the queue stays for the presenter, which releases the hold: the dialog is
     /// not visible while the provider is written (`CodexApp::queue_modal_visible`).
     fn forget_models(&mut self) {
-        self.queue
-            .retain(|show| !matches!(show.opening, Opening::Models(_)) || show.queue_modal.is_some());
+        self.queue.retain(|show| {
+            !matches!(show.opening, Opening::Models(_)) || show.queue_modal.is_some()
+        });
     }
 
     /// The shows still to show, oldest first.
@@ -684,6 +685,9 @@ pub enum Ev {
     /// the answer in flight is no longer wanted and the menus that waited on
     /// it or showed it go (`Profiles::scope` tells them).
     ScopeChanged,
+    /// The connection was replaced: the directory of the old one is not trusted, and the sheet
+    /// that shows it ends (`Apps::scope`), whoever opened it.
+    TransportReplaced,
     /// The answer of the `model/list` request `request` (`Catalog::pending`).
     Fetched {
         request: u64,
@@ -729,7 +733,8 @@ pub enum Ev {
 /// A result returned when a model sheet closes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ModelResult {
-    Picked(Selection),
+    /// Boxed: the result rides in the queue's `ModalOperation`, which every thread intent carries.
+    Picked(Box<Selection>),
     GaveUp(GaveUp),
 }
 
@@ -984,6 +989,7 @@ fn apply_ev(model: &mut Model, ev: Ev, fx: &mut AppFx) {
             model.apps.invalidate();
             model.worktree.rescope();
         }
+        Ev::TransportReplaced => model.apps.invalidate(),
         Ev::AppsLoaded { request, result } => {
             model.apps.loaded(request, result);
         }
@@ -1245,7 +1251,10 @@ pub enum Ctx {
     },
     PlanWrite(Box<collaboration::PlanWrite>),
     /// The write of an app's switch: the directory takes it once it is saved.
-    App { id: String, enabled: bool },
+    App {
+        id: String,
+        enabled: bool,
+    },
     /// The write of a preset: the slot follows once it is saved.
     Preset {
         slot: u8,

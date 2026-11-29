@@ -714,7 +714,7 @@ impl ThreadPart {
         &mut self,
         effort: Option<ReasoningEffort>,
         scope: collaboration::ReasoningScope,
-        operation: Option<crate::threads::queue::ModalOperation>,
+        operation: Option<Box<crate::threads::queue::ModalOperation>>,
         fx: &mut ThreadFx<'_>,
     ) {
         use codex_protocol::config_types::ModeKind;
@@ -1264,7 +1264,7 @@ pub enum Ctx {
     PlanEffort {
         update: u64,
         session_override: Option<ReasoningEffort>,
-        operation: Option<crate::threads::queue::ModalOperation>,
+        operation: Option<Box<crate::threads::queue::ModalOperation>>,
     },
     ApprovePlan,
     Compact,
