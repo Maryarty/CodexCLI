@@ -5,6 +5,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
+use rtwk::editing::{KeyCx, TextEditingController};
 use rtwk::focus::KeyPress;
 use rtwk::prelude::{KeyCode, Mods};
 use rtwk_core::input::{KeyEvent, KeyKind};
@@ -226,6 +227,23 @@ pub fn is_ctrl_c(key: &KeyPress) -> bool {
     key.code == KeyCode::Char
         && (key.ch == Some('c') || key.layout_char() == Some('c'))
         && key.mods == Mods::CTRL
+}
+
+/// Ctrl+Z: the key typed, or the key it is on a US layout. The terminal's job control: the oracle
+/// stops the process on it before any view reads a key (`tui/event_stream.rs`), so no view takes
+/// it, whatever it is doing and whatever the text field it is in would make of it (undo).
+pub fn is_suspend(key: &KeyPress) -> bool {
+    key.code == KeyCode::Char
+        && (key.ch == Some('z') || key.layout_char() == Some('z'))
+        && key.mods == Mods::CTRL
+}
+
+/// `handler` as a door of `EditingKeys` that leaves Ctrl+Z ([`is_suspend`]) to the one at the
+/// root (`app::terminal_effects`), which stops the app: every door of a field is made with it.
+pub fn yielding(
+    handler: impl Fn(&TextEditingController, &KeyPress, KeyCx) -> bool + 'static,
+) -> impl Fn(&TextEditingController, &KeyPress, KeyCx) -> bool + 'static {
+    move |c, key, kcx| !is_suspend(key) && handler(c, key, kcx)
 }
 
 /// The code of a key press as the inspector's raw event names it.

@@ -1254,10 +1254,10 @@ impl State for ComposerState {
         let owner = w.plain.as_ref().and_then(|look| look.keys.clone());
         let keys = |child: AnyWidget| -> AnyWidget {
             EditingKeys::new(
-                move |c, key, kcx| {
+                crate::keymap::press::yielding(move |c, key, kcx| {
                     owner.as_ref().is_some_and(|take| take(c, key, kcx))
                         || editing::take_key(&data, c, key, kcx)
-                },
+                }),
                 child,
             )
             .controller(c.clone())

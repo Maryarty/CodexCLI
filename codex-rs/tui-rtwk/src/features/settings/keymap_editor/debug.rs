@@ -101,9 +101,7 @@ impl InspectorState {
         });
         let stroke = stroke_of(key);
         self.report = Some(Report {
-            detected: stroke
-                .as_ref()
-                .map_or_else(|| raw_of(key, s), stroke_label),
+            detected: stroke.as_ref().map_or_else(|| raw_of(key, s), stroke_label),
             config_key: press::spec_of(key).map_err(|refusal| refusal_words(refusal, s)),
             raw: raw_of(key, s),
             matches: stroke
@@ -120,6 +118,10 @@ impl State for InspectorState {
     fn init_state(&mut self, _: &Inspector, cx: &mut Cx<'_, Self>) {
         let send = cx.local_sender();
         self.node.set_on_key_event(Some(Rc::new(move |_, key| {
+            // the app stops on Ctrl+Z before any view reads it (the oracle's event stream)
+            if press::is_suspend(&key) {
+                return KeyEventResult::Ignored;
+            }
             send(Msg::Key(key));
             KeyEventResult::Handled
         })));

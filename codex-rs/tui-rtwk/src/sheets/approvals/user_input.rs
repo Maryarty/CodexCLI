@@ -707,8 +707,11 @@ impl UserInputViewState {
                     .autofocus(self.notes_focus)
                     .on_submitted(cx.map(Msg::Submitted))
                     .on_changed(cx.map(|_: Rc<str>| Msg::Edited));
-                let field = EditingKeys::new(move |notes, key, _| take(notes, key), field)
-                    .controller(state.notes.clone());
+                let field = EditingKeys::new(
+                    crate::keymap::press::yielding(move |notes, key, _| take(notes, key)),
+                    field,
+                )
+                .controller(state.notes.clone());
                 Row::new()
                     .child(Padding::new(
                         EdgeInsets::only(0, 0, 1, 0),
