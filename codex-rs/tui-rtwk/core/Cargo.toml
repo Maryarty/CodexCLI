@@ -26,6 +26,9 @@ serde_json = "1"
 # `validate_external_url` of the app link requests (oracle `bottom_pane/app_link_view.rs`): the
 # oracle parses the link with this crate, and a hand parser would differ at the edges.
 url = "2"
+# `fs/readFile` answers its bytes as standard base64 (oracle `app_server_session/fs.rs`, the same
+# engine); pure, no IO.
+base64 = "0.22.1"
 
 [dev-dependencies]
 pretty_assertions = "1.4.1"

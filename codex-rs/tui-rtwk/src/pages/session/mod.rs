@@ -43,6 +43,7 @@ use crate::app::debug::EntryOpen;
 use crate::app::debug::seeded::Seeded;
 
 mod side_pane;
+pub(crate) use side_pane::open_document;
 mod side_tabs;
 pub mod strings;
 

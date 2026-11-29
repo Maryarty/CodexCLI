@@ -56,6 +56,8 @@ pub(super) fn view(
     selected: Option<&ThreadId>,
     children: &[ThreadId],
     names: &[Option<Str>],
+    docs: &[(u64, Str)],
+    viewing: Option<u64>,
 ) -> AnyWidget {
     let words = super::strings::of(cx);
     let mut items = Row::new().main_axis_size(MainAxisSize::Min);
@@ -111,6 +113,45 @@ pub(super) fn view(
                     .child(close),
             );
         items = items.child(AnyWidget::from(item).with_key(Key::value(child.clone())));
+    }
+    for (id, name) in docs {
+        let id = *id;
+        let label = name.clone();
+        let selected = viewing == Some(id);
+        let select = Pressable::new(move |cx, _| {
+            let theme = Theme::of(cx);
+            let style = if selected {
+                &theme.selection
+            } else {
+                &theme.primary
+            };
+            BoxWidget::new()
+                .padding(EdgeInsets::x(1))
+                .child(Text::line(label.clone()).style(style.clone()))
+                .into()
+        })
+        .can_request_focus(false)
+        .behavior(HitTestBehavior::Opaque)
+        .on_tap(cx.map(move |_| Msg::SelectDocument(id)));
+        let close = Button::new(words.side_close_tab_symbol)
+            .can_request_focus(false)
+            .on_pressed(cx.map(move |()| Msg::CloseDocument(id)));
+        let item = Listener::new()
+            .behavior(HitTestBehavior::Translucent)
+            .on_pointer_down(cx.map(move |event: PointerEvent| {
+                if event.button == 1 {
+                    Msg::CloseDocument(id)
+                } else {
+                    Msg::Ignore
+                }
+            }))
+            .child(
+                Row::new()
+                    .main_axis_size(MainAxisSize::Min)
+                    .child(select)
+                    .child(close),
+            );
+        items = items.child(AnyWidget::from(item).with_key(Key::value(("document", id))));
     }
     let list = SingleChildScrollView::new(items)
         .scroll_direction(Axis::Horizontal)

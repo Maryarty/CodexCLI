@@ -1,6 +1,7 @@
 //! The two retained chats share the workspace. The model's active thread
 //! owns input while the other pane keeps its transcript and draft mounted.
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use codex_tui_core::features::FeatureStates;
@@ -29,7 +30,7 @@ use rtwk::semantics::{Semantics, SemanticsRole};
 use rtwk::style::Theme;
 use rtwk::widgets::Text;
 use rtwk::{
-    AnyWidget, Cx, GlobalKey, Handler, LayoutBuilder, Rebuild, State, StatefulWidget, Str,
+    AnyWidget, Cx, GlobalKey, Handler, Key, LayoutBuilder, Rebuild, State, StatefulWidget, Str,
     impl_widget,
 };
 use rtwk_core::input::InputEvent;
@@ -46,6 +47,7 @@ use super::side_tabs::{self, tab_name};
 
 mod chooser;
 use super::{Presentation, session_page::Chat};
+pub(crate) use features::DocumentOpen as Open;
 
 const SPLIT_AT: i32 = 100;
 const PARENT_MIN: i32 = 63;
@@ -83,6 +85,7 @@ pub(super) struct Dock {
     active: ThreadId,
     preferred_width: Option<u8>,
     saved: Option<features::SavedChats>,
+    cwd: Rc<str>,
 }
 
 impl Dock {
@@ -123,6 +126,15 @@ impl Dock {
             active: active.clone(),
             preferred_width: settings.sidebar_width_percent,
             saved: side.saved(parent).cloned(),
+            cwd: Rc::from(
+                app.core
+                    .thread(parent)?
+                    .screen_slots()
+                    .chat
+                    .cwd
+                    .as_deref()
+                    .unwrap_or("."),
+            ),
         })
     }
 
@@ -182,6 +194,11 @@ pub(super) struct DockState {
     resize: Option<Resize>,
     resize_focus: FocusNode,
     close_pending: Option<PendingClose>,
+    docs: Vec<features::DocumentTab>,
+    viewed_doc: Option<u64>,
+    /// The tab the last build showed.
+    shown_doc: Cell<Option<u64>>,
+    doc_next: u64,
 }
 
 #[derive(Clone, Copy)]
@@ -202,6 +219,11 @@ pub enum Msg {
     DismissChooser,
     Choose(chooser::SideChoice, bool),
     Archive(ThreadId),
+    OpenDocument(Rc<Open>),
+    SelectDocument(u64),
+    CloseDocument(u64),
+    /// A link tapped in a Markdown document: opened as one of a transcript is.
+    OpenLink(ThreadId, String),
     SelectTab(ThreadId),
     StepTab(i32),
     StepFocusedTab(i32),
@@ -353,6 +375,25 @@ pub(super) fn take<S>(cx: &mut Cx<'_, S>, message: Msg) {
     }
 }
 
+/// A link of a transcript names a file: the dock opens it as a document tab when this chat has a
+/// dock. False: no dock, and the link goes where links went.
+pub(crate) fn open_document<S>(cx: &mut Cx<'_, S>, thread: ThreadId, destination: &str) -> bool {
+    let Some(commands) = Provider::<Commands>::maybe_of(cx, false) else {
+        return false;
+    };
+    let Some(open) = Open::link(thread, destination) else {
+        return false;
+    };
+    cx.emit(&commands.0, Msg::OpenDocument(Rc::new(open)));
+    true
+}
+
+/// A document tab as the dock's content: Esc closes it and a link of its Markdown opens as one of
+/// a transcript does.
+fn document(cx: &mut Cx<'_, DockState>, tab: &features::DocumentTab, cwd: &str) -> AnyWidget {
+    features::document_view(cx, tab, cwd, Msg::CloseDocument(tab.id), Msg::OpenLink)
+}
+
 pub(super) fn interrupt_side<S>(cx: &mut Cx<'_, S>) -> bool {
     let Some(commands) = Provider::<Commands>::maybe_of(cx, false) else {
         return false;
@@ -391,6 +432,10 @@ impl StatefulWidget for Dock {
             resize: None,
             resize_focus: FocusNode::new(),
             close_pending: None,
+            docs: Vec::new(),
+            viewed_doc: None,
+            shown_doc: Cell::new(None),
+            doc_next: 0,
         }
     }
 }
@@ -403,7 +448,7 @@ impl DockState {
     }
 
     fn docked(&self, w: &Dock) -> bool {
-        self.wide() && (w.child.is_some() || self.chooser.is_some())
+        self.wide() && (w.child.is_some() || self.chooser.is_some() || self.viewed_doc.is_some())
     }
 
     fn focus_after_frame(cx: &mut Cx<'_, Self>, focus: FocusNode) {
@@ -432,6 +477,7 @@ impl DockState {
         }
         self.hidden = false;
         self.zoom = None;
+        self.viewed_doc = None;
         let chooser = chooser::ChooserControls::new(w.child.as_ref().map(|child| child.model.id()));
         if w.on_child() {
             Self::focus(cx, &w.parent, &w.active);
@@ -609,13 +655,67 @@ impl State for DockState {
                     Self::focus(cx, w.active_pane(), &w.active);
                 }
             }
+            Msg::OpenDocument(open) => {
+                self.hidden = false;
+                self.zoom = None;
+                self.chooser = None;
+                let at = self.docs.iter().position(|tab| {
+                    tab.source.thread == open.thread && tab.source.path == open.file.path
+                });
+                let tab = if let Some(at) = at {
+                    // A file whose read failed is read again from the start (the oracle drops the
+                    // failed document and opens it anew).
+                    if features::document_failed(cx, &self.docs[at].source) {
+                        self.doc_next += 1;
+                        self.docs[at].read_again(self.doc_next);
+                    }
+                    let tab = &mut self.docs[at];
+                    tab.open(open.file.location);
+                    tab.clone()
+                } else {
+                    self.doc_next += 1;
+                    let tab = features::DocumentTab::new(self.doc_next, &open);
+                    self.docs.push(tab.clone());
+                    tab
+                };
+                self.viewed_doc = Some(tab.id);
+                Self::focus_after_frame(cx, tab.focus);
+            }
+            Msg::SelectDocument(id) if self.docs.iter().any(|tab| tab.id == id) => {
+                self.hidden = false;
+                self.chooser = None;
+                self.viewed_doc = Some(id);
+                if let Some(tab) = self.docs.iter().find(|tab| tab.id == id) {
+                    tab.settled.set(false);
+                    Self::focus_after_frame(cx, tab.focus.clone());
+                }
+            }
+            Msg::OpenLink(thread, url) => {
+                if let Some(open) = Open::link(thread.clone(), &url) {
+                    return self.update(Msg::OpenDocument(Rc::new(open)), w, cx);
+                }
+                features::open_transcript_link(cx, thread, url);
+                return Rebuild::No;
+            }
+            Msg::CloseDocument(id) => {
+                let Some(at) = self.docs.iter().position(|tab| tab.id == id) else {
+                    return Rebuild::No;
+                };
+                self.docs.remove(at).dispose();
+                if self.viewed_doc == Some(id) {
+                    self.viewed_doc = None;
+                    Self::focus(cx, w.active_pane(), &w.active);
+                }
+            }
             Msg::FocusParent => {
                 self.chooser = None;
+                self.viewed_doc = None;
                 Self::focus(cx, &w.parent, &w.active);
             }
             Msg::FocusChild => {
                 if let Some(child) = &w.child {
                     self.chooser = None;
+                    self.viewed_doc = None;
                     self.hidden = false;
                     Self::focus(cx, child, &w.active);
                 }
@@ -636,6 +736,17 @@ impl State for DockState {
                 self.chooser = None;
                 Self::focus(cx, w.child.as_ref().unwrap_or(&w.parent), &w.active);
             }
+            Msg::Choose(chooser::SideChoice::Files, _) => return Rebuild::No,
+            Msg::Choose(chooser::SideChoice::File(file), keyboard) if self.chooser.is_some() => {
+                if keyboard {
+                    read::<PaneActivationGuard, _>(cx).arm(PaneActivationKey::Enter);
+                }
+                // The chooser opens the file itself: the coordinates a link carried stay with it.
+                let mut file = *file;
+                file.location = None;
+                let open = Open::new(w.parent.model.id().clone(), file);
+                return self.update(Msg::OpenDocument(Rc::new(open)), w, cx);
+            }
             Msg::Choose(choice, keyboard)
                 if self.chooser.is_some() && !w.on_child() && w.parent.model.has_turn_history() =>
             {
@@ -652,11 +763,16 @@ impl State for DockState {
                         features::open_saved_side(cx, parent, child);
                     }
                     chooser::SideChoice::Retry => features::refresh_saved_side(cx, parent),
-                    chooser::SideChoice::Open(_) => return Rebuild::No,
+                    chooser::SideChoice::Open(_)
+                    | chooser::SideChoice::File(_)
+                    | chooser::SideChoice::Files => {
+                        return Rebuild::No;
+                    }
                 }
             }
             Msg::SelectTab(child) if w.open_child(&child).is_some() => {
                 self.hidden = false;
+                self.viewed_doc = None;
                 if child != w.active {
                     features::select_side(cx, w.parent.model.id().clone(), child);
                 } else {
@@ -795,25 +911,61 @@ impl State for DockState {
             Msg::FocusParent,
             resize && !on_child,
         );
+        let viewing = self
+            .viewed_doc
+            .and_then(|id| self.docs.iter().find(|tab| tab.id == id))
+            .cloned();
+        // The tab the dock stopped showing keeps where its reader stood (it is still mounted
+        // here: it goes with this build).
+        let before = self.shown_doc.replace(viewing.as_ref().map(|tab| tab.id));
+        if before != viewing.as_ref().map(|tab| tab.id)
+            && let Some(left) = before.and_then(|id| self.docs.iter().find(|tab| tab.id == id))
+        {
+            left.park();
+        }
         let child = w.child.as_ref().map(|child| {
             self.pane(
                 cx,
                 child,
                 &self.child_key,
-                on_child && self.chooser.is_none(),
+                on_child && self.chooser.is_none() && viewing.is_none(),
                 Msg::FocusChild,
                 resize && on_child,
             )
         });
         let shown: AnyWidget = if wide {
+            let docs: Vec<(u64, Str)> = self
+                .docs
+                .iter()
+                .map(|tab| (tab.id, tab.name.clone()))
+                .collect();
             let strip = side_tabs::view(
                 cx,
                 &self.tabs_focus,
-                w.child.as_ref().map(|child| child.model.id()),
+                w.child
+                    .as_ref()
+                    .map(|child| child.model.id())
+                    .filter(|_| viewing.is_none()),
                 &w.children,
                 &w.tab_names,
+                &docs,
+                viewing.as_ref().map(|tab| tab.id),
             );
             let content: AnyWidget = match (&self.chooser, child) {
+                (_, child) if viewing.is_some() => {
+                    let shown = viewing.as_ref().map_or_else(
+                        || SizedBox::shrink().into(),
+                        |tab| document(cx, tab, &w.cwd),
+                    );
+                    match child {
+                        Some(child) => Stack::new()
+                            .fit(StackFit::Expand)
+                            .child(Offstage::new(true, child))
+                            .child(shown)
+                            .into(),
+                        None => shown,
+                    }
+                }
                 (Some(chooser), Some(child)) => Stack::new()
                     .fit(StackFit::Expand)
                     .child(Offstage::new(true, child))
@@ -844,6 +996,14 @@ impl State for DockState {
                 }))
                 .child(split)
                 .into()
+        } else if let Some(tab) = viewing.as_ref() {
+            let mut stack = Stack::new()
+                .fit(StackFit::Expand)
+                .child(Offstage::new(true, parent));
+            if let Some(child) = child {
+                stack = stack.child(Offstage::new(true, child));
+            }
+            stack.child(document(cx, tab, &w.cwd)).into()
         } else if let Some(child) = child {
             Stack::new()
                 .fit(StackFit::Expand)
@@ -862,10 +1022,18 @@ impl State for DockState {
             }
             SizedBox::shrink().into()
         });
-        let shown = Stack::new()
-            .fit(StackFit::Expand)
-            .child(measure)
-            .child(shown);
+        // Every open tab reads its file for as long as it is open, shown or not.
+        let shown = self.docs.iter().fold(
+            Stack::new()
+                .fit(StackFit::Expand)
+                .child(measure)
+                .child(shown),
+            |stack, tab| {
+                stack.child(
+                    features::document_watch(tab.source.clone()).with_key(Key::value(tab.id)),
+                )
+            },
+        );
         let keymap = crate::keymap::keymap(cx);
         let keys = ACTIONS
             .iter()

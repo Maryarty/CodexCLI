@@ -69,6 +69,9 @@ const CORE_DEPS: &[&str] = &[
     "pretty_assertions",
     // f-elicitation-dialogs: the oracle validates an app link's URL with `url::Url`; pure, no IO.
     "url",
+    // s22-document-file-sidebar: the bytes of `fs/readFile` are standard base64, decoded by the
+    // oracle's engine; pure, no IO.
+    "base64",
     // fw-hubs-c5: the module list of `tests/all.rs` (a dev-dependency without dependencies of its
     // own, `test-mods/`: std only).
     "tui-test-mods",
