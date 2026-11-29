@@ -250,7 +250,7 @@ def budget():
     out = run(
         "bash", "-c",
         "~/.cache/rtwk/acargo nextest run --test rules --status-level fail --final-status-level fail "
-        "--hide-progress-bar --cargo-quiet -E 'test(hub_enums_only_shrink) | test(threads_apply_matches)' 2>&1",
+        "--hide-progress-bar --cargo-quiet -E 'test(hub_enums_stay_decomposed) | test(threads_apply_matches)' 2>&1",
         check=False,
     ).stdout
     text = BUDGET.read_text()

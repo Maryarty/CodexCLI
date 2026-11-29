@@ -1386,20 +1386,28 @@ fn the_per_feature_enum_scan_bites() {
     assert!(per_feature_enums(&file(generated), &markers).is_empty());
 }
 
-// ---- The hub budget: the hub enums only shrink ----
+// ---- The hub budget: the hub enums stay decomposed ----
 
-/// `enum Name {` as the line starts it (after `pub`, `pub(crate)`).
-fn starts_enum(line: &str, name: &str) -> bool {
+/// The name of the enum a line starts, `enum Name {` after `pub` or `pub(crate)`; none for a
+/// generated name (`$name`) or a generic enum.
+fn enum_name(line: &str) -> Option<&str> {
     let line = line.trim_start();
     let line = match line.strip_prefix("pub") {
         Some(rest) => rest
-            .strip_prefix(|c: char| c == ' ')
+            .strip_prefix(' ')
             .or_else(|| rest.split_once(") ").map(|(_, rest)| rest))
             .unwrap_or(rest),
         None => line,
     };
-    line.strip_prefix(&format!("enum {name}"))
-        .is_some_and(|rest| rest.trim_start().starts_with('{'))
+    let rest = line.strip_prefix("enum ")?;
+    let end = rest.find(|c: char| !is_ident(c)).unwrap_or(rest.len());
+    let (name, after) = rest.split_at(end);
+    (!name.is_empty() && after.trim_start().starts_with('{')).then_some(name)
+}
+
+/// `enum Name {` as the line starts it.
+fn starts_enum(line: &str, name: &str) -> bool {
+    enum_name(line) == Some(name)
 }
 
 /// `line` without its `//` comment and the contents of its string literals.
@@ -1484,27 +1492,115 @@ fn budget_lines(kind: &str) -> Vec<Vec<String>> {
         .collect()
 }
 
-/// The hub's enums have one variant per case of every feature that went through them; the
-/// features of ADR-012 add none (`Menu::Feature`, `NoteKey::Feature`... are one variant
-/// each). The budget is the count at the day the framework landed, lowered as features move
-/// into slices; it never rises.
-#[test]
-fn hub_enums_only_shrink() {
-    let lines = budget_lines("enum");
-    assert!(lines.len() >= 15, "the budget lists the hub enums");
+/// An enum of more variants than this is a monolith: it has a line in the budget (below), or the
+/// scan of the core fails.
+const MONOLITH: usize = 30;
+
+/// The findings of the hub budget. A line is `enum <file> <Name> <n> [grew <k> by <gone path>]...`:
+/// `n` is the number of variants the code has (a count that moves is a line that moves, in the
+/// same change, where the review sees it). An enum may grow when the change removes more
+/// infrastructure than the growth adds: the line says so, `grew <k> by <path>`, and the path
+/// is something the change deleted (the check is that it is gone, the review's is that it was
+/// more than the `k` variants). No enum is a monolith by growing unseen: one of more than
+/// `MONOLITH` variants anywhere in `scanned` has its own line.
+fn hub_enum_findings(
+    lines: &[Vec<String>],
+    read: impl Fn(&str) -> String,
+    scanned: &[(String, String)],
+    gone: impl Fn(&str) -> bool,
+) -> Vec<String> {
     let mut found = Vec::new();
     for words in lines {
-        let [file, name, budget] = words.as_slice() else {
-            panic!("`enum <file> <Name> <n>`: {words:?}");
+        let [file, name, count, ledger @ ..] = words.as_slice() else {
+            panic!("`enum <file> <Name> <n> [grew <k> by <path>]...`: {words:?}");
         };
+        let what = format!("{file} {name}");
+        let count: usize = count.parse().expect("a count");
         let current = variants(&read(file), name);
-        found.extend(ratchet(
-            &format!("{file} {name}"),
-            current,
-            budget.parse().expect("a count"),
-        ));
+        match current.cmp(&count) {
+            std::cmp::Ordering::Equal => {}
+            std::cmp::Ordering::Greater => found.push(format!(
+                "{what}: {current} variants, the line says {count}: a new case is a type of its own; \
+                 an enum that must grow is raised with `grew <k> by <path>` of what the change deleted"
+            )),
+            std::cmp::Ordering::Less => found.push(format!(
+                "{what}: {current} < {count}; lower its line in tests/rules/hub_budget.txt to {current}"
+            )),
+        }
+        for entry in ledger.chunks(4) {
+            let [grew, k, by, path] = entry else {
+                panic!("`grew <k> by <path>`: {ledger:?}");
+            };
+            assert!(
+                grew == "grew" && by == "by" && k.parse::<usize>().is_ok_and(|k| k > 0),
+                "`grew <k> by <path>`: {ledger:?}"
+            );
+            if !gone(path) {
+                found.push(format!("{what}: grew {k} by {path}, which is still there"));
+            }
+        }
     }
+    for (file, text) in scanned {
+        for name in text.lines().filter_map(enum_name) {
+            let listed = lines.iter().any(|words| words[..2] == [file.as_str(), name]);
+            let size = variants(text, name);
+            if size > MONOLITH && !listed {
+                found.push(format!(
+                    "{file} {name}: {size} variants, a monolith (more than {MONOLITH}): split it by family, \
+                     or write its line in tests/rules/hub_budget.txt"
+                ));
+            }
+        }
+    }
+    found
+}
+
+/// The hub's enums are as big as the budget says, and no enum of the core becomes a monolith
+/// unseen (ADR-012, ADR-013). A feature is a case of its own types, not a variant of a hub's
+/// per feature (`no_enum_with_a_variant_per_feature_is_written_by_hand`); a hub that must
+/// carry one more verb says what the change removed (`grew`).
+#[test]
+fn hub_enums_stay_decomposed() {
+    let lines = budget_lines("enum");
+    assert!(lines.len() >= 15, "the budget lists the hub enums");
+    let found = hub_enum_findings(
+        &lines,
+        |file| read(file),
+        &sources_of("core/src"),
+        |path| !crate_dir().join(path).exists(),
+    );
     assert!(found.is_empty(), "{found:#?}");
+}
+
+/// The budget bites: a count that rose without its ledger entry, a ledger entry whose path is
+/// still there, a count that fell, an unlisted monolith.
+#[test]
+fn the_hub_budget_bites() {
+    let enum_of = |name: &str, n: usize| {
+        let body: String = (0..n).map(|i| format!("    V{i},\n")).collect();
+        format!("pub enum {name} {{\n{body}}}\n")
+    };
+    let read = |file: &str| match file {
+        "big.rs" => enum_of("Big", MONOLITH + 1),
+        _ => enum_of("Hub", 3),
+    };
+    let lines = |text: &str| -> Vec<Vec<String>> {
+        text.lines()
+            .map(|line| line.split_whitespace().map(str::to_owned).collect())
+            .collect()
+    };
+    let big = [("big.rs".to_owned(), read("big.rs"))];
+    let check = |text: &str, scanned: &[(String, String)], gone: bool| {
+        hub_enum_findings(&lines(text), read, scanned, move |_| gone)
+    };
+    let has = |found: Vec<String>, what: &str| found.iter().any(|f| f.contains(what));
+    assert!(check("hub.rs Hub 3", &[], true).is_empty());
+    assert!(has(check("hub.rs Hub 2", &[], true), "a new case is a type of its own"));
+    assert!(has(check("hub.rs Hub 4", &[], true), "lower its line"));
+    assert!(check("hub.rs Hub 3 grew 1 by old/slice", &[], true).is_empty());
+    assert!(has(check("hub.rs Hub 3 grew 1 by old/slice", &[], false), "still there"));
+    assert!(has(check("hub.rs Hub 3", &big, true), "a monolith"));
+    assert!(check("hub.rs Hub 3\nbig.rs Big 31", &big, true).is_empty());
 }
 
 /// The entries of the macro list `name! { .. }` in `text`: the lines at the list's own depth that

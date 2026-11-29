@@ -1,14 +1,21 @@
-# The hub budget (ADR-012, rules `hub_enums_only_shrink` and
+# The hub budget (ADR-012, rules `hub_enums_stay_decomposed` and
 # `threads_apply_matches_no_screen_or_feature_intent`, tests/rules/layers.rs).
 #
-# The hub's enums have one variant per case of every feature that went through them. A new
-# feature is a slice (core/src/features/<f>/, the recipe at the end of ADR-012 in docs/rtwk-port/architecture.md) and adds
-# no variant here: each hub component carries one generic `Feature` variant. The numbers are
-# what the code has, measured the day the framework landed (the generic variants of the
-# framework included); a rule fails when a count rises, and when it falls, so that a feature
-# that moves into a slice writes the saving down here and it cannot come back.
+# A feature is a case of its own types: a slice (core/src/features/<f>/, the recipe at the end of
+# ADR-012 in docs/rtwk-port/architecture.md) or an ordinary module with its typed action; the
+# hub's enums do not get one variant per feature. The numbers are what the code has (the day the
+# framework landed, then every change that moved one). The rules fail when a count differs from
+# the code, so a change that moves a hub writes it down here, where the review sees it.
 #
-# enum <file> <Name> <variants>
+# An enum may grow when the change removes more infrastructure than the growth adds (the
+# primary objective of the port, docs/rtwk-port/architecture.md): the line then says
+# `grew <k> by <path>`, and the check is that `<path>` is gone from the tree; that it was more
+# than `k` variants of machinery is the review's judgement and the port's LOC table. Growth with no
+# such entry is a line edited alone: refuse it in review. No enum becomes a monolith unseen: one of
+# more than 30 variants anywhere in core/src has its own line (the scan in
+# `hub_enums_stay_decomposed`).
+#
+# enum <file> <Name> <variants> [grew <k> by <deleted path>]...
 # arms <file> <fn> <pattern> <occurrences of the pattern in the function's code>
 # methods <file> <Trait> <methods of the trait>
 # view <file> <Type> <pub fns of the type's impl blocks>   (rule `view_methods_budget`)
@@ -28,6 +35,8 @@
 # fw-hubs-b (P5): `/side` and `/btw` are `Side::RUNS` (the slash door), `SessionIntent::Side` is
 # gone: 25 -> 24.
 enum core/src/commands/dispatch.rs SessionIntent 24
+# The oracle's own slash list, one variant per command (a table of the oracle, not a hub).
+enum core/src/commands.rs SlashCommand 65
 # fw1-c8: the seven worktree lines are one `Note::Worktree(worktree::Line)` (39 -> 33 with the new ones).
 enum core/src/screens/select.rs Note 33
 enum core/src/screens/select.rs Picked 8

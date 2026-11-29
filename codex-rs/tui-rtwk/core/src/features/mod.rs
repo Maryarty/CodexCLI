@@ -1,6 +1,6 @@
 //! Core feature slices (ADR-012). A feature is a flow that is not a screen: a slash command
 //! that opens a menu or a prompt, asks the server, says what happened in the transcript
-//! (`/goal`, `/export`, `/rename`, `/plugins`), or thread state that reacts to the turn
+//! (`/goal`, `/export`, `/plugins`), or thread state that reacts to the turn
 //! lifecycle (the queue). Its code lives in `core/src/features/<f>/` and its words and views in
 //! `src/features/<f>/`; `build.rs` registers it from the directory (`feature_list!`) and generates the root
 //! enums and their dispatch, as `screen_list!` does for the screens.
@@ -13,7 +13,9 @@
 //! `ThreadModel` (rule `features_hold_no_app`). The hub carries one generic variant per
 //! component (`Intent::Feature`,
 //! `NoteKey::Feature`, `ThreadEv::FeatureIntent`, `ThreadCtx::Feature`, `Command::Feature`)
-//! and never a variant per feature (rule `hub_enums_only_shrink`).
+//! and never a variant per feature (rule `hub_enums_stay_decomposed`). A flow that needs none of
+//! this machinery is not a slice: a directory here with no `impl Feature` is a plain module, and
+//! an ordinary typed action through the reducers is the first choice (ADR-012 note, `/rename`).
 //!
 //! The order of the list (by name) is the order of every hook that runs over all features
 //! (`on_resumed`, `on_turn_end`, `on_interrupted`, `on_settled`).
