@@ -20,6 +20,7 @@ mod live;
 pub mod open;
 pub mod popovers;
 mod popup;
+mod rename;
 mod session_page;
 mod slice;
 pub mod status;

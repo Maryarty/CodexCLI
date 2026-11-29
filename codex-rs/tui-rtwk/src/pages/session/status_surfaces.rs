@@ -19,6 +19,8 @@ use crate::widgets::interest::Interest;
 pub(super) struct StatusContext<'a> {
     pub thread_id: Option<&'a ThreadId>,
     pub thread: Option<&'a chat::ThreadPart>,
+    /// The thread's name, when it has one.
+    pub name: Option<&'a str>,
     /// The active thread's preference, off while a side conversation is active.
     pub daybreak_enabled: bool,
     pub usage: Option<&'a status::ThreadPart>,
@@ -162,10 +164,7 @@ impl StatusContext<'_> {
     /// the tier of `model-with-reasoning` as the catalog names it where the line lowercases it.
     fn value_on(&self, id: &str, facts: &StatusFacts, title: bool) -> Option<String> {
         let thread = self.thread;
-        let name = thread
-            .and_then(|thread| thread.name.as_deref())
-            .map(str::trim)
-            .filter(|name| !name.is_empty());
+        let name = self.name.map(str::trim).filter(|name| !name.is_empty());
         let thread_id = || self.thread_id.map(ToString::to_string);
         let model = thread
             .and_then(|thread| thread.model.as_deref())

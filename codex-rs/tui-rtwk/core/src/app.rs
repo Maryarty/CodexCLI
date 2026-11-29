@@ -18,6 +18,7 @@ mod host_asks;
 mod ide_submit;
 mod lifecycle;
 mod mentions;
+mod naming;
 mod notices;
 mod reset;
 mod safety_retry;
@@ -3562,6 +3563,12 @@ fn apply_intent(app: &mut CodexApp, intent: Intent, fx: &mut AppFx) {
         } => {
             select::cycle_permissions(app, &thread, forward, fx);
         }
+        // `/rename`: a name prompt opened asks the model for a title
+        Intent::ThreadScreen {
+            thread,
+            intent:
+                ScreenThreadIntent::Chat(chat::ThreadIntent::Naming(threads::naming::Step::Open)),
+        } => naming::open(app, &thread, fx),
         Intent::ThreadScreen { thread, intent } => {
             if let Err(intent) = features::finish_queue_modal(app, &thread, intent, fx) {
                 apply_thread(app, &thread, ThreadEv::ScreenIntent(intent), fx);
@@ -3884,7 +3891,7 @@ fn unnamed_request(
     let unnamed = app
         .threads
         .get(thread)
-        .is_some_and(|model| model.screen_slots().chat.name.is_none());
+        .is_some_and(|model| model.name().is_none());
     let text = threads::request_text(content);
     (unnamed && !text.trim().is_empty()).then_some(text)
 }

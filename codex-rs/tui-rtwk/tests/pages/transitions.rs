@@ -135,10 +135,10 @@ fn slash_usage_shows_the_usage_menu() {
     escape_closes(&mut h, &before);
 }
 
-/// `/rename` is the feature's own prompt (`features/rename`): the feature wishes it, the presenter
-/// shows it over the chat, Esc gives it up.
+/// `/rename` is the chat's own prompt (`pages/session/rename`): a dialog shown over the chat for
+/// the command, Esc gives it up.
 #[test]
-fn slash_rename_shows_the_features_name_prompt() {
+fn slash_rename_shows_the_name_prompt() {
     let mut h = chat();
     let before = h.t.screen();
     run_command(&mut h, "/rename");

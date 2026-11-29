@@ -3,8 +3,9 @@
 //! The slash door (ADR-012, `Feature::RUNS` / `Feature::slash`): a command a feature runs reaches
 //! its owner with the text after its name, through the one `SessionIntent::Feature`; the hub
 //! names no slice's verb. The features' own behaviour is their tests'; these are the routing:
-//! `/rename <name>`, `/model <name>`, `/recap`, `/mcp verbose`, a command nobody owns, and the
-//! rule that every command the dispatcher hands to a feature has one.
+//! `/model <name>`, `/recap`, `/mcp verbose`, a command nobody owns, and the rule that every command
+//! the dispatcher hands to a feature has one. `/rename` is no feature's: the thread's own
+//! (`rename_prompt`).
 
 use codex_app_server_protocol::RequestId;
 use codex_tui_core::app::{AppEv, AppFx, CodexApp, Command, Intent, apply_app};
@@ -70,23 +71,6 @@ fn notes(app: &CodexApp) -> Vec<Note> {
             _ => None,
         })
         .collect()
-}
-
-#[test]
-fn rename_with_a_name_is_the_rename_slices_and_asks_the_server() {
-    let mut app = app();
-    let fx = slash(&mut app, SlashCommand::Rename, "Fix the build");
-    let named = fx.commands().iter().any(|command| {
-        matches!(
-            command,
-            Command::Feature {
-                thread,
-                command: FeatureCommand::Rename(features::rename::Command::SetName(name)),
-                ..
-            } if thread.as_str() == T && name == "Fix the build"
-        )
-    });
-    assert!(named, "{:?}", fx.commands());
 }
 
 #[test]

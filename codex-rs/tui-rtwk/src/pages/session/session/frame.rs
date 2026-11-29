@@ -134,6 +134,7 @@ impl Frame {
         StatusContext {
             thread_id: (!self.thread.id().as_str().is_empty()).then(|| self.thread.id()),
             thread: Some(&slots.chat),
+            name: self.thread.name(),
             daybreak_enabled: !self.drawn.flags.side_conversation_active
                 && codex_tui_core::features::daybreak_of(self.thread.view()).unwrap_or(false),
             usage: Some(&slots.status),
@@ -183,7 +184,7 @@ impl ChatState {
 fn thread_shape(cx: &mut Cx<'_, ChatState>) {
     select::<ThreadModel, _, _>(cx, |thread| {
         (
-            thread.id().clone(),
+            (thread.id().clone(), thread.name().map(str::to_owned)),
             thread.turn().clone(),
             thread.can_interrupt(),
             codex_tui_core::threads::composer::composer_state(thread, false),

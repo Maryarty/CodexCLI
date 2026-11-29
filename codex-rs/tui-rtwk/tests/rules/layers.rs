@@ -1542,7 +1542,9 @@ fn hub_enum_findings(
     }
     for (file, text) in scanned {
         for name in text.lines().filter_map(enum_name) {
-            let listed = lines.iter().any(|words| words[..2] == [file.as_str(), name]);
+            let listed = lines
+                .iter()
+                .any(|words| words[..2] == [file.as_str(), name]);
             let size = variants(text, name);
             if size > MONOLITH && !listed {
                 found.push(format!(
@@ -1595,10 +1597,16 @@ fn the_hub_budget_bites() {
     };
     let has = |found: Vec<String>, what: &str| found.iter().any(|f| f.contains(what));
     assert!(check("hub.rs Hub 3", &[], true).is_empty());
-    assert!(has(check("hub.rs Hub 2", &[], true), "a new case is a type of its own"));
+    assert!(has(
+        check("hub.rs Hub 2", &[], true),
+        "a new case is a type of its own"
+    ));
     assert!(has(check("hub.rs Hub 4", &[], true), "lower its line"));
     assert!(check("hub.rs Hub 3 grew 1 by old/slice", &[], true).is_empty());
-    assert!(has(check("hub.rs Hub 3 grew 1 by old/slice", &[], false), "still there"));
+    assert!(has(
+        check("hub.rs Hub 3 grew 1 by old/slice", &[], false),
+        "still there"
+    ));
     assert!(has(check("hub.rs Hub 3", &big, true), "a monolith"));
     assert!(check("hub.rs Hub 3\nbig.rs Big 31", &big, true).is_empty());
 }

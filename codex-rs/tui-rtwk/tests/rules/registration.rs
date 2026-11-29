@@ -171,7 +171,10 @@ fn the_feature_scan_bites() {
     assert!(!text.contains("plain =>"), "{text}");
     put(root, "twice/mod.rs", "impl Feature for A {}\n");
     put(root, "twice/more.rs", "impl Feature for B {}\n");
-    assert!(registry::core_features(root).is_err(), "two markers are an error");
+    assert!(
+        registry::core_features(root).is_err(),
+        "two markers are an error"
+    );
 }
 
 /// The cell head line is read from the first lines only; an action file and a mode file are found

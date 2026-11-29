@@ -556,7 +556,6 @@ pub struct ThreadPart {
     /// Why the thread is locked: the server refused it for its model provider.
     /// Set until the thread is attached again.
     pub provider_error: Option<codex_app_server_protocol::ModelProviderError>,
-    pub name: Option<String>,
     /// The thread this one was forked from (`/status` shows it).
     pub forked_from: Option<String>,
     pub cwd: Option<String>,
@@ -921,6 +920,9 @@ pub enum ThreadIntent {
     /// `/review <text>` and the review popup's pick: `review/start` inline on
     /// this thread (the oracle's `AppCommand::review`).
     Review(crate::threads::ReviewTarget),
+    /// `/rename`: a name prompt came or went, a name was chosen, the model's title came
+    /// (`threads::naming`, the thread's: `threads::apply` takes it, the screen keeps nothing).
+    Naming(crate::threads::naming::Step),
     /// `!cmd` from the composer: a user shell command (the oracle's
     /// `AppCommand::RunUserShellCommand`), run while a turn runs too.
     Shell(String),
@@ -1226,6 +1228,8 @@ pub enum Command {
     },
     Review(crate::threads::ReviewTarget),
     Shell(String),
+    /// `thread/name/set`.
+    Rename(String),
     /// `turn/steer`: the message joins the running turn `turn`.
     Steer {
         turn: TurnId,
@@ -1274,6 +1278,11 @@ pub enum Ctx {
     },
     Review,
     Shell,
+    /// The rename `request` of this thread: `threads::apply` reads its reply (`threads::naming`).
+    Rename {
+        request: u64,
+        name: String,
+    },
     /// A steer in flight: `threads::apply` reads its reply (the queue and the
     /// previews are the thread's, not the slot's); `retried` once the turn id
     /// was corrected.
@@ -1322,7 +1331,7 @@ pub fn apply_thread(part: &mut ThreadPart, ev: ThreadEv, fx: &mut ThreadFx<'_>) 
     let _ = fx;
     match ev {
         ThreadEv::Metadata {
-            name,
+            name: _,
             forked_from,
             cwd,
             path,
@@ -1342,7 +1351,6 @@ pub fn apply_thread(part: &mut ThreadPart, ev: ThreadEv, fx: &mut ThreadFx<'_>) 
                     effort: effort.clone(),
                 })
             });
-            part.name = name;
             part.forked_from = forked_from;
             part.daybreak = daybreak;
             part.cwd = Some(cwd);
@@ -1389,7 +1397,8 @@ pub fn apply_thread(part: &mut ThreadPart, ev: ThreadEv, fx: &mut ThreadFx<'_>) 
         }
         ThreadEv::Compaction { running, .. } => part.live_compaction = running,
         ThreadEv::Compacting(_) | ThreadEv::Safety(_) => {}
-        ThreadEv::Name(name) => part.name = name,
+        // the name is the thread's (`threads::naming`)
+        ThreadEv::Name(_) => {}
         ThreadEv::Retry { retry, details, .. } => {
             part.retry_header = Some(retry);
             part.details = details.map(|text| StatusDetails::new(text, STATUS_DETAILS_MAX_LINES));
@@ -1438,8 +1447,11 @@ pub fn apply_reply(
             part.plan_override.clone_from(session_override);
         }
     }
-    // a steer's reply is read by `threads::apply`, never here
-    if !matches!(ctx, Ctx::Steer { .. } | Ctx::ListTerminals { .. }) {
+    // a steer's and a rename's reply are read by `threads::apply`, never here
+    if !matches!(
+        ctx,
+        Ctx::Steer { .. } | Ctx::ListTerminals { .. } | Ctx::Rename { .. }
+    ) {
         part.error = result.err();
     }
 }
@@ -1463,6 +1475,10 @@ fn thread_ask<'a>(command: &'a Command, thread: &ThreadId) -> ThreadRpc<&'a User
         Command::Shell(command) => ThreadRpc::Shell {
             thread: thread.to_string(),
             command: command.clone(),
+        },
+        Command::Rename(name) => ThreadRpc::Rename {
+            thread: thread.to_string(),
+            name: name.clone(),
         },
         Command::Steer {
             turn,

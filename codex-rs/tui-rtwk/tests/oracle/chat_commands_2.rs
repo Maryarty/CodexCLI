@@ -334,11 +334,7 @@ fn queued_bare_rename_drains_next_input_after_name_update() {
             s.feed(r#"{"step":"notify","message":{"method":"thread/name/updated","params":{"threadId":"thread-1","threadName":"Earlier suggestion"}}}"#);
             s.assert_no_turn();
 
-            let request = s
-                .commands()
-                .into_iter()
-                .find(|command| format!("{command:?}").contains("SetName(\"Queued rename\")"))
-                .expect("the rename request");
+            let request = s.asked_rename("Queued rename").expect("the rename request");
             match settlement {
                 "notify" | "restore-prompt" => {
                     s.feed(RENAMED);

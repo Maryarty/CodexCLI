@@ -34,7 +34,7 @@
 # left it, and the dead Apps and Tui with them: 41 - 17 + 1 = 25. Side stayed until fw-hubs-b.
 # fw-hubs-b (P5): `/side` and `/btw` are `Side::RUNS` (the slash door), `SessionIntent::Side` is
 # gone: 25 -> 24.
-enum core/src/commands/dispatch.rs SessionIntent 24
+enum core/src/commands/dispatch.rs SessionIntent 25 grew 1 by core/src/features/rename
 # The oracle's own slash list, one variant per command (a table of the oracle, not a hub).
 enum core/src/commands.rs SlashCommand 65
 # fw1-c8: the seven worktree lines are one `Note::Worktree(worktree::Line)` (39 -> 33 with the new ones).
@@ -94,7 +94,7 @@ enum core/src/app.rs Command 10
 # c2-host-effect-channels: the reset credit mutation now has an app RPC continuation.
 enum core/src/app.rs AppCtx 16
 enum core/src/threads/note.rs NoteKey 16
-enum core/src/screens/chat.rs ThreadIntent 16
+enum core/src/screens/chat.rs ThreadIntent 17 grew 1 by core/src/features/rename
 # fw-hubs-c: the chat screen's `ThreadEv` (the thread facts the screen takes, screens/chat.rs): the
 # count the ADR-012 read of the framework (fw1-adr-read) noted; it only shrinks.
 enum core/src/screens/chat.rs ThreadEv 12

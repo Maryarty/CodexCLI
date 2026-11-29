@@ -143,7 +143,7 @@ pub(super) fn forked_line(
     let title = app
         .threads
         .get(&ThreadId::new(&from))
-        .and_then(|parent| parent.screen_slots().chat.name.clone())
+        .and_then(|parent| parent.name().map(str::to_owned))
         .filter(|name| !name.trim().is_empty());
     append(app, thread, Notice::ForkedThread { from, title }, fx);
 }

@@ -81,7 +81,9 @@ pub(super) fn carry(app: &mut CodexApp, lifecycle: Lifecycle, fx: &mut AppFx) {
             restore_attachment(app, parent, child, ctx, fx)
         }
         Lifecycle::Spawn { spawn, ctx } => spawn_thread(app, spawn, ctx, fx),
-        Lifecycle::Structured { turn, ctx } => super::structured::begin(app, *turn, ctx, fx),
+        Lifecycle::Structured { turn, ctx } => {
+            super::structured::begin(app, *turn, super::structured::Owner::Feature(ctx), fx)
+        }
         Lifecycle::Discard { thread, rollback } => {
             if let Some(ctx) = rollback {
                 remove_unprepared(app, thread, ctx, fx);

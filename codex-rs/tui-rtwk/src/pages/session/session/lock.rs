@@ -32,8 +32,7 @@ pub(super) fn provider_continue(cx: &mut Cx<'_, ChatState>, hs: &Hs) {
     if thread.provider_error().is_some()
         && let Some(path) = &slots.chat.path
     {
-        let message =
-            chat_strings::of(cx).provider_continue_message(slots.chat.name.as_deref(), path);
+        let message = chat_strings::of(cx).provider_continue_message(thread.name(), path);
         cx.emit(
             &hs.screen,
             ScreenIntent::from(chat::Intent::Session {

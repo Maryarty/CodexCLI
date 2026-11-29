@@ -140,7 +140,6 @@ const GENERATED: &[&str] = &[
     "goal",
     "mcp_inventory",
     "plugins",
-    "rename",
     "settings",
     "small_cmds",
     "thread_usage",

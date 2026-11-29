@@ -472,10 +472,7 @@ fn chat_plan_is_scoped_to_the_running_turn_and_resume_installs_metadata() {
     let mut app = app_with_a_and_b();
     let first = open(&mut app, B);
     answer_resume(&mut app, resume_ticket(&first, B).expect("resume"), B);
-    assert_eq!(
-        app.active_thread().screen_slots().chat.name.as_deref(),
-        Some(B)
-    );
+    assert_eq!(app.active_thread().name(), Some(B));
     note(&mut app, turn_started(B, "new"));
     for (turn, step) in [("new", "current step"), ("old", "stale step")] {
         let notification = serde_json::from_value(json!({

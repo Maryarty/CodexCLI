@@ -135,7 +135,7 @@ fn status_card(
         remote: screen.remote.as_ref(),
         thread: status::ThreadFacts {
             id: Some(thread.id().as_str()),
-            name: chat.name.as_deref(),
+            name: thread.name(),
             cwd: chat.cwd.as_deref(),
             forked_from: chat.forked_from.as_deref(),
             collaboration_mode: collaboration_mode_label(app, chat),
@@ -316,7 +316,7 @@ pub(super) fn session_intent(
             );
         }
         S::Plan { prompt } => plan(app, source, command, prompt, fx),
-        // A command a feature runs (`Feature::RUNS`): `/rename`, `/export <path>`, `/copy`,
+        // A command a feature runs (`Feature::RUNS`): `/export <path>`, `/copy`,
         // `/goal`, `/model <name>`, `/mcp verbose`, `/recap`, ... The owner reads the arguments.
         S::Feature { args } => feature_command(app, source, command, args, fx),
         // `/permissions <profile> ..`: the profile is picked without a menu (`select_permission_profile`);
@@ -328,6 +328,12 @@ pub(super) fn session_intent(
         }
         // `/vim`: modal editing of the draft is UI state (the page toggles it and says so).
         S::Vim => {}
+        // `/rename <name>`; a bare `/rename` is the page's name prompt
+        S::Rename { name } => {
+            if let (Some(name), Some(thread)) = (name, source) {
+                super::naming::rename(app, &thread, name, fx);
+            }
+        }
         // `/worktree`: the sheet of the worktree pickers (`show_managed_worktree_picker`), over
         // the thread's working directory. A local Git repository is what the host knows (the
         // flag that lists the command stands for it until the host says).
@@ -548,12 +554,7 @@ pub(super) fn begin_conversation(
 /// `/new <name>`, `/fork <name>`: the thread is named once it has started, as `/rename <name>`
 /// typed in it would (the command's owner does it).
 pub(super) fn name_started(app: &mut CodexApp, thread: &ThreadId, name: String, fx: &mut AppFx) {
-    let slash = crate::features::Slash {
-        command: crate::commands::SlashCommand::Rename,
-        args: name,
-        source: Some(thread.clone()),
-    };
-    super::features::slash(app, slash, fx);
+    super::naming::rename(app, thread, name, fx);
 }
 
 /// `review/start` inline on the thread: the review runs as a turn of it.

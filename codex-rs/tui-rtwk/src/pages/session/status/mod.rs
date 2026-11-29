@@ -59,6 +59,7 @@ pub fn setup_values<S: 'static>(
     let context = super::status_surfaces::StatusContext {
         thread_id: session.active.as_ref(),
         thread: Some(&slots.chat),
+        name: thread.name(),
         daybreak_enabled: !states.chat.flags.side_conversation_active
             && codex_tui_core::features::daybreak_of(thread.view()).unwrap_or(false),
         usage: Some(&slots.status),
