@@ -17,7 +17,7 @@ fn main() {
     for dir in scan::dirs() {
         println!("cargo:rerun-if-changed=../tests/{dir}");
     }
-    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let manifest = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR for build scripts"));
     let tests = manifest
         .parent()
         .expect("test-mods sits in the package directory")

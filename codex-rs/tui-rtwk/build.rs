@@ -19,7 +19,7 @@ fn write(out: &Path, name: &str, text: Result<String, String>) {
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=test-mods/registry.rs");
-    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let manifest = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR for build scripts"));
     let core = manifest.join("core").join("src").join("features");
     let src = manifest.join("src");
     let session = src.join("pages").join("session");
