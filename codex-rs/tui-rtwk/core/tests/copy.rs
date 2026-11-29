@@ -14,7 +14,7 @@ use codex_tui_core::features::{FeatureIntent, FeatureNote, FeatureWish};
 use codex_tui_core::fixtures::script::build;
 use codex_tui_core::ids::ThreadId;
 use codex_tui_core::screens::{ScreenIntent, ScreenThreadIntent, chat};
-use codex_tui_core::threads::queue::{CopyChoice, ModalOperation, ModalReceipt, QueueEvent};
+use codex_tui_core::threads::queue::{CopyChoice, ModalOperation, QueueEvent};
 use codex_tui_core::threads::{Item as Entry, Note, NoteKey};
 use pretty_assertions::assert_eq;
 use serde_json::json;
@@ -103,7 +103,7 @@ fn choose(app: &mut CodexApp, choice: CopyChoice) -> AppFx {
     let ModalOperation::Copy(token) = operation else {
         panic!("a Copy token belongs to the copy picker");
     };
-    let receipt = ModalReceipt::Copy(token, Some(choice));
+    let receipt = ModalOperation::Copy(token.answered(Some(choice)));
     let fx = modal_event(app, QueueEvent::ModalFinished(receipt.clone()));
     assert!(asks(&modal_event(app, QueueEvent::ModalFinished(receipt))).is_empty());
     fx

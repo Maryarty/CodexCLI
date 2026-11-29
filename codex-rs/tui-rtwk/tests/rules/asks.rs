@@ -143,24 +143,28 @@ fn the_host_channel_ratchet_bites_on_legacy_commands() {
 
 #[test]
 fn queued_modal_results_keep_their_issued_types() {
-    use codex_tui_core::threads::queue::{
-        CopyChoice, ModalReceipt, ModalToken, QueueEvent, StatusLineChoice,
-    };
+    use codex_tui_core::threads::queue::{CopyChoice, ModalOperation, ModalToken, QueueEvent};
 
-    const _: fn(ModalReceipt) -> QueueEvent = QueueEvent::ModalFinished;
-    const _: fn(ModalToken<CopyChoice>, Option<CopyChoice>) -> ModalReceipt = ModalReceipt::Copy;
-    const _: fn(ModalToken<StatusLineChoice>, Option<StatusLineChoice>) -> ModalReceipt =
-        ModalReceipt::StatusLine;
+    const _: fn(ModalOperation) -> QueueEvent = QueueEvent::ModalFinished;
+    const _: fn(ModalToken<CopyChoice>, Option<CopyChoice>) -> ModalToken<CopyChoice> =
+        ModalToken::answered;
+    const _: fn(ModalToken<CopyChoice>) -> ModalOperation = ModalOperation::Copy;
 
     let source = include_str!("../../core/src/threads/queue/modal.rs");
-    let Some((_, receipt)) = source.split_once("pub enum ModalReceipt {") else {
-        panic!("modal receipt declaration");
+    let Some((_, operation)) = source.split_once("pub enum ModalOperation {") else {
+        panic!("modal operation declaration");
     };
-    let Some((variants, _)) = receipt.split_once("\n}") else {
-        panic!("modal receipt variants");
+    let Some((variants, _)) = operation.split_once("\n}") else {
+        panic!("modal operation variants");
     };
     assert!(
         !variants.contains("FeatureIntent"),
         "terminal modal results must carry only their domain choice"
     );
+    for line in variants.lines().map(str::trim).filter(|line| !line.is_empty()) {
+        assert!(
+            line.contains("(ModalToken<") && line.ends_with(">),"),
+            "a modal operation variant holds exactly its typed token: {line}"
+        );
+    }
 }

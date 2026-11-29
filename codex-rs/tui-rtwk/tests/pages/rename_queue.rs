@@ -1,8 +1,8 @@
 // test root: pages
-//! The name dialog of a queued bare `/rename` holds its thread's queue (the protocol of every
-//! queued modal) wherever the user goes while it is open. The oracle has no thread switch with a
-//! prompt open; what it fixes is that the queue goes on when the popup is gone
-//! (`on_modal_or_popup_closed`).
+//! A queued bare `/rename` opens its name dialog and the oracle sets no hold for it (`interaction.rs`
+//! `show_rename_prompt`): the queue goes on when the popup is gone (`on_modal_or_popup_closed`). In
+//! the port the page that ran the command resumes the queue when it is in front again, wherever the
+//! user went while the dialog was open.
 
 use crate::kit::{Owner, Screen};
 
