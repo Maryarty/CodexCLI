@@ -36,7 +36,7 @@ pub struct Slash {
 /// What the thread says of Daybreak: the choice it holds and the provider it runs on
 /// (`DaybreakSetting`), with the `[tui]` settings that gate the choice. The entry is derived at
 /// the draw, not copied into the command flags, so it follows the thread's provider.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Thread {
     saved: Option<bool>,
     provider: Option<String>,

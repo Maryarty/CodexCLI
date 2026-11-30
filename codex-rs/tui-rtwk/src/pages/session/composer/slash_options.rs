@@ -36,6 +36,9 @@ use crate::widgets::thread_ui::ThreadUi;
 /// Flex factor for an open popup above the composer (matches `mention::OPEN_FLEX`).
 const OPEN_FLEX: i32 = 1000;
 
+/// The rows of the status line under the composer, which an open popup leaves free.
+const STATUS_ROWS: i32 = 1;
+
 fn visibility_listenable(ui: &ThreadUi) -> Rc<impl Listenable + 'static> {
     Rc::new(<dyn Listenable>::merge([
         Some(ui.draft.slash().listenable() as Rc<dyn Listenable>),
@@ -198,7 +201,9 @@ impl State for SlashOptionsState {
 
         let body = LayoutBuilder::new(move |cx, constraints| {
             let width = usize::try_from(constraints.max_width.max(0)).unwrap_or(0);
-            let avail_rows = usize::try_from(constraints.max_height.max(0))
+            // in the column of the pane the popup leaves the status row under the draft its place
+            let kept = if max_rows_cap.is_none() { STATUS_ROWS } else { 0 };
+            let avail_rows = usize::try_from((constraints.max_height - kept).max(0))
                 .unwrap_or(MAX_POPUP_ROWS)
                 .min(max_rows_cap.unwrap_or(usize::MAX));
             if width == 0 || avail_rows == 0 {

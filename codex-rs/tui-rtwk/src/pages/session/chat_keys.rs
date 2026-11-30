@@ -9,8 +9,8 @@
 //! (`features::actions`); the rest (copy, clear terminal, interrupt of a running turn, ...) belong
 //! to the widgets that own what they act on.
 
-use rtwk::Cx;
-use rtwk::focus::{AnyIntent, Intent, KeyPress};
+use rtwk::focus::{AnyIntent, Intent, KeyCombo, KeyPress, Shortcuts};
+use rtwk::{AnyWidget, Cx};
 use rtwk::provider::{read, select};
 
 use codex_tui_core::commands::VoiceControl;
@@ -237,4 +237,22 @@ pub fn feature<S: 'static>(cx: &mut Cx<'_, S>, ui: &ThreadUi, id: ActionId) {
         cx.emit(&hs.intent, codex_tui_core::app::Intent::Feature(intent));
     };
     features::run_action(id, &mut KeyCx::new(&thread, &draft, &mut say));
+}
+
+/// The selection's keys while Find holds a match: the query's field has the focus, not the
+/// composer, so the composer's layers do not see them (the action says when they are the page's).
+pub(super) fn found_layer(child: AnyWidget) -> AnyWidget {
+    use super::transcript::selection::Key;
+    let table: [(&[&str], Key); 3] = [
+        (crate::keymap::COPY_KEYS, Key::Copy),
+        (&["enter"], Key::CopyAndFollow),
+        (&["esc"], Key::Clear),
+    ];
+    let bound = table.iter().flat_map(|(names, key)| {
+        names
+            .iter()
+            .filter_map(|name| KeyCombo::parse(name).ok())
+            .map(|combo| (combo, AnyIntent::new(FoundIntent(*key))))
+    });
+    Shortcuts::combos(bound, child).into()
 }

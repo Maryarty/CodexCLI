@@ -51,6 +51,7 @@ impl ComposerDraft {
             inner.remote.selected = None;
         }
         self.relabel_images(c, image);
+        self.notify_draft();
     }
 
     /// The remote images, taken away (`take_remote_image_urls`): the local
@@ -66,6 +67,7 @@ impl ComposerDraft {
             std::mem::take(&mut inner.remote.urls)
         };
         self.relabel_images(c, image);
+        self.notify_draft();
         urls
     }
 

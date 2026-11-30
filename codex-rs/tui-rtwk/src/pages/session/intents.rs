@@ -82,6 +82,9 @@ intents! {
     ChangeHostIntent;
     /// A key of the transcript's selection (copy, copy and follow, clear).
     SelectionIntent(SelectionKey);
+    /// The same key while Find holds a match and its query has the focus (the composer's layers
+    /// are not on the path of that field's keys).
+    FoundIntent(SelectionKey);
     /// A key of prompt browsing (`Browse::Details` opens the detailed transcript).
     BrowseIntent(Browse);
     /// A workspace shortcut from the focused pane's composer.

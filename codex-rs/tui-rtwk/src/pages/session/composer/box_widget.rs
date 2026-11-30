@@ -8,10 +8,7 @@
 use std::rc::Rc;
 
 use rtwk::focus::FocusNode;
-use rtwk::foundation::{Listenable, ListenableBuilder};
-use rtwk::layout::{
-    BoxWidget, Column, CrossAxisAlignment, EdgeInsets, FlexFit, Flexible, MainAxisSize,
-};
+use rtwk::layout::{BoxWidget, Column, CrossAxisAlignment, EdgeInsets, MainAxisSize};
 use rtwk::{AnyWidget, Cx, Key, StatelessWidget, impl_widget};
 
 use codex_tui_core::commands::{CommandFlags, ServiceTierCommand};
@@ -59,30 +56,13 @@ impl PartialEq for ComposerBox {
 impl_widget!(stateless eq ComposerBox);
 
 impl ComposerBox {
-    /// Mounts this box as a column child whose flex switches between `0` (inflexible) when no
-    /// popup is open and `1000` (`FlexFit::Loose`) when mentions or slash options are open — so
-    /// the widget tree keeps the same `Flexible` element across popup open/close (never remounting
-    /// `ComposerState`) while guaranteeing the footer never overflows on short terminals.
+    /// Mounts this box as a column child. It is inflexible, so it asks for the whole axis: an open
+    /// popup takes the rows above the draft before the hints under it do (a flex share would
+    /// give the cell a split leaves over to the rows above it, and the popup none), and the
+    /// pane clips what does not fit at its end. The slash popup leaves the status row its place
+    /// (`slash_options::slot`).
     pub fn slot(self) -> AnyWidget {
-        let ui = self.ui.clone();
-        let passive = self.passive;
-        let listenable = <dyn Listenable>::merge([
-            Some(ui.draft.mentions().listenable() as Rc<dyn Listenable>),
-            Some(ui.draft.slash().listenable() as Rc<dyn Listenable>),
-            Some(ui.find.listenable() as Rc<dyn Listenable>),
-        ]);
-        AnyWidget::from(ListenableBuilder::new(Rc::new(listenable), move |_, _| {
-            let popup_open = !passive
-                && !ui.find.active()
-                && (ui.draft.mentions().is_open() || ui.draft.slash().is_open());
-            Flexible {
-                flex: if popup_open { 1000 } else { 0 },
-                fit: FlexFit::Loose,
-                child: self.clone().into(),
-            }
-            .into()
-        }))
-        .with_key(Key::value("composer-box"))
+        AnyWidget::from(self).with_key(Key::value("composer-box"))
     }
 }
 

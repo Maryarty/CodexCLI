@@ -72,6 +72,9 @@ pub struct ThreadUi {
     pub selected_tool: SelectedTool,
     /// Retained thread snapshot while a native selection holds the live tail.
     pub selected_revision: SelectedRevision,
+    /// What the bottom pane shows over the composer: the page provides it to its widgets, and a
+    /// command that opens the menu (typed, or run from the queue) sets it without a widget above.
+    pub overlay: OverlayController,
 }
 
 /// What the bottom pane shows over the composer (`FooterMode::ShortcutOverlay`, `quick_dial_menu`).
@@ -151,6 +154,7 @@ impl Default for ThreadUi {
             held_find: HeldFind::default(),
             selected_tool: SelectedTool::default(),
             selected_revision: SelectedRevision::default(),
+            overlay: OverlayController::default(),
         }
     }
 }

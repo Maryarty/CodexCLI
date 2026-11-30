@@ -38,7 +38,7 @@ impl SessionPageScope {
         let rest = at_rest(cx, ui);
         let composer = composer_free(cx, ui);
         let control = host_control(cx);
-        let (browsing, closable) = (ui.clone(), ui.clone());
+        let (browsing, closable, found) = (ui.clone(), ui.clone(), ui.clone());
         let (closing, browse) = (rest.clone(), rest.clone());
         Actions::new(child)
             .action(on(cx, |s, _: InterruptIntent, cx| act::ctrl_c(&s.ui, cx)))
@@ -83,6 +83,10 @@ impl SessionPageScope {
             .action(on(cx, |s, i: SelectionIntent, cx| {
                 act::selection(&s.ui, cx, i.0)
             }))
+            .action(when(
+                on(cx, |s, i: FoundIntent, cx| act::selection(&s.ui, cx, i.0)),
+                move || found.find.paused() && !found.select.active(),
+            ))
             .action(when(
                 on(cx, |s, i: BrowseIntent, cx| act::browse(&s.ui, cx, i.0)),
                 move || browse() && browsing.modes.browsing(),

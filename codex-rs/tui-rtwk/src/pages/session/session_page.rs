@@ -81,7 +81,7 @@ impl StatefulWidget for SessionPage {
     fn create_state(&self) -> SessionPageScope {
         SessionPageScope {
             banner: BannerGate::new(),
-            overlay: OverlayController::default(),
+            overlay: self.ui.overlay.clone(),
             ui: self.ui.clone(),
             presentation_focused: self.presentation.focused(),
             edges: None,
@@ -153,7 +153,7 @@ impl State for SessionPageScope {
         let transcript = transcript(ui, &self.overlay, inline_draft);
         let page = bottom_pane::page(transcript, pane.into(), inline_draft, ui, w.presentation);
         let page: AnyWidget = chords::leader_layer(&keymap, workspace, page.into());
-        let page = layer(keys::overriding_keys(&keymap), page);
+        let page = layer(keys::overriding_keys(&keymap), keys::found_layer(page));
         let page = layer(page_keys(&keymap, workspace), page);
         let page = hints(cx, &keymap, page);
         let page = self.actions(cx, w, page);

@@ -563,7 +563,7 @@ impl_widget!(stateful eq Composer);
 /// The listener that keeps the elements in step with the text and the caret
 /// out of them, and what the editing keys read.
 pub struct ComposerState {
-    listener: Option<(Rc<ThreadUi>, VoidCallback, VoidCallback, VoidCallback)>,
+    listener: Option<(Rc<ThreadUi>, [VoidCallback; 4])>,
     /// Whether the last build saw a restricted composer: a change into it
     /// restricts the draft.
     restricted: Cell<bool>,
@@ -700,16 +700,21 @@ impl ComposerState {
         ui.composer.listenable().add_listener(snap.clone());
         // the popup's rows follow the text and the caret
         let moved = tell.clone();
+        let again = tell.clone();
         let refresh: VoidCallback = Rc::new(move || tell(ComposerMsg::Refresh));
         ui.composer.listenable().add_listener(refresh.clone());
         // Find opening or closing: the popup is painted or not, its rows kept
         let find: VoidCallback = Rc::new(move || moved(ComposerMsg::Redraw));
         ui.find.listenable().add_listener(find.clone());
-        self.listener = Some((ui.clone(), snap, refresh, find));
+        // the draft's own flags (shell mode, the remote image rows) redraw the field
+        let draft: VoidCallback = Rc::new(move || again(ComposerMsg::Redraw));
+        ui.draft.listenable().add_listener(draft.clone());
+        self.listener = Some((ui.clone(), [snap, refresh, find, draft]));
     }
 
     fn unlisten(&mut self) {
-        if let Some((ui, snap, refresh, find)) = self.listener.take() {
+        if let Some((ui, [snap, refresh, find, draft])) = self.listener.take() {
+            ui.draft.listenable().remove_listener(&draft);
             ui.composer.listenable().remove_listener(&snap);
             ui.composer.listenable().remove_listener(&refresh);
             ui.find.listenable().remove_listener(&find);
@@ -751,9 +756,12 @@ struct Drawn {
 
 /// What the composer draws of the app's states, selected (it wakes when this changes).
 fn drawn(cx: &mut Cx<'_, ComposerState>) -> Drawn {
-    let thread = read::<ThreadModel, _>(cx);
-    let model = thread.screen_slots().chat.model.clone();
-    let daybreak = popup::Thread::of(&thread, &read::<TuiSettings, _>(cx));
+    // the thread's model and provider are selected, so the rows follow them when they change
+    let model =
+        select::<ThreadModel, Option<String>, _>(cx, |t| t.screen_slots().chat.model.clone());
+    let tui = read::<TuiSettings, _>(cx);
+    let daybreak =
+        select::<ThreadModel, popup::Thread, _>(cx, move |t| popup::Thread::of(t, &tui));
     select::<ScreenStates, Drawn, _>(cx, move |states| Drawn {
         popovers: Rc::new(states.popovers.clone()),
         slash: popup::slash(states, model.as_deref(), &daybreak),
@@ -837,9 +845,10 @@ impl State for ComposerState {
         }
     }
 
-    /// The slash commands' availability or tiers changed under an open popup: its rows again.
+    /// The slash commands' availability or tiers changed under a command being typed (a popup
+    /// they emptied opens again when they return): its rows again.
     fn did_change_dependencies(&mut self, w: &Composer, cx: &mut Cx<'_, Self>) {
-        if w.ui.draft.slash().is_open() {
+        if !w.ui.composer.text().is_empty() {
             let table = chat_strings::of(cx);
             let Drawn { popovers, slash } = drawn(cx);
             self.refresh(w, &popovers, &slash, table);

@@ -300,7 +300,8 @@ impl State for ListenerState {
             self.due_shown = due;
             cx.emit(&w.on_edge, Edge::Due(command));
         }
-        if current && !self.front {
+        // a return only: the first look finds the queue as the thread left it
+        if current && !self.front && before.is_some() {
             cx.emit(&w.on_edge, Edge::Front);
         }
         self.front = current;
