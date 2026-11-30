@@ -101,14 +101,7 @@ fn the_listed_picker_previews_the_row_the_sheet_asks_for_and_leaving_retires_it(
         Some(("codex".to_string(), Preview::Loading))
     );
     send(&mut sandbox, PetIntent::RetirePreview(Visit::SEEDED));
-    assert!(
-        sandbox
-            .app()
-            .features()
-            .pets
-            .phase(Visit::SEEDED)
-            .is_none()
-    );
+    assert!(sandbox.app().features().pets.phase(Visit::SEEDED).is_none());
 }
 
 mod live {

@@ -1002,7 +1002,6 @@ impl State {
             | persist::Subject::SidebarWidth(_)
             | persist::Subject::Enable(_)
             | persist::Subject::Keymap
-            | persist::Subject::Pet(_)
             | persist::Subject::RateLimitPrompt => {}
             // The chat's status facts hold these: the host sends them again.
             persist::Subject::StatusLine { .. } | persist::Subject::Title(_) => {}

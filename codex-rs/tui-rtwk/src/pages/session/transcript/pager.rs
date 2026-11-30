@@ -435,11 +435,9 @@ impl TranscriptMode for Mode {
 
     fn debug_entries() -> Vec<DebugEntry> {
         vec![
-            entry(
-                "pager_basic",
-                "the static pager, three short lines",
-                |_| demo("S T A T I C", "one\ntwo\nthree".into(), None),
-            ),
+            entry("pager_basic", "the static pager, three short lines", |_| {
+                demo("S T A T I C", "one\ntwo\nthree".into(), None)
+            }),
             entry(
                 "pager_wraps_long_lines",
                 "the static pager, one long line wrapped",
@@ -451,10 +449,17 @@ impl TranscriptMode for Mode {
                     )
                 },
             ),
-            entry("pager_long", "the static pager, forty numbered lines", |_| {
-                let lines: Vec<_> = (0..40).map(|n| format!("line {n:02}")).collect();
-                demo("LONG", lines.join("\n"), None)
-            }),
+            entry(
+                "pager_long",
+                "the static pager, forty numbered lines",
+                |_| {
+                    demo(
+                        "LONG",
+                        include_str!("fixtures/pager_long.txt").trim_end().into(),
+                        None,
+                    )
+                },
+            ),
             entry(
                 "pager_colors",
                 "the static pager, the colours of a diff and a blank line",

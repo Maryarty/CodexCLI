@@ -7,7 +7,9 @@ pub mod clipboard;
 pub mod mentions;
 pub mod restricted;
 
-pub use crate::kit::paste::{LARGE_PASTE_CHAR_THRESHOLD, blockquote_paste, large_paste, sanitize_paste};
+pub use crate::kit::paste::{
+    LARGE_PASTE_CHAR_THRESHOLD, blockquote_paste, large_paste, sanitize_paste,
+};
 
 /// The longest message the backend takes, in characters
 /// (`MAX_USER_INPUT_TEXT_CHARS`, `chat_composer.rs`).
@@ -77,9 +79,9 @@ pub fn trigger(before_caret: &str) -> Option<Trigger> {
             query: query.to_string(),
         });
     }
-    let start = before_caret
-        .rfind(char::is_whitespace)
-        .map_or(0, |at| at + before_caret[at..].chars().next().map_or(1, char::len_utf8));
+    let start = before_caret.rfind(char::is_whitespace).map_or(0, |at| {
+        at + before_caret[at..].chars().next().map_or(1, char::len_utf8)
+    });
     let word = &before_caret[start..];
     let kind = match word.chars().next()? {
         '$' => TriggerKind::Skill,
@@ -133,7 +135,10 @@ mod tests {
             ("é\u{85}中", "é中"),
             ("before\x1bafter", "beforeafter"),
             ("a\r\nb\rc", "a\nb\nc"),
-            ("_count_r\x1b[13;2:3uows\tindent\n\0two\u{7f}", "_count_rows\tindent\ntwo"),
+            (
+                "_count_r\x1b[13;2:3uows\tindent\n\0two\u{7f}",
+                "_count_rows\tindent\ntwo",
+            ),
         ] {
             assert_eq!(sanitize_paste(pasted), expected, "{pasted:?}");
         }

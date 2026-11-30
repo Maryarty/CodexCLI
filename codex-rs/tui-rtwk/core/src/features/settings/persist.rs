@@ -21,8 +21,6 @@ pub enum Subject {
     TuiMode(bool),
     SidebarWidth(u8),
     Keymap,
-    /// `/pets`: the pet picked (or the selector that turns pets off), `[tui].pet`.
-    Pet(String),
     /// The rate limit prompt is not shown again, `[notice].hide_rate_limit_model_nudge`.
     RateLimitPrompt,
     /// A feature is turned on for new threads (`enable_feature_for_new_threads`).
@@ -40,10 +38,6 @@ impl Subject {
             Subject::TuiMode(_) => Setting::TuiMode,
             Subject::SidebarWidth(_) => Setting::SidebarWidth,
             Subject::Keymap => Setting::Keymap,
-            Subject::Pet(selector) if selector == crate::screens::pets::DISABLED => {
-                Setting::PetsDisabled
-            }
-            Subject::Pet(_) => Setting::PetSelection,
             Subject::RateLimitPrompt => Setting::RateLimitReminder,
             Subject::Enable(Enable::Memories) => Setting::MemoriesFeature,
             Subject::Enable(Enable::Subagents) => Setting::SubagentsFeature,
@@ -61,8 +55,6 @@ pub enum Setting {
     TuiMode,
     SidebarWidth,
     Keymap,
-    PetSelection,
-    PetsDisabled,
     RateLimitReminder,
     MemoriesFeature,
     SubagentsFeature,
@@ -132,11 +124,6 @@ pub fn write_of(edit: &Edit) -> Option<Write> {
                 "tui.sidebar_width_percent",
                 serde_json::json!(percent),
             )],
-        },
-        // `PetSelected` / `PetDisabled` (`app/pets.rs`): `[tui].pet` is the selector.
-        Edit::PetSelected(selector) => Write {
-            subject: Subject::Pet(selector.clone()),
-            edits: vec![replace("tui.pet", serde_json::json!(selector))],
         },
         // `PersistRateLimitSwitchPromptHidden` (`set_hide_rate_limit_model_nudge(true)`).
         Edit::RateLimitPromptHidden => Write {
