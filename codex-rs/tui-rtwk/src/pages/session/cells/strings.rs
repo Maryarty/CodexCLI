@@ -43,6 +43,13 @@ pub struct Strings {
     // transcript_view/layout.rs activity_layout
     pub show_details: &'static str,
     pub hide_details: &'static str,
+    // transcript_view/turn_details.rs: what a fold of calls says, and copy mode's user target
+    pub calls_command: &'static str,
+    pub calls_commands: &'static str,
+    pub calls_explored_files: &'static str,
+    pub calls_updated_plan: &'static str,
+    pub previous_message: &'static str,
+    pub copy_user_message: &'static str,
     // diff_render.rs render_changes_block
     pub added: &'static str,
     pub deleted: &'static str,
@@ -345,6 +352,12 @@ pub const EN: Strings = Strings {
     error_unavailable: "(error details unavailable)",
     show_details: "+ Show details",
     hide_details: "− Hide details",
+    calls_command: "command",
+    calls_commands: "commands",
+    calls_explored_files: "Explored files",
+    calls_updated_plan: "Updated plan",
+    previous_message: "{count} previous message",
+    copy_user_message: "User message",
     added: "Added",
     deleted: "Deleted",
     edited: "Edited",

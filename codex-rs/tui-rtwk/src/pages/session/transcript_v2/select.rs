@@ -1,22 +1,25 @@
-//! Select mode (`leader [`): a keyboard caret and a mark over the rows' text. rtwk has no keyboard
-//! caret in a `SelectionArea`, so this is a controller that keeps the caret and the mark as
-//! (row, byte) and gives them to the area the way an app does ("a search selects its match"):
-//! the marked range is `select_between`, the caret a `SelectionDecoration::caret`, the row is
-//! kept in view by `ensure_index_visible`. The text is the rows' item text, the same the list
-//! gives its selection ([`Doc`]); an item of rtwk's list is one line, so a row is a line.
+//! Select mode (`leader [`): a keyboard caret and a mark over the rows' text. The page's
+//! `SelectionArea` has no keyboard caret yet (rtwk `selection-keyboard-caret`), so the controller
+//! keeps the caret and the mark as (row, byte) and gives them to the area the way an app does
+//! ("a search selects its match"): the marked range is `area.select_between` over
+//! `address.point`, the caret one `SelectionDecoration::caret` through `area.set_decorations`,
+//! the caret's row is kept in view by `address.ensure_visible`. No widget of ours draws a caret.
+//!
+//! The text the caret walks is the rows' region text, the one the list selects in: the rows that
+//! have text, joined by line breaks, in a `TextBuffer`; its lines, characters and words are the
+//! motions ([`Motion`]). A key of the mode is looked up in [`KEYS`] and run with
+//! [`run`](SelectController::run); the controller has no key dispatcher.
 
 use std::cell::Cell;
 use std::rc::Rc;
 
 use rtwk::editing::TextBuffer;
-use rtwk::focus::KeyPress;
 use rtwk::foundation::ValueNotifier;
-use rtwk::gestures::{SelectionAreaController, SelectionDecoration, SelectionPoint};
-use rtwk::render::{Pen, TextMode, grapheme_boundaries, string_width};
-use rtwk::scroll::ListController;
+use rtwk::gestures::{SelectionAreaController, SelectionDecoration};
+use rtwk::render::{Pen, TextMode, string_width};
 use rtwk::style::Attrs;
 
-use crate::keymap::meaning;
+use super::address::Address;
 
 /// Where the caret is: a row (oldest first) and a byte in its text.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -33,13 +36,11 @@ pub struct Mark {
     pub lines: bool,
 }
 
-/// What a key of the mode asks of the one who owns the modes.
+/// What the mode asks of the one who owns the modes after a command.
 #[derive(Debug, PartialEq, Eq)]
-pub enum Keyed {
-    /// Not a key of the mode (`n`/`N` are Find's).
-    Pass,
-    /// Taken: the caret or the mark moved.
-    Taken,
+pub enum Step {
+    /// The caret or the mark moved (or the command changed nothing).
+    Moved,
     /// Copy `text`; `latest` (Enter) then follows the transcript's tail when the copy is confirmed.
     Copy { text: String, latest: bool },
     /// The mode ended (already cleaned): back to reading.
@@ -48,18 +49,18 @@ pub enum Keyed {
     Find,
 }
 
-/// The text the caret walks and the places it names: the list the `SelectionArea` selects in, the
-/// rows' text as the list's `item_text` gives it, how many lines a page is.
+/// The text the caret walks and the places it names: the area the page selects in and its item
+/// addressing, the rows' region text as the list gives it, how many lines a page is.
 pub struct Doc<'a> {
-    pub list: &'a ListController,
     pub area: &'a SelectionAreaController,
+    pub address: &'a Address,
     pub rows: usize,
     pub page: usize,
     pub text: &'a dyn Fn(usize) -> String,
 }
 
-#[derive(Clone, Copy)]
-enum Go {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Motion {
     Left,
     Right,
     Up,
@@ -77,10 +78,11 @@ enum Go {
     WordEnd,
 }
 
-#[derive(Clone, Copy)]
-enum Do {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Verb {
     /// A motion; the flag: it extends a mark (starts one) as Shift+arrow does.
-    Go(Go, bool),
+    Go(Motion, bool),
+    /// `v` (false) and `V` (true).
     Mark(bool),
     Swap,
     /// Copy; the flag: and follow the tail (Enter).
@@ -90,160 +92,229 @@ enum Do {
     Find,
 }
 
-/// The keys of the mode, spelled as in a keymap file.
-const KEYS: &[(&[&str], Do)] = &[
-    (&["left", "h"], Do::Go(Go::Left, false)),
-    (&["right", "l"], Do::Go(Go::Right, false)),
-    (&["up", "k"], Do::Go(Go::Up, false)),
-    (&["down", "j"], Do::Go(Go::Down, false)),
-    (&["shift+left"], Do::Go(Go::Left, true)),
-    (&["shift+right"], Do::Go(Go::Right, true)),
-    (&["shift+up"], Do::Go(Go::Up, true)),
-    (&["shift+down"], Do::Go(Go::Down, true)),
-    (&["pageup", "ctrl+b"], Do::Go(Go::PageUp, false)),
-    (&["pagedown", "ctrl+f"], Do::Go(Go::PageDown, false)),
-    (&["ctrl+u"], Do::Go(Go::HalfUp, false)),
-    (&["ctrl+d"], Do::Go(Go::HalfDown, false)),
-    (&["ctrl+home", "g"], Do::Go(Go::First, false)),
-    (&["ctrl+end", "shift+g"], Do::Go(Go::Last, false)),
-    (&["home", "0"], Do::Go(Go::LineStart, false)),
-    (&["end", "$"], Do::Go(Go::LineEnd, false)),
-    (&["w"], Do::Go(Go::Word, false)),
-    (&["b"], Do::Go(Go::WordBack, false)),
-    (&["e"], Do::Go(Go::WordEnd, false)),
-    (&["v", "space"], Do::Mark(false)),
-    (&["shift+v"], Do::Mark(true)),
-    (&["o"], Do::Swap),
-    (&["y", "ctrl+c", "super+c", "ctrl+insert"], Do::Copy(false)),
-    (&["enter"], Do::Copy(true)),
-    (&["escape"], Do::Escape),
-    (&["q"], Do::Quit),
-    (&["/"], Do::Find),
+/// The keys of the mode, spelled as in a keymap file (`keymap::meaning` reads them).
+pub const KEYS: &[(&[&str], Verb)] = &[
+    (&["left", "h"], Verb::Go(Motion::Left, false)),
+    (&["right", "l"], Verb::Go(Motion::Right, false)),
+    (&["up", "k"], Verb::Go(Motion::Up, false)),
+    (&["down", "j"], Verb::Go(Motion::Down, false)),
+    (&["shift+left"], Verb::Go(Motion::Left, true)),
+    (&["shift+right"], Verb::Go(Motion::Right, true)),
+    (&["shift+up"], Verb::Go(Motion::Up, true)),
+    (&["shift+down"], Verb::Go(Motion::Down, true)),
+    (&["pageup", "ctrl+b"], Verb::Go(Motion::PageUp, false)),
+    (&["pagedown", "ctrl+f"], Verb::Go(Motion::PageDown, false)),
+    (&["ctrl+u"], Verb::Go(Motion::HalfUp, false)),
+    (&["ctrl+d"], Verb::Go(Motion::HalfDown, false)),
+    (&["ctrl+home", "g"], Verb::Go(Motion::First, false)),
+    (&["ctrl+end", "shift+g"], Verb::Go(Motion::Last, false)),
+    (&["home", "0"], Verb::Go(Motion::LineStart, false)),
+    (&["end", "$"], Verb::Go(Motion::LineEnd, false)),
+    (&["w"], Verb::Go(Motion::Word, false)),
+    (&["b"], Verb::Go(Motion::WordBack, false)),
+    (&["e"], Verb::Go(Motion::WordEnd, false)),
+    (&["v", "space"], Verb::Mark(false)),
+    (&["shift+v"], Verb::Mark(true)),
+    (&["o"], Verb::Swap),
+    (
+        &["y", "ctrl+c", "super+c", "ctrl+insert"],
+        Verb::Copy(false),
+    ),
+    (&["enter"], Verb::Copy(true)),
+    (&["escape"], Verb::Escape),
+    (&["q"], Verb::Quit),
+    (&["/"], Verb::Find),
 ];
 
 #[derive(Clone)]
 pub struct SelectController {
     pub caret: Rc<ValueNotifier<Caret>>,
     pub mark: Rc<ValueNotifier<Option<Mark>>>,
-    /// The column up and down keep over rows shorter than it.
+    /// The column up and down keep over lines shorter than it.
     column: Rc<Cell<Option<usize>>>,
 }
 
-/// Where the caret can stand in `text`: the starts of its graphemes, the one place of an empty row.
-fn stops(text: &str) -> Vec<usize> {
-    if text.is_empty() {
-        return vec![0];
+impl Default for SelectController {
+    fn default() -> Self {
+        SelectController {
+            caret: Rc::new(ValueNotifier::new(Caret::default())),
+            mark: Rc::new(ValueNotifier::new(None)),
+            column: Rc::new(Cell::new(None)),
+        }
     }
-    grapheme_boundaries(text).map(|(start, _)| start).collect()
+}
+
+/// The rows that have text, joined by line breaks (as the list joins its items' text): where the
+/// caret can stand is a grapheme's start, or the one place of an empty line.
+struct Walk {
+    text: String,
+    buffer: TextBuffer,
+    /// The row and the offset in `text` where its text starts, in order.
+    rows: Vec<(usize, usize)>,
+}
+
+impl Walk {
+    fn of(doc: &Doc) -> Walk {
+        let mut text = String::new();
+        let mut rows = Vec::new();
+        for row in 0..doc.rows {
+            let own = (doc.text)(row);
+            if own.is_empty() {
+                continue;
+            }
+            if !rows.is_empty() {
+                text.push('\n');
+            }
+            rows.push((row, text.len()));
+            text.push_str(&own);
+        }
+        Walk {
+            buffer: TextBuffer::new(&text),
+            text,
+            rows,
+        }
+    }
+
+    /// The offset of `at` (a row that lost its text takes the next one's start).
+    fn offset(&self, at: Caret) -> usize {
+        match self.rows.iter().find(|(row, _)| *row >= at.row) {
+            Some(&(row, start)) if row == at.row => (start + at.byte).min(self.text.len()),
+            Some(&(_, start)) => start,
+            None => self.text.len(),
+        }
+    }
+
+    /// The caret at `offset`.
+    fn caret(&self, offset: usize) -> Caret {
+        let at = self.rows.partition_point(|(_, start)| *start <= offset);
+        let (row, start) = self.rows[at.saturating_sub(1)];
+        Caret {
+            row,
+            byte: offset - start,
+        }
+    }
+
+    fn line(&self, offset: usize) -> usize {
+        self.buffer.line_of(offset)
+    }
+
+    /// The first stop of `line`.
+    fn first(&self, line: usize) -> usize {
+        self.buffer.line_start(line)
+    }
+
+    /// The last stop of `line`: its last grapheme's start, the one place of an empty line.
+    fn last(&self, line: usize) -> usize {
+        let (start, end) = (self.buffer.line_start(line), self.buffer.line_end(line));
+        if start == end {
+            start
+        } else {
+            self.buffer.character_start_before(end)
+        }
+    }
+
+    fn lines(&self) -> usize {
+        self.buffer.line_count()
+    }
+
+    /// The stop of `line` at `column` cells, or the last one the line has.
+    fn at_column(&self, line: usize, column: usize) -> usize {
+        let (start, end) = (self.buffer.line_start(line), self.buffer.line_end(line));
+        let mut stop = start;
+        while stop < end {
+            let next = self.buffer.character_end_after(stop);
+            if width(&self.text[start..next]) > column {
+                break;
+            }
+            stop = next;
+        }
+        if stop == end && stop > start {
+            self.buffer.character_start_before(stop)
+        } else {
+            stop
+        }
+    }
+
+    /// The column in cells of the stop at `offset`.
+    fn column(&self, offset: usize) -> usize {
+        width(&self.text[self.first(self.line(offset))..offset])
+    }
+
+    /// Where `motion` takes the caret from `at`; none where it cannot go. `page` lines make a page.
+    fn go(&self, at: usize, motion: Motion, column: usize, page: usize) -> Option<usize> {
+        let line = self.line(at);
+        let by = |n: isize| {
+            let to = line.saturating_add_signed(n).min(self.lines() - 1);
+            Some(self.at_column(to, column))
+        };
+        let half = isize::try_from(page.div_ceil(2).max(1)).unwrap_or(1);
+        let whole = isize::try_from(page.saturating_sub(1).max(1)).unwrap_or(1);
+        let b = &self.buffer;
+        match motion {
+            Motion::Left if at > self.first(line) => Some(b.character_start_before(at)),
+            Motion::Left => line.checked_sub(1).map(|up| self.last(up)),
+            Motion::Right => {
+                let next = b.character_end_after(at);
+                let more = line + 1 < self.lines();
+                if next < b.line_end(line) {
+                    Some(next)
+                } else {
+                    more.then(|| self.first(line + 1))
+                }
+            }
+            Motion::Up => by(-1),
+            Motion::Down => by(1),
+            Motion::PageUp => by(-whole),
+            Motion::PageDown => by(whole),
+            Motion::HalfUp => by(-half),
+            Motion::HalfDown => by(half),
+            Motion::First => Some(0),
+            Motion::Last => Some(self.last(self.lines() - 1)),
+            Motion::LineStart => Some(self.first(line)),
+            Motion::LineEnd => Some(self.last(line)),
+            Motion::Word => {
+                let end = b.word_end_after(at, false);
+                let next = b.word_end_after(end, false);
+                (next > end).then(|| b.word_start_before(next, false))
+            }
+            Motion::WordBack => Some(b.word_start_before(at, false)).filter(|s| *s < at),
+            Motion::WordEnd => {
+                let end = b.word_end_after(b.character_end_after(at), false);
+                Some(b.character_start_before(end)).filter(|s| *s > at)
+            }
+        }
+    }
+
+    /// The offsets `[from, to)` a mark between `a` and `b` (either order) covers.
+    fn marked(&self, a: usize, b: usize, lines: bool) -> (usize, usize) {
+        let (lo, hi) = (a.min(b), a.max(b));
+        let at = self.line(hi);
+        if lines {
+            return (self.first(self.line(lo)), self.buffer.line_end(at));
+        }
+        let end = if hi == self.buffer.line_end(at) {
+            hi
+        } else {
+            self.buffer.character_end_after(hi)
+        };
+        (lo, end)
+    }
 }
 
 fn width(text: &str) -> usize {
     string_width(text, TextMode::Graphemes, 1)
 }
 
-impl Doc<'_> {
-    fn point(&self, at: Caret) -> Option<SelectionPoint> {
-        self.list
-            .selection_point(self.rows.checked_sub(at.row + 1)?, at.byte)
-    }
-
-    /// The nearest row after (`forward`) or before `row` that has text.
-    fn near(&self, row: usize, forward: bool) -> Option<usize> {
-        let mut rows: Box<dyn Iterator<Item = usize>> = if forward {
-            Box::new(row + 1..self.rows)
-        } else {
-            Box::new((0..row).rev())
-        };
-        rows.find(|r| !(self.text)(*r).is_empty())
-    }
-
-    /// The first (`end` false) or last stop of row `row`.
-    fn stop_of(&self, row: usize, end: bool) -> Caret {
-        let at = stops(&(self.text)(row));
-        let byte = if end { at.last() } else { at.first() };
-        Caret {
-            row,
-            byte: byte.copied().unwrap_or(0),
-        }
-    }
-
-    /// The first (`end` false) or last stop of the text.
-    fn edge(&self, end: bool) -> Option<Caret> {
-        let mut rows: Box<dyn Iterator<Item = usize>> = if end {
-            Box::new((0..self.rows).rev())
-        } else {
-            Box::new(0..self.rows)
-        };
-        let row = rows.find(|r| !(self.text)(*r).is_empty());
-        row.map(|row| self.stop_of(row, end))
-    }
-
-    /// One stop right (left): in the row, else the first (last) of the next (previous) row.
-    fn step(&self, at: Caret, forward: bool) -> Option<Caret> {
-        let here = stops(&(self.text)(at.row));
-        let within = if forward {
-            here.iter().find(|s| **s > at.byte)
-        } else {
-            here.iter().rev().find(|s| **s < at.byte)
-        };
-        match within {
-            Some(&byte) => Some(Caret { byte, ..at }),
-            None => self.other(at.row, forward),
-        }
-    }
-
-    /// The first (`forward`) or last stop of the next (previous) row with text.
-    fn other(&self, row: usize, forward: bool) -> Option<Caret> {
-        Some(self.stop_of(self.near(row, forward)?, !forward))
-    }
-
-    /// `n` rows with text down (up when negative) from `at`, to the stop at `column` or the last
-    /// one the row has; stops at the edge of the text.
-    fn down(&self, at: Caret, n: isize, column: usize) -> Caret {
-        let row = (0..n.unsigned_abs()).fold(at.row, |r, _| self.near(r, n > 0).unwrap_or(r));
-        let text = (self.text)(row);
-        let stop = stops(&text)
-            .into_iter()
-            .take_while(|s| width(&text[..*s]) <= column);
-        Caret {
-            row,
-            byte: stop.last().unwrap_or(0),
-        }
-    }
-
-    /// The next word start (`how` 0), the previous (-1) or the end of the word (1) in the row,
-    /// else the next (previous) row's first (last) stop.
-    fn word(&self, at: Caret, how: i8) -> Option<Caret> {
-        let buffer = TextBuffer::new(&(self.text)(at.row));
-        let rel = at.byte;
-        let found = match how {
-            0 => {
-                let end = buffer.word_end_after(rel, false);
-                let next = buffer.word_end_after(end, false);
-                (next > end).then(|| buffer.word_start_before(next, false))
-            }
-            -1 => Some(buffer.word_start_before(rel, false)).filter(|s| *s < rel),
-            _ => {
-                let end = buffer.word_end_after(buffer.character_end_after(rel), false);
-                Some(buffer.character_start_before(end)).filter(|s| *s > rel)
-            }
-        };
-        match found {
-            Some(byte) => Some(Caret { byte, ..at }),
-            None => self.other(at.row, how >= 0),
-        }
-    }
-}
-
 impl SelectController {
     /// Starts the mode at the last line of the thread; false when nothing in it can be selected.
     pub fn begin(&self, doc: &Doc) -> bool {
-        let Some(last) = doc.edge(true) else {
+        let walk = Walk::of(doc);
+        if walk.rows.is_empty() {
             return false;
-        };
+        }
         self.mark.set_value(None);
         self.column.set(None);
-        self.put(doc, doc.stop_of(last.row, false));
+        self.put(doc, &walk, walk.first(walk.lines() - 1));
         true
     }
 
@@ -258,156 +329,138 @@ impl SelectController {
     /// The caret lands on `at` (Find accepted a match), the mark, if any, keeps its end.
     pub fn land(&self, doc: &Doc, at: Caret) {
         self.column.set(None);
-        self.put(doc, at);
+        let walk = Walk::of(doc);
+        if !walk.rows.is_empty() {
+            self.put(doc, &walk, walk.offset(at));
+        }
     }
 
-    /// A key of the mode.
-    pub fn key(&self, doc: &Doc, key: &KeyPress) -> Keyed {
-        let caret = self.caret.value();
-        let rows = |n: isize| (self.rows(doc, caret, n), true);
-        let half = isize::try_from(doc.page.div_ceil(2).max(1)).unwrap_or(1);
-        let page = isize::try_from(doc.page.saturating_sub(1).max(1)).unwrap_or(1);
-        let (go, extend) = match meaning(KEYS, key) {
-            Some(Do::Go(go, extend)) => (go, extend),
-            Some(Do::Copy(latest)) => return self.copy(doc, latest),
-            Some(Do::Escape) if self.mark.value().is_some() => {
+    /// Runs a command of [`KEYS`].
+    pub fn run(&self, doc: &Doc, command: Verb) -> Step {
+        match command {
+            Verb::Go(motion, extend) => self.go(doc, motion, extend),
+            Verb::Copy(latest) => return self.copy(doc, latest),
+            Verb::Escape if self.mark.value().is_some() => {
                 self.mark.set_value(None);
-                self.put(doc, caret);
-                return Keyed::Taken;
+                self.show(doc);
             }
-            Some(Do::Escape | Do::Quit) => {
+            Verb::Escape | Verb::Quit => {
                 self.end(doc.area);
-                return Keyed::Leave;
+                return Step::Leave;
             }
-            Some(Do::Find) => return Keyed::Find,
-            Some(Do::Mark(lines)) => return self.marked(doc, caret, lines),
-            Some(Do::Swap) => {
-                if let Some(mark) = self.mark.value() {
-                    self.mark.set_value(Some(Mark {
-                        anchor: caret,
-                        ..mark
-                    }));
-                    self.put(doc, mark.anchor);
-                }
-                return Keyed::Taken;
-            }
-            None => return Keyed::Pass,
+            Verb::Find => return Step::Find,
+            Verb::Mark(lines) => self.marked(doc, lines),
+            Verb::Swap => self.swap(doc),
+        }
+        Step::Moved
+    }
+
+    /// The caret moves by `motion` (a motion that cannot go leaves it), extending the mark when
+    /// `extend` (a mark is started at the caret if there is none).
+    pub fn go(&self, doc: &Doc, motion: Motion, extend: bool) {
+        let walk = Walk::of(doc);
+        if walk.rows.is_empty() {
+            return;
+        }
+        let at = walk.offset(self.caret.value());
+        let vertical = matches!(
+            motion,
+            Motion::Up
+                | Motion::Down
+                | Motion::PageUp
+                | Motion::PageDown
+                | Motion::HalfUp
+                | Motion::HalfDown
+        );
+        let column = match self.column.get() {
+            Some(column) if vertical => column,
+            _ => walk.column(at),
         };
-        let other = |to: Option<Caret>| (to, false);
-        let (to, vertical) = match go {
-            Go::Left => other(doc.step(caret, false)),
-            Go::Right => other(doc.step(caret, true)),
-            Go::Up => rows(-1),
-            Go::Down => rows(1),
-            Go::PageUp => rows(-page),
-            Go::PageDown => rows(page),
-            Go::HalfUp => rows(-half),
-            Go::HalfDown => rows(half),
-            Go::First => other(doc.edge(false)),
-            Go::Last => other(doc.edge(true)),
-            Go::LineStart => other(Some(doc.stop_of(caret.row, false))),
-            Go::LineEnd => other(Some(doc.stop_of(caret.row, true))),
-            Go::Word => other(doc.word(caret, 0)),
-            Go::WordBack => other(doc.word(caret, -1)),
-            Go::WordEnd => other(doc.word(caret, 1)),
-        };
+        self.column.set(vertical.then_some(column));
         if extend && self.mark.value().is_none() {
-            self.mark_at(caret, false);
+            self.mark.set_value(Some(Mark {
+                anchor: walk.caret(at),
+                lines: false,
+            }));
         }
-        if !vertical {
-            self.column.set(None);
-        }
-        self.put(doc, to.unwrap_or(caret));
-        Keyed::Taken
+        let to = walk.go(at, motion, column, doc.page).unwrap_or(at);
+        self.put(doc, &walk, to);
     }
 
     /// The marked text goes to the clipboard; `latest` (Enter) then follows the tail. With nothing
     /// marked Enter ends the mode and the others do nothing.
-    fn copy(&self, doc: &Doc, latest: bool) -> Keyed {
+    fn copy(&self, doc: &Doc, latest: bool) -> Step {
         let text = doc.area.text();
         match (text.is_empty(), latest) {
             (true, true) => {
                 self.end(doc.area);
-                Keyed::Leave
+                Step::Leave
             }
-            (true, false) => Keyed::Taken,
-            _ => Keyed::Copy { text, latest },
+            (true, false) => Step::Moved,
+            _ => Step::Copy { text, latest },
         }
-    }
-
-    fn mark_at(&self, anchor: Caret, lines: bool) {
-        self.mark.set_value(Some(Mark { anchor, lines }));
     }
 
     /// `v` / `V`: marks from the caret; the same again clears it; the other kind changes the kind.
-    fn marked(&self, doc: &Doc, caret: Caret, lines: bool) -> Keyed {
+    fn marked(&self, doc: &Doc, lines: bool) {
+        let caret = self.caret.value();
         match self.mark.value() {
             Some(m) if m.lines == lines => self.mark.set_value(None),
             Some(m) => self.mark.set_value(Some(Mark { lines, ..m })),
-            None => self.mark_at(caret, lines),
+            None => self.mark.set_value(Some(Mark {
+                anchor: caret,
+                lines,
+            })),
         }
-        self.put(doc, caret);
-        Keyed::Taken
+        self.show(doc);
     }
 
-    /// `n` rows down (up when negative), the column kept.
-    fn rows(&self, doc: &Doc, at: Caret, n: isize) -> Option<Caret> {
-        let text = (doc.text)(at.row);
-        let column = self
-            .column
-            .get()
-            .unwrap_or_else(|| width(&text[..at.byte.min(text.len())]));
-        self.column.set(Some(column));
-        Some(doc.down(at, n, column))
+    /// The caret and the mark as they are, given to the area again.
+    fn show(&self, doc: &Doc) {
+        let walk = Walk::of(doc);
+        if !walk.rows.is_empty() {
+            self.put(doc, &walk, walk.offset(self.caret.value()));
+        }
+    }
+
+    /// `o`: the caret and the mark's fixed end change places.
+    fn swap(&self, doc: &Doc) {
+        let Some(mark) = self.mark.value() else {
+            return;
+        };
+        let walk = Walk::of(doc);
+        let caret = self.caret.value();
+        self.mark.set_value(Some(Mark {
+            anchor: caret,
+            ..mark
+        }));
+        if !walk.rows.is_empty() {
+            self.put(doc, &walk, walk.offset(mark.anchor));
+        }
     }
 
     /// Moves the caret to `to` and shows it; the marked range goes to the area.
-    fn put(&self, doc: &Doc, to: Caret) {
-        self.caret.set_value(to);
-        let Some(at) = doc.point(to) else {
+    fn put(&self, doc: &Doc, walk: &Walk, to: usize) {
+        let caret = walk.caret(to);
+        self.caret.set_value(caret);
+        let point = |at: usize| {
+            let at = walk.caret(at);
+            doc.address.point(at.row, at.byte)
+        };
+        let Some(at) = point(to) else {
             return;
         };
         let range = self.mark.value().map(|m| {
-            let (lo, hi) = (m.anchor.min(to), m.anchor.max(to));
-            let hi_text = (doc.text)(hi.row);
-            if m.lines {
-                (
-                    Caret { byte: 0, ..lo },
-                    Caret {
-                        byte: hi_text.len(),
-                        ..hi
-                    },
-                )
-            } else {
-                let rest = &hi_text[hi.byte.min(hi_text.len())..];
-                let next = grapheme_boundaries(rest).next().map_or(0, |(_, end)| end);
-                (
-                    lo,
-                    Caret {
-                        byte: hi.byte + next,
-                        ..hi
-                    },
-                )
-            }
+            let (from, end) = walk.marked(walk.offset(m.anchor), to, m.lines);
+            (point(from), point(end))
         });
-        match range.and_then(|(a, b)| Some((doc.point(a)?, doc.point(b)?))) {
-            Some((a, b)) => doc.area.select_between(a, b),
-            None => doc.area.clear(),
+        match range {
+            Some((Some(a), Some(b))) => doc.area.select_between(a, b),
+            _ => doc.area.clear(),
         }
         let pen = Pen::new().attrs(Attrs::BOLD | Attrs::UNDERLINE | Attrs::REVERSE);
         doc.area
             .set_decorations(vec![SelectionDecoration::caret(at.object, at.offset, pen)]);
-        doc.list
-            .ensure_index_visible(doc.rows.saturating_sub(to.row + 1));
-    }
-}
-
-impl Default for SelectController {
-    fn default() -> Self {
-        SelectController {
-            caret: Rc::new(ValueNotifier::new(Caret::default())),
-            mark: Rc::new(ValueNotifier::new(None)),
-            column: Rc::new(Cell::new(None)),
-        }
+        doc.address.ensure_visible(caret.row);
     }
 }

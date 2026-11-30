@@ -3,34 +3,22 @@
 //! only: the list's text, Find and copy never see it. A plain primary press on it jumps to the
 //! prompt's row and ends what the press interrupts (a held range, Find, copy mode, the F4 walk).
 //!
-//! # What is missing: the first row in the window
-//!
-//! Everything here is a function of one number, the first plan row the list shows, and rtwk gives
-//! no public way to read it (`rtwk-4388-facts.md` §1): `ListController` has `item_of` and
-//! `selection_point` (text points, not positions), `jump_to_index` and `ensure_index_visible`
-//! (commands), `ScrollController::offset` (rows, not items); `RenderList::item_place` knows, but
-//! only a `WidgetTree` reaches it (`ListView::list_object`), and no widget or handler is given
-//! one. [`first_row`] is that one seam and answers `None` until rtwk has it, so the header is
-//! never drawn yet. The minimal example, the wanted call marked:
-//!
-//! ```ignore
-//! let list = ListController::new();
-//! let view = ListView::builder(100, |i| Text::new(format!("row {i}")).into())
-//!     .controller(list.clone());
-//! // mount `view` in a 5-row tester, then `list.jump_to_index(40)` and pump a frame
-//! let first: Option<usize> = list.first_visible_index(); // wanted: no such method
-//! assert_eq!(first, Some(40));
-//! ```
+//! [`PromptHeader`] listens to the list's visible range (`address.visible()`, the one seam over
+//! rtwk's `lazy-window-index`) and, for the first row it names, asks the thread for the prompt to
+//! pin: when the range moves the header rebuilds, and not when a delta streams in. Until rtwk
+//! gives the list that range the notifier holds `None` and nothing is drawn; its tests are
+//! `kit::pending("rtwk lazy-window-index")`.
 
-use std::rc::Rc;
-
+use rtwk::foundation::ValueListenableBuilder;
 use rtwk::gestures::{GestureDetector, PointerEvent};
 use rtwk::layout::{BoxWidget, EdgeInsets, Padding, SizedBox};
 use rtwk::provider::{read, select};
-use rtwk::scroll::ListController;
 use rtwk::style::{Attrs, Span};
 use rtwk::text::{Text, TextOverflow};
-use rtwk::{AnyWidget, Cx, Handler, LayoutBuilder, Rebuild, State, StatefulWidget, impl_widget};
+use rtwk::{
+    AnyWidget, Cx, Handler, LayoutBuilder, Rebuild, State, StatefulWidget, StatelessWidget,
+    impl_widget,
+};
 
 use codex_tui_core::threads::{Item, ThreadModel, voice_transcript::Role};
 
@@ -39,7 +27,6 @@ use super::plan::{Plan, Row};
 use crate::app::theme::Tokens;
 use crate::oracle_strings::transcript::PROMPT_HEADER_ATTACHMENTS;
 use crate::pages::session::strings as chat_strings;
-use crate::widgets::thread_ui::ThreadUi;
 
 /// Narrower than this the header is left out, and shorter than `MIN_HEIGHT` (oracle `enough_room`).
 const MIN_WIDTH: i32 = 16;
@@ -106,55 +93,62 @@ fn prompt_of(t: &ThreadModel, row: &Row) -> Option<(String, bool)> {
     }
 }
 
-/// The first plan row (counted from the oldest) the list shows. The one thing rtwk does not tell:
-/// see the module doc.
-fn first_row(_list: &ListController, _rows: usize) -> Option<usize> {
-    None
-}
-
-#[derive(Clone)]
+/// The pinned prompt over the list. The plan is the one the list shows (`Provider`), the range
+/// the list's own.
+#[derive(Clone, PartialEq)]
 pub struct PromptHeader {
-    pub plan: Rc<Plan>,
-    pub ui: Rc<ThreadUi>,
     /// The detailed transcript (Ctrl+T): the search for a prompt does not stop at the heading.
     pub detailed: bool,
 }
 
-impl PartialEq for PromptHeader {
-    fn eq(&self, other: &Self) -> bool {
-        Rc::ptr_eq(&self.plan, &other.plan)
-            && Rc::ptr_eq(&self.ui, &other.ui)
-            && self.detailed == other.detailed
+impl_widget!(stateless eq PromptHeader);
+
+impl StatelessWidget for PromptHeader {
+    fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
+        let visible = read::<TranscriptModes, _>(cx).address.visible();
+        let detailed = self.detailed;
+        ValueListenableBuilder::new(visible, move |_, range, _| match range {
+            Some(range) => Pinning {
+                top: *range.start(),
+                detailed,
+            }
+            .into(),
+            None => SizedBox::shrink().into(),
+        })
+        .into()
     }
 }
 
-pub struct PromptHeaderState;
+/// The header for the list whose first visible row is `top`.
+#[derive(Clone, PartialEq)]
+struct Pinning {
+    top: usize,
+    detailed: bool,
+}
 
-impl StatefulWidget for PromptHeader {
-    type State = PromptHeaderState;
+impl_widget!(stateful eq Pinning);
 
-    fn create_state(&self) -> PromptHeaderState {
-        PromptHeaderState
+impl StatefulWidget for Pinning {
+    type State = PinState;
+
+    fn create_state(&self) -> PinState {
+        PinState
     }
 }
 
-impl_widget!(stateful eq PromptHeader);
+struct PinState;
 
-impl State for PromptHeaderState {
-    type Widget = PromptHeader;
+impl State for PinState {
+    type Widget = Pinning;
     type Msg = ();
 
-    fn update(&mut self, _: (), _: &PromptHeader, _: &mut Cx<'_, Self>) -> Rebuild {
+    fn update(&mut self, _: (), _: &Pinning, _: &mut Cx<'_, Self>) -> Rebuild {
         Rebuild::No
     }
 
-    fn build(&self, w: &PromptHeader, cx: &mut Cx<'_, Self>) -> AnyWidget {
-        let list = w.ui.follow.scroll();
-        let rows = w.plan.rows.len();
-        let Some(top) = first_row(&list, rows) else {
-            return SizedBox::shrink().into();
-        };
-        let (plan, detailed) = (w.plan.clone(), w.detailed);
+    fn build(&self, w: &Pinning, cx: &mut Cx<'_, Self>) -> AnyWidget {
+        let plan = read::<Plan, _>(cx);
+        let (top, detailed) = (w.top, w.detailed);
         let Some(pin) = select::<ThreadModel, Option<Pinned>, _>(cx, move |t| {
             pinned(t, &plan.rows, top, detailed)
         }) else {
@@ -175,14 +169,12 @@ impl State for PromptHeaderState {
         .max_lines(Some(1))
         .overflow(TextOverflow::Ellipsis);
         let (modes, row) = (read::<TranscriptModes, _>(cx), pin.row);
-        // a plain primary press only: it ends the range, Find, copy mode and the F4 walk, then
-        // goes to the prompt (the list is reversed: item 0 is the newest row)
+        // a plain primary press only: it ends the range, Find, copy mode and the F4 walk (every
+        // mode: `leave`), then goes to the prompt
         let jump: Handler<PointerEvent> = cx.callback(move |_, e: PointerEvent| {
             if e.button == 0 && e.modifiers.is_empty() {
-                modes.area.clear();
-                modes.activity.leave();
                 modes.leave();
-                list.jump_to_index(rows - 1 - row);
+                modes.address.show(row);
             }
         });
         LayoutBuilder::new(move |_, room| {

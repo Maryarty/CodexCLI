@@ -862,7 +862,9 @@ pub struct Follow {
 impl Default for Follow {
     fn default() -> Self {
         Follow {
-            scroll: ListController::new(),
+            // keeps to the end of the transcript: offset 0 of the old reverse list, the last row
+            // of the new one (`transcript_v2`'s scroll view)
+            scroll: ListController::with(0, true),
             unseen: Rc::new(ValueNotifier::new(false)),
             selection: Rc::new(RefCell::new(Weak::new())),
             moved: Rc::new(ValueNotifier::new(0)),

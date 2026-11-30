@@ -2,40 +2,40 @@
 //! Enter hands its source to whoever asks for the copy.
 //!
 //! The walk is the thread's visible rows, oldest first: a prompt as a whole, then the code blocks
-//! and quotes of its Markdown source; an assistant message's code blocks and quotes; last, the
-//! whole of the latest response (where the cursor begins). It is cut once, when the mode begins
+//! and quotes of its Markdown; an assistant message's code blocks and quotes; last, the whole of
+//! the latest response (where the cursor begins). It is cut once, when the mode begins
 //! ([`CopyController::begin`]), from the plan's rows and the items' *source* — never the
 //! rendering — so what is copied is what the author wrote and a message replaced under the
-//! cursor does not change it (the oracle freezes the revision the same way).
+//! cursor does not change it (the oracle freezes the revision the same way). The blocks are
+//! rtwk's `parse_markdown` of the source: the same top-level blocks, in the same order, that the
+//! cell draws, so a block's index is the cell's own (`Fill::Block`).
 //!
 //! The mark is not a selection decoration: it fills the target's cells, padding and blank rows
 //! included, which no text range can. Each row asks [`CopyController::fill_of`] for its item and
 //! gives the answer to its cell (`Place::fill`); the cells draw it ([`reversed`]). The row
 //! rebuilds when [`CopyController::target`] changes, no other does.
 //!
-//! The mode's keys are the controller's own ([`CopyController::key`]): the composer's mode layer
-//! hands them over while `Mode::Copy` is on, and turns [`Keyed::Copy`] into a `CopyJob`. Marking a
-//! block inside a tall item scrolls to the item (rtwk gives the list no rect inside an item).
+//! The keys are a table ([`KEYS`]) to [`Step`]s that the controller's methods run; the composer's
+//! mode layer maps a key to its step and turns [`Keyed::Copy`] into a `CopyJob`. Marking a block
+//! inside a tall item shows the item (`address.ensure_visible`: rtwk gives the list no rect
+//! inside an item).
 
-use std::cell::RefCell;
 use std::rc::Rc;
 
-use pulldown_cmark::{Event, Parser};
-use rtwk::focus::KeyPress;
 use rtwk::foundation::ValueNotifier;
-use rtwk::scroll::ListController;
 use rtwk::layout::BoxWidget;
 use rtwk::style::{Attrs, Style};
 use rtwk::text::DefaultTextStyle;
-
+use rtwk_rich::markdown::{Block, MdBlock, MdInline, parse_markdown};
 
 use codex_tui_core::threads::{Item, ItemKey, Transcript};
 
+use super::address::Address;
 use super::plan::{Plan, Row};
-use crate::keymap::meaning;
 use crate::oracle_strings::transcript::{
     COPY_MODE_BLOCKQUOTE, COPY_MODE_CODE_BLOCK, COPY_MODE_WHOLE_RESPONSE,
 };
+use crate::pages::session::cells::strings::Strings;
 
 /// What a cell fills for the copy target it holds: the whole row of its item, or one top-level
 /// block of its Markdown.
@@ -43,26 +43,6 @@ use crate::oracle_strings::transcript::{
 pub enum Fill {
     Row,
     Block(usize),
-}
-
-/// A thing of a message the reader copies alone, as the feature that begins the mode cuts it from
-/// the message's Markdown (a page does not name that feature).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Piece {
-    Code(String),
-    /// `source` without its `>` marks; `copied` the same without the directive lines.
-    Quote {
-        source: String,
-        copied: String,
-    },
-}
-
-/// What copy mode reads of a message's source: handed in by the feature that begins it.
-#[derive(Clone, Copy)]
-pub struct Cutter {
-    pub pieces: fn(&str) -> Vec<Piece>,
-    /// The visible Markdown of a response (its source and the session's directory).
-    pub whole: fn(&str, &str) -> Option<String>,
 }
 
 /// What a target is.
@@ -75,11 +55,11 @@ pub enum Label {
 }
 
 impl Label {
-    /// The words of the footer (`Copy <words>`), the oracle's.
-    pub fn words(self) -> &'static str {
+    /// The words of the footer (`Copy <words>`).
+    pub fn words(self, cells: &Strings) -> &'static str {
         match self {
             Label::Whole => COPY_MODE_WHOLE_RESPONSE,
-            Label::User => "User message",
+            Label::User => cells.copy_user_message,
             Label::Code => COPY_MODE_CODE_BLOCK,
             Label::Quote => COPY_MODE_BLOCKQUOTE,
         }
@@ -96,22 +76,32 @@ pub struct Target {
     pub payload: String,
 }
 
-/// What the walk is cut from: the thread's rows now, and the list that shows them.
+/// What copy mode asks of the feature that begins it (a page does not name that feature).
+#[derive(Clone, Copy)]
+pub struct Cutter {
+    /// The visible Markdown of a response (its source and the session's directory).
+    pub whole: fn(&str, &str) -> Option<String>,
+    /// A line of a quote without its file directive (a line of directives only becomes empty).
+    pub strip: fn(&str) -> String,
+}
+
+/// What the walk is cut from: the thread's rows now, and where the list shows them.
 pub struct Doc<'a> {
+    /// What the feature that begins the mode says of a message's text.
+    pub cutter: Cutter,
     pub transcript: &'a Transcript,
     pub plan: &'a Plan,
-    pub list: &'a ListController,
-    pub cutter: Cutter,
+    pub address: &'a Address,
     /// The session's directory (the response's file directives read against it).
     pub cwd: &'a str,
 }
 
-/// What a key of the mode asks of the one who owns the modes.
+/// What a step of the mode asks of the one who owns the modes.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Keyed {
-    /// Not a key of the mode (the paging keys scroll the list).
+    /// Not a step of the mode (the paging keys scroll the list).
     Pass,
-    /// Taken: the cursor moved, or the key means nothing here.
+    /// Taken: the cursor moved.
     Taken,
     /// Copy `payload` and follow the transcript's tail once the copy is confirmed. The mode stays
     /// until its owner calls [`CopyController::end`].
@@ -120,8 +110,9 @@ pub enum Keyed {
     Leave,
 }
 
-#[derive(Clone, Copy)]
-enum Step {
+/// What a key of the mode asks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
     Up,
     Down,
     First,
@@ -131,7 +122,8 @@ enum Step {
     Page,
 }
 
-const KEYS: &[(&[&str], Step)] = &[
+/// The keys of the mode, spelled as in a keymap file (`keymap::meaning` reads them).
+pub const KEYS: &[(&[&str], Step)] = &[
     (&["up", "k"], Step::Up),
     (&["down", "j"], Step::Down),
     (&["home", "g"], Step::First),
@@ -148,7 +140,17 @@ const KEYS: &[(&[&str], Step)] = &[
 pub struct CopyController {
     /// The stop of the walk under the cursor; none while the mode is off.
     pub target: Rc<ValueNotifier<Option<usize>>>,
-    walk: Rc<RefCell<Rc<[Target]>>>,
+    /// The stops, cut when the mode began.
+    walk: Rc<ValueNotifier<Rc<[Target]>>>,
+}
+
+impl Default for CopyController {
+    fn default() -> Self {
+        CopyController {
+            target: Rc::new(ValueNotifier::new(None)),
+            walk: Rc::new(ValueNotifier::new(Rc::from([]))),
+        }
+    }
 }
 
 impl CopyController {
@@ -158,47 +160,47 @@ impl CopyController {
         let Some(last) = walk.len().checked_sub(1) else {
             return false;
         };
-        *self.walk.borrow_mut() = walk.into();
+        self.walk.set_value(walk.into());
         self.go(doc, last);
         true
     }
 
     /// Ends the mode: nothing is marked.
     pub fn end(&self) {
-        *self.walk.borrow_mut() = Rc::from([]);
+        self.walk.set_value(Rc::from([]));
         self.target.set_value(None);
     }
 
-    /// A key of the mode.
-    pub fn key(&self, doc: &Doc, key: &KeyPress) -> Keyed {
+    /// One step of the mode. Without a cursor (the mode is off) the step is not the mode's.
+    pub fn run(&self, doc: &Doc, step: Step) -> Keyed {
         let Some(at) = self.target.value() else {
             return Keyed::Pass;
         };
-        let last = self.walk.borrow().len().saturating_sub(1);
+        let last = self.walk.with(|walk| walk.len().saturating_sub(1));
         let go = |to| {
             self.go(doc, to);
             Keyed::Taken
         };
-        match meaning(KEYS, key) {
-            Some(Step::Up) => go(at.saturating_sub(1)),
-            Some(Step::Down) => go((at + 1).min(last)),
-            Some(Step::First) => go(0),
-            Some(Step::Last) => go(last),
-            Some(Step::Copy) => self.copying(at),
-            Some(Step::Leave) => {
+        match step {
+            Step::Up => go(at.saturating_sub(1)),
+            Step::Down => go((at + 1).min(last)),
+            Step::First => go(0),
+            Step::Last => go(last),
+            Step::Copy => self.current().map_or(Keyed::Taken, |target| Keyed::Copy {
+                payload: target.payload,
+            }),
+            Step::Leave => {
                 self.end();
                 Keyed::Leave
             }
-            Some(Step::Page) => Keyed::Pass,
-            // the mode takes every key: nothing else reaches the composer under it
-            None => Keyed::Taken,
+            Step::Page => Keyed::Pass,
         }
     }
 
     /// The stop under the cursor.
     pub fn current(&self) -> Option<Target> {
         let at = self.target.value()?;
-        self.walk.borrow().get(at).cloned()
+        self.walk.with(|walk| walk.get(at).cloned())
     }
 
     /// What the cell of `item` fills: the target's mark, when the target is in it.
@@ -206,37 +208,14 @@ impl CopyController {
         self.current().filter(|t| t.item == *item).map(|t| t.fill)
     }
 
-    fn copying(&self, at: usize) -> Keyed {
-        match self.walk.borrow().get(at) {
-            Some(target) => Keyed::Copy {
-                payload: target.payload.clone(),
-            },
-            None => Keyed::Taken,
-        }
-    }
-
-    /// The cursor to stop `to`, its row in view.
+    /// The cursor to stop `to`, its row shown.
     fn go(&self, doc: &Doc, to: usize) {
         self.target.set_value(Some(to));
-        let item = self.walk.borrow().get(to).map(|t| t.item.clone());
-        let row = item.and_then(|item| {
-            doc.plan
-                .rows
-                .iter()
-                .position(|row| row.items().iter().any(|at| at.key == item))
-        });
+        let row = self
+            .current()
+            .and_then(|target| doc.plan.position(&rtwk::Key::value(target.item)));
         if let Some(row) = row {
-            doc.list
-                .ensure_index_visible(doc.plan.rows.len().saturating_sub(row + 1));
-        }
-    }
-}
-
-impl Default for CopyController {
-    fn default() -> Self {
-        CopyController {
-            target: Rc::new(ValueNotifier::new(None)),
-            walk: Rc::new(RefCell::new(Rc::from([]))),
+            doc.address.ensure_visible(row);
         }
     }
 }
@@ -255,39 +234,29 @@ fn walk_of(doc: &Doc) -> Vec<Target> {
         else {
             continue;
         };
+        let stop = |fill, label, payload: String| Target {
+            item: key.clone(),
+            fill,
+            label,
+            payload,
+        };
         match item {
             Item::User(prompt) if !prompt.text.trim().is_empty() => {
-                let source = prompt.text.as_str();
-                let stop = |label, payload: String| Target {
-                    item: key.clone(),
-                    fill: Fill::Row,
-                    label,
-                    payload,
-                };
-                walk.push(stop(Label::User, source.to_owned()));
+                walk.push(stop(Fill::Row, Label::User, prompt.text.clone()));
                 // typed text with elements in it is not Markdown the cell draws as blocks
                 if prompt.elements.is_empty() {
-                    for (_, raw, piece) in blocks_of(source, doc.cutter.pieces) {
-                        walk.push(match piece {
-                            Piece::Code(code) => stop(Label::Code, code),
-                            Piece::Quote { .. } => stop(Label::Quote, raw.to_owned()),
-                        });
-                    }
+                    walk.extend(
+                        blocks_of(&prompt.text, doc.cutter.strip).map(|(block, label, payload)| {
+                            stop(Fill::Block(block), label, payload)
+                        }),
+                    );
                 }
             }
             Item::Agent { text, .. } | Item::Plan { text } => {
-                for (block, _, piece) in blocks_of(text, doc.cutter.pieces) {
-                    let (label, payload) = match piece {
-                        Piece::Code(code) => (Label::Code, code),
-                        Piece::Quote { copied, .. } => (Label::Quote, copied),
-                    };
-                    walk.push(Target {
-                        item: key.clone(),
-                        fill: Fill::Block(block),
-                        label,
-                        payload,
-                    });
-                }
+                walk.extend(
+                    blocks_of(text, doc.cutter.strip)
+                        .map(|(block, label, payload)| stop(Fill::Block(block), label, payload)),
+                );
                 response = Some((key, text));
             }
             _ => {}
@@ -306,24 +275,72 @@ fn walk_of(doc: &Doc) -> Vec<Target> {
     walk
 }
 
-/// The pieces of `source` with the top-level block of the Markdown each stands in (the block's
-/// index among the document's, the cell's `Fill::Block`) and the block's own source.
-fn blocks_of(source: &str, pieces: fn(&str) -> Vec<Piece>) -> Vec<(usize, &str, Piece)> {
-    let (mut depth, mut block, mut found) = (0usize, 0usize, Vec::new());
-    for (event, range) in Parser::new(source).into_offset_iter() {
-        let opens = matches!(event, Event::Start(_) | Event::Rule | Event::Html(_));
-        if depth == 0 && opens {
-            let raw = &source[range];
-            found.extend(pieces(raw).into_iter().map(|piece| (block, raw, piece)));
-            block += 1;
-        }
-        match event {
-            Event::Start(_) => depth += 1,
-            Event::End(_) => depth = depth.saturating_sub(1),
+/// The code blocks and quotes among the top-level blocks of `source`'s Markdown, each with its
+/// index (the cell's own `Fill::Block`) and what Enter copies: the code as written, the quote's
+/// text without its directive lines (a quote of directives only is no stop).
+fn blocks_of(
+    source: &str,
+    strip: fn(&str) -> String,
+) -> impl Iterator<Item = (usize, Label, String)> {
+    parse_markdown(source)
+        .into_iter()
+        .enumerate()
+        .filter_map(move |(index, block)| match &*block {
+            MdBlock::CodeBlock(code) => Some((index, Label::Code, code.code.clone())),
+            MdBlock::BlockQuote(inside) => {
+                let mut text = String::new();
+                plain(inside, &mut text);
+                let copied: String = text.split_inclusive('\n').map(strip).collect();
+                (!copied.trim().is_empty()).then_some((index, Label::Quote, copied))
+            }
+            _ => None,
+        })
+}
+
+/// The text of `blocks`, a line for each paragraph (what a quote says without its marks).
+fn plain(blocks: &[Block], out: &mut String) {
+    for block in blocks {
+        match &**block {
+            MdBlock::Paragraph(inlines)
+            | MdBlock::Heading {
+                children: inlines, ..
+            } => {
+                inline(inlines, out);
+                out.push('\n');
+            }
+            MdBlock::CodeBlock(code) => out.push_str(&code.code),
+            MdBlock::BlockQuote(inside)
+            | MdBlock::Alert {
+                children: inside, ..
+            } => {
+                plain(inside, out);
+            }
+            MdBlock::List(list) => {
+                for item in &list.items {
+                    plain(&item.children, out);
+                }
+            }
             _ => {}
         }
     }
-    found
+}
+
+fn inline(inlines: &[MdInline], out: &mut String) {
+    for part in inlines {
+        match part {
+            MdInline::Text(text) => out.push_str(text.as_str()),
+            MdInline::Code(code) => out.push_str(code),
+            MdInline::Emphasis(children)
+            | MdInline::Strong(children)
+            | MdInline::Strikethrough(children)
+            | MdInline::Link { children, .. }
+            | MdInline::Image { children, .. }
+            | MdInline::Reference { children, .. } => inline(children, out),
+            MdInline::SoftBreak => out.push(' '),
+            MdInline::HardBreak => out.push('\n'),
+            _ => {}
+        }
+    }
 }
 
 /// `child` with every cell of its box reversed, once: the blanks, the padding rows and the glyphs

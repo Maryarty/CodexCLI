@@ -5,9 +5,8 @@
 
 use std::rc::Rc;
 
-use rtwk::foundation::{Listenable, ListenableBuilder};
 use rtwk::layout::{Column, CrossAxisAlignment, MainAxisSize};
-use rtwk::provider::{read, select};
+use rtwk::provider::{read, select, watch};
 use rtwk::{AnyWidget, Cx, StatelessWidget, impl_widget};
 
 use codex_tui_core::features::resumed_with_daybreak;
@@ -16,13 +15,13 @@ use codex_tui_core::screens::cells::ViewerClock;
 use codex_tui_core::screens::chat::SessionHeader;
 use codex_tui_core::threads::{Item, ItemKey, ThreadModel, ToolActivity, TurnTiming};
 
-use super::fold_tile::{self, FoldTile};
-use super::modes::{OpenSet, Opened, TranscriptModes};
-use super::plan::{At, Row};
+use super::fold_tile::{self, DisclosureTile, FoldTile};
+use super::modes::{OpenSet, Opened};
+use super::plan::{At, Plan, Row};
 use crate::app::theme::Tokens;
 use crate::pages::session::cells::strings::Strings;
 use crate::pages::session::cells::text::{Env, Gap, ReadContext, Texts, tool_texts};
-use crate::pages::session::cells::{self, CellEnv, Place, disclosure, separator};
+use crate::pages::session::cells::{self, CellEnv, Place, separator};
 use crate::pages::session::strings::Strings as Chat;
 use crate::pages::session::{strings as chat_strings, transcript_header};
 
@@ -169,6 +168,8 @@ impl RowView {
                 .collect(),
             ..Place::default()
         };
+        // switch: copy's fill (the target's mark, `modes.copy`) is wired into `env`/`place` here
+        // once the cells are no longer shared with the old module
         let cell = self.disclosing(cx, (*key).clone(), cells::cell(first, &env, &place));
         let facts = separator::Facts {
             today: None,
@@ -186,43 +187,78 @@ impl RowView {
         }
     }
 
-    /// `cell` as the disclosing cell of the item `key`: open while the open set holds it, in
-    /// focus while F4's walk is on it, and its control (a tap) writes the set and takes the focus.
-    /// Only the tile reads them, so a change rebuilds this cell and not the list.
-    fn disclosing(&self, cx: &mut Cx<'_>, key: ItemKey, cell: AnyWidget) -> AnyWidget {
-        let activity = read::<TranscriptModes, _>(cx).activity.clone();
-        let (open, walk) = (self.open.clone(), activity.clone());
-        let changes = <dyn Listenable>::merge([
-            Some(self.open.clone() as Rc<dyn Listenable>),
-            Some(activity.focused as Rc<dyn Listenable>),
-        ]);
-        ListenableBuilder::new(Rc::new(changes), move |_, _| {
-            let what = Opened::Cell(key.clone());
-            let is_open = open.value().contains(&what);
-            let focused = walk.focused.value().as_ref() == Some(&what);
-            let (set, walk) = (open.clone(), walk.clone());
-            let tap = Rc::new(move || walk.tap(&set, what.clone()));
-            disclosure::tile_with(key.clone(), is_open, focused, tap, cell.clone())
-        })
+    /// `cell` as the disclosing cell of the item `key` (`fold_tile::DisclosureTile`): open while
+    /// the open set holds it, its control a stop of F4's walk. Only the tile reads the set and the
+    /// focus, so a change rebuilds this cell and not the list.
+    fn disclosing(&self, _: &mut Cx<'_>, key: ItemKey, cell: AnyWidget) -> AnyWidget {
+        DisclosureTile {
+            key,
+            open: self.open.clone(),
+            cell,
+        }
         .into()
     }
 }
 
-/// What `text_of` reads besides the thread: the tables, the view's modes, the open set.
-pub struct Reading {
+/// What the list's text reads, as it is now: the thread and the tables and clock that go with it.
+/// Read in the list's build ([`Seen::of`] depends on the thread).
+pub struct Seen {
+    pub thread: Rc<ThreadModel>,
+    pub cells: &'static Strings,
+    pub chat: &'static Chat,
+    pub clock: ViewerClock,
+}
+
+impl Seen {
+    /// Depends on the thread (a delta tells the state) and the language, reads the clock.
+    pub fn of<S>(cx: &mut Cx<'_, S>) -> Seen {
+        Seen {
+            thread: watch::<ThreadModel, _>(cx),
+            cells: cells::strings::of(cx),
+            chat: chat_strings::of(cx),
+            clock: read::<ScreenStates, _>(cx).cells.clock,
+        }
+    }
+}
+
+/// `ListView::region_text` over the plan: the text of row `i` (oldest first) as `seen` has the
+/// thread, several lines for a cell of several rows. A selection, Find and copy read the rows the
+/// list has not built through it. The list is given a new one when the thread changes; rtwk makes
+/// its text index again only as far as a selection asks.
+pub fn region_text(
+    seen: Seen,
+    plan: &Rc<Plan>,
+    open: &OpenSet,
+    detailed: bool,
+) -> impl Fn(usize, i32, &mut String) + 'static {
+    let (plan, open) = (plan.clone(), open.clone());
+    move |i, _, out| {
+        let Some(row) = plan.rows.get(i) else { return };
+        let with = Reading {
+            cells: seen.cells,
+            chat: seen.chat,
+            detailed,
+            clock: seen.clock,
+            open: &open,
+        };
+        out.push_str(&text_of(&seen.thread, row, &with));
+    }
+}
+
+/// What `text_of` reads besides the thread: the tables, the clock, the view's open set.
+pub struct Reading<'a> {
     pub cells: &'static Strings,
     pub chat: &'static Chat,
     pub detailed: bool,
     pub clock: ViewerClock,
-    pub cwd: Option<String>,
-    pub open: OpenSet,
+    pub open: &'a OpenSet,
 }
 
-/// The plain text of `row` as the SelectionArea and Find see it (`ListView::item_text`): what the
-/// cells' own `texts` say (the mounted order, gutters left out); the source of an agent's markdown
-/// (rtwk gives no text of a Markdown document that is not mounted); a fold says its header and,
-/// open, what is behind it.
-pub fn text_of(t: &ThreadModel, row: &Row, with: &Reading) -> String {
+/// The plain text of `row` as the SelectionArea and Find see it: what the cells' own `texts` say
+/// (the mounted order, gutters left out); the source of an agent's markdown (rtwk gives no text
+/// of a Markdown document that is not mounted); a fold says its header and, open, what is behind
+/// it.
+pub fn text_of(t: &ThreadModel, row: &Row, with: &Reading<'_>) -> String {
     match row {
         Row::Header => String::new(),
         Row::Cell { at, .. } => cell_text(t, at, with),
@@ -233,7 +269,9 @@ pub fn text_of(t: &ThreadModel, row: &Row, with: &Reading) -> String {
             end,
         } => {
             let label = fold_tile::label_of(t, *kind, head, *end, hidden, with.cells, with.clock);
-            let open = with.open.value().contains(&Opened::Fold(head.clone()));
+            let open = with
+                .open
+                .with(|set| set.contains(&Opened::Fold(head.clone())));
             let inside = hidden.iter().map(|row| text_of(t, row, with));
             std::iter::once(label)
                 .chain(inside.filter(|_| open))
@@ -243,7 +281,7 @@ pub fn text_of(t: &ThreadModel, row: &Row, with: &Reading) -> String {
     }
 }
 
-fn cell_text(t: &ThreadModel, at: &[At], with: &Reading) -> String {
+fn cell_text(t: &ThreadModel, at: &[At], with: &Reading<'_>) -> String {
     let tr = t.transcript();
     let items: Vec<(&ItemKey, &Item)> = at
         .iter()
@@ -256,10 +294,12 @@ fn cell_text(t: &ThreadModel, at: &[At], with: &Reading) -> String {
         cells: with.cells,
         chat: with.chat,
         detailed: with.detailed,
-        expanded: with.open.value().contains(&Opened::Cell((*key).clone())),
+        expanded: with
+            .open
+            .with(|set| set.contains(&Opened::Cell((*key).clone()))),
     };
     let cx = ReadContext {
-        cwd: with.cwd.as_deref().or(t.screen_slots().chat.cwd.as_deref()),
+        cwd: t.screen_slots().chat.cwd.as_deref(),
         ..ReadContext::default()
     };
     let calls: Vec<&ToolActivity> = items

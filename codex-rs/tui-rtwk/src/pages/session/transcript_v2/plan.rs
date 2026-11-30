@@ -7,9 +7,12 @@
 //! tool calls behind one summary row (both under `collapse_turn_details`).
 
 use std::collections::HashMap;
+use std::rc::Rc;
 
-use rtwk::Key;
+use rtwk::provider::{Provider, read, select};
+use rtwk::{AnyWidget, Cx, Key, StatelessWidget, impl_widget};
 
+use codex_tui_core::app::facts::TuiSettings;
 use codex_tui_core::threads::{
     HistoryState, Item, ItemKey, MessagePhase, ThreadModel, ToolStatus, Transcript,
 };
@@ -94,6 +97,48 @@ impl Opts {
             detailed,
             header: thread.history_state() == HistoryState::Complete,
         }
+    }
+}
+
+/// The plan for everything below it: the list, F4, Find, copy and the pinned prompt read the one
+/// `Plan` (a `Provider`) and none plans for itself. It is built again when what a plan reads
+/// changes (the thread's layout, a tool call, the history reaching its first turn, the settings'
+/// fold) and never on a streamed delta. Put above the transcript and the composer's mode layers.
+#[derive(Clone)]
+pub struct PlanScope {
+    /// The detailed transcript (Ctrl+T): the detailed-only items show, nothing folds.
+    pub detailed: bool,
+    pub child: AnyWidget,
+}
+
+impl PartialEq for PlanScope {
+    fn eq(&self, other: &Self) -> bool {
+        self.detailed == other.detailed && self.child == other.child
+    }
+}
+
+impl_widget!(stateless eq PlanScope);
+
+impl StatelessWidget for PlanScope {
+    fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
+        let fold = Provider::<TuiSettings>::maybe_of(cx, false)
+            .is_some_and(|_| select::<TuiSettings, bool, _>(cx, |s| s.collapse_turn_details));
+        // what a plan reads of the thread: the layout, the tool calls (a lone finished search
+        // stays a row), whether the history begins at its first turn
+        let _key = select::<ThreadModel, (u64, u64, u64, bool), _>(cx, |t| {
+            let tr = t.transcript();
+            (
+                tr.reset_revision(),
+                tr.layout_revision(),
+                tr.activity_revision(),
+                t.history_state() == HistoryState::Complete,
+            )
+        });
+        let thread = read::<ThreadModel, _>(cx);
+        let plan = Plan::of(thread.transcript(), Opts::of(&thread, fold, self.detailed));
+        Provider::value_shared(Rc::new(plan))
+            .child(self.child.clone())
+            .into()
     }
 }
 

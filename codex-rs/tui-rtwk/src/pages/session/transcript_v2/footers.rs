@@ -5,13 +5,11 @@ use std::rc::Rc;
 
 use rtwk::editing::TextField;
 use rtwk::foundation::{Listenable, ListenableBuilder};
-use rtwk::layout::{
-    Column, CrossAxisAlignment, EdgeInsets, Expanded, MainAxisSize, Padding, Row, SizedBox,
-};
+use rtwk::layout::{Column, CrossAxisAlignment, Expanded, MainAxisSize, Row, SizedBox};
 use rtwk::provider::{read, select};
 use rtwk::style::Style;
-use rtwk::text::{Text, segmenter_of};
-use rtwk::{AnyWidget, Cx, LayoutBuilder, StatelessWidget, impl_widget};
+use rtwk::text::Text;
+use rtwk::{AnyWidget, Cx, StatelessWidget, impl_widget};
 
 use codex_tui_core::threads::{HistoryState, ThreadModel};
 
@@ -19,25 +17,26 @@ use super::find::{Phase, Progress};
 use super::modes::TranscriptModes;
 use crate::app::theme::Tokens;
 use crate::oracle_strings::transcript as words;
+use crate::pages::session::transcript::strings::{self, Strings};
+use crate::widgets::page_keys::text_fit;
 
-/// The query's key labels as the oracle writes them in its hints.
-const PREVIOUS: &str = "⌃p";
-const NEXT: &str = "⌃n";
 /// The most characters the query holds.
 const QUERY_CHARS: usize = 4096;
 
 /// What the status row says: in full and compact, by where the search is.
 fn status(
+    keys: &Strings,
     phase: Phase,
     progress: Progress,
     typed: bool,
     shown: bool,
     history: HistoryState,
 ) -> (String, String) {
-    let retry = words::SEARCH_FOOTER_RETRY.replace("{previous}", PREVIOUS);
+    let (previous, next) = (keys.find_key_older, keys.find_key_newer);
+    let retry = words::SEARCH_FOOTER_RETRY.replace("{previous}", previous);
     let accept = words::SEARCH_FOOTER_ENTER_ACCEPT_OLDER_NEWER
-        .replace("{previous}", PREVIOUS)
-        .replace("{next}", NEXT);
+        .replace("{previous}", previous)
+        .replace("{next}", next);
     let reading = phase == Phase::Reading;
     let say = |full: &str, compact: &str| (full.to_owned(), compact.to_owned());
     match progress {
@@ -54,7 +53,10 @@ fn status(
             words::SEARCH_FOOTER_HISTORY_UNAVAILABLE.replace("{retry_hint}", &retry),
             retry,
         ),
-        Progress::Awaiting => say(words::SEARCH_FOOTER_SEARCHING_EARLIER_HISTORY, "Loading…"),
+        Progress::Awaiting => say(
+            words::SEARCH_FOOTER_SEARCHING_EARLIER_HISTORY,
+            keys.find_loading,
+        ),
         Progress::Found => say(&accept, words::SEARCH_FOOTER_ENTER_ACCEPT),
         Progress::Exhausted if reading && shown => say(
             words::SEARCH_FOOTER_NO_MORE_MATCHES_CTRL_P_OLDER,
@@ -110,6 +112,7 @@ impl StatelessWidget for FindFooter {
         let find = read::<TranscriptModes, _>(cx).find.clone();
         let history = select::<ThreadModel, HistoryState, _>(cx, ThreadModel::history_state);
         let dim: Style = Tokens::of(cx).dim();
+        let keys = strings::of(cx);
         let changes: [Rc<dyn Listenable>; 4] = [
             find.phase.clone(),
             find.progress.clone(),
@@ -124,6 +127,7 @@ impl StatelessWidget for FindFooter {
             }
             let query = find.query.text();
             let said = status(
+                keys,
                 phase,
                 find.progress.value(),
                 !query.is_empty(),
@@ -132,20 +136,8 @@ impl StatelessWidget for FindFooter {
             );
             let limited = query.len() >= QUERY_CHARS;
             let variants = spellings(phase, said, limited);
-            let style = dim.clone();
             // the first spelling that fits, two cells in; none: an empty row
-            let row = LayoutBuilder::new(move |cx, constraints| {
-                let seg = segmenter_of(cx);
-                let fits = |text: &&String| seg.width(text) as i32 + 2 <= constraints.max_width;
-                match variants.iter().find(fits) {
-                    Some(text) => Padding::new(
-                        EdgeInsets::only(2, 0, 0, 0),
-                        Text::line(text.clone()).style(style.clone()),
-                    )
-                    .into(),
-                    None => SizedBox::new(None, Some(1), None).into(),
-                }
-            });
+            let row = text_fit(variants, dim.clone(), 2);
             let mut rows = Column::new()
                 .main_axis_size(MainAxisSize::Min)
                 .cross_axis_alignment(CrossAxisAlignment::Stretch);

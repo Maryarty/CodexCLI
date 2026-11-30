@@ -82,11 +82,30 @@ impl TranscriptModes {
         }
     }
 
-    /// Enters `mode`, leaving the one before (its decorations cleared).
-    pub fn enter(&self, mode: Mode) {}
+    /// Enters `mode`: what the mode before it marked is cleared first. Find and select keep their
+    /// own state and begin it themselves (`find.begin`, `select.begin`); this one only says
+    /// which mode takes the keys and has no marks left of another.
+    pub fn enter(&self, mode: Mode) {
+        if self.mode.value() != mode {
+            self.clear();
+        }
+        self.mode.set_value(mode);
+    }
 
-    /// Back to reading.
-    pub fn leave(&self) {}
+    /// Back to reading: the held range, the marks of every mode and the F4 walk are let go, and
+    /// the copy mode's walk is dropped.
+    pub fn leave(&self) {
+        self.clear();
+        self.mode.set_value(Mode::Reading);
+    }
+
+    /// Nothing marked, nothing held, nothing in focus.
+    fn clear(&self) {
+        self.area.clear();
+        self.area.clear_decorations();
+        self.activity.leave();
+        self.copy.end();
+    }
 }
 
 impl Default for TranscriptModes {

@@ -125,6 +125,25 @@ pub fn footer_fit(
     .into()
 }
 
+/// A footer row of plain words (a status, no keys to name) that takes the first of `spellings`
+/// (the fullest first) that fits the width it is given, `pad` cells in; an empty row when none
+/// does. `footer_fit` is for key and hint entries, which rtwk's bar parses as keys.
+pub fn text_fit(spellings: Vec<String>, style: Style, pad: i32) -> AnyWidget {
+    LayoutBuilder::new(move |cx, constraints| {
+        let seg = segmenter_of(cx);
+        let fits = |text: &&String| seg.width(text) as i32 + pad <= constraints.max_width;
+        match spellings.iter().find(fits) {
+            Some(text) => Padding::new(
+                EdgeInsets::only(pad, 0, 0, 0),
+                Text::line(text.clone()).style(style.clone()),
+            )
+            .into(),
+            None => SizedBox::new(None, Some(1), None).into(),
+        }
+    })
+    .into()
+}
+
 /// The key names rtwk reads for a key as the oracle writes it.
 fn key_names(display: &str) -> Vec<String> {
     if display == "/" {

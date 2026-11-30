@@ -14,7 +14,7 @@ use crate::oracle_strings::transcript::{
 };
 use crate::pages::session::cells::exec::command_text;
 use crate::pages::session::cells::strings::Strings;
-use crate::pages::session::cells::{generated_image, web};
+use crate::pages::session::cells::web;
 
 /// The summary of the calls in `rows` (cells of one turn that hold calls).
 pub fn label(t: &Transcript, rows: &[Row], strings: &Strings) -> String {
@@ -34,7 +34,11 @@ pub fn label(t: &Transcript, rows: &[Row], strings: &Strings) -> String {
     }
     let count = labels.len();
     if count > 1 && explored + ran == count {
-        let noun = if ran == 1 { "command" } else { "commands" };
+        let noun = if ran == 1 {
+            strings.calls_command
+        } else {
+            strings.calls_commands
+        };
         let ran_of = |template: &str| {
             template
                 .replace("{ran}", &ran.to_string())
@@ -42,7 +46,7 @@ pub fn label(t: &Transcript, rows: &[Row], strings: &Strings) -> String {
         };
         return match (explored, ran) {
             (0, _) => ran_of(RAN),
-            (_, 0) => "Explored files".to_owned(),
+            (_, 0) => strings.calls_explored_files.to_owned(),
             _ => ran_of(EXPLORED_RAN),
         };
     }
@@ -102,11 +106,9 @@ fn one(item: &Item, s: &Strings) -> Option<String> {
             .find(|part| !part.gutter)
             .map(|part| part.text)?,
         Item::ImageView { name, .. } => [s.viewed_image, name].concat(),
-        Item::Generated(image) => generated_image::texts(image, s)
-            .into_iter()
-            .next()
-            .map(|heading| heading.trim_start_matches(['•', '✘', ' ']).to_owned())?,
-        Item::PlanUpdate(_) => "Updated plan".to_owned(),
+        Item::Generated(image) if image.failed => s.generated_failed.to_owned(),
+        Item::Generated(_) => s.generated_heading.to_owned(),
+        Item::PlanUpdate(_) => s.calls_updated_plan.to_owned(),
         _ => return None,
     })
 }

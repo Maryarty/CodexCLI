@@ -1,13 +1,19 @@
-//! A fold of the list: rows behind a header, as an `ExpansionTile`. The open set
-//! (`TranscriptModes::open`) is the truth; the tile's own controller follows it, and a tap on the
-//! header writes it. The pair cannot be one-way: `ExpansionTile` flips its controller itself on a
-//! tap, so the tile tells the set (`on_expansion_changed`) and the set tells the controller; the
-//! second telling is a no-op (`set_expanded` of the same value), so there is no loop. A tap also
-//! puts F4's focus on the fold (`ActivityController::tap`), and the header is drawn in focus.
+//! The disclosures of the list as tiles: a fold of rows behind a header (`FoldTile`, an
+//! `ExpansionTile`), and a cell with a control (`DisclosureTile`, around the cell). Each owns a
+//! `FocusNode` that F4 walks (`activity.rs`) and tells the controller it exists; the tile's own
+//! keys (Enter, Space, `←`, `→`) and a tap write the open set.
+//!
+//! The open set (`TranscriptModes::open`) is the one truth of what is open. The tile's controller
+//! follows it (one way: a set that changes sets the controller); a tap or a key flips the
+//! controller itself (`ExpansionTile` does that), so the tile reports the new value to the set
+//! through `on_expansion_changed`, and the set's answer is the value the controller already has:
+//! `set_expanded` of the same value is a no-op, the pair does not loop. Whether the tile is in
+//! focus is the node's: the header style listens to it, no flag is kept.
 
 use std::rc::Rc;
 
-use rtwk::foundation::Listening;
+use rtwk::focus::FocusNode;
+use rtwk::foundation::{Listenable, ListenableBuilder, Listening};
 use rtwk::layout::{Column, CrossAxisAlignment, ExpansionController, ExpansionTile, MainAxisSize};
 use rtwk::provider::{read, select};
 use rtwk::style::Attrs;
@@ -20,12 +26,12 @@ use codex_tui_core::threads::{ItemKey, ThreadModel};
 
 use super::activity::ActivityController;
 use super::calls;
-use super::modes::{OpenSet, Opened, TranscriptModes};
+use super::modes::{OpenSet, Opened, TranscriptModes, toggle};
 use super::plan::{FoldKind, Row};
 use super::rows::RowView;
 use crate::app::theme::Tokens;
 use crate::pages::session::cells::strings::Strings;
-use crate::pages::session::cells::{self, separator};
+use crate::pages::session::cells::{self, disclosure, separator};
 
 #[derive(Clone)]
 pub struct FoldTile {
@@ -48,12 +54,9 @@ impl PartialEq for FoldTile {
 
 pub struct FoldState {
     controller: ExpansionController,
-    listening: Option<Listening>,
-    /// The walk's focus moved (`ActivityController::focused`).
-    walking: Option<Listening>,
+    node: FocusNode,
     activity: ActivityController,
-    /// Whether the fold is the one in focus as it was last drawn.
-    focused: bool,
+    listening: Option<Listening>,
 }
 
 impl FoldTile {
@@ -68,10 +71,9 @@ impl StatefulWidget for FoldTile {
     fn create_state(&self) -> FoldState {
         FoldState {
             controller: ExpansionController::new(self.open.value().contains(&self.opened())),
-            listening: None,
-            walking: None,
+            node: FocusNode::new(),
             activity: ActivityController::default(),
-            focused: false,
+            listening: None,
         }
     }
 }
@@ -84,33 +86,27 @@ impl State for FoldState {
 
     fn init_state(&mut self, w: &FoldTile, cx: &mut Cx<'_, Self>) {
         self.activity = read::<TranscriptModes, _>(cx).activity.clone();
+        self.activity.attach(w.opened(), self.node.clone());
         self.listening = Some(Listening::new(cx, w.open.clone(), ()));
-        self.walking = Some(Listening::new(cx, self.activity.focused.clone(), ()));
-        self.focused = self.activity.focused.value() == Some(w.opened());
     }
 
     fn dispose(&mut self) {
-        for listening in [self.listening.take(), self.walking.take()]
-            .into_iter()
-            .flatten()
-        {
+        if let Some(listening) = self.listening.take() {
             listening.cancel();
         }
+        self.activity.detach(&self.node);
+        self.node.dispose();
         self.controller.dispose();
     }
 
-    /// The set or the walk's focus changed: the tile follows them.
+    /// The open set changed: the controller follows it.
     fn update(&mut self, _: (), w: &FoldTile, _: &mut Cx<'_, Self>) -> Rebuild {
-        for listening in [&self.listening, &self.walking].into_iter().flatten() {
+        if let Some(listening) = &self.listening {
             listening.handled();
         }
         self.controller
             .set_expanded(w.open.value().contains(&w.opened()));
-        let focused = self.activity.focused.value() == Some(w.opened());
-        if std::mem::replace(&mut self.focused, focused) == focused {
-            return Rebuild::No;
-        }
-        Rebuild::Yes
+        Rebuild::No
     }
 
     fn build(&self, w: &FoldTile, cx: &mut Cx<'_, Self>) -> AnyWidget {
@@ -132,22 +128,109 @@ impl State for FoldState {
                 })
             },
         );
-        let (open, what, activity) = (w.open.clone(), w.opened(), self.activity.clone());
+        let (open, what) = (w.open.clone(), w.opened());
         let changed: Handler<bool> = cx.callback(move |_, on: bool| {
             if open.value().contains(&what) != on {
-                activity.tap(&open, what.clone());
+                toggle(&open, what.clone());
             }
         });
         // in focus the header is the accent in bold (oracle `render_disclosure`)
-        let header = if self.focused {
-            Text::new(title).style(Tokens::of(cx).accent().attrs(Attrs::BOLD))
-        } else {
-            Text::new(title)
-        };
+        let (node, accent) = (
+            self.node.clone(),
+            Tokens::of(cx).accent().attrs(Attrs::BOLD),
+        );
+        let header = ListenableBuilder::new(Rc::new(node.clone()), move |_, _| {
+            let text = Text::new(title.clone());
+            if node.has_primary_focus() {
+                text.style(accent.clone()).into()
+            } else {
+                text.into()
+            }
+        });
         ExpansionTile::new(header, body)
             .controller(self.controller.clone())
+            .focus_node(self.node.clone())
             .on_expansion_changed(changed)
             .into()
+    }
+}
+
+/// A cell that may draw a disclosure control, with the node that control takes the focus by.
+/// The tile gives the cell its answers (`disclosure::tile_with`): open while the open set holds
+/// it, in focus while its node is, and its control (a tap, Enter, Space, `←`, `→`) writes the set.
+/// A cell that draws no control never mounts the node, so F4 does not stop on it.
+#[derive(Clone)]
+pub struct DisclosureTile {
+    pub key: ItemKey,
+    pub open: OpenSet,
+    pub cell: AnyWidget,
+}
+
+impl PartialEq for DisclosureTile {
+    fn eq(&self, other: &Self) -> bool {
+        self.key == other.key && Rc::ptr_eq(&self.open, &other.open) && self.cell == other.cell
+    }
+}
+
+pub struct DisclosureState {
+    node: FocusNode,
+    activity: ActivityController,
+}
+
+impl StatefulWidget for DisclosureTile {
+    type State = DisclosureState;
+
+    fn create_state(&self) -> DisclosureState {
+        DisclosureState {
+            node: FocusNode::new(),
+            activity: ActivityController::default(),
+        }
+    }
+}
+
+impl_widget!(stateful eq DisclosureTile);
+
+impl State for DisclosureState {
+    type Widget = DisclosureTile;
+    type Msg = ();
+
+    fn init_state(&mut self, w: &DisclosureTile, cx: &mut Cx<'_, Self>) {
+        self.activity = read::<TranscriptModes, _>(cx).activity.clone();
+        self.activity
+            .attach(Opened::Cell(w.key.clone()), self.node.clone());
+    }
+
+    fn dispose(&mut self) {
+        self.activity.detach(&self.node);
+        self.node.dispose();
+    }
+
+    fn update(&mut self, _: (), _: &DisclosureTile, _: &mut Cx<'_, Self>) -> Rebuild {
+        Rebuild::No
+    }
+
+    /// Only this cell builds again when the open set or its focus changes.
+    fn build(&self, w: &DisclosureTile, _: &mut Cx<'_, Self>) -> AnyWidget {
+        let changes = <dyn Listenable>::merge([
+            Some(w.open.clone() as Rc<dyn Listenable>),
+            Some(Rc::new(self.node.clone()) as Rc<dyn Listenable>),
+        ]);
+        let (w, node) = (w.clone(), self.node.clone());
+        ListenableBuilder::new(Rc::new(changes), move |_, _| {
+            let what = Opened::Cell(w.key.clone());
+            let open = w.open.value().contains(&what);
+            let set = w.open.clone();
+            let tap = Rc::new(move || toggle(&set, what.clone()));
+            disclosure::tile_with(
+                w.key.clone(),
+                open,
+                node.has_primary_focus(),
+                node.clone(),
+                tap,
+                w.cell.clone(),
+            )
+        })
+        .into()
     }
 }
 
@@ -173,19 +256,18 @@ pub fn label_of(
             };
             end.and_then(|end| t.transcript().timing_after(end))
                 .and_then(|timing| separator::label(timing, facts, cells))
-                .unwrap_or_else(|| previous(rows.iter().map(|row| row.items().len()).sum()))
+                .unwrap_or_else(|| previous(rows.iter().map(|row| row.items().len()).sum(), cells))
         }
     }
 }
 
-/// `3 previous messages` (oracle `TURN_DETAILS_PREVIOUS_MESSAGES`).
-fn previous(count: usize) -> String {
+/// `3 previous messages` (oracle `TURN_DETAILS_PREVIOUS_MESSAGES`), `1 previous message`.
+fn previous(count: usize, cells: &Strings) -> String {
     use crate::oracle_strings::transcript::TURN_DETAILS_PREVIOUS_MESSAGES as MANY;
-    let text = MANY.replace("{count}", &count.to_string());
-    // the oracle's singular is the plural without its `s`
-    if count == 1 {
-        text.trim_end_matches('s').to_owned()
+    let template = if count == 1 {
+        cells.previous_message
     } else {
-        text
-    }
+        MANY
+    };
+    template.replace("{count}", &count.to_string())
 }

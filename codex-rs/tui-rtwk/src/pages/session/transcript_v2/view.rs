@@ -1,33 +1,32 @@
 //! `Transcript`: the thread's rows over the page. Fullscreen it is a SelectionArea over a
-//! reverse ListView with the pinned prompt over it; inline, the settled rows go to the terminal's
+//! SingleChildScrollView of a lazy-window ListView (oldest row first, the end the scroll
+//! controller's) with the pinned prompt over it; inline, the settled rows go to the terminal's
 //! history (`Static`) and the live rows stay in the region.
 //!
-//! Three widgets, each rebuilt by what it depends on and by nothing else:
-//! - [`Transcript`] plans the rows ([`Plan`]) when the thread's layout, a tool call or the
-//!   settings change, never on a streamed delta;
-//! - [`Rows`] (the list) and [`Inline`] (the scrollback) take the plan; `Rows` also follows every
-//!   thread change, so the list's `item_text` reads the text as it is now;
+//! The rows are planned once, by [`PlanScope`] above the page; nothing here plans. Each widget is
+//! rebuilt by what it depends on and by nothing else:
+//! - [`Transcript`] watches the plan (a new one when the layout or a tool call changes), never a
+//!   streamed delta;
+//! - [`Rows`] keeps the list's closures for the plan and reads the thread through a handle, so a
+//!   streamed delta rebuilds the row it changes and not the list;
 //! - each row ([`RowView`]) selects its own items.
 
 use std::rc::Rc;
 
 use rtwk::binding::{AppBinding, ScreenMode, Static};
 use rtwk::gestures::SelectionArea;
-use rtwk::layout::{Column, CrossAxisAlignment, MainAxisSize, Stack, StackFit};
-use rtwk::provider::{Provider, read, select, watch};
-use rtwk::scroll::{ItemText, ListView};
+use rtwk::layout::{Align, Alignment, Column, CrossAxisAlignment, MainAxisSize, Stack, StackFit};
+use rtwk::provider::{read, select, watch};
+use rtwk::scroll::{ListView, SingleChildScrollView};
 use rtwk::{AnyWidget, Cx, StatelessWidget, impl_widget};
 
-use codex_tui_core::app::facts::TuiSettings;
-use codex_tui_core::screens::ScreenStates;
 use codex_tui_core::threads::ThreadModel;
 
-use super::modes::TranscriptModes;
-use super::plan::{Opts, Plan, Row};
+use super::modes::{OpenSet, TranscriptModes};
+use super::plan::{Plan, Row};
 use super::prompt_header::PromptHeader;
-use super::rows::{Reading, RowView, text_of};
-use crate::pages::session::cells;
-use crate::pages::session::{blossom, strings as chat_strings};
+use super::rows::{RowView, Seen, region_text};
+use crate::pages::session::blossom;
 use crate::widgets::thread_ui::ThreadUi;
 
 #[derive(Clone)]
@@ -55,24 +54,7 @@ impl_widget!(stateless eq Transcript);
 impl StatelessWidget for Transcript {
     fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
         let modes = read::<TranscriptModes, _>(cx);
-        let fold = Provider::<TuiSettings>::maybe_of(cx, true)
-            .is_some_and(|_| select::<TuiSettings, bool, _>(cx, |s| s.collapse_turn_details));
-        // what a plan reads: the layout, the tool calls (a lone finished search stays a row),
-        // whether the history begins at its first turn
-        let _plan_key = select::<ThreadModel, (u64, u64, u64, bool), _>(cx, |t| {
-            let tr = t.transcript();
-            (
-                tr.reset_revision(),
-                tr.layout_revision(),
-                tr.activity_revision(),
-                t.history_state() == codex_tui_core::threads::HistoryState::Complete,
-            )
-        });
-        let thread = read::<ThreadModel, _>(cx);
-        let plan = Rc::new(Plan::of(
-            thread.transcript(),
-            Opts::of(&thread, fold, self.detailed),
-        ));
+        let plan = watch::<Plan, _>(cx);
         let inline = AppBinding::maybe_of(cx).is_some_and(|b| b.mode() == ScreenMode::Inline);
         if inline && !self.inline_draft {
             return Inline {
@@ -83,8 +65,9 @@ impl StatelessWidget for Transcript {
             .into();
         }
         let rows = Rows {
-            plan: plan.clone(),
+            plan,
             ui: self.ui.clone(),
+            open: modes.open.clone(),
             shrink: self.inline_draft,
             detailed: self.detailed,
         };
@@ -92,22 +75,26 @@ impl StatelessWidget for Transcript {
             .fit(StackFit::Passthrough)
             .child(SelectionArea::new(rows).controller(modes.area.clone()))
             .child(PromptHeader {
-                plan,
-                ui: self.ui.clone(),
                 detailed: self.detailed,
             });
-        if self.blossom && blossom::startup_only(thread.transcript()) {
+        // the welcome shows over a chat of nothing but its startup notices: the blossom reads
+        // the thread when the plan changes (the first item changes the layout)
+        let startup = select::<ThreadModel, bool, _>(cx, |t| blossom::startup_only(t.transcript()));
+        if self.blossom && startup {
             stack = stack.child(blossom::welcome());
         }
         stack.into()
     }
 }
 
-/// The list: SelectionArea's child, a reverse ListView with one `RowView` per row of the plan.
+/// The list: SelectionArea's child, a lazy-window ListView with one `RowView` per row of the plan
+/// in a scroll view that keeps to the end. The list is made once per plan (`did_update_widget`);
+/// its `region_text` reads the thread through `live`, which `did_change_dependencies` keeps.
 #[derive(Clone)]
 struct Rows {
     plan: Rc<Plan>,
     ui: Rc<ThreadUi>,
+    open: OpenSet,
     shrink: bool,
     detailed: bool,
 }
@@ -116,6 +103,7 @@ impl PartialEq for Rows {
     fn eq(&self, other: &Self) -> bool {
         Rc::ptr_eq(&self.plan, &other.plan)
             && Rc::ptr_eq(&self.ui, &other.ui)
+            && Rc::ptr_eq(&self.open, &other.open)
             && self.shrink == other.shrink
             && self.detailed == other.detailed
     }
@@ -124,27 +112,14 @@ impl PartialEq for Rows {
 impl_widget!(stateless eq Rows);
 
 impl StatelessWidget for Rows {
-    /// The list is asked its keys by `plan.position` (a map, not a scan) and the text of an item
-    /// of the thread as it is now: this widget follows the thread, the rows below it do not
-    /// rebuild (equal `RowView`s), and the list makes its text index again from the bottom up.
+    /// Follows the thread: the rows below are equal `RowView`s and do not rebuild; only the
+    /// list's `region_text` reads the thread as it is now.
     fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
-        let modes = read::<TranscriptModes, _>(cx);
-        let thread = watch::<ThreadModel, _>(cx);
-        let reading = Reading {
-            cells: cells::strings::of(cx),
-            chat: chat_strings::of(cx),
-            detailed: self.detailed,
-            clock: select::<ScreenStates, _, _>(cx, |s| s.cells.clock),
-            cwd: None,
-            open: modes.open.clone(),
-        };
-        let count = self.plan.rows.len();
-        // item 0 is the newest row, at the bottom
-        let newest_first = move |i: usize| count - 1 - i;
-        let (plan, open, detailed) = (self.plan.clone(), modes.open.clone(), self.detailed);
-        let (found, texts) = (self.plan.clone(), self.plan.clone());
-        ListView::builder(count, move |i| {
-            let row = plan.rows[newest_first(i)].clone();
+        let seen = Seen::of(cx);
+        let (plan, open, detailed) = (self.plan.clone(), self.open.clone(), self.detailed);
+        let found = self.plan.clone();
+        let list = ListView::builder(self.plan.rows.len(), move |i| {
+            let row = plan.rows[i].clone();
             let key = row.key();
             AnyWidget::from(RowView {
                 row,
@@ -153,15 +128,17 @@ impl StatelessWidget for Rows {
             })
             .with_key(key)
         })
-        .reverse(true)
-        .shrink_wrap(self.shrink)
-        .controller(self.ui.follow.scroll())
-        .find_item_index_callback(move |key| found.position(key).map(newest_first))
-        .item_text(move |i, sink| {
-            let text = text_of(&thread, &texts.rows[newest_first(i)], &reading);
-            sink.give(ItemText::new(&text))
-        })
-        .into()
+        .lazy_window()
+        .find_item_index_callback(move |key| found.position(key))
+        .region_text(region_text(seen, &self.plan, &self.open, self.detailed));
+        // the thread's controller keeps to the end (`Follow`: `with(0, true)`)
+        let scroll = SingleChildScrollView::new(list)
+            .controller(self.ui.follow.scroll().as_scroll_controller().clone());
+        if self.shrink {
+            return scroll.into();
+        }
+        // a short thread sits at the bottom of the window, a long one fills it
+        Align::new(Alignment::BOTTOM_LEFT, scroll).into()
     }
 }
 
