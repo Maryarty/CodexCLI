@@ -355,7 +355,7 @@ fn typed_char(key: &KeyPress) -> Option<char> {
 pub fn opens_slash(data: &KeyData, c: &TextEditingController, key: &KeyPress, mode: &Mode) -> bool {
     mode.normal
         && mode.pending == VimPending::None
-        && !data.suggest.open()
+        && !data.draft.slash().is_open()
         && c.text().is_empty()
         && pressed_fixed(SLASH_COMPLETE, key)
         && [
@@ -447,7 +447,7 @@ pub fn early(
             }
         }
     }
-    if mode.pending == VimPending::None && !data.suggest.open() {
+    if mode.pending == VimPending::None && !data.draft.slash().is_open() {
         let redo = pressed(keymap, VIM_NORMAL_REDO, key);
         if redo || pressed(keymap, VIM_NORMAL_UNDO, key) {
             draft.vim_step(c, redo);

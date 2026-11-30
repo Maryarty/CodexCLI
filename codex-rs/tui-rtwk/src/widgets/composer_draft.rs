@@ -19,9 +19,8 @@ use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use rtwk::editing::{TextBuffer, TextEditingController, TextSelection};
-use rtwk::focus::KeyPress;
-use rtwk::foundation::ValueNotifier;
+use rtwk::editing::{Suggestion, TextBuffer, TextEditingController, TextSelection};
+use rtwk::foundation::{ChangeNotifier, ValueNotifier};
 
 use codex_tui_core::data::history::{Lookup, Store};
 use codex_tui_core::data::mention::Mention;
@@ -120,6 +119,9 @@ struct Inner {
     search: Option<search::Session>,
     /// The mention popups (`@`, `$`): rows, highlight and scroll.
     mentions: Mentions,
+    /// The slash command popup (`/`): rows, highlight and scroll, shared by the key hook and
+    /// `SlashOptions`.
+    slash: Slash,
     /// The remote images above the text and the row selected.
     remote: remote::Remote,
     /// The Ctrl+V the draft waits an answer for.
@@ -130,28 +132,274 @@ struct Inner {
     /// The app clock's time of the last key the oracle counts as typing
     /// (`last_composer_activity_at`).
     keyed: Option<std::time::Duration>,
-    /// The first key of an editor chord (`f12` of `f12 e`) and when it came, until the second
-    /// completes, cancels or outlives it (`KeyChordMatcher::pending`).
-    chord: Chord,
+    /// Enter confirmed the startup draft while the session starts: submitted once when ready
+    /// (`startup_draft_input.rs`, `chatwidget/startup_submission.rs`).
+    confirmed: ConfirmedSlot,
 }
 
-/// The chord the composer waits for the second key of, and the listenable that tells whoever
-/// draws its guide (a `ChangeNotifier` in Flutter).
-struct Chord {
-    held: Option<(KeyPress, std::time::Duration)>,
-    /// The held key is the page's leader prefix (`PendingChord::persistent`): it never expires.
-    leader: bool,
+/// The startup draft Enter confirmed: what it would submit, whether it is in shell mode, and
+/// whether it was confirmed before the startup gate opened (`provisional`).
+struct Confirmed {
+    text: Rc<str>,
+    shell: bool,
+    provisional: bool,
+}
+
+struct ConfirmedSlot {
+    entry: Option<Confirmed>,
     ticks: Rc<ValueNotifier<u32>>,
 }
 
-impl Default for Chord {
-    fn default() -> Chord {
-        Chord {
-            held: None,
-            leader: false,
+impl Default for ConfirmedSlot {
+    fn default() -> ConfirmedSlot {
+        ConfirmedSlot {
+            entry: None,
             ticks: Rc::new(ValueNotifier::new(0)),
         }
     }
+}
+
+/// What the slash command options view shows: the rows, the query they answer, the highlighted
+/// row (none when every row is disabled) and the top index of the visible window.
+#[derive(Clone, Debug)]
+pub struct SlashShown {
+    pub items: Rc<[Suggestion]>,
+    pub query: Rc<str>,
+    pub highlighted: Option<usize>,
+    pub scroll_top: usize,
+}
+
+/// The slash command popup's state (`RawAutocomplete` controller shape), shared by the composer's
+/// key hook and `SlashOptions` above the field.
+#[derive(Clone)]
+pub struct Slash(Rc<SlashShared>);
+
+struct SlashShared {
+    inner: RefCell<SlashInner>,
+    changed: Rc<ChangeNotifier>,
+    chooser: RefCell<Option<Rc<dyn Fn(usize)>>>,
+}
+
+#[derive(Default)]
+struct SlashInner {
+    items: Rc<[Suggestion]>,
+    query: Rc<str>,
+    highlighted: Option<usize>,
+    scroll_top: usize,
+    hidden_in: Option<Rc<str>>,
+    queueing: bool,
+}
+
+impl Default for Slash {
+    fn default() -> Slash {
+        Slash(Rc::new(SlashShared {
+            inner: RefCell::default(),
+            changed: Rc::new(ChangeNotifier::new()),
+            chooser: RefCell::new(None),
+        }))
+    }
+}
+
+impl PartialEq for Slash {
+    fn eq(&self, other: &Slash) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Slash {
+    /// Notifies when the slash popup's rows, highlight or open state changes.
+    pub fn listenable(&self) -> Rc<ChangeNotifier> {
+        self.0.changed.clone()
+    }
+
+    /// Registers what a click on row `at` asks the composer to do (`onSelected`).
+    pub fn on_choose(&self, f: Rc<dyn Fn(usize)>) {
+        *self.0.chooser.borrow_mut() = Some(f);
+    }
+
+    /// Fires the click callback registered by the composer for row `at`.
+    pub fn choose(&self, at: usize) {
+        let chooser = self.0.chooser.borrow().clone();
+        if let Some(chooser) = chooser {
+            chooser(at);
+        }
+    }
+
+    /// Tells whether a turn runs: Tab on a command already typed in full queues the line instead
+    /// of completing it (`slash_input.rs`).
+    pub fn set_queueing(&self, on: bool) {
+        self.0.inner.borrow_mut().queueing = on;
+    }
+
+    /// Whether a turn is running (for Tab on an already-typed command).
+    pub fn queueing(&self) -> bool {
+        self.0.inner.borrow().queueing
+    }
+
+    /// Whether the slash popup has rows to show.
+    pub fn is_open(&self) -> bool {
+        !self.0.inner.borrow().items.is_empty()
+    }
+
+    /// Snapshot of what the options view draws now.
+    pub fn shown(&self) -> SlashShown {
+        let inner = self.0.inner.borrow();
+        SlashShown {
+            items: inner.items.clone(),
+            query: inner.query.clone(),
+            highlighted: inner.highlighted,
+            scroll_top: inner.scroll_top,
+        }
+    }
+
+    /// Asks `find` for the rows of the text before the caret of `c`. Returns whether the rows or
+    /// query changed.
+    pub fn refresh(
+        &self,
+        c: &TextEditingController,
+        find: impl FnOnce(&str) -> Vec<Suggestion>,
+    ) -> bool {
+        let text = c.text();
+        let selection = c.selection();
+        let caret = selection.extent_offset;
+        let before = (selection.is_collapsed() && caret > 0)
+            .then(|| text.get(..caret))
+            .flatten();
+        let changed = {
+            let mut inner = self.0.inner.borrow_mut();
+            if inner.hidden_in.as_deref() == Some(&*text) {
+                return false;
+            }
+            inner.hidden_in = None;
+            let (items, query): (Vec<Suggestion>, &str) = match before {
+                Some(before) => (find(before), before),
+                None => (Vec::new(), ""),
+            };
+            if items.is_empty() && inner.items.is_empty() {
+                return false;
+            }
+            if *inner.items == *items && *inner.query == *query {
+                return false;
+            }
+            inner.highlighted = items.iter().position(|item| item.enabled);
+            inner.scroll_top = 0;
+            inner.items = items.into();
+            inner.query = Rc::from(query);
+            true
+        };
+        if changed {
+            self.0.changed.notify_listeners();
+        }
+        changed
+    }
+
+    /// Closes the popup until the text changes from `text`. Returns whether it was open.
+    pub fn hide(&self, text: Rc<str>) -> bool {
+        let was_open = {
+            let mut inner = self.0.inner.borrow_mut();
+            let open = !inner.items.is_empty();
+            inner.hidden_in = Some(text);
+            inner.items = Rc::from([]);
+            inner.highlighted = None;
+            inner.scroll_top = 0;
+            open
+        };
+        if was_open {
+            self.0.changed.notify_listeners();
+        }
+        was_open
+    }
+
+    /// Moves the highlight to `at` when it is an enabled row, keeping it inside the visible window.
+    pub fn highlight(&self, at: usize) {
+        let changed = {
+            let mut inner = self.0.inner.borrow_mut();
+            if inner.items.get(at).is_some_and(|item| item.enabled) && inner.highlighted != Some(at)
+            {
+                inner.highlighted = Some(at);
+                ensure_slash_visible(&mut inner);
+                true
+            } else {
+                false
+            }
+        };
+        if changed {
+            self.0.changed.notify_listeners();
+        }
+    }
+
+    /// Moves the highlight `by` rows (`n - 1` for up, `1` for down), wrapping around enabled rows.
+    pub fn step(&self, by: usize) {
+        let changed = {
+            let mut inner = self.0.inner.borrow_mut();
+            let n = inner.items.len();
+            if n == 0 {
+                return;
+            }
+            let start = inner.highlighted.unwrap_or(0);
+            let mut moved = false;
+            for k in 1..=n {
+                let at = (start + by * k) % n;
+                if inner.items[at].enabled {
+                    moved = inner.highlighted != Some(at);
+                    inner.highlighted = Some(at);
+                    ensure_slash_visible(&mut inner);
+                    break;
+                }
+            }
+            moved
+        };
+        if changed {
+            self.0.changed.notify_listeners();
+        }
+    }
+
+    /// Puts row `at` in place of the text before the caret and closes the popup.
+    pub fn pick(&self, c: &TextEditingController, at: usize) -> Option<Rc<str>> {
+        let item = self.0.inner.borrow().items.get(at)?.clone();
+        if !item.enabled {
+            return None;
+        }
+        let text = c.text();
+        let caret = c.selection().extent_offset;
+        let before = text.get(..caret).unwrap_or_default();
+        let shared = before
+            .char_indices()
+            .zip(item.text.chars())
+            .take_while(|((_, a), b)| a == b)
+            .last()
+            .map_or(0, |((at, a), _)| at + a.len_utf8());
+        c.replace(shared, caret, &item.text[shared..]);
+        self.hide(c.text());
+        Some(Rc::from(&*item.text))
+    }
+
+    /// As [`Self::pick`], completing a command as `/name ` (Tab or `/`).
+    pub fn complete(&self, c: &TextEditingController, at: usize) -> Option<Rc<str>> {
+        let text = self.pick(c, at)?;
+        if !text.starts_with('/') || text.ends_with(' ') {
+            return Some(text);
+        }
+        let caret = c.selection().extent_offset;
+        c.replace(caret, caret, " ");
+        self.hide(c.text());
+        Some(Rc::from(format!("{text} ")))
+    }
+}
+
+fn ensure_slash_visible(inner: &mut SlashInner) {
+    let max_visible = codex_tui_core::commands::MAX_POPUP_ROWS;
+    let Some(selected) = inner.highlighted else {
+        inner.scroll_top = 0;
+        return;
+    };
+    if selected < inner.scroll_top {
+        inner.scroll_top = selected;
+    } else if selected >= inner.scroll_top + max_visible {
+        inner.scroll_top = selected + 1 - max_visible;
+    }
+    let max_top = inner.items.len().saturating_sub(max_visible);
+    inner.scroll_top = inner.scroll_top.min(max_top);
 }
 
 /// The draft's elements and kill ring, shared by every clone (a handle,
@@ -193,6 +441,11 @@ impl ComposerDraft {
     /// The mention popups of this draft (a handle).
     pub fn mentions(&self) -> Mentions {
         self.0.borrow().mentions.clone()
+    }
+
+    /// The slash command popup of this draft (a handle).
+    pub fn slash(&self) -> Slash {
+        self.0.borrow().slash.clone()
     }
 
     /// A mention completion `text` (`… $skill `, `… @file `) was put in
@@ -256,46 +509,101 @@ impl ComposerDraft {
         self.0.borrow().keyed
     }
 
-    /// The first key of an editor chord the composer holds, with the app clock's time it came.
-    pub fn chord(&self) -> Option<(KeyPress, std::time::Duration)> {
-        self.0.borrow().chord.held.clone()
-    }
-
-    /// The composer holds `held` as the first key of a chord (none: it holds nothing now). The
-    /// guide hears of a change.
-    pub fn set_chord(&self, held: Option<(KeyPress, std::time::Duration)>) {
-        self.hold(held, false);
-    }
-
-    /// The page holds `held` as the prefix of a leader chord: like `set_chord`, but the key never
-    /// expires (`PendingChord::persistent`).
-    pub fn set_leader_chord(&self, held: Option<(KeyPress, std::time::Duration)>) {
-        let leader = held.is_some();
-        self.hold(held, leader);
-    }
-
-    /// Whether the held key is a leader's prefix (it waits for ever).
-    pub fn chord_is_leader(&self) -> bool {
-        let inner = self.0.borrow();
-        inner.chord.leader && inner.chord.held.is_some()
-    }
-
-    fn hold(&self, held: Option<(KeyPress, std::time::Duration)>, leader: bool) {
+    /// Enter on the draft while the session starts: confirmed when it is text for the model
+    /// (`is_startup_submit_key`); a command runs at once and takes the other path.
+    pub fn confirm_startup(&self, text: &str, starting: bool, provisional: bool) -> bool {
+        if !starting || !codex_tui_core::threads::startup::confirms(text) {
+            return false;
+        }
         let ticks = {
             let mut inner = self.0.borrow_mut();
-            if inner.chord.held == held && inner.chord.leader == leader {
-                return;
-            }
-            inner.chord.held = held;
-            inner.chord.leader = leader;
-            inner.chord.ticks.clone()
+            let shell = inner.shell;
+            inner.confirmed.entry = Some(Confirmed {
+                text: Rc::from(text),
+                shell,
+                provisional,
+            });
+            inner.confirmed.ticks.clone()
         };
         ticks.set_value(ticks.value().wrapping_add(1));
+        true
     }
 
-    /// Notifies when the held chord starts, ends or is replaced: the guide listens.
-    pub fn chord_listenable(&self) -> Rc<ValueNotifier<u32>> {
-        self.0.borrow().chord.ticks.clone()
+    /// Whether Enter has confirmed the current startup draft.
+    pub fn is_confirmed(&self) -> bool {
+        self.0.borrow().confirmed.entry.is_some()
+    }
+
+    /// Whether the confirmed startup draft was confirmed while the startup gate was provisional.
+    pub fn confirmed_provisional(&self) -> bool {
+        self.0
+            .borrow()
+            .confirmed
+            .entry
+            .as_ref()
+            .is_some_and(|c| c.provisional)
+    }
+
+    /// Clears any confirmed startup draft (`cancel_startup_submission`). Returns whether one was set.
+    pub fn clear_confirmed(&self) -> bool {
+        let ticks = {
+            let mut inner = self.0.borrow_mut();
+            if inner.confirmed.entry.take().is_none() {
+                return false;
+            }
+            inner.confirmed.ticks.clone()
+        };
+        ticks.set_value(ticks.value().wrapping_add(1));
+        true
+    }
+
+    /// An edit of the draft cancels the startup confirmation while a cursor move keeps it.
+    /// Returns whether the confirmation was cleared.
+    pub fn sync_confirmed(&self, c: &TextEditingController) -> bool {
+        if !self.is_confirmed() {
+            return false;
+        }
+        let expanded = self.expanded(c);
+        let shell = self.shell();
+        let ticks = {
+            let mut inner = self.0.borrow_mut();
+            let holds = inner
+                .confirmed
+                .entry
+                .as_ref()
+                .is_some_and(|entry| *expanded == *entry.text && shell == entry.shell);
+            if holds {
+                return false;
+            }
+            inner.confirmed.entry = None;
+            inner.confirmed.ticks.clone()
+        };
+        ticks.set_value(ticks.value().wrapping_add(1));
+        true
+    }
+
+    /// Consumes the confirmed startup draft when the session becomes ready: returns the text to
+    /// submit if the draft still matches and is not in shell mode.
+    pub fn take_confirmed(&self, c: &TextEditingController) -> Option<Rc<str>> {
+        if !self.is_confirmed() {
+            return None;
+        }
+        let expanded = self.expanded(c);
+        let shell = self.shell();
+        let (result, ticks) = {
+            let mut inner = self.0.borrow_mut();
+            let entry = inner.confirmed.entry.take()?;
+            let text = (*expanded == *entry.text && shell == entry.shell && !entry.shell)
+                .then_some(entry.text);
+            (text, inner.confirmed.ticks.clone())
+        };
+        ticks.set_value(ticks.value().wrapping_add(1));
+        result
+    }
+
+    /// Notifies whenever the startup confirmation is set or cleared.
+    pub fn confirmed_listenable(&self) -> Rc<ValueNotifier<u32>> {
+        self.0.borrow().confirmed.ticks.clone()
     }
 
     /// Whether keys are held as a paste right now (`is_in_paste_burst`):
@@ -384,7 +692,8 @@ impl ComposerDraft {
             inner.vim.history.reset();
         }
         self.vim_reset_mode(c);
-        self.set_chord(None);
+        self.clear_confirmed();
+        self.slash().hide(Rc::from(""));
         c.reset("");
     }
 

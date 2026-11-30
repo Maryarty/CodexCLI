@@ -425,6 +425,7 @@ impl State for AloneState {
                 ));
             }
             body.child(mention::capped(ui.clone(), room))
+                .child(super::slash_options::capped(ui.clone(), room))
                 .child(Expanded::new(
                     1,
                     BoxWidget::new()

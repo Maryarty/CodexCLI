@@ -9,7 +9,6 @@
 
 use std::cell::Cell;
 use std::rc::Rc;
-use std::time::Duration;
 
 use rtwk::binding::AppBinding;
 use rtwk::editing::{EditingKeys, TextArea};
@@ -17,12 +16,11 @@ use rtwk::focus::FocusNode;
 use rtwk::foundation::{Listenable, VoidCallback};
 use rtwk::gestures::IgnorePointer;
 use rtwk::layout::{
-    BoxConstraints, BoxWidget, Column, ConstrainedBox, CrossAxisAlignment, EdgeInsets, Expanded,
-    Flexible, MainAxisSize, Padding, Row, Shadow, SizedBox, UNBOUNDED,
+    BoxConstraints, Column, ConstrainedBox, CrossAxisAlignment, EdgeInsets, Expanded, Flexible,
+    MainAxisSize, Padding, Row, SizedBox, UNBOUNDED,
 };
-use rtwk::overlay::{OptionItem, OptionList, Panel, Popover, fuzzy_match};
 use rtwk::provider::{read, select, watch};
-use rtwk::style::{Attrs, Style, Theme};
+use rtwk::style::{Attrs, Style};
 use rtwk::widgets::Text;
 use rtwk::{AnyWidget, Cx, Handler, State, StatefulWidget, impl_widget};
 use rtwk_core::presenter::CursorShape;
@@ -49,7 +47,11 @@ use crate::pages::session::strings as chat_strings;
 use crate::widgets::thread_ui::ThreadUi;
 
 pub mod alone;
+pub mod box_widget;
 pub mod burst;
+pub mod chord_guide;
+pub mod chords;
+pub mod draft_keys;
 pub mod editing;
 pub mod footer;
 pub(super) mod images;
@@ -57,6 +59,7 @@ pub mod mentions;
 pub mod plain;
 pub mod queue;
 pub mod search;
+pub mod slash_options;
 pub mod strings;
 pub mod suggest;
 pub mod vim;
@@ -331,6 +334,12 @@ pub struct Composer {
     /// Input is off (`set_input_enabled(false, ..)`): the draft stays, takes no key, shows no
     /// caret and draws this placeholder in its place.
     off: Option<Placeholder>,
+    /// Draft-level keys (`DraftKeys`: `?`, `←`, `Ctrl+D`, banner digits/Esc, `EditQueued`,
+    /// PageUp/Down, Ctrl+Home/End, Enter repeat), mounted in the session page.
+    draft_keys: Option<draft_keys::DraftKeysConfig>,
+    /// Whether this composer sits inside a docked workspace (so editor-chord partitioning knows
+    /// workspace leader prefixes).
+    workspace: bool,
 }
 
 /// A placeholder the page chose among the composer's own words.
@@ -379,6 +388,8 @@ impl PartialEq for Composer {
             && self.history_field == other.history_field
             && self.passive == other.passive
             && self.off == other.off
+            && self.draft_keys == other.draft_keys
+            && self.workspace == other.workspace
     }
 }
 
@@ -402,6 +413,8 @@ impl Composer {
             history_field: false,
             passive: false,
             off: None,
+            draft_keys: None,
+            workspace: false,
         }
     }
 
@@ -424,6 +437,8 @@ impl Composer {
             history_field: false,
             passive: false,
             off: None,
+            draft_keys: None,
+            workspace: false,
         }
     }
 
@@ -498,6 +513,20 @@ impl Composer {
         self.queueing = running;
         self
     }
+
+    /// Mounts the session page's `DraftKeys` layer nearest to `TextArea`.
+    #[must_use]
+    pub fn draft_keys(mut self, config: draft_keys::DraftKeysConfig) -> Composer {
+        self.draft_keys = Some(config);
+        self
+    }
+
+    /// Whether this composer is mounted inside a docked workspace.
+    #[must_use]
+    pub fn workspace(mut self, workspace: bool) -> Composer {
+        self.workspace = workspace;
+        self
+    }
 }
 
 /// The text the composer of `ui` would submit now: its draft with every
@@ -529,7 +558,6 @@ impl StatefulWidget for Composer {
     fn create_state(&self) -> ComposerState {
         ComposerState {
             listener: None,
-            suggest: Rc::default(),
             restricted: Cell::new(false),
             edited: Cell::new(None),
             inserted: Cell::new(None),
@@ -544,8 +572,6 @@ impl_widget!(stateful eq Composer);
 /// out of them, and what the editing keys read.
 pub struct ComposerState {
     listener: Option<(Rc<ThreadUi>, VoidCallback, VoidCallback, VoidCallback)>,
-    /// The popup's rows and highlight, read by the key hook.
-    suggest: Rc<suggest::Suggest>,
     /// Whether the last build saw a restricted composer: a change into it
     /// restricts the draft.
     restricted: Cell<bool>,
@@ -571,19 +597,20 @@ pub enum ComposerMsg {
     Completed(Rc<str>),
     /// The text or the caret changed: the popup asks for its rows again.
     Refresh,
+    /// The view was built while the slash popup is open: re-check rows against updated states.
+    SyncSlash,
     /// The popup's highlight moved: draw it again.
     Redraw,
+    /// An editor chord completed via rtwk `Shortcuts`/`Actions`.
+    EditorChord(editing::Edit),
+    /// A draft-level key action raised by `DraftKeys`.
+    Draft(draft_keys::DraftAction),
     /// A global editing shortcut also handled by the history query field.
     BeforeSearch(BeforeSearch),
     /// A key changed the Vim mode: the page's footer names it.
     VimMode,
-    /// The pointer or the wheel is over row `i` of the popup.
-    Highlight(i32),
-    /// A click on row `i` of the popup.
-    Click(i32),
-    /// The popup lost the focus or was dismissed: closed until the text
-    /// changes.
-    Dismiss,
+    /// A click on row `i` of the slash popup.
+    Click(usize),
     /// Ctrl+C on a draft: it is cleared and kept in history.
     ClearForCtrlC,
     /// The history needs reads the store lacks: the app gets them from the
@@ -665,11 +692,15 @@ fn apply_before_search<S>(cx: &mut Cx<'_, S>, action: BeforeSearch) -> rtwk::Reb
 impl ComposerState {
     fn listen(&mut self, ui: &Rc<ThreadUi>, tell: Rc<dyn Fn(ComposerMsg)>) {
         self.unlisten();
-        // a click on a row of the mention popup picks as Enter does
+        // a click on a row of the mention or slash popup picks as Enter does
         let chosen = tell.clone();
         ui.draft
             .mentions()
             .on_choose(Rc::new(move |at| chosen(ComposerMsg::MentionPick(at))));
+        let slash_chosen = tell.clone();
+        ui.draft
+            .slash()
+            .on_choose(Rc::new(move |at| slash_chosen(ComposerMsg::Click(at))));
         let (c, d) = (ui.composer.clone(), ui.draft.clone());
         let snap: VoidCallback = Rc::new(move || d.snap_caret(&c));
         ui.composer.listenable().add_listener(snap.clone());
@@ -677,7 +708,7 @@ impl ComposerState {
         let moved = tell.clone();
         let refresh: VoidCallback = Rc::new(move || tell(ComposerMsg::Refresh));
         ui.composer.listenable().add_listener(refresh.clone());
-        // Find opening or closing: the popup is painted or not, its rows kept (`popup`)
+        // Find opening or closing: the popup is painted or not, its rows kept
         let find: VoidCallback = Rc::new(move || moved(ComposerMsg::Redraw));
         ui.find.listenable().add_listener(find.clone());
         self.listener = Some((ui.clone(), snap, refresh, find));
@@ -702,14 +733,15 @@ impl ComposerState {
         table: &chat_strings::Strings,
     ) -> bool {
         let (draft, c) = (&w.ui.draft, &w.ui.composer);
+        let target = draft.slash();
         if w.bare
             || w.plain.is_some()
             || draft.shell()
             || draft.mentions_claim_caret(c, &popovers.sources())
         {
-            return self.suggest.refresh(c, |_| Vec::new());
+            return target.refresh(c, |_| Vec::new());
         }
-        self.suggest.refresh(&w.ui.composer, |before| {
+        target.refresh(&w.ui.composer, |before| {
             popup::suggestions(slash, table, before)
         })
     }
@@ -747,54 +779,23 @@ impl ComposerState {
         .or(w.restricted)
     }
 
-    /// `field` with the popup of the suggestions over or under it: a
-    /// `Popover` of an `OptionList` (no focus of its own, the caret stays
-    /// in the field), closed by Esc, a press outside or the focus leaving.
-    /// Enter and a click pick, Tab completes (`suggest`).
-    ///
-    /// While Find is open the popup is not painted and its rows stay (the oracle's composer
-    /// keeps `ActivePopup::Command` and paints it again once the footer is gone): `find_open`.
-    fn popup(&self, field: AnyWidget, find_open: bool, cx: &mut Cx<'_, Self>) -> AnyWidget {
-        let theme = Theme::of(cx);
-        let shown = self.suggest.shown();
-        let open = !shown.items.is_empty() && !find_open;
-        let popup: AnyWidget = if open {
-            let rows: Vec<OptionItem> = shown
-                .items
-                .iter()
-                .map(|s| {
-                    let label = s.label.as_ref().unwrap_or(&s.text);
-                    let marks = fuzzy_match(&shown.query, label)
-                        .map(|m| m.positions)
-                        .unwrap_or_default();
-                    let row = OptionItem::new(label.clone())
-                        .marks(marks)
-                        .enabled(s.enabled);
-                    match &s.detail {
-                        Some(detail) => row.detail(detail.clone()),
-                        None => row,
-                    }
-                })
-                .collect();
-            let list = OptionList::new(rows)
-                .highlighted(i32::try_from(shown.highlighted).unwrap_or(i32::MAX))
-                .rows(i32::try_from(popup::ROWS).unwrap_or(i32::MAX))
-                .on_highlight(cx.map(ComposerMsg::Highlight))
-                .on_selected(cx.map(ComposerMsg::Click));
-            // rtwk's own look of a suggestion list (`PanelLook::Raised`)
-            Shadow::new(
-                BoxWidget::new()
-                    .style(theme.surface.merge(&theme.text))
-                    .child(list),
-            )
-            .shadow(Panel::shadow_of(&theme))
-            .into()
-        } else {
-            AnyWidget::default()
-        };
-        Popover::new(open, popup, field, Some(cx.map(|()| ComposerMsg::Dismiss)))
-            .fade_in(Duration::from_millis(120))
-            .into()
+    fn current_mode(&self, w: &Composer, cx: &mut Cx<'_, Self>) -> Option<Restricted> {
+        if w.bare || w.plain.is_some() {
+            return None;
+        }
+        if w.restricted == Some(Restricted::DraftHandoff) {
+            return w.restricted;
+        }
+        let session = read::<SessionSlice, _>(cx);
+        let thread = read::<ThreadModel, _>(cx);
+        let states = read::<ScreenStates, _>(cx);
+        let backend = states.agents.owner_of(thread.id().as_str());
+        matches!(
+            session.connections.get(&backend),
+            Some(ConnectionState::Reconnecting | ConnectionState::Disconnected)
+        )
+        .then_some(Restricted::Disconnected)
+        .or(w.restricted)
     }
 }
 
@@ -823,11 +824,16 @@ impl State for ComposerState {
     type Msg = ComposerMsg;
 
     fn init_state(&mut self, w: &Composer, cx: &mut Cx<'_, Self>) {
+        w.ui.draft.slash().set_queueing(w.queueing);
         let tell = cx.local_sender();
         self.listen(&w.ui, tell);
+        if !w.bare && w.plain.is_none() && !w.ui.composer.text().is_empty() {
+            cx.local_sender()(ComposerMsg::Refresh);
+        }
     }
 
     fn did_update_widget(&mut self, old: &Composer, w: &Composer, cx: &mut Cx<'_, Self>) {
+        w.ui.draft.slash().set_queueing(w.queueing);
         if !Rc::ptr_eq(&old.ui, &w.ui) {
             let tell = cx.local_sender();
             self.listen(&w.ui, tell);
@@ -857,6 +863,7 @@ impl State for ComposerState {
                 let table = strings::of(cx);
                 w.ui.draft
                     .relabel_images(&w.ui.composer, |n| table.image(n));
+                w.ui.draft.sync_confirmed(&w.ui.composer);
                 if let Some(h) = &w.on_changed {
                     cx.emit(h, text);
                 }
@@ -973,11 +980,57 @@ impl State for ComposerState {
                 let model = thread.screen_slots().chat.model.clone();
                 let daybreak = popup::Thread::of(&thread, &read::<TuiSettings, _>(cx));
                 let slash = popup::slash(&states, model.as_deref(), &daybreak);
-                return if self.refresh(w, &states.popovers, &slash, table) || deselected {
+                self.refresh(w, &states.popovers, &slash, table);
+                return if deselected {
                     rtwk::Rebuild::Yes
                 } else {
                     rtwk::Rebuild::No
                 };
+            }
+            ComposerMsg::SyncSlash => {
+                let states = read::<ScreenStates, _>(cx);
+                let table = chat_strings::of(cx);
+                let thread = read::<ThreadModel, _>(cx);
+                let model = thread.screen_slots().chat.model.clone();
+                let daybreak = popup::Thread::of(&thread, &read::<TuiSettings, _>(cx));
+                let slash = popup::slash(&states, model.as_deref(), &daybreak);
+                self.refresh(w, &states.popovers, &slash, table);
+            }
+            ComposerMsg::EditorChord(edit) => {
+                let states = read::<ScreenStates, _>(cx);
+                let thread = read::<ThreadModel, _>(cx).id().clone();
+                let table = strings::of(cx);
+                let restricted = self.current_mode(w, cx);
+                let data = KeyData {
+                    thread,
+                    restricted,
+                    draft: w.ui.draft.clone(),
+                    history: states.popovers.history.clone(),
+                    tell: cx.local_sender(),
+                    burst: AppBinding::maybe_of(cx).map(|binding| burst_env(&binding, cx, table)),
+                    keymap: crate::keymap::keymap(cx),
+                    popovers: Rc::new(states.popovers.clone()),
+                    sparkle: w.ui.sparkle.clone(),
+                };
+                let before = w.ui.composer.text();
+                let shell_before = w.ui.draft.shell();
+                editing::run_editor_chord(&data, &w.ui.composer, edit);
+                let after = w.ui.composer.text();
+                if after != before || w.ui.draft.shell() != shell_before {
+                    w.ui.draft
+                        .relabel_images(&w.ui.composer, |n| table.image(n));
+                    w.ui.draft.sync_confirmed(&w.ui.composer);
+                    w.ui.sparkle.replaced(&after);
+                    if let Some(h) = &w.on_changed {
+                        cx.emit(h, after);
+                    }
+                    return rtwk::Rebuild::Yes;
+                }
+            }
+            ComposerMsg::Draft(action) => {
+                if let Some(config) = &w.draft_keys {
+                    cx.emit(&config.on_action, action);
+                }
             }
             ComposerMsg::Redraw => {
                 // a Vim `/` query may have opened: no mention popup meanwhile
@@ -1002,30 +1055,14 @@ impl State for ComposerState {
                 }
                 return rtwk::Rebuild::Yes;
             }
-            ComposerMsg::Highlight(at) => {
-                if let Ok(at) = usize::try_from(at) {
-                    self.suggest.highlight(at);
-                }
-                return rtwk::Rebuild::Yes;
-            }
             ComposerMsg::Click(at) => {
                 // a click picks as Enter does
-                if let Ok(at) = usize::try_from(at)
-                    && let Some(text) = self.suggest.pick(&w.ui.composer, at)
-                {
+                if let Some(text) = w.ui.draft.slash().pick(&w.ui.composer, at) {
                     w.ui.draft.completed(&w.ui.composer, &text);
                     if let Some(h) = &w.on_picked {
                         cx.emit(h, text);
                     }
                 }
-                return rtwk::Rebuild::Yes;
-            }
-            ComposerMsg::Dismiss => {
-                // the focus went to Find's query: the popup is kept, not closed
-                if w.ui.find.active() {
-                    return rtwk::Rebuild::Yes;
-                }
-                self.suggest.hide(w.ui.composer.text());
                 return rtwk::Rebuild::Yes;
             }
             ComposerMsg::MentionPick(at) => {
@@ -1123,7 +1160,7 @@ impl State for ComposerState {
                     node.request_focus();
                 }
                 w.ui.sparkle.replaced(&text);
-                self.suggest.hide(w.ui.composer.text());
+                w.ui.draft.slash().hide(w.ui.composer.text());
                 if let Some(h) = &w.on_changed {
                     cx.emit(h, w.ui.composer.text());
                 }
@@ -1155,7 +1192,7 @@ impl State for ComposerState {
                     burst::flush_held_with(&w.ui.draft, &*tell, &env, &w.ui.composer);
                 }
                 w.ui.draft.restrict(&w.ui.composer);
-                self.suggest.hide(w.ui.composer.text());
+                w.ui.draft.slash().hide(w.ui.composer.text());
                 if let Some(h) = &w.on_changed {
                     cx.emit(h, w.ui.composer.text());
                 }
@@ -1199,7 +1236,7 @@ impl State for ComposerState {
         let thread = read::<ThreadModel, _>(cx);
         let model = thread.screen_slots().chat.model.clone();
         let daybreak = popup::Thread::of(&thread, &read::<TuiSettings, _>(cx));
-        let Drawn { popovers, slash } = select::<ScreenStates, Drawn, _>(cx, move |states| Drawn {
+        let Drawn { popovers, .. } = select::<ScreenStates, Drawn, _>(cx, move |states| Drawn {
             popovers: Rc::new(states.popovers.clone()),
             slash: popup::slash(states, model.as_deref(), &daybreak),
         });
@@ -1211,6 +1248,10 @@ impl State for ComposerState {
         if w.ui.draft.mentions().is_open() {
             // the mentions or the file matches may have changed under it
             cx.local_sender()(ComposerMsg::SyncMentions);
+        }
+        if w.ui.draft.slash().is_open() {
+            // slash command availability/tiers may have changed under it
+            cx.local_sender()(ComposerMsg::SyncSlash);
         }
         let thread = read::<ThreadModel, _>(cx).id().clone();
         if w.ui
@@ -1241,6 +1282,7 @@ impl State for ComposerState {
         {
             cx.local_sender()(ComposerMsg::Restrict);
         }
+        let keymap = crate::keymap::keymap(cx);
         let data = KeyData {
             thread,
             restricted,
@@ -1248,29 +1290,55 @@ impl State for ComposerState {
             history: popovers.history.clone(),
             tell: cx.local_sender(),
             burst: AppBinding::maybe_of(cx).map(|binding| burst_env(&binding, cx, table)),
-            suggest: self.suggest.clone(),
-            keymap: crate::keymap::keymap(cx),
+            keymap: keymap.clone(),
             popovers: popovers.clone(),
             sparkle: w.ui.sparkle.clone(),
         };
-        self.suggest.set_queueing(w.queueing);
         let env = data.burst.clone();
         let searching = data.clone();
         // a plain-text composer's owner reads its keys first
         let owner = w.plain.as_ref().and_then(|look| look.keys.clone());
-        let keys = |child: AnyWidget| -> AnyWidget {
-            EditingKeys::new(
+        let on_chord = cx.map(ComposerMsg::EditorChord);
+        let chord_active = !w.passive && w.off.is_none();
+        let tell_draft = cx.local_sender();
+        let wrap_keys = |cx: &mut Cx<'_, Self>, child: AnyWidget| -> AnyWidget {
+            // Order of `EditingKeys` is nearest-first: `DraftKeys` sits innermost so draft keys
+            // run before Codex editing and the field, then Codex editing, then timed editor chords.
+            let inner = match (&w.draft_keys, &w.node) {
+                (Some(config), Some(node)) => {
+                    let forward = tell_draft.clone();
+                    draft_keys::wrap(
+                        cx,
+                        &w.ui,
+                        node,
+                        &keymap,
+                        config,
+                        Rc::new(move |action| forward(ComposerMsg::Draft(action))),
+                        child,
+                    )
+                }
+                _ => child,
+            };
+            let codex_keys: AnyWidget = EditingKeys::new(
                 crate::keymap::press::yielding(move |c, key, kcx| {
                     owner.as_ref().is_some_and(|take| take(c, key, kcx))
                         || editing::take_key(&data, c, key, kcx)
                 }),
-                child,
+                inner,
             )
             .controller(c.clone())
-            .into()
+            .into();
+            chords::editor_layer(
+                &keymap,
+                w.ui.draft.clone(),
+                chord_active,
+                w.workspace,
+                on_chord,
+                codex_keys,
+            )
         };
         if w.bare {
-            return keys(area.into());
+            return wrap_keys(cx, area.into());
         }
         let tell = cx.local_sender();
         let (draft, pasted_into) = (w.ui.draft.clone(), c.clone());
@@ -1358,12 +1426,11 @@ impl State for ComposerState {
             .into();
         // the plain-text composer: the prompt and the field, nothing around
         if let Some(look) = &w.plain {
-            return plain::row(look, &tokens, chat_strings::of(cx).prompt, keys(area));
+            let field = wrap_keys(cx, area);
+            return plain::row(look, &tokens, chat_strings::of(cx).prompt, field);
         }
         let table = chat_strings::of(cx);
-        // the rows of the text as it is now (the states may have changed)
-        self.refresh(w, &popovers, &slash, table);
-        let field = self.popup(keys(area), w.passive || w.ui.find.active(), cx);
+        let field = wrap_keys(cx, area);
         let mark = if w.ui.draft.shell() {
             prompt(
                 strings::of(cx).shell_prompt,
