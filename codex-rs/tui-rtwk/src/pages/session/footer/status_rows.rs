@@ -1,19 +1,19 @@
 //! The status and hint rows share the space below the draft (oracle
 //! `chat_composer/composer_layout.rs` `FooterLayout`).
 //!
-//! Flutter writes it as a `Text(maxLines: n)` where `n` comes from a
-//! `LayoutBuilder` over the room the page gives its bottom pane: the composer
-//! comes first (the draft keeps its rows), the hints keep theirs, the line
-//! takes what a quarter of the pane allows (two to four rows) less those. The
-//! draft's rows are read from its `TextEditingController` (`ListenableBuilder`,
-//! so a growing draft takes rows from the line while it is typed), the hints'
-//! from the footer's own fit; this widget cuts nothing, `Text` wraps and puts
-//! the ellipsis on the last row.
+//! Flutter writes it as a `Column` of the footer and a `Flexible` line that gets what is left:
+//! the composer comes first (the draft keeps its rows), the hints keep theirs, the line takes
+//! what a quarter of the pane allows (two to four rows) less those. The draft's rows are read
+//! from its `TextEditingController` (`ListenableBuilder`, so a growing draft takes rows from
+//! the line while it is typed). The footer is told only the most it may take ([`FooterRows`]),
+//! it asks for one row or two within that and the `Column` gives the line the rest: the line's
+//! `LayoutBuilder` reads what the footer took from what the `Column` has left. This widget
+//! cuts nothing, `Text` wraps and puts the ellipsis on the last row.
 
 use rtwk::binding::{AppBinding, ScreenMode};
 use rtwk::editing::TextEditingController;
 use rtwk::foundation::ListenableBuilder;
-use rtwk::layout::{Column, CrossAxisAlignment, Expanded, MainAxisSize, Row, SizedBox};
+use rtwk::layout::{Column, CrossAxisAlignment, Expanded, Flexible, MainAxisSize, Row, SizedBox};
 use rtwk::provider::Provider;
 use rtwk::style::Span;
 use rtwk::text::segmenter_of;
@@ -21,65 +21,75 @@ use rtwk::{AnyWidget, Cx, LayoutBuilder, StatelessWidget, impl_widget};
 
 use crate::widgets::measure;
 
+use super::Footer;
 use super::effort::{self, StatusLine};
-use super::{Footer, Line};
 
 /// Cells the line starts in (`inset_footer_hint_area`).
 const INDENT: i32 = 2;
 /// Cells before the draft's text (`LIVE_PREFIX_COLS` and the margin).
-const DRAFT_COLS: usize = 3;
+const DRAFT_COLS: i32 = 3;
 /// The rows the composer's surface takes besides the draft's own (`input_height`).
-const SURFACE_ROWS: usize = 2;
+const SURFACE_ROWS: i32 = 2;
 
-/// The status line `spans`, under a composer holding `composer`'s draft, over
-/// the hints `hints` draws.
+/// The status line `spans`, under a composer holding `composer`'s draft, over the footer.
 #[derive(Clone, PartialEq)]
 pub struct StatusRows {
     pub spans: Vec<Span>,
     pub composer: TextEditingController,
-    /// The footer under the line: its rows are kept before the line's.
+    /// Not read: the footer asks for its own rows now. Its callers (`session/bottom.rs`,
+    /// `composer/alone.rs`) outside this task's area still pass it.
     pub hints: Option<Footer>,
+    /// The footer under the line: it asks for its rows (one, or two) in the room that is
+    /// kept for it. None: the caller puts a one-row footer below the line.
     pub footer: Option<AnyWidget>,
 }
 
 impl_widget!(stateless eq StatusRows);
 
-/// The number of rows the passive hints may use to select their layout.
+/// The most rows the host leaves the footer: one while the pane is short, or the line would
+/// have none; the footer asks for two only when its width calls for them.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) struct HintRows(pub usize);
+pub(super) struct FooterRows(pub i32);
 
-fn allocate(
-    frame: usize,
-    input: usize,
-    wanted_hints: usize,
-    has_status: bool,
-    inline: bool,
-) -> (usize, usize) {
-    let room = (frame * 2 / 3).max(8).min(frame);
-    let cap = if inline {
-        2
-    } else {
-        // Keep room for a status and both hint rows when the width calls for them.
-        let minimum = 2 + usize::from(wanted_hints > 1);
-        ((room + 2) / 4).clamp(minimum, 4)
-    };
-    let available = room.saturating_sub(input + SURFACE_ROWS);
-    let limit = cap.min(available);
-    let reserve_status = usize::from(has_status && limit > wanted_hints.min(1));
-    let hints = wanted_hints.min(limit - reserve_status);
-    let status = if has_status { limit - hints } else { 0 };
-    (status, hints)
+/// How many rows the line and the hints share (`FooterLayout::new`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Budget {
+    /// A quarter of the room: the line and the hints together, unless two hint rows are
+    /// wanted, which keep one row for the line.
+    quarter: i32,
+    /// The most the two take: with two hint rows, within what the draft leaves.
+    whole: i32,
+    /// The most the footer may take: the line keeps a row while there is a second.
+    footer: i32,
+}
+
+fn budget(frame: i32, input: i32, has_status: bool, inline: bool) -> Budget {
+    let room = (frame.saturating_mul(2) / 3).max(8).min(frame);
+    let quarter = if inline { 2 } else { ((room + 2) / 4).min(4) };
+    let two_rows = if inline { 2 } else { quarter.max(3) };
+    let available = (room - input - SURFACE_ROWS).max(0);
+    let whole = two_rows.min(available);
+    let reserve = i32::from(has_status && whole > 1);
+    // the footer is drawn, in one row, whatever the draft leaves
+    Budget {
+        quarter,
+        whole: whole.max(1),
+        footer: (whole - reserve).max(1),
+    }
+}
+
+impl Budget {
+    /// The rows of the line when the footer took `taken` of them.
+    fn line(&self, taken: i32) -> i32 {
+        (self.whole - taken)
+            .min((self.quarter - taken).max(1))
+            .max(0)
+    }
 }
 
 impl StatelessWidget for StatusRows {
     fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
-        let hints = self.hints.clone();
         let play = effort::play_of(cx);
-        // the hints are measured by the same footer widget that draws them
-        let spec = hints
-            .as_ref()
-            .filter(|footer| footer.line == Line::Passive)
-            .map(|footer| footer.spec(cx));
         let inline =
             AppBinding::maybe_of(cx).is_some_and(|binding| binding.mode() == ScreenMode::Inline);
         let footer = self.footer.clone();
@@ -89,42 +99,46 @@ impl StatelessWidget for StatusRows {
         ListenableBuilder::new(draft.listenable(), move |_, _| {
             let play = play.clone();
             let footer = footer.clone();
-            let spec = spec.clone();
             let spans = spans.clone();
             let composer = composer.clone();
             LayoutBuilder::new(move |cx, constraints| {
                 let seg = segmenter_of(cx);
-                let width = usize::try_from(constraints.max_width).unwrap_or(0);
-                let frame = usize::try_from(constraints.max_height).unwrap_or(0);
+                let width = usize::try_from(constraints.max_width.saturating_sub(DRAFT_COLS));
                 let draft = composer.text();
-                let input = measure::rows(seg, &draft, width.saturating_sub(DRAFT_COLS))
-                    .len()
-                    .max(1);
-                let wanted = match &spec {
-                    Some(spec) => spec.wanted_rows(&|text: &str| seg.width(text), width),
-                    None => 1,
-                };
-                let (rows, hints) = allocate(frame, input, wanted, !spans.is_empty(), inline);
+                let input = measure::rows(seg, &draft, width.unwrap_or(0)).len().max(1);
+                let (frame, input) = (constraints.max_height, i32::try_from(input).unwrap_or(0));
+                let rows = budget(frame, input, !spans.is_empty(), inline);
                 let mut layout = Column::new()
                     .main_axis_size(MainAxisSize::Min)
                     .cross_axis_alignment(CrossAxisAlignment::Start);
-                if rows > 0 {
-                    layout = layout.child(
+                if !spans.is_empty() {
+                    let (spans, play) = (spans.clone(), play.clone());
+                    // no footer here: the caller's takes the one row the line leaves it
+                    let other = i32::from(footer.is_none());
+                    layout = layout.child(Flexible::new(
+                        1,
                         Row::new()
                             .child(SizedBox::new(Some(INDENT), None, None))
                             .child(Expanded::new(
                                 1,
-                                StatusLine {
-                                    spans: spans.clone(),
-                                    rows,
-                                    play: play.clone(),
-                                },
+                                LayoutBuilder::new(move |_, left| {
+                                    let taken = frame - left.max_height + other;
+                                    match usize::try_from(rows.line(taken)) {
+                                        Ok(rows) if rows > 0 => StatusLine {
+                                            spans: spans.clone(),
+                                            rows,
+                                            play: play.clone(),
+                                        }
+                                        .into(),
+                                        _ => SizedBox::shrink().into(),
+                                    }
+                                }),
                             )),
-                    );
+                    ));
                 }
                 if let Some(footer) = &footer {
                     layout = layout.child(
-                        Provider::value(HintRows(hints))
+                        Provider::value(FooterRows(rows.footer))
                             .update_should_notify(|old, new| old != new)
                             .child(footer.clone()),
                     );
@@ -139,36 +153,44 @@ impl StatelessWidget for StatusRows {
 
 #[cfg(test)]
 mod tests {
-    use super::allocate;
+    use super::budget;
 
-    fn rows_for(frame: usize, input: usize, hints: usize) -> usize {
-        allocate(frame, input, hints, true, false).0
+    /// The rows of the line when the footer takes `hints` of them.
+    fn rows_for(frame: i32, input: i32, hints: i32) -> i32 {
+        let rows = budget(frame, input, true, false);
+        rows.line(hints.min(rows.footer))
+    }
+
+    fn split(frame: i32, input: i32, hints: i32, inline: bool) -> (i32, i32) {
+        let rows = budget(frame, input, true, inline);
+        let hints = hints.min(rows.footer);
+        (rows.line(hints), hints)
     }
 
     #[test]
     fn a_running_draft_keeps_queue_hints_when_the_viewport_shrinks() {
-        assert_eq!(allocate(6, 1, 2, true, false), (1, 2));
-        assert_eq!(allocate(5, 1, 2, true, false), (1, 1));
-        assert_eq!(allocate(7, 1, 2, true, true), (1, 1));
-        assert_eq!(allocate(4, 1, 2, true, true), (0, 1));
+        assert_eq!(split(6, 1, 2, false), (1, 2));
+        assert_eq!(split(5, 1, 2, false), (1, 1));
+        assert_eq!(split(7, 1, 2, true), (1, 1));
+        assert_eq!(split(4, 1, 2, true), (0, 1));
     }
 
     #[test]
     fn extra_fullscreen_height_never_reduces_the_footer_budget() {
-        let mut previous = allocate(4, 1, 2, true, false);
+        let mut previous = split(4, 1, 2, false);
         for height in 5..=24 {
-            let next = allocate(height, 1, 2, true, false);
+            let next = split(height, 1, 2, false);
             assert!(next.0 >= previous.0 && next.1 >= previous.1);
             previous = next;
         }
     }
 
     // oracle status_surface_tests.rs `status_rows_respect_host_budget_and_yield_to_the_draft`:
-    // the host's rows go to the draft first (3 rows of draft, no hint row)
+    // the host's rows go to the draft first (3 rows of draft, a hint row left)
     #[test]
     fn the_draft_keeps_its_rows_before_the_line_takes_any() {
-        assert_eq!(rows_for(7, 3, 0), 2);
-        assert_eq!(rows_for(7, 5, 0), 0);
+        assert_eq!(rows_for(7, 3, 1), 1);
+        assert_eq!(rows_for(7, 5, 1), 0);
     }
 
     // `FooterLayout::new`: the cap is a quarter of the composer's room
@@ -179,8 +201,6 @@ mod tests {
         assert_eq!(rows_for(15, 1, 1), 2);
         assert_eq!(rows_for(24, 1, 1), 3);
         assert_eq!(rows_for(40, 1, 1), 3);
-        // no hint row: the line has the whole cap
-        assert_eq!(rows_for(40, 1, 0), 4);
     }
 
     // two hint rows leave the line one

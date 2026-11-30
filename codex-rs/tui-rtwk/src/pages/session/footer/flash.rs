@@ -1,29 +1,36 @@
-//! The footer's timed flash (oracle `chat_composer/footer_state.rs`
-//! `show_footer_flash`, `flash_visible`): a line that takes the footer's left
-//! side for some seconds and then gives it back (to the hint override, else
-//! the passive hints).
-//!
-//! Flutter writes this as a `SnackBar` with a `duration` under the
-//! `ScaffoldMessenger`: the owner shows a message, the widget keeps the timer.
-//! Here `Timed` wraps a `Footer` whose `flash` is the request; it starts one
-//! timer per `epoch` (the owner bumps it for each new flash), draws the flash
-//! until the timer fires and the plain footer after.
+//! Live timed lead for the passive footer row (`Lead`): selects `ScreenStates.chat.facts.flash`
+//! and `SessionSlice.cloud_switch`, combines with any page hint override (flash > override >
+//! cloud), runs one `Timer` (`AppBinding::start_timer`) in `State`, and draws either the lead
+//! row (start child with `cut: true` + right `modes` in one `AdaptiveRow`) or `passive_row`.
 
+use std::rc::Rc;
 use std::time::Duration;
 
 use rtwk::binding::{AppBinding, Timer};
+use rtwk::provider::{Provider, select};
+use rtwk::style::Span;
+use rtwk::widgets::Text;
 use rtwk::{AnyWidget, Cx, Rebuild, State, StatefulWidget, impl_widget};
 
+use codex_tui_core::app::{CloudSwitch, SessionSlice};
+use codex_tui_core::screens::ScreenStates;
 use codex_tui_core::screens::chat::facts::{FlashTone, Flashed};
 
-use super::Footer;
+use crate::app::theme::Tokens;
+use crate::pages::session::strings as chat_strings;
+use crate::widgets::adaptive_row::{Adaptive, AdaptiveRow, Give};
+use crate::widgets::status_line::SEPARATOR;
+use crate::widgets::thread_ui::ThreadUi;
 
-/// The style the flash line is drawn in.
+use super::{compat, indented, live_modes, passive_row, strings};
+
+/// How long a cloud-switch refusal's hint stays (`cloud_switch_wait.rs`: one failure frame).
+const CLOUD_BRIEF: Duration = Duration::from_millis(50);
+
+/// The style a flash line is drawn in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tone {
-    /// The terminal's own text style (`Line::from("..")`).
     Plain,
-    /// A refusal (`.red()`).
     Error,
 }
 
@@ -37,8 +44,6 @@ pub struct Flash {
 }
 
 impl Flash {
-    /// The flash the facts hold (`facts::Ev::Flash`): the showing's number is the epoch the
-    /// timer is started by.
     pub fn of(flashed: &Flashed) -> Flash {
         Flash {
             text: flashed.line.text.clone(),
@@ -52,70 +57,124 @@ impl Flash {
     }
 }
 
-/// A footer that lets its flash run out.
-#[derive(Clone, PartialEq)]
-pub struct Timed {
-    pub footer: Footer,
+pub(super) fn override_spans<S>(cx: &mut Cx<'_, S>, items: &[(String, String)]) -> Vec<Span> {
+    let (tokens, own) = (Tokens::of(cx), strings::of(cx));
+    items
+        .iter()
+        .enumerate()
+        .flat_map(|(index, (key, label))| {
+            let between = (index > 0).then(|| Span::styled(SEPARATOR, tokens.dim()));
+            let what = [own.key_gap, label.as_str()].concat();
+            between.into_iter().chain([
+                Span::styled(key.clone(), tokens.bold()),
+                Span::styled(what, tokens.dim()),
+            ])
+        })
+        .collect()
 }
 
-impl_widget!(stateful eq Timed);
+/// Live passive-row wrapper: draws active flash / override / cloud switch with right modes,
+/// or falls through to `passive_row`.
+#[derive(Clone)]
+pub(super) struct Lead(pub Rc<ThreadUi>);
 
-/// Which flash is on, and the timer that ends it.
-pub struct TimedState {
-    live: Option<u64>,
-    spent: Option<u64>,
+impl PartialEq for Lead {
+    fn eq(&self, other: &Lead) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl_widget!(stateful eq Lead);
+
+pub(super) struct LeadState {
+    flash: Option<Flash>,
+    cloud: Option<CloudSwitch>,
+    live_flash: Option<u64>,
+    spent_flash: Option<u64>,
+    cloud_spent: bool,
     timer: Option<Timer>,
 }
 
-/// The timer fired for the flash of this epoch.
 #[derive(Clone, PartialEq)]
-pub enum Msg {
-    Expired(u64),
+pub(super) enum Msg {
+    FlashExpired(u64),
+    CloudExpired,
 }
 
-impl StatefulWidget for Timed {
-    type State = TimedState;
+impl StatefulWidget for Lead {
+    type State = LeadState;
 
-    fn create_state(&self) -> TimedState {
-        TimedState {
-            live: None,
-            spent: None,
+    fn create_state(&self) -> LeadState {
+        LeadState {
+            flash: None,
+            cloud: None,
+            live_flash: None,
+            spent_flash: None,
+            cloud_spent: false,
             timer: None,
         }
     }
 }
 
-impl TimedState {
-    /// Starts the timer of a flash not seen before.
-    fn arm(&mut self, w: &Timed, cx: &mut Cx<'_, Self>) {
-        let Some(flash) = &w.footer.flash else {
-            return;
-        };
-        let epoch = flash.epoch;
-        if self.live == Some(epoch) || self.spent == Some(epoch) {
+impl LeadState {
+    fn sync(&mut self, cx: &mut Cx<'_, Self>) {
+        self.flash = Provider::<ScreenStates>::maybe_of(cx, false)
+            .is_some()
+            .then(|| {
+                select::<ScreenStates, Option<Flash>, _>(cx, |s| {
+                    s.chat.facts.flash().map(Flash::of)
+                })
+            })
+            .flatten();
+        self.cloud = Provider::<SessionSlice>::maybe_of(cx, false)
+            .is_some()
+            .then(|| select::<SessionSlice, Option<CloudSwitch>, _>(cx, |s| s.cloud_switch))
+            .flatten();
+        if let Some(flash) = &self.flash {
+            let epoch = flash.epoch;
+            if self.live_flash != Some(epoch) && self.spent_flash != Some(epoch) {
+                if let Some(old) = self.timer.take() {
+                    old.cancel();
+                }
+                self.live_flash = Some(epoch);
+                if let Some(binding) = AppBinding::maybe_of(cx) {
+                    self.timer = Some(
+                        binding
+                            .start_timer(flash.lasts, cx.map(move |()| Msg::FlashExpired(epoch))),
+                    );
+                }
+            }
             return;
         }
-        if let Some(old) = self.timer.take() {
-            old.cancel();
+        if self.cloud != Some(CloudSwitch::Failed) {
+            self.cloud_spent = false;
+            if self.live_flash.is_none()
+                && let Some(old) = self.timer.take()
+            {
+                old.cancel();
+            }
+            return;
         }
-        self.live = Some(epoch);
-        if let Some(binding) = AppBinding::maybe_of(cx) {
-            self.timer =
-                Some(binding.start_timer(flash.lasts, cx.map(move |()| Msg::Expired(epoch))));
+        if self.live_flash.is_none()
+            && !self.cloud_spent
+            && self.timer.is_none()
+            && let Some(binding) = AppBinding::maybe_of(cx)
+        {
+            self.timer = Some(binding.start_timer(CLOUD_BRIEF, cx.map(|()| Msg::CloudExpired)));
         }
     }
 }
 
-impl State for TimedState {
-    type Widget = Timed;
+impl State for LeadState {
+    type Widget = Lead;
     type Msg = Msg;
 
-    fn init_state(&mut self, w: &Timed, cx: &mut Cx<'_, Self>) {
-        self.arm(w, cx);
+    fn did_change_dependencies(&mut self, _: &Lead, cx: &mut Cx<'_, Self>) {
+        self.sync(cx);
     }
 
-    fn did_update_widget(&mut self, _: &Timed, w: &Timed, cx: &mut Cx<'_, Self>) {
-        self.arm(w, cx);
+    fn did_update_widget(&mut self, _: &Lead, _: &Lead, cx: &mut Cx<'_, Self>) {
+        self.sync(cx);
     }
 
     fn dispose(&mut self) {
@@ -124,21 +183,66 @@ impl State for TimedState {
         }
     }
 
-    fn update(&mut self, msg: Msg, _: &Timed, _: &mut Cx<'_, Self>) -> Rebuild {
-        let Msg::Expired(epoch) = msg;
-        if self.live == Some(epoch) {
-            self.live = None;
-            self.spent = Some(epoch);
-            self.timer = None;
+    fn update(&mut self, msg: Msg, _: &Lead, _: &mut Cx<'_, Self>) -> Rebuild {
+        match msg {
+            Msg::FlashExpired(epoch) if self.live_flash == Some(epoch) => {
+                self.live_flash = None;
+                self.spent_flash = Some(epoch);
+                self.timer = None;
+            }
+            Msg::CloudExpired => {
+                self.cloud_spent = true;
+                self.timer = None;
+            }
+            Msg::FlashExpired(_) => {}
         }
         Rebuild::Yes
     }
 
-    fn build(&self, w: &Timed, _: &mut Cx<'_, Self>) -> AnyWidget {
-        let mut footer = w.footer.clone();
-        if footer.flash.as_ref().map(|flash| flash.epoch) != self.live {
-            footer.flash = None;
-        }
-        footer.into()
+    fn build(&self, w: &Lead, cx: &mut Cx<'_, Self>) -> AnyWidget {
+        let tokens = Tokens::of(cx);
+        let hint_override = compat::hint_override(cx);
+        let active_flash = self
+            .flash
+            .as_ref()
+            .filter(|f| Some(f.epoch) == self.live_flash);
+        let cloud_items = (hint_override.is_none() && !self.cloud_spent)
+            .then_some(self.cloud)
+            .flatten()
+            .map(|switch| {
+                let s = chat_strings::of(cx);
+                let (label, action) = match switch {
+                    CloudSwitch::Connecting => (s.cloud_connecting, ""),
+                    CloudSwitch::Failed => (s.cloud_failed, s.cloud_failed_action),
+                };
+                vec![(label.to_owned(), action.to_owned())]
+            });
+        let spans = match (
+            active_flash,
+            hint_override.as_ref().or(cloud_items.as_ref()),
+        ) {
+            (Some(flash), _) => vec![match flash.tone {
+                Tone::Plain => Span::new(flash.text.clone()),
+                Tone::Error => Span::styled(flash.text.clone(), tokens.error()),
+            }],
+            (None, Some(items)) => override_spans(cx, items),
+            (None, None) => return passive_row(cx, &w.0),
+        };
+        let lead = (!spans.is_empty()).then(|| {
+            Adaptive::new(
+                [Text::rich_line(spans).into()],
+                Give {
+                    keep: 200,
+                    cut: true,
+                    ..Give::default()
+                },
+            )
+            .into()
+        });
+        let row = AdaptiveRow::new(
+            Text::line(SEPARATOR).style(tokens.dim()),
+            lead.into_iter().chain(live_modes(&w.0)),
+        );
+        indented(cx, row.into())
     }
 }

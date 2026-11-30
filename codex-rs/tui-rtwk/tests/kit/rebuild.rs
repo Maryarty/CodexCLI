@@ -76,6 +76,14 @@ impl Screen {
         self
     }
 
+    /// How many element builds `act` caused: the tree's own counter before and after, so a
+    /// widget that reads more than it says shows as builds nobody asked for.
+    pub fn builds_during(&mut self, act: impl FnOnce(&mut Screen)) -> u64 {
+        let before = self.h.t.tree_mut().rebuilds();
+        act(self);
+        self.h.t.tree_mut().rebuilds() - before
+    }
+
     /// `times` rebuilds with no input and no time change nothing: not the frame, not what the
     /// host was asked, not the model, not the thread's controllers.
     pub fn assert_rebuild_changes_nothing(&mut self, times: usize) {

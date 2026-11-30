@@ -1,29 +1,27 @@
-//! What stands where the composer is, and the footer under it: the composer with its footer
-//! (the shortcuts' close hint, the Esc-primed hint, the reverse search's row, the passive keys),
+//! What stands where the composer is, and the footer slot under it: the composer with
+//! `FooterSlot` (FindBar, reverse search, Vim query, or `Footer` of self-selecting indicators),
 //! or, in its place, the fork's wait, the provider lock's notice or the read-only notice of a
 //! thread another process writes.
 
-use rtwk::AnyWidget;
-use rtwk::Cx;
+use std::rc::Rc;
+
 use rtwk::layout::{EdgeInsets, Padding, SizedBox};
 use rtwk::provider::select;
 use rtwk::style::Theme;
 use rtwk::widgets::Text;
+use rtwk::{AnyWidget, Cx, map_static};
 
 use codex_tui_core::ids::BackendId;
 use codex_tui_core::screens::ScreenStates;
-use codex_tui_core::screens::backtrack::Targets;
 use codex_tui_core::screens::composer::restricted::Restricted;
 use codex_tui_core::threads::composer::{ComposerState, composer_state};
 
 use crate::pages::session::composer::strings as composer_strings;
-use crate::pages::session::composer::vim as composer_vim;
 use crate::pages::session::composer::{Composer, Placeholder};
 use crate::pages::session::external_writer;
-use crate::pages::session::footer::{Flash, Footer, Line};
+use crate::pages::session::footer::{FooterActions, FooterSlot};
 use crate::pages::session::keys::Action;
 use crate::pages::session::live::provider_error;
-use crate::pages::session::transcript;
 use crate::widgets::status_line::{Notice, with_warning_notice};
 use crate::widgets::thread_scope::thread_scope;
 
@@ -31,12 +29,10 @@ use super::cloud_wait;
 use super::frame::Frame;
 use super::{Chat, ChatMsg, ChatState, Presentation};
 
-/// The composer's place and the footer's, and the footer's props where the page's own keys need
-/// them (the status rows show the same hints).
+/// The composer's place and the footer slot under it.
 pub(super) struct Slot {
     pub composer: AnyWidget,
     pub footer: AnyWidget,
-    pub hints: Option<Footer>,
     /// What the empty draft says (the sparkle keeps its dots off the words).
     pub placeholder: &'static str,
     /// The composer's place is the editor of the model's questions (it brings its own surface
@@ -47,7 +43,6 @@ pub(super) struct Slot {
 pub(super) fn slot(state: &ChatState, w: &Chat, cx: &mut Cx<'_, ChatState>, frame: &Frame) -> Slot {
     let (tokens, thread, chat_strings) = (&frame.tokens, &frame.thread, frame.chat_strings);
     let searching = &frame.searching;
-    let mut hints: Option<Footer> = None;
     let mut placeholder = frame.strings.chat.placeholder;
     let editing = w.presentation.focused()
         && !frame.forking
@@ -63,7 +58,7 @@ pub(super) fn slot(state: &ChatState, w: &Chat, cx: &mut Cx<'_, ChatState>, fram
                 Text::new(chat_strings.forking).style(tokens.dim()),
             )
             .into(),
-            SizedBox::shrink().into(),
+            FooterSlot::replaced(w.ui.clone(), SizedBox::shrink().into()).into(),
         )
     } else if let Some(lock) = &frame.provider {
         let location = (frame.drawn.owner == BackendId::default())
@@ -88,15 +83,44 @@ pub(super) fn slot(state: &ChatState, w: &Chat, cx: &mut Cx<'_, ChatState>, fram
                 location.as_deref(),
                 &frame.drawn.status.provider_names,
             ),
-            provider_error::footer(cx, chat_strings, tokens, frame.can_continue),
+            FooterSlot::replaced(
+                w.ui.clone(),
+                provider_error::footer(cx, chat_strings, tokens, frame.can_continue),
+            )
+            .into(),
         )
     } else if thread.read_only() {
+        let base = external_writer::footer(cx, chat_strings, tokens);
+        // `⚠ N warnings · f2 to view` at the right of the read-only footer; the
+        // composer's footer holds its own.
+        let base = if searching.is_none() {
+            let data = Theme::of(cx);
+            with_warning_notice(
+                base,
+                frame.drawn.warnings,
+                Notice {
+                    badge: chat_strings.warning_badge,
+                    singular: chat_strings.warning_singular,
+                    plural: chat_strings.warning_plural,
+                    key: chat_strings.warning_key,
+                    view: chat_strings.warning_view,
+                    accent: data.warning.clone(),
+                    secondary: tokens.dim(),
+                    key_style: tokens.bold(),
+                },
+            )
+        } else {
+            base
+        };
         (
             external_writer::notice(cx, chat_strings, tokens),
-            external_writer::footer(cx, chat_strings, tokens),
+            FooterSlot::replaced(w.ui.clone(), base).into(),
         )
     } else if editing && let Some(editor) = state.editor(cx, thread, &w.ui) {
-        (editor, SizedBox::shrink().into())
+        (
+            editor,
+            FooterSlot::replaced(w.ui.clone(), SizedBox::shrink().into()).into(),
+        )
     } else {
         let mut composer = Composer::new(w.ui.clone(), state.node.clone())
             .passive(!w.presentation.focused())
@@ -129,88 +153,40 @@ pub(super) fn slot(state: &ChatState, w: &Chat, cx: &mut Cx<'_, ChatState>, fram
         {
             composer = composer.restricted(mode);
         }
-        let footer = if held == ComposerState::ShuttingDown {
-            // `show_shutdown_in_progress`: the empty hint override takes the footer away
-            SizedBox::shrink().into()
-        } else if let Some((query, status)) = searching.clone() {
-            // Reverse history search: its row is the footer
-            // (`history_search_footer_line`).
+        if held != ComposerState::ShuttingDown && searching.is_some() {
             composer = composer.with_history_field(true);
-            crate::pages::session::composer::search::footer(
-                &w.ui,
-                state.node.clone(),
-                cx.map(ChatMsg::Changed),
-                query,
-                status,
-            )
-        } else if let Some(row) =
-            crate::pages::session::composer::search::query_footer(cx, &w.ui.draft)
-        {
-            // Normal mode's `/` query: its row is the footer too
-            row
+        }
+        let footer: AnyWidget = if held == ComposerState::ShuttingDown {
+            // `show_shutdown_in_progress`: the empty hint override takes the footer away
+            FooterSlot::replaced(w.ui.clone(), SizedBox::shrink().into()).into()
         } else {
-            let line = if state.shortcuts {
-                // Open: the footer is the close hint (`close_hint`).
-                Line::Close
-            } else if w.ui.modes.primed()
-                && Targets::of(thread.transcript(), thread.can_load_history()).count > 0
-            {
-                Line::EscPrimed
-            } else {
-                Line::Passive
-            };
-            let props = Footer {
-                line,
-                // the startup draft has no agents page to go to yet
-                agents: !super::super::transcript_header::startup_draft(&frame.session)
-                    && composer_vim::agents_key_available(&w.ui.draft, &crate::keymap::keymap(cx)),
-                draft_empty: state.draft_empty,
-                shell: state.draft_shell,
-                vim: w
-                    .ui
-                    .draft
-                    .with_vim(|vim| vim.is_enabled().then(|| vim.mode())),
-                // the menu of `/presets` takes the hints away (`set_footer_hint_override`)
-                hint_override: state.banner.quick_menu.get().then(Vec::new).or_else(|| {
-                    state.startup_waiting(&frame.session).then(|| {
-                        vec![
-                            (chat_strings.startup_waiting.to_owned(), String::new()),
-                            (
-                                chat_strings.startup_cancel_key.to_owned(),
-                                chat_strings.startup_cancel.to_owned(),
-                            ),
-                        ]
-                    })
-                }),
-                flash: None,
-                on_queue: Some(cx.send(ChatMsg::QueueDraft)),
-                on_warnings: Some(cx.send(ChatMsg::Action(Action::Warnings))),
-                on_close: Some(cx.send(ChatMsg::Shortcuts)),
-            };
-            hints = Some(props.clone());
-            // `show_footer_flash`: the line the app or the thread raised (`facts::Ev::Flash`)
-            // takes the footer's left side until its time is up
-            let flash = select::<ScreenStates, Option<Flash>, _>(cx, |states| {
-                states.chat.facts.flash().map(Flash::of)
+            // the menu of `/presets` takes the hints away (`set_footer_hint_override`);
+            // startup confirmation shows the waiting hint until Slices 3 & 7 move those states
+            let hint_override = state.banner.quick_menu.get().then(Vec::new).or_else(|| {
+                state.startup_waiting(&frame.session).then(|| {
+                    vec![
+                        (chat_strings.startup_waiting.to_owned(), String::new()),
+                        (
+                            chat_strings.startup_cancel_key.to_owned(),
+                            chat_strings.startup_cancel.to_owned(),
+                        ),
+                    ]
+                })
             });
-            let footer = cloud_wait::footer(
-                Footer { flash, ..props },
-                cloud_wait::Hint::of(&frame.session, chat_strings),
+            let slot = FooterSlot::composer(
+                w.ui.clone(),
+                state.node.clone(),
+                map_static!(cx, Rc<str> => ChatMsg, ChatMsg::Changed),
+                state.shortcuts,
+                hint_override,
             );
-            if line == Line::Passive {
-                let passive = transcript::follow::footer(
-                    cx,
-                    w.ui.follow.clone(),
-                    w.ui.selection.clone(),
-                    state.draft_empty && !w.ui.modes.primed(),
-                    footer,
-                );
-                // while prompts are browsed the mode's keys are the footer
-                // (`prompt_navigation_footer`); Find, a selection and copy mode wrap it
-                transcript::browsing::footer(cx, w.ui.modes.clone(), passive)
-            } else {
-                footer
+            FooterActions {
+                on_queue: cx.send(ChatMsg::QueueDraft),
+                on_warnings: cx.send(ChatMsg::Action(Action::Warnings)),
+                on_close: cx.send(ChatMsg::Shortcuts),
+                child: slot.into(),
             }
+            .into()
         };
         let composer = AnyWidget::from(composer);
         let composer = if w.presentation == Presentation::Solo {
@@ -220,31 +196,9 @@ pub(super) fn slot(state: &ChatState, w: &Chat, cx: &mut Cx<'_, ChatState>, fram
         };
         (composer, footer)
     };
-    // `⚠ N warnings · f2 to view` at the right of the read-only footer; the
-    // composer's footer holds its own.
-    let footer = if searching.is_none() && thread.read_only() && !frame.forking {
-        let data = Theme::of(cx);
-        with_warning_notice(
-            footer,
-            frame.drawn.warnings,
-            Notice {
-                badge: chat_strings.warning_badge,
-                singular: chat_strings.warning_singular,
-                plural: chat_strings.warning_plural,
-                key: chat_strings.warning_key,
-                view: chat_strings.warning_view,
-                accent: data.warning.clone(),
-                secondary: tokens.dim(),
-                key_style: tokens.bold(),
-            },
-        )
-    } else {
-        footer
-    };
     Slot {
         composer,
         footer,
-        hints,
         placeholder,
         editing,
     }

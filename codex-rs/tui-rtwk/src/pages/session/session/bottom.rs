@@ -81,7 +81,6 @@ pub(super) fn body(
     let Slot {
         composer,
         footer,
-        hints,
         placeholder,
         editing,
     } = slot;
@@ -299,7 +298,7 @@ pub(super) fn body(
         AnyWidget::from(StatusRows {
             spans: line,
             composer: w.ui.composer.clone(),
-            hints,
+            hints: None,
             footer: Some(footer),
         })
     } else {
