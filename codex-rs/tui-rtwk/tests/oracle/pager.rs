@@ -63,7 +63,7 @@ fn empty_pending_select_mode_closes_instead_of_retaining_overlay_focus() {
     // the select chord asks for it on a sheet over a thread with no entries
     let mut s = Screen::build(Owner::ChatLive)
         .size(40, 8)
-        .entry("transcript", "sheet_empty")
+        .sheet_fixture("sheet_empty")
         .open();
     s.assert_contains("T R A N S C R I P T");
     s.keys("leader [");
@@ -78,7 +78,7 @@ fn select_enter_closes_and_remapped_action_marks_in_the_inline_overlay() {
         let s = Screen::build(Owner::ChatLive)
             .size(40, 8)
             .keymap(keymap)
-            .entry("transcript", "sheet_copy_me")
+            .sheet_fixture("sheet_copy_me")
             .open();
         s.assert_contains("T R A N S C R I P T");
         s
@@ -174,7 +174,7 @@ fn pager_bindings_use_rendered_page_height_and_keep_control_f_navigation() {
     // the same rendered page height, so the pair restores the screen
     let mut s = Screen::build(Owner::ChatLive)
         .size(40, 11)
-        .entry("transcript", "sheet_basic")
+        .sheet_fixture("sheet_basic")
         .open();
     s.keys("home pagedown");
     let initial = s.shot();
@@ -278,7 +278,7 @@ fn highlighting_reveals_prompt_body_when_only_padding_is_visible() {
     // shows the answer and only the prompt's bottom padding
     let mut s = Screen::build(Owner::ChatLive)
         .size(120, 10)
-        .entry("transcript", "sheet_reveal")
+        .sheet_fixture("sheet_reveal")
         .open();
     s.assert_absent("first prompt");
     // Esc marks a prompt (the oracle's `set_highlight_cell(Some(0))`)
@@ -331,7 +331,7 @@ fn transcript_overlay_snapshots_paginated_history_states() {
 fn transcript_overlay_preserves_semantic_web_links() {
     let s = Screen::build(Owner::ChatLive)
         .size(24, 10)
-        .entry("transcript", "sheet_link")
+        .sheet_fixture("sheet_link")
         .open();
     // the link wraps over rows: every cell of the first piece links to the whole target
     s.assert_link(

@@ -25,14 +25,14 @@
 #[path = "select/keyboard.rs"]
 mod keyboard;
 
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::ops::Range;
 use std::rc::Rc;
 
 use rtwk::focus::KeyPress;
 use rtwk::foundation::ValueNotifier;
 use rtwk::gestures::{SelectionDecoration, SelectionPoint, SelectionTarget};
-use rtwk::render::{Pen, RenderId};
+use rtwk::render::Pen;
 use rtwk::style::{Attrs, Style};
 
 use codex_tui_core::keymap::Keymap;
@@ -48,27 +48,16 @@ use super::TranscriptMode;
 use super::find::{self, Direction, Finder, Flat, RowTexts};
 use crate::keymap::{chords_of, pressed};
 use crate::widgets::thread_ui::{Follow, TextSelection};
+pub use crate::widgets::transcript_ui::Select;
+use crate::widgets::transcript_ui::{
+    SelectData as Data, SelectMark as Mark, SelectMotion as Motion, SelectUnit as Unit,
+};
 
 /// A place in the transcript: a row of the list (oldest first) and a byte of its text.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Pos {
     pub row: usize,
     pub offset: usize,
-}
-
-/// What a mark selects by.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Unit {
-    /// `v` and Space: from the mark through the grapheme the caret is on.
-    Character,
-    /// `V`: whole lines.
-    Line,
-}
-
-#[derive(Clone, Copy, Debug)]
-struct Mark {
-    anchor: usize,
-    unit: Unit,
 }
 
 /// What the page does about a key of select mode.
@@ -103,20 +92,6 @@ enum Do {
     Page(isize),
     /// Half the list's height, rounded up.
     Half(isize),
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Motion {
-    Left,
-    Right,
-    Rows(isize),
-    WordForward,
-    WordBackward,
-    WordEnd,
-    LineStart,
-    LineEnd,
-    Beginning,
-    End,
 }
 
 /// The mode's keys (the table of `handle_select_mode_key`).
@@ -156,74 +131,6 @@ const KEYS: &[(&[&str], Do)] = &[
 /// What `key` does in select mode, if it does anything.
 fn what(key: &KeyPress) -> Option<Do> {
     crate::keymap::meaning(KEYS, key)
-}
-
-/// The state of select mode (drawn state: ADR-013).
-#[derive(Default)]
-struct Data {
-    active: bool,
-    keyboard: Option<keyboard::Range>,
-    /// The caret has not been placed: the pane does it with the first rows it reads.
-    placed: bool,
-    /// The first frame of select mode can take over the native area's range.
-    adopt: bool,
-    cursor: usize,
-    mark: Option<Mark>,
-    /// The display column up and down keep.
-    column: Option<usize>,
-    follow: Option<Follow>,
-    rows: Option<Rc<RowTexts>>,
-    /// What the area was last asked to select, and the revision of the rows it was asked on.
-    shown: Option<(Range<usize>, u64)>,
-    /// The caret's cell the area was last asked to decorate, and the revision it was asked on.
-    decorated: Option<(Range<usize>, u64)>,
-    /// The list's render object, once a selection of it has told it.
-    list: Option<RenderId>,
-    /// The caret moved: the pane scrolls it into view.
-    reveal: bool,
-    watched: bool,
-    /// The pane refused the mode (nothing selectable); the host that held it reads this once.
-    refused: bool,
-    /// The query of the Find that was accepted in this mode, lowercased: what `n` and `N` look for
-    /// (the oracle keeps that Find open and reading; here it closes and leaves its query).
-    query: String,
-    /// `g` asked for the first row while older pages are still to come
-    /// (`TranscriptHistoryState::LoadingBeginning`): the caret goes to the first row once the last
-    /// page is in; any other key of the mode ends the wait.
-    beginning: bool,
-}
-
-struct Inner {
-    data: RefCell<Data>,
-    ticks: Rc<ValueNotifier<u32>>,
-    /// The area's listener is ours: it is not asked again.
-    attached: Cell<bool>,
-}
-
-/// The select mode of one thread's transcript: a handle that is equal to its clones.
-#[derive(Clone)]
-pub struct Select(Rc<Inner>);
-
-impl PartialEq for Select {
-    fn eq(&self, other: &Select) -> bool {
-        Rc::ptr_eq(&self.0, &other.0)
-    }
-}
-
-impl Default for Select {
-    fn default() -> Select {
-        Select(Rc::new(Inner {
-            data: RefCell::default(),
-            ticks: Rc::new(ValueNotifier::new(0)),
-            attached: Cell::new(false),
-        }))
-    }
-}
-
-/// The select mode of the thread whose finder this is (made on first ask, held with the thread's
-/// controllers: `ThreadUi::held`).
-pub fn of(finder: &Finder) -> Select {
-    finder.held(Select::default)
 }
 
 /// What a key does of the chord that begins select mode.

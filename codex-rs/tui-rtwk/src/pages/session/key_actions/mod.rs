@@ -37,6 +37,11 @@ pub trait KeyAction {
     /// as a C0 byte without the kitty protocol).
     const ALSO: &'static [ActionId] = &[];
 
+    /// Whether the action is currently enabled (disabled actions pass their key on).
+    fn enabled(_cx: &mut Cx<'_, ChatState>) -> bool {
+        true
+    }
+
     /// What the key does, from the page that bound it.
     fn run(cx: &mut Cx<'_, ChatState>, keyed: &Keyed<'_>);
 }

@@ -162,7 +162,7 @@ mod on_the_sheet {
     fn sheet() -> Screen {
         Screen::build(Owner::ChatLive)
             .size(60, 12)
-            .entry("transcript", "sheet_basic")
+            .sheet_fixture("sheet_basic")
             .open()
     }
 

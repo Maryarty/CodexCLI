@@ -25,25 +25,10 @@ use rtwk_rich::markdown::{Block, MdBlock, MdInline};
 
 use super::markdown_copy::{self, Inline, Line};
 use crate::widgets::markdown::math;
+pub use crate::widgets::transcript_ui::Node;
 
 /// The `#`s of a heading, one per level.
 const MARKS: &str = "######";
-
-/// One `Text` of the view: the leaf the area selects in. The text is the node's own; what lies
-/// between it and the node before it exists only in a copy of a selection that spans both, and
-/// the area derives that from the layout (`"\n"` where the nodes are on rows that follow each
-/// other, `"\n\n"` where rows lie between): `before` is that for the blocks as the view lays them
-/// out. The model a list's selection maps a row through joins the nodes by `"\n"` alone (the
-/// nodes' own lengths), so a range of a row is kept as the node it is in.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Node {
-    pub text: String,
-    /// What a copy puts before this node when the node before it is selected too (empty for the
-    /// first node of the view).
-    pub before: &'static str,
-    /// What a copy of a selection of it says about its formatting (`markdown_copy`).
-    pub copy: Line,
-}
 
 /// The nodes of a parsed source (`parse_markdown`), or `None` where one of the blocks is not
 /// modelled: a heading gets its `#`s here.

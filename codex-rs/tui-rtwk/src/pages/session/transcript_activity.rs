@@ -34,7 +34,7 @@ pub(super) struct ToolRow {
 }
 
 /// Whether the tool row draws a closed control, which makes it an F4 stop.
-pub(super) fn has_control(
+pub(in crate::pages::session) fn has_control(
     first: &ToolActivity,
     strings: &Strings,
     room: Room,
@@ -50,7 +50,7 @@ pub(super) fn has_control(
 /// Inputs that can change F4 stops. For streams whose command can gain or lose an
 /// output-only control this records eligibility, independently of output revisions.
 #[derive(Clone, PartialEq)]
-pub(super) struct ActivityStamp {
+pub(in crate::pages::session) struct ActivityStamp {
     metadata: u64,
     room: Room,
     inline: bool,
@@ -58,7 +58,12 @@ pub(super) struct ActivityStamp {
 }
 
 impl ActivityStamp {
-    pub(super) fn of(transcript: &Transcript, strings: &Strings, room: Room, inline: bool) -> Self {
+    pub(in crate::pages::session) fn of(
+        transcript: &Transcript,
+        strings: &Strings,
+        room: Room,
+        inline: bool,
+    ) -> Self {
         let mut output_stops: Vec<_> = transcript
             .streamed_shell_output_lines()
             .filter_map(|(key, tool, initial, current)| {

@@ -68,11 +68,8 @@ impl PartialEq for Pane {
     }
 }
 
-#[derive(Clone)]
-struct ComposerNode(FocusNode);
-
 pub(super) fn composer_node(ui: &ThreadUi) -> FocusNode {
-    ui.held(|| ComposerNode(FocusNode::new())).0
+    ui.composer_node.clone()
 }
 
 #[derive(Clone, PartialEq)]

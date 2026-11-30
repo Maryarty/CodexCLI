@@ -17,13 +17,18 @@ use super::strings::Strings;
 
 /// The chat is the startup draft (`startup_draft_renderable`): the session has not started, so
 /// the heading stands over the composer with no transcript, no status row and no agents hint.
-pub(super) fn startup_draft(session: &codex_tui_core::app::SessionSlice) -> bool {
+pub(in crate::pages::session) fn startup_draft(
+    session: &codex_tui_core::app::SessionSlice,
+) -> bool {
     session.status == codex_tui_core::app::Session::Starting
 }
 
 /// The directory the startup heading names: the configured one once the host has read the config,
 /// `loading` before (`startup_session_header`).
-pub(super) fn startup_dir<'a>(thread_cwd: Option<&'a str>, facts: &'a StatusFacts) -> &'a str {
+pub(in crate::pages::session) fn startup_dir<'a>(
+    thread_cwd: Option<&'a str>,
+    facts: &'a StatusFacts,
+) -> &'a str {
     thread_cwd
         .or(facts.cwd.as_deref())
         .filter(|cwd| !cwd.is_empty())
@@ -33,7 +38,7 @@ pub(super) fn startup_dir<'a>(thread_cwd: Option<&'a str>, facts: &'a StatusFact
 /// The heading. `inline_room` is the width the inline viewport already knows: there the
 /// directory row needs no `LayoutBuilder`, whose height the terminal history cannot measure
 /// before its first layout (a committed heading lost its last row).
-pub(super) fn header(
+pub(in crate::pages::session) fn header(
     cwd: &str,
     facts: &StatusFacts,
     tokens: &Tokens,
@@ -85,7 +90,11 @@ pub(super) fn header(
 }
 
 /// The resume-time notice belongs below the header and above recorded turns.
-pub(super) fn with_daybreak(header: AnyWidget, tokens: &Tokens, bullet: &str) -> AnyWidget {
+pub(in crate::pages::session) fn with_daybreak(
+    header: AnyWidget,
+    tokens: &Tokens,
+    bullet: &str,
+) -> AnyWidget {
     use crate::oracle_strings::live::SESSION_FLOW_DAYBREAK_IS_ON_FOR_NEW_TURNS;
 
     let notice = Text::rich([
@@ -121,7 +130,7 @@ fn directory(text: String, style: Style, inline_room: Option<Room>) -> AnyWidget
 }
 
 /// The transcript's raw session heading (oracle `SessionHeaderHistoryCell::raw_lines`).
-pub(super) fn raw_header(
+pub(in crate::pages::session) fn raw_header(
     session: &SessionHeader,
     facts: &StatusFacts,
     display_name: Option<&str>,

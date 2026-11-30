@@ -7,11 +7,12 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::{Rc, Weak};
 
-use rtwk::Eid;
 use rtwk::editing::TextEditingController;
+use rtwk::focus::FocusNode;
 use rtwk::foundation::{Listenable, ValueNotifier};
 use rtwk::gestures::SelectionAreaController;
 use rtwk::scroll::ListController;
+use rtwk::{Eid, Key};
 
 use codex_tui_core::ids::ThreadId;
 use codex_tui_core::kit::backtrack::{Backtrack, Chosen as Selection, EscStep, Targets};
@@ -20,17 +21,23 @@ use codex_tui_core::threads::ItemKey;
 use crate::widgets::composer_draft::ComposerDraft;
 use crate::widgets::composer_sparkle::SparkleController;
 use crate::widgets::finder::Finder;
+use crate::widgets::transcript_ui::{
+    Activity, CopyMode, DismissedRefusal, FirstPrompt, HeldFind, InlineHistory, Marks,
+    QuestionsHold, Select, SelectedRevision, SelectedTool,
+};
 
 /// The controllers of one thread.
-#[derive(Clone, Default, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct ThreadUi {
     pub composer: TextEditingController,
+    /// Focus node of this thread's composer (shared across solo and workspace panes).
+    pub composer_node: FocusNode,
     /// The composer's paste placeholders and kill ring, kept in step with
     /// `composer`'s text.
     pub draft: ComposerDraft,
     /// Where the reader of the transcript is, and what it has not seen.
     pub follow: Follow,
-    /// The modes of the transcript sheet (browsing prompts).
+    /// The modes of the transcript reader (detailed policy, browsing prompts, input mode).
     pub modes: Modes,
     /// The composer's sparkle: what the draft did to it, what shows.
     pub sparkle: SparkleController,
@@ -41,20 +48,70 @@ pub struct ThreadUi {
     /// Find over the transcript (F3): its query, its match and the position it came from. Its
     /// mode is the truth of `Input::Find`.
     pub find: Finder,
+    /// Disclosed activity cells (`+ Show details`), shared by clicks, F4 and Find.
+    pub disclosed: Disclosed,
+    /// F4 activity focus controller over turn-detail folds and disclosing cells.
+    pub activity: Activity,
+    /// Keyboard select mode controller (`leader [`).
+    pub select: Select,
+    /// Copy mode controller (`/copy`).
+    pub copy: CopyMode,
+    /// Markdown copy marks for rich selections.
+    pub marks: Marks,
+    /// Record of rows already committed into inline terminal scrollback.
+    pub inline_history: InlineHistory,
+    /// Cached first prompt for unnamed workspace tab labels.
+    pub first_prompt: FirstPrompt,
+    /// Dismissed safety refusal turn id for this thread.
+    pub refusal: DismissedRefusal,
+    /// Async-questions editor open flag and saved drafts.
+    pub questions: QuestionsHold,
+    /// Retained thread snapshot while Find highlights a live-tail match.
+    pub held_find: HeldFind,
+    /// Retained thread snapshot while select mode reads a running tool.
+    pub selected_tool: SelectedTool,
+    /// Retained thread snapshot while a native selection holds the live tail.
+    pub selected_revision: SelectedRevision,
+}
+
+impl Default for ThreadUi {
+    fn default() -> Self {
+        let disclosed = Disclosed::default();
+        let activity = Activity::new(disclosed.clone());
+        let marks = Marks::default();
+        let select = Select::default();
+        let copy = CopyMode::new(marks.clone(), select.ticks());
+        ThreadUi {
+            composer: TextEditingController::default(),
+            composer_node: FocusNode::new(),
+            draft: ComposerDraft::default(),
+            follow: Follow::default(),
+            modes: Modes::default(),
+            sparkle: SparkleController::default(),
+            selection: TextSelection::default(),
+            find: Finder::default(),
+            disclosed,
+            activity,
+            select,
+            copy,
+            marks,
+            inline_history: InlineHistory::default(),
+            first_prompt: FirstPrompt::default(),
+            refusal: DismissedRefusal::default(),
+            questions: QuestionsHold::default(),
+            held_find: HeldFind::default(),
+            selected_tool: SelectedTool::default(),
+            selected_revision: SelectedRevision::default(),
+        }
+    }
 }
 
 impl ThreadUi {
-    /// The controller of type `T` this thread's transcript keeps (its select mode, its copy
-    /// mode), made by `make` on the first ask; it goes with the thread's controllers.
-    pub fn held<T: Clone + 'static>(&self, make: impl FnOnce() -> T) -> T {
-        self.find.held(make)
-    }
-
     /// The cells of this thread's transcript that disclose details and which of them the reader
     /// opened (`+ Show details`): the controller a tap on a cell's control and a key (F4) both
-    /// go through, made on the first ask like `held`'s.
+    /// go through.
     pub fn disclosed(&self) -> Disclosed {
-        self.held(Disclosed::default)
+        self.disclosed.clone()
     }
 
     /// How the transcript takes keys now: Find while it is open (editing the query or reading a
@@ -340,7 +397,41 @@ impl PartialEq for TextSelection {
     }
 }
 
-/// The mode of one thread's transcript sheet, as Flutter's
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SavedPosition {
+    Tail,
+    Anchor {
+        key: Key,
+        inset: usize,
+        fallback: i64,
+    },
+    Pixels(i64),
+}
+
+impl SavedPosition {
+    fn of(follow: &Follow, visible: Option<(Key, usize)>) -> Self {
+        if !follow.away() {
+            Self::Tail
+        } else if let Some((key, inset)) = visible {
+            Self::Anchor {
+                key,
+                inset,
+                fallback: follow.pixels(),
+            }
+        } else {
+            Self::Pixels(follow.pixels())
+        }
+    }
+}
+
+#[derive(Default)]
+struct PairedPosition {
+    other: Option<SavedPosition>,
+    entered_gen: u64,
+    diverged: bool,
+}
+
+/// The mode of one thread's transcript reader, as Flutter's
 /// `ValueNotifier<Mode>` a controller owns: whether the detailed transcript
 /// is open (Ctrl+T), the backtrack machine of core (primed by the first Esc,
 /// which prompt is highlighted; never thread data) and a notifier that ticks
@@ -357,6 +448,14 @@ pub struct Modes {
     /// transcript, and ending it puts the presentation back
     /// (`remember_browsing_origin`, `set_browsing_details`).
     origin: Rc<Cell<Option<bool>>>,
+    /// Last measured top visible row `(key, inset)` when scrolled away from the tail.
+    visible_anchor: Rc<RefCell<Option<(Key, usize)>>>,
+    /// Where the reader stood before prompt browsing began, restored on cancel.
+    browsing_position: Rc<RefCell<Option<SavedPosition>>>,
+    /// Independent compact/detailed scroll positions once the reader scrolls in one.
+    paired: Rc<RefCell<PairedPosition>>,
+    /// Position queued for restoration once the target presentation has laid out.
+    pending_restore: Rc<RefCell<Option<(bool, SavedPosition)>>>,
     ticks: Rc<ValueNotifier<u32>>,
 }
 
@@ -381,6 +480,10 @@ impl Default for Modes {
             input: Rc::default(),
             detailed: Rc::default(),
             origin: Rc::default(),
+            visible_anchor: Rc::default(),
+            browsing_position: Rc::default(),
+            paired: Rc::default(),
+            pending_restore: Rc::default(),
             ticks: Rc::new(ValueNotifier::new(0)),
         }
     }
@@ -475,10 +578,89 @@ impl Modes {
         self.detailed.set(false);
     }
 
+    /// Records the top visible `(key, inset)` measured after layout for resize-safe restore.
+    pub fn note_visible(&self, anchor: Option<(Key, usize)>) {
+        *self.visible_anchor.borrow_mut() = anchor;
+    }
+
+    /// Switches compact <-> detailed (or closes detailed when `close_only`), keeping each
+    /// presentation's reading position once the reader scrolls away in one of them.
+    pub fn switch_details(&self, follow: &Follow, find_active: bool, close_only: bool) {
+        if close_only && (!self.detailed() || self.browsing()) {
+            return;
+        }
+        if self.browsing() || find_active {
+            self.toggle_detailed();
+            return;
+        }
+        let visible = self.visible_anchor.borrow().clone();
+        let mut paired = self.paired.borrow_mut();
+        let scroll_gen = follow.scroll_gen();
+        if paired.other.is_some() && scroll_gen != paired.entered_gen {
+            paired.diverged = true;
+        }
+        let next_detailed = !self.detailed();
+        if paired.diverged {
+            let current = SavedPosition::of(follow, visible);
+            let target = paired.other.replace(current);
+            paired.entered_gen = scroll_gen;
+            drop(paired);
+            *self.pending_restore.borrow_mut() = target.map(|position| (next_detailed, position));
+            if next_detailed {
+                self.open();
+            } else {
+                self.close();
+            }
+        } else {
+            if paired.other.is_none() {
+                paired.other = Some(SavedPosition::of(follow, visible));
+            } else {
+                paired.other = None;
+            }
+            paired.entered_gen = scroll_gen;
+            drop(paired);
+            *self.pending_restore.borrow_mut() = None;
+            if next_detailed {
+                self.open();
+            } else {
+                self.close();
+            }
+        }
+    }
+
+    /// Remembers where the reader stood before priming/entering prompt browsing.
+    pub fn remember_browsing(&self, follow: &Follow) {
+        let visible = self.visible_anchor.borrow().clone();
+        *self.browsing_position.borrow_mut() = Some(SavedPosition::of(follow, visible));
+    }
+
+    /// Ends prompt browsing and queues restoration of the pre-browsing position once laid out.
+    pub fn cancel_browsing(&self, _follow: &Follow) {
+        if !self.browsing() {
+            return;
+        }
+        let target_detailed = self.origin.get().unwrap_or_else(|| self.detailed());
+        if let Some(saved) = self.browsing_position.borrow_mut().take() {
+            *self.pending_restore.borrow_mut() = Some((target_detailed, saved));
+        }
+        self.leave_browsing();
+    }
+
+    /// Takes a queued scroll restoration matching the currently displayed presentation.
+    pub fn take_restore(&self, detailed: bool) -> Option<SavedPosition> {
+        let mut slot = self.pending_restore.borrow_mut();
+        if slot.as_ref().is_some_and(|(target, _)| *target == detailed) {
+            slot.take().map(|(_, position)| position)
+        } else {
+            None
+        }
+    }
+
     /// Any other input between the two Escs ends the pair
     /// (`cancel_primed_browsing_for_event`).
     pub fn interrupt(&self) {
         if self.primed() {
+            *self.browsing_position.borrow_mut() = None;
             self.moved(Backtrack::interrupt);
         }
     }
@@ -571,17 +753,15 @@ pub struct Follow {
     /// How many times the reader moved the view by a key (a page, a jump), also where the view
     /// stays (a page at the last row).
     moved: Rc<ValueNotifier<u64>>,
+    /// Monotonic counter bumped on explicit user scrolls (keys and wheel, never layout settling).
+    scroll_gen: Rc<Cell<u64>>,
     /// The reader asked for the first row while older pages are still to come (oracle
     /// `TranscriptHistoryState::LoadingBeginning`): the view holds where it is, each page that
     /// arrives asks for the next, and the last takes the reader to the first row. Any other
     /// move of the view, or the way back to the latest row, ends the wait.
-    beginning: Rc<ValueNotifier<bool>>,
-    /// Where the list stood when the wait began, or after the move the wait expected: a notice
-    /// of another place is the reader's wheel.
-    settled: Rc<Cell<Option<i64>>>,
-    /// The next move of the list is the rows of a page that joined above it keeping the
-    /// reader's row in place: not the reader's.
-    shifting: Rc<Cell<bool>>,
+    /// Stores the scroll offset where the wait began so a prior frame's queued notification
+    /// does not cancel a wait started in the same input batch.
+    beginning: Rc<ValueNotifier<Option<i64>>>,
 }
 
 impl Default for Follow {
@@ -591,9 +771,8 @@ impl Default for Follow {
             unseen: Rc::new(ValueNotifier::new(false)),
             selection: Rc::new(RefCell::new(Weak::new())),
             moved: Rc::new(ValueNotifier::new(0)),
-            beginning: Rc::new(ValueNotifier::new(false)),
-            settled: Rc::new(Cell::new(None)),
-            shifting: Rc::new(Cell::new(false)),
+            scroll_gen: Rc::new(Cell::new(0)),
+            beginning: Rc::new(ValueNotifier::new(None)),
         }
     }
 }
@@ -604,9 +783,8 @@ impl PartialEq for Follow {
             && Rc::ptr_eq(&self.unseen, &other.unseen)
             && Rc::ptr_eq(&self.selection, &other.selection)
             && Rc::ptr_eq(&self.moved, &other.moved)
+            && Rc::ptr_eq(&self.scroll_gen, &other.scroll_gen)
             && Rc::ptr_eq(&self.beginning, &other.beginning)
-            && Rc::ptr_eq(&self.settled, &other.settled)
-            && Rc::ptr_eq(&self.shifting, &other.shifting)
     }
 }
 
@@ -637,6 +815,39 @@ impl Follow {
 
     fn moving(&self) {
         self.moved.set_value(self.moved.value() + 1);
+        self.note_scroll();
+    }
+
+    /// Generation bumped on explicit user scrolls (keys and wheel, never layout settling).
+    pub fn scroll_gen(&self) -> u64 {
+        self.scroll_gen.get()
+    }
+
+    fn note_scroll(&self) {
+        self.scroll_gen.set(self.scroll_gen.get().wrapping_add(1));
+    }
+
+    /// Records an explicit user scroll notification (wheel / pointer drag) at `pixels`.
+    pub fn on_scroll_notification(&self, pixels: i64) {
+        if self.beginning.value().is_some_and(|at| at != pixels) {
+            self.cancel_beginning();
+        }
+        self.note_scroll();
+    }
+
+    /// Current scroll offset in rows from the newest edge (0 when unattached).
+    pub fn pixels(&self) -> i64 {
+        self.scroll
+            .as_scroll_controller()
+            .try_position()
+            .ok()
+            .map_or(0, |position| position.pixels())
+    }
+
+    /// Restores a saved scroll offset from the newest edge without marking a user scroll.
+    pub fn restore_pixels(&self, pixels: i64) {
+        self.cancel_beginning();
+        self.scroll.as_scroll_controller().jump_to(pixels);
     }
 
     /// The last row is in view (a list not laid out yet, or with no row of
@@ -701,49 +912,18 @@ impl Follow {
 
     /// The reader waits for the older pages to bring the first row.
     pub fn beginning(&self) -> bool {
-        self.beginning.value()
+        self.beginning.value().is_some()
     }
 
     /// The reader asks for the first row while older pages are still to come: the view holds.
     pub fn begin(&self) {
-        self.settled.set(self.pixels());
-        self.shifting.set(false);
-        self.beginning.set_value(true);
-    }
-
-    fn pixels(&self) -> Option<i64> {
-        self.scroll
-            .as_scroll_controller()
-            .try_position()
-            .ok()
-            .map(|position| position.pixels())
-    }
-
-    /// Rows joined above the reader's row and the list moves to keep it in place: that move is
-    /// not the reader's (a wait for the first row goes on through it).
-    pub fn shifted(&self) {
-        if self.beginning() {
-            self.shifting.set(true);
-        }
-    }
-
-    /// The list moved to `pixels`: any move the wait did not expect is the reader's wheel, and
-    /// supersedes the wait for the first row.
-    pub fn moved_to(&self, pixels: i64) {
-        if !self.beginning() || self.settled.get() == Some(pixels) {
-            return;
-        }
-        if self.shifting.replace(false) {
-            self.settled.set(Some(pixels));
-        } else {
-            self.cancel_beginning();
-        }
+        self.beginning.set_value(Some(self.pixels()));
     }
 
     /// Another move of the view supersedes the wait for the first row; what the pages brought
     /// stays.
     pub fn cancel_beginning(&self) {
-        self.beginning.set_value(false);
+        self.beginning.set_value(None);
     }
 
     /// The last page came: to the first row.
@@ -780,7 +960,7 @@ impl Follow {
         let reverse = controller
             .try_position()
             .map(|position| position.reverse())
-            .unwrap_or(false);
+            .unwrap_or(true);
         controller.jump_to(if reverse { 0 } else { i64::MAX });
         self.clear_unseen();
     }
@@ -793,7 +973,7 @@ impl Follow {
         let reverse = controller
             .try_position()
             .map(|position| position.reverse())
-            .unwrap_or(false);
+            .unwrap_or(true);
         controller.jump_to(if reverse { i64::MAX } else { 0 });
     }
 
@@ -900,30 +1080,22 @@ mod tests {
 
     #[test]
     fn a_thread_holds_the_controllers_of_its_modes_and_drops_them_with_it() {
-        #[derive(Clone)]
-        struct Probe(Rc<Cell<u32>>);
-        let made = Cell::new(0);
-        let make = || {
-            made.set(made.get() + 1);
-            Probe(Rc::new(Cell::new(0)))
-        };
         let (one, other) = (ThreadUi::default(), ThreadUi::default());
-        let first = one.held(make);
-        first.0.set(7);
-        // the same controller on every ask, and for every clone of the thread's controllers
-        assert_eq!(one.held(make).0.get(), 7);
-        let copy = one.clone();
-        copy.held(make).0.set(8);
-        assert_eq!(one.held(make).0.get(), 8);
-        drop(copy);
-        assert_eq!(made.get(), 1);
-        // another thread has its own, and another type its own slot
-        assert_eq!(other.held(make).0.get(), 0);
-        assert_eq!(one.held(|| 5_u8), 5);
-        assert_eq!(one.held(|| 9_u8), 5);
+        assert!(one.select == one.clone().select);
+        assert!(one.copy == one.clone().copy);
+        assert!(one.activity == one.clone().activity);
+        assert!(one.disclosed == one.clone().disclosed);
+        assert!(one.marks == one.clone().marks);
+        assert!(one.inline_history == one.clone().inline_history);
+        assert!(one.first_prompt == one.clone().first_prompt);
+        assert!(one.refusal == one.clone().refusal);
+        // another thread has its own independent handles
+        assert!(one.select != other.select);
+        assert!(one.copy != other.copy);
+        assert!(one.activity != other.activity);
+        assert!(one.disclosed != other.disclosed);
         // the controller goes with the thread
-        let weak = Rc::downgrade(&first.0);
-        drop(first);
+        let weak = Rc::downgrade(&one.first_prompt.0);
         drop(one);
         assert!(weak.upgrade().is_none());
     }

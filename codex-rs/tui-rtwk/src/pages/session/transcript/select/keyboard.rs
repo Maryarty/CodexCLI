@@ -3,15 +3,10 @@
 
 use rtwk::focus::KeyPress;
 
-use codex_tui_core::threads::ItemKey;
-
 use super::{Motion, Rc, RowTexts, Select, TextSelection, mouse_range, moved};
-
-/// A byte in the text of a transcript row, kept by the row's item: a prepend moves the row.
-pub(super) struct Endpoint {
-    item: ItemKey,
-    offset: usize,
-}
+pub(super) use crate::widgets::transcript_ui::{
+    KeyboardEndpoint as Endpoint, KeyboardRange as Range,
+};
 
 impl Endpoint {
     fn new(rows: &RowTexts, at: usize) -> Option<Self> {
@@ -25,21 +20,6 @@ impl Endpoint {
     fn resolve(&self, rows: &RowTexts) -> Option<usize> {
         Some(rows.flat_offset(rows.row_of_item(&self.item)?, self.offset))
     }
-}
-
-pub(super) enum Range {
-    /// The area's own selection, read as a text, with the steps asked since.
-    Starting {
-        text: String,
-        offset: Option<usize>,
-        motion: Vec<Motion>,
-    },
-    Extending {
-        anchor: Endpoint,
-        end: Endpoint,
-        column: Option<usize>,
-        motion: Vec<Motion>,
-    },
 }
 
 /// What an arrow does to the active end.

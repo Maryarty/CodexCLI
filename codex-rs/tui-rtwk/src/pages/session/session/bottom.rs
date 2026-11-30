@@ -294,7 +294,7 @@ pub(super) fn body(
     // yet (`thread_usage_selected`): without a figure the line is empty
     let wanted = line_interests(facts);
     // Find owns the footer slot while its query is open.
-    let footer = transcript::find_footer::slot(cx, &w.ui.find, &w.ui.selection, footer);
+    let footer = transcript::find_footer::slot(cx, &w.ui, footer);
     let pane = if !startup && !thread.read_only() && frame.provider.is_none() && !editing {
         AnyWidget::from(StatusRows {
             spans: line,

@@ -8,7 +8,6 @@
 //! the page's own send (the thread decides: a turn, a steer, the queue) and the composer's draft
 //! stays where it was, so the `Submitted` edge it raises is told not to clear it.
 
-use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use rtwk::provider::{read, select};
@@ -22,23 +21,11 @@ use codex_tui_core::threads::{LiveTurnEnd, Queued, ThreadModel, UserMessage};
 
 use crate::app::view::Hs;
 use crate::pages::session::composer::{burst, strings};
-use crate::sheets::approvals::questions::{AQuestion, AsyncQuestions, Host, Kept, Outcome, Seed};
-use crate::widgets::directives::AppliedQuestionEnds;
+use crate::sheets::approvals::questions::{AQuestion, AsyncQuestions, Host, Outcome, Seed};
 use crate::widgets::thread_ui::ThreadUi;
+pub(super) use crate::widgets::transcript_ui::QuestionsInner as Asking;
 
 use super::{ChatMsg, ChatState, send};
-
-/// What the page keeps of the editor.
-#[derive(Default)]
-pub(super) struct Asking {
-    /// The editor stands where the composer does (the oracle's `expanded`).
-    open: Cell<bool>,
-    /// An answer went out: the next `Submitted` edge is its, not the composer's.
-    answered: Cell<bool>,
-    /// The drafts and the question on show, kept while the editor is closed.
-    saved: Rc<RefCell<Kept>>,
-    pub(super) ended: AppliedQuestionEnds,
-}
 
 /// The questions of `thread` that wait.
 fn waiting(cx: &mut Cx<'_, ChatState>, thread: &ThreadId) -> Rc<Vec<AQuestion>> {

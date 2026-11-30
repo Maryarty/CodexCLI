@@ -14,32 +14,35 @@
 //! `app::view::view` with the home replaced (the request presenter and the terminal effects are
 //! not part of it: nothing here asks a dialog or rings a bell).
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use rtwk::app::{AppView, ViewCx, ViewFn};
 use rtwk::foundation::{ValueListenableBuilder, ValueNotifier};
 use rtwk::gestures::MouseTracker;
 use rtwk::layout::{Column, CrossAxisAlignment, Expanded};
-use rtwk::navigation::Navigator;
+use rtwk::navigation::{Navigator, PageRoute};
 use rtwk::provider::{MultiProvider, Provider};
 use rtwk::style::Span;
-use rtwk::widgets::Builder;
-use rtwk::{AnyWidget, LayoutBuilder};
+use rtwk::widgets::{Builder, Text};
+use rtwk::{AnyWidget, Cx, LayoutBuilder, Rebuild, State, StatefulWidget, impl_widget};
 use rtwk_core::input::{Mods, MouseEvent, MouseKind};
 
 use codex_tui_core::app::{AppEv, Intent};
 use codex_tui_core::ids::{BackendId, RequestKey, ThreadId, Ticket};
 use codex_tui_core::screens::{ScreenIntent, ScreenThreadIntent};
 use codex_tui_rtwk::app::UiApp;
-use codex_tui_rtwk::app::debug::seeded::Seeded;
+use codex_tui_rtwk::app::debug::seeded::{Seeded, SeededScope};
 use codex_tui_rtwk::app::run::{localized, root};
 use codex_tui_rtwk::app::view::Hs;
 use codex_tui_rtwk::l10n::Lang;
-use codex_tui_rtwk::pages::session::transcript::{follow, sheet};
+use codex_tui_rtwk::pages::session::transcript::follow;
 use codex_tui_rtwk::services::backend::fake::FakeServer;
 use codex_tui_rtwk::services::shell::Backend;
 use codex_tui_rtwk::widgets::thread_ui::ThreadUi;
 
+use super::sheet;
 use crate::common::{Harness, ms};
 use crate::kit::Screen;
 
@@ -91,10 +94,92 @@ fn compact_view(app: &UiApp, cx: &mut ViewCx<'_, '_, UiApp>) -> AnyWidget {
     home(app, cx, sheet::seeded_bare_compact)
 }
 
+type SheetSpec = (&'static str, fn(&Seeded<'_>) -> AnyWidget);
+
+thread_local! {
+    static NEXT_SHEET: RefCell<Option<SheetSpec>> = const { RefCell::new(None) };
+}
+
+fn sheet_fixture_view(app: &UiApp, cx: &mut ViewCx<'_, '_, UiApp>) -> AnyWidget {
+    let (script, build) = NEXT_SHEET
+        .with(|slot| *slot.borrow())
+        .expect("sheet fixture configured");
+    home_widget(app, cx, PushSheet { script, build }.into())
+}
+
+/// Mounts a standalone `TranscriptSheet` seeded from a test fixture script on top of a
+/// `"debug screens"` sentinel route (mirroring the deleted `transcript/sheet.rs` debug entries).
+pub(super) fn mount_sheet_fixture(h: &mut Harness, name: &'static str) {
+    let (script, chrome) = sheet::fixture_script(name);
+    let build: fn(&Seeded<'_>) -> AnyWidget = match chrome {
+        sheet::Chrome::Overlay => sheet::seeded,
+        sheet::Chrome::Bare => sheet::seeded_bare,
+        sheet::Chrome::Compact => sheet::seeded_bare_compact,
+    };
+    NEXT_SHEET.with(|slot| *slot.borrow_mut() = Some((script, build)));
+    mount_with(h, sheet_fixture_view);
+}
+
+#[derive(Clone)]
+struct PushSheet {
+    script: &'static str,
+    build: fn(&Seeded<'_>) -> AnyWidget,
+}
+
+impl PartialEq for PushSheet {
+    fn eq(&self, other: &Self) -> bool {
+        self.script == other.script && std::ptr::fn_addr_eq(self.build, other.build)
+    }
+}
+
+struct PushSheetState;
+
+impl StatefulWidget for PushSheet {
+    type State = PushSheetState;
+
+    fn create_state(&self) -> Self::State {
+        PushSheetState
+    }
+}
+
+impl_widget!(stateful eq PushSheet);
+
+impl State for PushSheetState {
+    type Widget = PushSheet;
+    type Msg = ();
+
+    fn init_state(&mut self, w: &PushSheet, cx: &mut Cx<'_, Self>) {
+        if let Some(binding) = rtwk::binding::AppBinding::maybe_of(cx) {
+            let (script, build) = (w.script, w.build);
+            binding.add_post_frame_callback(cx.callback_with(move |_, _, cx| {
+                drop(Navigator::of(cx).push::<()>(PageRoute::<()>::new(move |_| {
+                    SeededScope { script, build }.into()
+                })));
+                Rebuild::No
+            }));
+        }
+    }
+
+    fn build(&self, _: &PushSheet, _: &mut Cx<'_, Self>) -> AnyWidget {
+        Text::new("debug screens").into()
+    }
+}
+
 type GapHint = (&'static str, &'static str, &'static str);
 
+thread_local! {
+    static GAP_HINTS: RefCell<HashMap<usize, Rc<ValueNotifier<Option<GapHint>>>>> =
+        RefCell::default();
+}
+
 fn gap_hint_of(ui: &ThreadUi) -> Rc<ValueNotifier<Option<GapHint>>> {
-    ui.held(|| Rc::new(ValueNotifier::new(None)))
+    let key = Rc::as_ptr(&ui.first_prompt.0) as usize;
+    GAP_HINTS.with(|map| {
+        map.borrow_mut()
+            .entry(key)
+            .or_insert_with(|| Rc::new(ValueNotifier::new(None)))
+            .clone()
+    })
 }
 
 fn composer_gap_view(app: &UiApp, cx: &mut ViewCx<'_, '_, UiApp>) -> AnyWidget {
@@ -137,6 +222,14 @@ fn home(
     cx: &mut ViewCx<'_, '_, UiApp>,
     make: fn(&Seeded<'_>) -> AnyWidget,
 ) -> AnyWidget {
+    let home = make(&Seeded {
+        core: &app.core,
+        thread_ui: &app.ui.thread_ui,
+    });
+    home_widget(app, cx, home)
+}
+
+fn home_widget(app: &UiApp, cx: &mut ViewCx<'_, '_, UiApp>, home: AnyWidget) -> AnyWidget {
     let hs = Hs {
         submit: cx.on_with(|app: &mut UiApp, (thread, message), _cx| {
             app.send(AppEv::Intent(Intent::Submit { thread, message }));
@@ -186,10 +279,6 @@ fn home(
             app.send(AppEv::Intent(Intent::Effect { request, ask }));
         }),
     };
-    let home = make(&Seeded {
-        core: &app.core,
-        thread_ui: &app.ui.thread_ui,
-    });
     MultiProvider::new()
         .with(Provider::value_shared(app.core.session().clone()))
         .with(Provider::value_shared(app.core.active_thread()))

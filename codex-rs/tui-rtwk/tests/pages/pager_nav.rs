@@ -60,7 +60,7 @@ fn the_transcript_overlay_closes_with_the_configured_transcript_key() {
     let mut s = Screen::build(Owner::ChatLive)
         .size(40, 12)
         .keymap(&[("pager.close_transcript", "f8")])
-        .entry("transcript", "sheet_basic")
+        .sheet_fixture("sheet_basic")
         .open();
     s.keys("ctrl+t");
     s.assert_contains("T R A N S C R I P T");

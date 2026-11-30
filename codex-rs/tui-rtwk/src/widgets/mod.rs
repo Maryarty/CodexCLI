@@ -20,3 +20,4 @@ pub mod status_line;
 pub mod tab_strip;
 pub mod thread_scope;
 pub mod thread_ui;
+pub mod transcript_ui;

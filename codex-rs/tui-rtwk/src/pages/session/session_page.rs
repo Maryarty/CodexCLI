@@ -30,7 +30,6 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use rtwk::editing::TextEditingController;
 use rtwk::focus::FocusNode;
 use rtwk::navigation::{Navigator, PageRoute};
 use rtwk::provider::read;
@@ -46,10 +45,8 @@ use crate::app::view::Hs;
 use crate::features::PageKey;
 use crate::pages::session::key_actions::Keyed;
 use crate::pages::session::open::open;
-use crate::widgets::composer_draft::ComposerDraft;
 use crate::widgets::directives::Edge;
-use crate::widgets::finder::Finder;
-use crate::widgets::thread_ui::{Modes, TextSelection, ThreadUi};
+use crate::widgets::thread_ui::{Modes, ThreadUi};
 
 use super::Presentation;
 use super::actions::reasoning_shortcut;
@@ -142,6 +139,8 @@ pub struct ChatState {
     node: FocusNode,
     /// The backend control shows: its chord (`change_host`, `Ctrl+X b`) is live (`ControlChord`).
     control: Rc<Cell<bool>>,
+    /// Active voice call owns the mute shortcut (`VoiceMute::enabled`).
+    voice_controls: Rc<Cell<bool>>,
     /// The backend banner and the page: what it shows, and its rows' cursor.
     banner: BannerGate,
     /// A turn runs and the shortcut overlay is open: the banner's keys wait
@@ -149,19 +148,8 @@ pub struct ChatState {
     banner_blocked: Rc<Cell<BannerBlocked>>,
     /// The keymap the key handler reads its actions' keys from; told by `did_change_dependencies`.
     keymap: Rc<RefCell<Rc<Keymap>>>,
-    /// The composer of the thread the chat shows now (the page outlives a
-    /// switch of thread; lifecycle updates keep the key handler current).
-    composer: Rc<RefCell<TextEditingController>>,
-    /// Its draft: the two shortcuts wait while keys are held as a paste.
-    draft: Rc<RefCell<ComposerDraft>>,
-    /// The modes of its transcript: browsing the prompts takes keys before
-    /// the field does.
-    modes: Rc<RefCell<Modes>>,
-    /// What the reader selected in its transcript: the copy keys and Esc are its while
-    /// something is selected.
-    selection: Rc<RefCell<TextSelection>>,
-    /// Its Find: the keys of a match being read are Find's.
-    find: Rc<RefCell<Finder>>,
+    /// The active thread's UI controllers (kept current across thread switches for key handlers).
+    ui: Rc<RefCell<Rc<ThreadUi>>>,
     /// The hook runs the status row holds back until they have run 300 ms.
     hooks: hook_reveal::Reveal,
 }
@@ -184,7 +172,7 @@ impl StatefulWidget for Chat {
     fn create_state(&self) -> ChatState {
         ChatState {
             edges: None,
-            asking: self.ui.held(Rc::default),
+            asking: self.ui.questions.0.clone(),
             resume: false,
             forking: None,
             shortcuts: false,
@@ -199,14 +187,11 @@ impl StatefulWidget for Chat {
                 super::side_pane::composer_node(&self.ui)
             },
             control: Rc::new(Cell::new(false)),
+            voice_controls: Rc::new(Cell::new(false)),
             banner: BannerGate::new(),
             banner_blocked: Rc::new(Cell::new(BannerBlocked::default())),
             keymap: Rc::new(RefCell::new(Rc::new(Keymap::defaults()))),
-            composer: Rc::new(RefCell::new(self.ui.composer.clone())),
-            draft: Rc::new(RefCell::new(self.ui.draft.clone())),
-            modes: Rc::new(RefCell::new(self.ui.modes.clone())),
-            selection: Rc::new(RefCell::new(self.ui.selection.clone())),
-            find: Rc::new(RefCell::new(self.ui.find.clone())),
+            ui: Rc::new(RefCell::new(self.ui.clone())),
             hooks: hook_reveal::Reveal::default(),
         }
     }
@@ -280,12 +265,8 @@ impl State for ChatState {
                 input::install(self, true, cx);
             }
             self.close_editor();
-            self.asking = w.ui.held(Rc::default);
-            *self.composer.borrow_mut() = w.ui.composer.clone();
-            *self.draft.borrow_mut() = w.ui.draft.clone();
-            *self.modes.borrow_mut() = w.ui.modes.clone();
-            *self.selection.borrow_mut() = w.ui.selection.clone();
-            *self.find.borrow_mut() = w.ui.find.clone();
+            self.asking = w.ui.questions.0.clone();
+            *self.ui.borrow_mut() = w.ui.clone();
             self.sync_draft(w);
             // the thread under the page changed: what it had open closes, and the fork it waited
             // on is another thread's
@@ -388,7 +369,7 @@ impl State for ChatState {
                 self.sync_draft(w);
                 self.startup_edited(w);
                 // a paste or an edit while prompts are browsed ends browsing
-                super::transcript_pane::cancel_browsing(&w.ui);
+                w.ui.modes.cancel_browsing(&w.ui.follow);
                 if self.shortcuts && !text.is_empty() {
                     // Any other edit puts the overlay away (`FooterMode`).
                     self.shortcuts = false;

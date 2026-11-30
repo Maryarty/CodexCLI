@@ -1,8 +1,5 @@
 //! The workspace strip addresses every open child independently.
 
-use std::cell::RefCell;
-use std::rc::Rc;
-
 use codex_tui_core::ids::ThreadId;
 use codex_tui_core::threads::{Item, ThreadModel};
 use rtwk::controls::{Button, Pressable};
@@ -24,10 +21,6 @@ use rtwk::provider::read;
 
 use super::side_pane::{DockState, Msg};
 
-/// The first displayed prompt remains the unnamed tab's label when later turns are sent.
-#[derive(Clone, Default)]
-struct FirstPrompt(Rc<RefCell<Option<Str>>>);
-
 pub(super) fn tab_name(thread: &ThreadModel, ui: &ThreadUi) -> Option<Str> {
     let line = |text: &str| {
         text.lines()
@@ -38,15 +31,14 @@ pub(super) fn tab_name(thread: &ThreadModel, ui: &ThreadUi) -> Option<Str> {
     if let Some(name) = thread.name().and_then(line) {
         return Some(name);
     }
-    let cached = ui.held(FirstPrompt::default);
-    if let Some(name) = cached.0.borrow().as_ref() {
+    if let Some(name) = ui.first_prompt.0.borrow().as_ref() {
         return Some(name.clone());
     }
     let name = thread.transcript().iter().find_map(|(_, item)| match item {
         Item::User(prompt) => line(&prompt.shown().text),
         _ => None,
     });
-    *cached.0.borrow_mut() = name.clone();
+    *ui.first_prompt.0.borrow_mut() = name.clone();
     name
 }
 

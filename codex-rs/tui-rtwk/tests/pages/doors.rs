@@ -895,7 +895,7 @@ mod disclosed_cells {
     use codex_tui_core::ids::{ItemId, TurnId};
     use codex_tui_core::threads::ItemKey;
     use codex_tui_rtwk::pages::session::cells::disclosure::{disclosing, expanded, tile};
-    use codex_tui_rtwk::pages::session::transcript::activity_focus::{self, Activity};
+    use codex_tui_rtwk::pages::session::transcript::activity_focus::Activity;
     use codex_tui_rtwk::widgets::thread_ui::ThreadUi;
 
     /// A cell of the kind the transcript has (`ToolRowState`): its flag, its summary, its body
@@ -949,7 +949,7 @@ mod disclosed_cells {
 
     /// The activity of the thread `ui` is: the controller a row's `tile` holds.
     fn activity(ui: &ThreadUi) -> Activity {
-        activity_focus::of(&ui.find)
+        ui.activity.clone()
     }
 
     fn mount(cell: impl Into<AnyWidget>) -> Tester {

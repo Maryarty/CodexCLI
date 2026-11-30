@@ -18,9 +18,6 @@ use codex_tui_core::threads::ThreadModel;
 
 use crate::app::view::Hs;
 use crate::pages::session::open::open;
-use crate::pages::session::transcript_pane::{
-    DetailAction, cancel_browsing, change_details, remember_browsing,
-};
 
 use super::{Chat, ChatState};
 
@@ -62,7 +59,7 @@ impl ChatState {
             return Some(Rebuild::Yes);
         }
         if modes.browsing() {
-            cancel_browsing(&w.ui);
+            modes.cancel_browsing(&w.ui.follow);
             return Some(Rebuild::Yes);
         }
         // the detailed transcript with an empty composer: Esc begins
@@ -70,7 +67,7 @@ impl ChatState {
         // closes and the chat says so (`begin_overlay_backtrack_preview`)
         if modes.detailed() && w.ui.composer.text().is_empty() {
             let targets = Targets::of(thread.transcript(), thread.can_load_history());
-            remember_browsing(cx, &w.ui, false);
+            modes.remember_browsing(&w.ui.follow);
             if modes.esc(Some(thread.id()), targets) == EscStep::NoPrevious {
                 modes.close();
                 let intent = ScreenThreadIntent::Chat(chat::ThreadIntent::NoPreviousMessage);
@@ -84,7 +81,7 @@ impl ChatState {
                 crate::keymap::pressed(&keymap, PAGER_CLOSE_TRANSCRIPT, &esc)
             })
         {
-            change_details(cx, &w.ui, DetailAction::Close);
+            modes.switch_details(&w.ui.follow, w.ui.find.active(), true);
             return Some(Rebuild::No);
         }
         // Esc is the reader's way back before it is the chat's
@@ -118,12 +115,24 @@ impl ChatState {
         if !editing {
             let targets = Targets::of(thread.transcript(), thread.can_load_history());
             match modes.chat_esc(Some(thread.id()), empty, targets) {
-                EscStep::Primed { .. } => remember_browsing(cx, &w.ui, away),
+                EscStep::Primed { .. } => {
+                    modes.remember_browsing(&w.ui.follow);
+                    if away {
+                        w.ui.follow.jump_to_latest();
+                    }
+                }
                 EscStep::NoPrevious => {
+                    if away {
+                        w.ui.follow.jump_to_latest();
+                    }
                     let intent = ScreenThreadIntent::Chat(chat::ThreadIntent::NoPreviousMessage);
                     cx.emit(&hs.thread_screen, (thread.id().clone(), intent));
                 }
-                _ => {}
+                _ => {
+                    if away && !modes.browsing() {
+                        w.ui.follow.jump_to_latest();
+                    }
+                }
             }
         }
         None

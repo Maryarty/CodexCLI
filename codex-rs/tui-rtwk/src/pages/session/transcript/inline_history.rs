@@ -1,7 +1,6 @@
 //! The terminal takes the settled prefix; reading modes keep the canonical transcript.
 
-use std::cell::RefCell;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use codex_tui_core::app::facts::TuiSettings;
@@ -22,30 +21,12 @@ use rtwk_render::{
     Change, ChildModel, IntrinsicCx, LayoutCx, PaintCx, RenderError, RenderObject, RenderTree, Size,
 };
 
-use super::super::transcript::turn_details::Row;
+use super::turn_details::Row;
 use crate::features::{
     ArtifactInterest, ArtifactReceipt, artifact_interest, artifact_receipt, artifact_source,
 };
-
-/// One thread's record of which immutable rows have already entered this terminal's
-/// scrollback. Kept with the thread's `Finder` across A → B → A and view remounts.
-#[derive(Clone, Default)]
-pub(super) struct History(Rc<RefCell<Presented>>);
-
-#[derive(Default)]
-struct Presented {
-    keys: HashSet<ItemKey>,
-    header: bool,
-    /// The first item whose settlement can change the prefix without changing its layout.
-    blocker: Option<Blocker>,
-}
-
-struct Blocker {
-    index: usize,
-    key: ItemKey,
-    revision: Option<u64>,
-    awaiting_image: bool,
-}
+use crate::widgets::transcript_ui::InlineBlocker as Blocker;
+pub(super) use crate::widgets::transcript_ui::InlineHistory as History;
 
 pub(super) struct Settled {
     /// Logical rows before this offset may leave the compact live viewport.
@@ -74,7 +55,7 @@ impl History {
         }))
     }
 
-    pub fn settled(
+    pub(super) fn settled(
         &self,
         thread: &ThreadModel,
         rows: &[Row],
@@ -326,7 +307,7 @@ fn settled(thread: &ThreadModel, key: &ItemKey, item: &Item) -> bool {
         || matches!(item, Item::VoiceTranscript { .. })
         // Idle local entries can be anchored before any turn or after a realtime caption.
         // Their payloads are final even if their placement key never ends a server turn.
-        || (!super::in_running_turn(thread, key)
+        || (!super::view::in_running_turn(thread, key)
             && matches!(item, Item::Notice(_) | Item::Note(_) | Item::Status { .. }
                 | Item::StartupWarning(_) | Item::Error { .. } | Item::HighLoad
                 | Item::Decision(_) | Item::Review(_) | Item::Hook(_) | Item::ImageView { .. }))
