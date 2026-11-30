@@ -27,7 +27,7 @@ use codex_tui_core::screens::dialogs::FeedbackCategory;
 use super::sheet::{Msg, SheetState};
 use super::strings::{self, Piece};
 use crate::app::theme::Tokens;
-use crate::keymap::{at_most_shift, bind_fixed, pressed_fixed, unmodified};
+use crate::keymap::{bind_fixed, first_of_each, fixed_names, taken};
 use crate::widgets::measure;
 use crate::widgets::page_keys::{Variant, footer_with};
 
@@ -176,24 +176,21 @@ pub(super) fn build(view: NoteView, cx: &mut Cx<'_, SheetState>) -> AnyWidget {
         // take PageUp for its own caret), and the burst detector's
         let (clock, burst, pasted, tell) =
             (clock.clone(), burst.clone(), burst.clone(), tell.clone());
+        let read = read_before_field();
         let field = field.on_paste(move |_| {
             pasted.borrow_mut().clear_after_explicit_paste();
             false
         });
         let field: AnyWidget = EditingKeys::new(
-            crate::keymap::press::yielding(move |c, key, _| {
-                if pressed_fixed(fixed::FEEDBACK_SCROLL_UP, key) {
-                    tell(Msg::Scroll(-1));
-                    return true;
+            move |c, key, _| match read(key) {
+                Some(Read::Scroll(by)) => {
+                    tell(Msg::Scroll(by));
+                    true
                 }
-                if pressed_fixed(fixed::FEEDBACK_SCROLL_DOWN, key) {
-                    tell(Msg::Scroll(1));
-                    return true;
-                }
-                clock
+                read => clock
                     .as_ref()
-                    .is_some_and(|clock| take_key(&burst, c, key, clock.now()))
-            }),
+                    .is_some_and(|clock| take_key(&burst, c, key, read, clock.now())),
+            },
             field,
         )
         .controller(text.clone())
@@ -277,6 +274,31 @@ pub(super) fn build(view: NoteView, cx: &mut Cx<'_, SheetState>) -> AnyWidget {
     focus.into()
 }
 
+/// A key the note reads before its field.
+#[derive(Clone, Copy)]
+enum Read {
+    /// A page of the disclosure (the field would take PageUp for its own caret).
+    Scroll(i32),
+    /// The keys the burst detector tells a paste by.
+    Enter,
+    Tab,
+}
+
+/// The keys of `Read`, by name as the fixed keymap has them.
+fn read_before_field() -> impl Fn(&KeyPress) -> Option<Read> + 'static {
+    let keys = [
+        (fixed::FEEDBACK_SCROLL_UP, Read::Scroll(-1)),
+        (fixed::FEEDBACK_SCROLL_DOWN, Read::Scroll(1)),
+        (fixed::ENTER, Read::Enter),
+        (fixed::TAB, Read::Tab),
+    ];
+    let table = keys
+        .into_iter()
+        .flat_map(|(id, read)| fixed_names(id).into_iter().map(move |name| (name, read)))
+        .collect();
+    taken(&first_of_each(table))
+}
+
 /// Whether the note takes `key` before its field (oracle `FeedbackNoteView::handle_key_event_at`):
 /// an Enter inside a burst is a newline of the note and not the send; a plain char or a Tab
 /// keeps the burst's window; any other key ends it. The field takes the rest as it does.
@@ -284,10 +306,11 @@ fn take_key(
     burst: &RefCell<PasteBurst>,
     c: &TextEditingController,
     key: &KeyPress,
+    read: Option<Read>,
     now: std::time::Duration,
 ) -> bool {
     let mut burst = burst.borrow_mut();
-    if pressed_fixed(fixed::ENTER, key) {
+    if matches!(read, Some(Read::Enter)) {
         if burst.direct_insert_newline_should_insert(now) {
             burst.extend_window(now);
             c.insert("\n");
@@ -295,11 +318,11 @@ fn take_key(
         }
         return false;
     }
-    if key.ch.is_some() && at_most_shift(key) {
+    if key.as_text().is_some() {
         if burst.on_plain_char_no_hold(now).is_some() {
             burst.extend_window(now);
         }
-    } else if pressed_fixed(fixed::TAB, key) && unmodified(key) {
+    } else if matches!(read, Some(Read::Tab)) {
         if burst.direct_insert_newline_should_insert(now) {
             burst.extend_window(now);
         }
