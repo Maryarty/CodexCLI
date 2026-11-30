@@ -38,7 +38,7 @@ use super::strings;
 use super::user_input::UserInputView;
 use crate::app::theme;
 use crate::app::view::Hs;
-use crate::keymap::bind_fixed;
+use crate::keymap::{bind_table, bindings, char_name, fixed_keys, keymap};
 use crate::pages::session::transcript::pager::{cover_options, covering};
 use crate::sheets::select::app_link::{AppLinkView, Target};
 use crate::widgets::options::{OptionStyles, Options, RichRow};
@@ -350,17 +350,18 @@ impl State for RequestDialogState {
             for block in header {
                 pane = pane.child(block.widget);
             }
-            let mut focus = Focus::new(Dialog::bare(
+            let focus = Focus::new(Dialog::bare(
                 BoxWidget::new().style(Style::new()).child(pane),
             ))
             .can_request_focus(false);
-            for press in crate::keymap::presses(&crate::keymap::keymap(cx), LIST_CANCEL) {
-                focus = focus.bind(press, cx.send(Msg::Cancel));
-            }
-            for option in body.options.iter().filter_map(|option| option.key) {
-                focus = focus.bind(option, cx.send(Msg::Cancel));
-            }
-            return bind_fullscreen(focus, cx).into();
+            let mut keys = bindings(&keymap(cx), LIST_CANCEL, &Msg::Cancel);
+            keys.extend(fullscreen(cx));
+            keys.extend(
+                (body.options.iter().filter_map(|option| option.key))
+                    .filter_map(char_name)
+                    .map(|name| (name, Msg::Cancel)),
+            );
+            return bind_table(cx, keys, focus);
         }
         // `selection_style`: where the terminal told nothing of its background the cursor row is
         // the terminal's own bold reverse, else the accent.
@@ -405,46 +406,37 @@ impl State for RequestDialogState {
             strings: s,
             view_all: crate::keymap::label(&crate::keymap::keymap(cx), APPROVAL_OPEN_FULLSCREEN),
         };
-        let mut focus = Focus::new(Dialog::bare(
+        let focus = Focus::new(Dialog::bare(
             BoxWidget::new().style(Style::new()).child(pane.view()),
         ))
         .can_request_focus(false);
         // The list's cancel key (Esc by default: the user's, when the keymap sets one).
-        for press in crate::keymap::presses(&crate::keymap::keymap(cx), LIST_CANCEL) {
-            focus = focus.bind(press, cx.send(Msg::Cancel));
-        }
-        focus = bind_fullscreen(focus, cx);
-        for (id, msg) in [
+        let mut keys = bindings(&keymap(cx), LIST_CANCEL, &Msg::Cancel);
+        keys.extend(fullscreen(cx));
+        keys.extend(fixed_keys([
             (fixed::CONFIRM_PREVIOUS, Msg::Move(-1)),
             (fixed::CONFIRM_NEXT, Msg::Move(1)),
             (fixed::ENTER, Msg::Enter),
-        ] {
-            focus = bind_fixed(focus, id, cx.send(msg));
-        }
+        ]));
         if body.open_thread
-            && let Some(open) = s.key_open.chars().next()
+            && let Some(open) = s.key_open.chars().next().and_then(char_name)
         {
-            focus = focus.bind(open, cx.send(Msg::OpenThread));
+            keys.push((open, Msg::OpenThread));
         }
         for (index, option) in body.options.iter().enumerate() {
-            if let Some(key) = option.key {
-                focus = focus.bind(key, cx.send(Msg::Answer(index)));
-            }
-            if let Some(digit) = char::from_digit(u32::try_from(index + 1).unwrap_or(0), 10) {
-                focus = focus.bind(digit, cx.send(Msg::Answer(index)));
+            let digit = char::from_digit(u32::try_from(index + 1).unwrap_or(0), 10);
+            for key in option.key.into_iter().chain(digit).filter_map(char_name) {
+                keys.push((key, Msg::Answer(index)));
             }
         }
-        focus.into()
+        bind_table(cx, keys, focus)
     }
 }
 
-/// The key of `approval.open_fullscreen` (`ctrl+a` by default) on `focus`: it works on any row,
-/// whatever the cursor is on (`try_handle_shortcut`).
-fn bind_fullscreen(mut focus: Focus, cx: &mut Cx<'_, RequestDialogState>) -> Focus {
-    for press in crate::keymap::presses(&crate::keymap::keymap(cx), APPROVAL_OPEN_FULLSCREEN) {
-        focus = focus.bind(press, cx.send(Msg::Fullscreen));
-    }
-    focus
+/// The key of `approval.open_fullscreen` (`ctrl+a` by default): it works on any row, whatever the
+/// cursor is on (`try_handle_shortcut`).
+fn fullscreen(cx: &mut Cx<'_, RequestDialogState>) -> Vec<(String, Msg)> {
+    bindings(&keymap(cx), APPROVAL_OPEN_FULLSCREEN, &Msg::Fullscreen)
 }
 
 /// The approval's rows: the number, then the label with its shortcut after

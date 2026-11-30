@@ -17,9 +17,9 @@ pub mod strings;
 
 use std::rc::Rc;
 
-use rtwk::Cx;
+use rtwk::{AnyWidget, Cx, State};
 use rtwk::Handler;
-use rtwk::focus::{Focus, KeyCombo, KeyPress};
+use rtwk::focus::{Focus, KeyBindings, KeyCombo, KeyPress};
 use rtwk::prelude::{KeyCode, Mods as PressMods};
 use rtwk::provider::watch;
 
@@ -522,18 +522,40 @@ pub fn fixed_keys<T: Clone>(pairs: impl IntoIterator<Item = (ActionId, T)>) -> V
     )
 }
 
-/// `fixed_keys` of one action whose keys, in the table's order, each have a value of their own
-/// (the number keys: each its row).
-pub fn fixed_each<T>(id: ActionId, value: impl Fn(usize) -> T) -> Vec<(String, T)> {
+/// `fixed_keys` of one action whose keys, in the table's order, each have a value of their own, or
+/// none (the number keys: each its row).
+pub fn fixed_each<T>(id: ActionId, value: impl Fn(usize) -> Option<T>) -> Vec<(String, T)> {
     first_of_each(
         fixed::bindings_of(id)
             .unwrap_or_default()
             .iter()
             .enumerate()
             .flat_map(|(at, binding)| accepted(binding).map(move |name| (name, at)))
-            .map(|(name, at)| (name, value(at)))
+            .filter_map(|(name, at)| Some((name, value(at)?)))
             .collect(),
     )
+}
+
+/// The name of the key that types `c`, for a key a prompt names by its character (`y`, a digit).
+pub fn char_name(c: char) -> Option<String> {
+    name_of(&Stroke::new(Key::Char(c), Mods::NONE))
+}
+
+/// `child` with the keys of `table` bound above it, each sending its message to the state of `cx`
+/// (Flutter: the `Shortcuts` map of a dialog from keys to intents, which its state answers). A key
+/// two pairs name is the first one's.
+pub fn bind_table<S: State>(
+    cx: &Cx<'_, S>,
+    table: Vec<(String, S::Msg)>,
+    child: impl Into<AnyWidget>,
+) -> AnyWidget
+where
+    S::Msg: Clone + PartialEq,
+{
+    let keys = first_of_each(table)
+        .into_iter()
+        .map(|(name, msg)| (name, cx.send(msg)));
+    KeyBindings::new(keys, child).into()
 }
 
 /// The name of a hardwired action's first key (`shift+tab`), as the sets of taken keys name them.

@@ -12,7 +12,7 @@
 
 use std::rc::Rc;
 
-use rtwk::focus::Focus;
+use rtwk::focus::{Focus, KeyBindings};
 use rtwk::layout::{
     Align, Alignment, BoxWidget, Column, CrossAxisAlignment, EdgeInsets, FlexFit, Flexible,
     MainAxisSize, Padding, SizedBox,
@@ -252,11 +252,11 @@ impl State for PanelState {
         let panel = BoxWidget::new()
             .style(tokens.prompt_surface(cx, false))
             .child(column);
-        let mut focus = Focus::new(Align::new(Alignment::TOP_LEFT, panel)).autofocus();
-        for (press, cmd) in keys::bindings(&prompt) {
-            focus = focus.bind(press, cx.send(Msg::Cmd(cmd)));
-        }
-        focus.into()
+        let focus = Focus::new(Align::new(Alignment::TOP_LEFT, panel)).autofocus();
+        let keys = keys::bindings(&prompt)
+            .into_iter()
+            .map(|(name, cmd)| (name, cx.send(Msg::Cmd(cmd))));
+        KeyBindings::new(keys, focus).into()
     }
 }
 

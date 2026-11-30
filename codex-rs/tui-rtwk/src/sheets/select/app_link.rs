@@ -15,7 +15,7 @@
 
 use std::rc::Rc;
 
-use rtwk::focus::{Focus, FocusNode, KeyBindings};
+use rtwk::focus::{Focus, FocusNode};
 use rtwk::layout::{
     BoxWidget, Column, CrossAxisAlignment, EdgeInsets, MainAxisSize, Padding, SizedBox,
 };
@@ -35,7 +35,9 @@ use codex_tui_core::screens::select::apps::{Link, ModalAction};
 
 use crate::app::theme::Tokens;
 use crate::app::view::Hs;
-use crate::keymap::{bind_fixed, bindings, first_of_each, fixed_presses, keymap, label};
+use crate::keymap::{
+    bind_table, bindings, fixed_each, fixed_keys, keymap, label, with_c0_ctrl_h,
+};
 use crate::widgets::options::{OptionStyles, Options, RichRow};
 
 pub mod strings;
@@ -362,36 +364,25 @@ impl State for AppLinkState {
         ))
         .focus_node(self.node.clone())
         .autofocus();
-        let focus = bind_fixed(focus, fixed::DISMISS, cx.send(Msg::Cancel));
-        let focus = bind_fixed(focus, fixed::PICK_PREVIOUS, cx.send(Msg::Move(-1)));
-        let focus = bind_fixed(focus, fixed::PICK_NEXT, cx.send(Msg::Move(1)));
-        let focus = bind_fixed(focus, fixed::STEP_PREVIOUS, cx.send(Msg::Move(-1)));
-        let focus = bind_fixed(focus, fixed::STEP_NEXT, cx.send(Msg::Move(1)));
-        let focus = bind_fixed(focus, fixed::ENTER, cx.send(Msg::Enter));
+        let mut named = fixed_keys([
+            (fixed::DISMISS, Msg::Cancel),
+            (fixed::PICK_PREVIOUS, Msg::Move(-1)),
+            (fixed::PICK_NEXT, Msg::Move(1)),
+            (fixed::STEP_PREVIOUS, Msg::Move(-1)),
+            (fixed::STEP_NEXT, Msg::Move(1)),
+            (fixed::ENTER, Msg::Enter),
+        ]);
         // A digit answers the row of its place.
-        let focus = fixed_presses(fixed::PICK_NUMBERS)
-            .into_iter()
-            .take(rows.len())
-            .enumerate()
-            .fold(focus, |focus, (at, key)| {
-                focus.bind(key, cx.send(Msg::Pick(at)))
-            });
+        named.extend(fixed_each(fixed::PICK_NUMBERS, |at| {
+            (at < rows.len()).then_some(Msg::Pick(at))
+        }));
         // The keymap's own list keys (a remapped one moves or answers too).
-        let mut named = Vec::new();
-        named.extend(bindings(&keys, LIST_CANCEL, &cx.send(Msg::Cancel)));
-        named.extend(bindings(&keys, LIST_MOVE_UP, &cx.send(Msg::Move(-1))));
-        named.extend(bindings(&keys, LIST_MOVE_LEFT, &cx.send(Msg::Move(-1))));
-        // A terminal sends Ctrl+H as the C0 byte, which arrives as Backspace holding Ctrl: the
-        // keymap's `ctrl-h` (the oracle reads control characters so).
-        if bindings(&keys, LIST_MOVE_LEFT, &())
-            .iter()
-            .any(|(name, ())| name == "ctrl+h")
-        {
-            named.push(("ctrl+backspace".to_owned(), cx.send(Msg::Move(-1))));
-        }
-        named.extend(bindings(&keys, LIST_MOVE_DOWN, &cx.send(Msg::Move(1))));
-        named.extend(bindings(&keys, LIST_MOVE_RIGHT, &cx.send(Msg::Move(1))));
-        named.extend(bindings(&keys, LIST_ACCEPT, &cx.send(Msg::Enter)));
-        KeyBindings::new(first_of_each(named), focus).into()
+        named.extend(bindings(&keys, LIST_CANCEL, &Msg::Cancel));
+        named.extend(bindings(&keys, LIST_MOVE_UP, &Msg::Move(-1)));
+        named.extend(bindings(&keys, LIST_MOVE_LEFT, &Msg::Move(-1)));
+        named.extend(bindings(&keys, LIST_MOVE_DOWN, &Msg::Move(1)));
+        named.extend(bindings(&keys, LIST_MOVE_RIGHT, &Msg::Move(1)));
+        named.extend(bindings(&keys, LIST_ACCEPT, &Msg::Enter));
+        bind_table(cx, with_c0_ctrl_h(named), focus)
     }
 }

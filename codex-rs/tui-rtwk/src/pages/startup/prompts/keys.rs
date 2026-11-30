@@ -7,13 +7,13 @@
 //! core's `Prompt::{step, number, take}`) and core's `apply` validates the
 //! answer (ADR-003: the view picks, core decides).
 
-use rtwk::focus::KeyPress;
-
 use codex_tui_core::keymap::ActionId;
 use codex_tui_core::keymap::fixed;
 use codex_tui_core::screens::startup::{
     Answer, CwdSelection, HooksChoice, MigrationOutcome, Prompt, Reaction, UnarchiveChoice,
 };
+
+use crate::keymap::{fixed_each, fixed_keys};
 
 /// What a key asks of the prompt.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,31 +47,26 @@ impl Cmd {
 }
 
 /// The keys of a fixed action, each asking `cmd`.
-fn of(id: ActionId, cmd: Cmd) -> impl Iterator<Item = (KeyPress, Cmd)> {
-    crate::keymap::fixed_presses(id)
-        .into_iter()
-        .map(move |key| (key, cmd))
+fn of(id: ActionId, cmd: Cmd) -> Vec<(String, Cmd)> {
+    fixed_keys([(id, cmd)])
 }
 
 /// The number keys of `range` (1-based), each its own row.
-fn digits(range: std::ops::RangeInclusive<usize>) -> Vec<(KeyPress, Cmd)> {
-    crate::keymap::fixed_presses(fixed::PICK_NUMBERS)
-        .into_iter()
-        .enumerate()
-        .filter(|(at, _)| range.contains(&(at + 1)))
-        .map(|(at, key)| (key, Cmd::Number(at + 1)))
-        .collect()
+fn digits(range: std::ops::RangeInclusive<usize>) -> Vec<(String, Cmd)> {
+    fixed_each(fixed::PICK_NUMBERS, |at| {
+        range.contains(&(at + 1)).then_some(Cmd::Number(at + 1))
+    })
 }
 
 /// The keys `prompt` reads, as it stands now (the panel rebuilds them with
 /// the prompt, so a prompt that stops reading keys, the hooks review while
 /// the trust write runs, simply has none).
-pub fn bindings(prompt: &Prompt) -> Vec<(KeyPress, Cmd)> {
+pub fn bindings(prompt: &Prompt) -> Vec<(String, Cmd)> {
     let quit = |answer| of(fixed::PICK_QUIT, Cmd::Answer(answer));
-    let up_down = [
-        of(fixed::PICK_PREVIOUS, Cmd::Step(-1)),
-        of(fixed::PICK_NEXT, Cmd::Step(1)),
-    ];
+    let up_down = fixed_keys([
+        (fixed::PICK_PREVIOUS, Cmd::Step(-1)),
+        (fixed::PICK_NEXT, Cmd::Step(1)),
+    ]);
     let enter = |cmd| of(fixed::ENTER, cmd);
     let esc = |cmd| of(fixed::DISMISS, cmd);
     let mut keys = Vec::new();
@@ -80,7 +75,7 @@ pub fn bindings(prompt: &Prompt) -> Vec<(KeyPress, Cmd)> {
         Prompt::GovCloud => {}
         Prompt::Cwd(_) => {
             keys.extend(quit(Answer::CwdExit));
-            keys.extend(up_down.into_iter().flatten());
+            keys.extend(up_down.clone());
             keys.extend(digits(1..=4));
             keys.extend(enter(Cmd::TakeCursor));
             keys.extend(esc(Cmd::Answer(Answer::Cwd(CwdSelection::Session))));
@@ -103,7 +98,7 @@ pub fn bindings(prompt: &Prompt) -> Vec<(KeyPress, Cmd)> {
             if prompt.rows().iter().all(|row| row.disabled) {
                 return keys;
             }
-            keys.extend(up_down.into_iter().flatten());
+            keys.extend(up_down.clone());
             keys.extend(digits(1..=9));
             keys.extend(enter(Cmd::TakeCursor));
             keys.extend(esc(Cmd::Answer(Answer::Hooks(HooksChoice::Skip))));
@@ -129,7 +124,7 @@ pub fn bindings(prompt: &Prompt) -> Vec<(KeyPress, Cmd)> {
         }
         Prompt::Daemon(_) => {
             keys.extend(quit(Answer::DaemonQuit));
-            keys.extend(up_down.into_iter().flatten());
+            keys.extend(up_down.clone());
             keys.extend(digits(1..=9));
             keys.extend(enter(Cmd::TakeCursor));
             keys.extend(esc(Cmd::Take(2)));
@@ -146,7 +141,8 @@ mod tests {
         Provider, Status, Trust, UnarchivePrompt,
     };
 
-    use crate::keymap::{nth, of as press};
+    use crate::keymap::{nth, of as press, taken};
+    use rtwk::focus::KeyPress;
 
     fn up() -> KeyPress {
         press(fixed::PICK_PREVIOUS)
@@ -170,10 +166,7 @@ mod tests {
     }
 
     fn react(prompt: &Prompt, cursor: usize, key: &KeyPress) -> Reaction {
-        bindings(prompt)
-            .into_iter()
-            .find(|(press, _)| press == key)
-            .map_or(Reaction::Nothing, |(_, cmd)| cmd.react(prompt, cursor))
+        taken(&bindings(prompt))(key).map_or(Reaction::Nothing, |cmd| cmd.react(prompt, cursor))
     }
 
     /// Plays keys the way the panel does: the cursor follows `Cursor`, the

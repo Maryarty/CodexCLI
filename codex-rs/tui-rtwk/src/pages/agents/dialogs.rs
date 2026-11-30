@@ -20,7 +20,7 @@ use codex_tui_core::screens::{ScreenIntent, ScreenStates, Shared};
 
 use super::{strings, view};
 use crate::app::view::Hs;
-use crate::keymap::{bind_fixed, fixed_presses};
+use crate::keymap::{bind_table, fixed_each, fixed_keys};
 use crate::l10n::strings as shared;
 use crate::widgets::options::Options;
 
@@ -95,17 +95,15 @@ impl State for ConfirmDialogState {
         // The arrows, Enter and the digits are the dialog's; Esc is left to
         // the `Dialog`.
         let focus = Focus::new(panel).can_request_focus(false);
-        let focus = bind_fixed(focus, fixed::CONFIRM_PREVIOUS, cx.send(Msg::Move(-1)));
-        let focus = bind_fixed(focus, fixed::CONFIRM_NEXT, cx.send(Msg::Move(1)));
-        let focus = bind_fixed(focus, fixed::ENTER, cx.send(Msg::Enter));
-        fixed_presses(fixed::PICK_NUMBERS)
-            .into_iter()
-            .take(2)
-            .enumerate()
-            .fold(focus, |focus, (at, key)| {
-                focus.bind(key, cx.send(Msg::Pick(at)))
-            })
-            .into()
+        let mut keys = fixed_keys([
+            (fixed::CONFIRM_PREVIOUS, Msg::Move(-1)),
+            (fixed::CONFIRM_NEXT, Msg::Move(1)),
+            (fixed::ENTER, Msg::Enter),
+        ]);
+        keys.extend(fixed_each(fixed::PICK_NUMBERS, |at| {
+            (at < 2).then_some(Msg::Pick(at))
+        }));
+        bind_table(cx, keys, focus)
     }
 }
 
@@ -161,12 +159,8 @@ impl State for FailureDialogState {
             return AnyWidget::default();
         };
         let focus = Focus::new(view::failure_dialog(&look, strings, failure)).autofocus();
-        let focus = bind_fixed(focus, fixed::DISMISS, cx.send(Dismiss));
-        let focus = bind_fixed(focus, fixed::ENTER, cx.send(Dismiss));
-        fixed_presses(fixed::PICK_NUMBERS)
-            .into_iter()
-            .take(1)
-            .fold(focus, |focus, key| focus.bind(key, cx.send(Dismiss)))
-            .into()
+        let mut keys = fixed_keys([(fixed::DISMISS, Dismiss), (fixed::ENTER, Dismiss)]);
+        keys.extend(fixed_each(fixed::PICK_NUMBERS, |at| (at < 1).then_some(Dismiss)));
+        bind_table(cx, keys, focus)
     }
 }

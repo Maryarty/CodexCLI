@@ -26,7 +26,7 @@ use codex_tui_core::screens::onboarding::{Intent, UpdateChoice, UpdateOffer};
 
 use crate::app::theme::Tokens;
 use crate::app::view::Hs;
-use crate::keymap::{bind_fixed, fixed_presses};
+use crate::keymap::{bind_table, fixed_each, fixed_keys};
 use crate::l10n::strings as shared;
 use crate::widgets::options::{OptionRow, OptionStyles, Options};
 
@@ -200,30 +200,25 @@ impl State for UpdatePromptState {
         let panel = BoxWidget::new()
             .style(tokens.prompt_surface(cx, false))
             .child(column);
-        let mut focus = Focus::new(panel).autofocus();
-        for (id, msg) in [
+        let focus = Focus::new(panel).autofocus();
+        let mut keys = fixed_keys([
             (fixed::PICK_PREVIOUS, Msg::Step(-1)),
             (fixed::PICK_NEXT, Msg::Step(1)),
             (fixed::ENTER, Msg::Confirm),
             (fixed::DISMISS, Msg::Choose(UpdateChoice::Skip)),
             (fixed::PICK_QUIT, Msg::Choose(UpdateChoice::Skip)),
-        ] {
-            focus = bind_fixed(focus, id, cx.send(msg));
-        }
+        ]);
         // The first three number keys choose, in the order of the rows.
-        for (at, choice) in [
-            UpdateChoice::UpdateNow,
-            UpdateChoice::Skip,
-            UpdateChoice::SkipUntilNextVersion,
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            if let Some(key) = fixed_presses(fixed::PICK_NUMBERS).into_iter().nth(at) {
-                focus = focus.bind(key, cx.send(Msg::Choose(choice)));
-            }
-        }
-        focus.into()
+        keys.extend(fixed_each(fixed::PICK_NUMBERS, |at| {
+            [
+                UpdateChoice::UpdateNow,
+                UpdateChoice::Skip,
+                UpdateChoice::SkipUntilNextVersion,
+            ]
+            .get(at)
+            .map(|choice| Msg::Choose(*choice))
+        }));
+        bind_table(cx, keys, focus)
     }
 }
 
