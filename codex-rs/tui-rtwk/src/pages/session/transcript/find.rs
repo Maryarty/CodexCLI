@@ -24,10 +24,12 @@
 //! cost of laying out one screen.
 
 use std::borrow::Cow;
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
+use std::ops::Range;
 use std::rc::Rc;
 
 use codex_tui_core::threads::{ItemKey, ThreadModel};
+use rtwk::editing::TextBuffer;
 use rtwk::gestures::SelectionPoint;
 use rtwk::render::RenderId;
 use rtwk::scroll::ItemTexts;
@@ -160,6 +162,41 @@ pub struct RowTexts {
     reverse: bool,
     hide_gutters: bool,
     revision: u64,
+    flat: OnceCell<Flat>,
+}
+
+/// The text of the list as a caret reads it, made once for these rows: the rows joined by a line
+/// break (the text of the list's selection), and the stops, the lines of it that are not gutters.
+/// Offsets are bytes of that text.
+pub struct Flat {
+    pub text: Rc<str>,
+    pub buffer: TextBuffer,
+    pub stops: Vec<Range<usize>>,
+}
+
+impl Flat {
+    /// The index of the stop that has `offset` in it, the end of the line included.
+    pub fn index_at(&self, offset: usize) -> Option<usize> {
+        let at = self.stops.partition_point(|line| line.end < offset);
+        self.stops
+            .get(at)
+            .filter(|line| line.start <= offset)
+            .map(|_| at)
+    }
+
+    /// The stop that has `offset` in it.
+    pub fn line_at(&self, offset: usize) -> Option<&Range<usize>> {
+        self.index_at(offset).map(|at| &self.stops[at])
+    }
+
+    /// The byte after the grapheme at `offset`, within `line`.
+    pub fn grapheme_end(&self, offset: usize, line: &Range<usize>) -> usize {
+        if offset >= line.end {
+            return offset;
+        }
+        self.buffer
+            .character_end_after_in(offset, line.start, line.end)
+    }
 }
 
 impl RowTexts {
@@ -186,7 +223,46 @@ impl RowTexts {
             reverse,
             hide_gutters,
             revision,
+            flat: OnceCell::new(),
         }
+    }
+
+    /// The text of the list as a caret reads it.
+    pub fn flat(&self) -> &Flat {
+        self.flat.get_or_init(|| {
+            let mut text = String::new();
+            let mut stops = Vec::new();
+            for row in &self.rows {
+                let mut at = text.len();
+                for (nth, line) in row.text.split('\n').enumerate() {
+                    if !row.gutters.get(nth).copied().unwrap_or(false) {
+                        stops.push(at..at + line.len());
+                    }
+                    at += line.len() + 1;
+                }
+                text.push_str(&row.text);
+                text.push('\n');
+            }
+            text.pop();
+            let buffer = TextBuffer::new(&text);
+            Flat {
+                text: buffer.text(),
+                buffer,
+                stops,
+            }
+        })
+    }
+
+    /// The row that has byte `offset` of the list's text, and the byte of that row's text.
+    pub fn row_at(&self, offset: usize) -> (usize, usize) {
+        let row = self.starts.partition_point(|start| *start <= offset);
+        let row = row.saturating_sub(1);
+        (row, offset - self.starts.get(row).copied().unwrap_or(0))
+    }
+
+    /// Byte `offset` of row `row`'s text, as a byte of the list's text.
+    pub fn flat_offset(&self, row: usize, offset: usize) -> usize {
+        self.starts.get(row).copied().unwrap_or(0) + offset
     }
 
     /// How many rows there are.
@@ -239,7 +315,7 @@ impl RowTexts {
     pub fn point(&self, list: RenderId, row: usize, offset: usize) -> SelectionPoint {
         SelectionPoint {
             object: list,
-            offset: self.starts.get(row).copied().unwrap_or(0) + offset,
+            offset: self.flat_offset(row, offset),
         }
     }
 

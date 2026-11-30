@@ -5,31 +5,30 @@ use rtwk::focus::{KeyCombo, KeyPress};
 
 use codex_tui_core::threads::ItemKey;
 
-use super::{Motion, Pos, Rc, RowTexts, Select, TextSelection, lines, mouse_range, moved};
+use super::{Motion, Rc, RowTexts, Select, TextSelection, mouse_range, moved};
 
-/// A byte in the text of a transcript row. A prepend can change the row's index.
+/// A byte in the text of a transcript row, kept by the row's item: a prepend moves the row.
 pub(super) struct Endpoint {
     item: ItemKey,
     offset: usize,
 }
 
 impl Endpoint {
-    fn new(rows: &RowTexts, pos: Pos) -> Option<Self> {
+    fn new(rows: &RowTexts, at: usize) -> Option<Self> {
+        let (row, offset) = rows.row_at(at);
         Some(Self {
-            item: rows.item_key(pos.row)?.clone(),
-            offset: pos.offset,
+            item: rows.item_key(row)?.clone(),
+            offset,
         })
     }
 
-    fn resolve(&self, rows: &RowTexts) -> Option<Pos> {
-        Some(Pos {
-            row: rows.row_of_item(&self.item)?,
-            offset: self.offset,
-        })
+    fn resolve(&self, rows: &RowTexts) -> Option<usize> {
+        Some(rows.flat_offset(rows.row_of_item(&self.item)?, self.offset))
     }
 }
 
 pub(super) enum Range {
+    /// The area's own selection, read as a text, with the steps asked since.
     Starting {
         text: String,
         offset: Option<usize>,
@@ -43,6 +42,7 @@ pub(super) enum Range {
     },
 }
 
+/// What an arrow does to the active end.
 fn motion(key: &KeyPress) -> Option<Motion> {
     [
         (["left", "shift+left"], Motion::Left),
@@ -109,48 +109,37 @@ impl Select {
         let Some(held) = self.0.data.borrow_mut().keyboard.take() else {
             return;
         };
+        let flat = rows.flat();
         let first = matches!(held, Range::Starting { .. });
         let (anchor, mut end, mut column, motion) = match held {
             Range::Starting {
                 text,
                 offset,
                 motion,
-            } => {
-                let Some((from, to, _)) = mouse_range(rows, &text, offset) else {
-                    self.notify();
-                    return;
-                };
-                (from, to, None, motion)
-            }
+            } => match mouse_range(flat, &text, offset) {
+                Some((range, _)) => (range.start, range.end, None, motion),
+                None => return self.notify(),
+            },
             Range::Extending {
                 anchor,
                 end,
                 column,
                 motion,
-            } => {
-                let Some((anchor, end)) = anchor.resolve(rows).zip(end.resolve(rows)) else {
+            } => match anchor.resolve(rows).zip(end.resolve(rows)) {
+                Some((anchor, end)) => (anchor, end, column, motion),
+                None => {
                     selection.controller().clear();
-                    self.notify();
-                    return;
-                };
-                (anchor, end, column, motion)
-            }
+                    return self.notify();
+                }
+            },
         };
-        let lines = lines(rows);
-        let in_rows = |point: Pos| {
-            lines.iter().any(|line| {
-                point.row == line.row
-                    && (line.start..=line.end).contains(&point.offset)
-                    && rows.row_text(point.row).is_char_boundary(point.offset)
-            })
-        };
+        let in_rows = |at: usize| flat.line_at(at).is_some() && flat.text.is_char_boundary(at);
         if !in_rows(anchor) || !in_rows(end) {
-            self.notify();
-            return;
+            return self.notify();
         }
         if !motion.is_empty() {
             for step in motion {
-                (end, column) = moved(rows, &lines, end, column, step, true);
+                (end, column) = moved(flat, end, column, step, true);
             }
             let mut data = self.0.data.borrow_mut();
             data.cursor = end;
@@ -159,8 +148,7 @@ impl Select {
         let Some((saved_anchor, saved_end)) =
             Endpoint::new(rows, anchor).zip(Endpoint::new(rows, end))
         else {
-            self.notify();
-            return;
+            return self.notify();
         };
         self.0.data.borrow_mut().keyboard = Some(Range::Extending {
             anchor: saved_anchor,
@@ -168,7 +156,7 @@ impl Select {
             column,
             motion: Vec::new(),
         });
-        let wanted = (anchor != end).then_some((anchor.min(end), anchor.max(end)));
+        let wanted = (anchor != end).then_some(anchor.min(end)..anchor.max(end));
         self.show_range(rows, selection, wanted, !first);
     }
 }
