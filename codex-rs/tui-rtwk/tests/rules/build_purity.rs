@@ -3,6 +3,14 @@
 //! `init_state`, `did_update_widget` or `did_change_dependencies`, and a controller is started
 //! there, never from the build that paints it). The plan: core-session-simplification §5.1.
 //!
+//! THIS SCAN IS A DIAGNOSTIC, NOT THE GUARANTEE (person 2026-11-30). It reads names, so it does
+//! not see a write behind a helper (`Chat::tell` and `Sparkle::verdict` were two, called from
+//! `build` and invisible here), a function the build calls (`fn body`, `fn slot`), or a method of
+//! another name (`cancel_timer`, `schedule`). What guarantees the rule is behaviour:
+//! `tests/pages/build_repeat.rs` builds every element of a screen again, with no input and no
+//! time, and nothing the build could have written may differ (`Screen::assert_rebuild_changes_nothing`).
+//! This scan stays because it names the offender at its line, and its ratchet only falls.
+//!
 //! The scan: the body of every `fn build` and `fn view` in `src/` (a closure inside it is
 //! the body's too) calls none of `.set(`, `.borrow_mut(`, `.know(`, `.forward(`, `.stop(` or the
 //! mutators of a controller (`.set_value(`, `.animate_to(`, `.jump_to(`, `.set_duration(`). It
@@ -102,8 +110,10 @@ fn build_writes_nothing_beyond_the_ratchet() {
     let report = report_in(RULE, &writes_by_file(), &file, RATCHETS);
     assert!(
         report.is_empty(),
-        "R14: `build` and `view` change nothing (a value is told in a handler, `init_state` or \
-         `did_update_widget`; a controller is started there); the ratchet is {RATCHETS}: {report:#?}"
+        "R14: `build` and `view` change nothing (a value is told in a handler, `init_state`, \
+         `did_update_widget` or `did_change_dependencies`; a controller is started there). This \
+         scan is a diagnostic by name (the guarantee is tests/pages/build_repeat.rs); the ratchet \
+         is {RATCHETS}: {report:#?}"
     );
 }
 

@@ -32,6 +32,7 @@ mod lists;
 mod markdown_gutter;
 mod palette;
 mod probe;
+mod rebuild;
 mod replies;
 mod seed;
 mod settings;

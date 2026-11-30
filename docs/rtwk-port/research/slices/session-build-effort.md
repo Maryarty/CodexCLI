@@ -116,9 +116,13 @@ are in `tests/rules/build_purity_ratchets.txt` (`holes_ratchets.txt` format: the
   makes them visible and keeps the number from growing.
 
 Not seen by a scan by name (a method called from `build`): `ChatState::tell` (`frame.rs`: the keymap cell and the
-control's cell, read by the key handler between builds) and `Sparkle::verdict` (`sparkle.rs:305`: `offer`, `settle`,
-`stop_visible` and the timers). They are the same shape as `composer/alone.rs`'s keymap cell and are left for the
-slice that owns the key handler's data (the key handler reading the keymap through `Shortcuts` instead of a cell).
+control's cell, read by the key handler between builds) and `Sparkle::verdict` (`sparkle.rs`: `offer`, `settle`,
+`stop_visible` and the timers). **Both are gone (r2-build-purity, 2026-11-30):** the keymap is told by the page's
+`did_change_dependencies`, the control's chord by the leaf `ControlChord` (`frame.rs`, a `StatefulWidget` that sets its
+cell in `init_state`/`did_update_widget`), the sparkle's verdict by `SparkleState::judge` (`init_state`,
+`did_change_dependencies`, `did_update_widget` on changed inputs, and the tick). The scan stays a diagnostic; the
+guarantee is `tests/pages/build_repeat.rs` (rebuild every element with no input and no time; frame, host, model and
+controllers must not move).
 
 ## 5. Tests and their origin
 
