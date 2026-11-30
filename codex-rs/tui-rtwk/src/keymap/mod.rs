@@ -485,6 +485,57 @@ pub fn fixed_names(id: ActionId) -> Vec<String> {
     names
 }
 
+/// The names of every key press a hardwired binding takes: the oracle matches some keys by chord
+/// and some by code alone (`ModsRule::Any`) or by at least some modifiers (`Has`), so each
+/// modifier set the rule accepts is named (rtwk's `KeyCombo` names one).
+fn accepted(binding: &FixedBinding) -> impl Iterator<Item = String> {
+    (0..16u8).filter_map(|held| {
+        let mods = [Mods::CTRL, Mods::ALT, Mods::SHIFT, Mods::SUPER]
+            .into_iter()
+            .enumerate()
+            .filter(|(bit, _)| held & (1 << bit) != 0)
+            .fold(Mods::NONE, |all, (_, mods)| all.with(mods));
+        binding
+            .mods
+            .accepts(mods)
+            .then(|| name_of(&Stroke::new(binding.key, mods)))
+            .flatten()
+    })
+}
+
+/// The hardwired actions of `pairs`, each key press one takes paired with its value: the table
+/// `taken` or `KeyBindings` reads for a prompt whose keys no setting names. The first action to
+/// name a key has it.
+pub fn fixed_keys<T: Clone>(pairs: impl IntoIterator<Item = (ActionId, T)>) -> Vec<(String, T)> {
+    first_of_each(
+        pairs
+            .into_iter()
+            .flat_map(|(id, value)| {
+                fixed::bindings_of(id)
+                    .unwrap_or_default()
+                    .iter()
+                    .flat_map(accepted)
+                    .map(move |name| (name, value.clone()))
+                    .collect::<Vec<_>>()
+            })
+            .collect(),
+    )
+}
+
+/// `fixed_keys` of one action whose keys, in the table's order, each have a value of their own
+/// (the number keys: each its row).
+pub fn fixed_each<T>(id: ActionId, value: impl Fn(usize) -> T) -> Vec<(String, T)> {
+    first_of_each(
+        fixed::bindings_of(id)
+            .unwrap_or_default()
+            .iter()
+            .enumerate()
+            .flat_map(|(at, binding)| accepted(binding).map(move |name| (name, at)))
+            .map(|(name, at)| (name, value(at)))
+            .collect(),
+    )
+}
+
 /// The name of a hardwired action's first key (`shift+tab`), as the sets of taken keys name them.
 pub fn fixed_name(id: ActionId) -> Option<String> {
     name_of(&stroke_for(id)?)

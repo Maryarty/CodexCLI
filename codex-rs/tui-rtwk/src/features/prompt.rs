@@ -39,7 +39,7 @@ use codex_tui_core::keymap::fixed;
 use codex_tui_core::kit::vim::{Vim, VimMode};
 
 use crate::app::theme::Tokens;
-use crate::keymap::{bind_fixed, fixed_names, taken};
+use crate::keymap::{bind_fixed, fixed_keys, taken};
 use crate::pages::session::composer::{Composer, plain};
 use crate::sheets::dialogs::strings;
 use crate::widgets::thread_ui::ThreadUi;
@@ -402,12 +402,7 @@ impl State for TextPromptState {
         let send = cx.local_sender();
         let ui = self.ui.clone();
         let clock = AppBinding::maybe_of(cx).map(|binding| binding.clock());
-        let keys = taken(
-            &[(fixed::DISMISS, true), (fixed::TAB, false)]
-                .into_iter()
-                .flat_map(|(id, dismiss)| fixed_names(id).into_iter().map(move |name| (name, dismiss)))
-                .collect::<Vec<_>>(),
-        );
+        let keys = taken(&fixed_keys([(fixed::DISMISS, true), (fixed::TAB, false)]));
         let take = move |_: &TextEditingController, key: &KeyPress, _: KeyCx| -> bool {
             let key = keys(key);
             // Esc the editor does not own is the prompt's, before Normal mode's own cancel takes it

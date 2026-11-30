@@ -44,7 +44,7 @@ use super::super::{Line, Look, Resting, guarded_keys, now, rows_of, width_of};
 use super::{frame, frame_of, sized, strings};
 use crate::app::theme::Tokens;
 use crate::app::view::Hs;
-use crate::keymap::pressed_fixed;
+use crate::keymap::{fixed_keys, taken};
 use crate::widgets::key_guard::{GuardKey, KeyGuard};
 use crate::widgets::options::{OptionRow, OptionStyles, Options, RichRow};
 
@@ -80,6 +80,7 @@ pub struct GatewayState {
     rested: Rc<ValueNotifier<bool>>,
 }
 
+#[derive(Clone)]
 pub enum Msg {
     Up,
     Down,
@@ -245,40 +246,36 @@ impl GatewayState {
                 quit.clone(),
             );
             let send = send.clone();
+            let keys = if index == LIST {
+                fixed_keys([
+                    (fixed::GATEWAY_PREVIOUS, Msg::Up),
+                    (fixed::GATEWAY_NEXT, Msg::Down),
+                    (fixed::GATEWAY_TOP, Msg::Top),
+                    (fixed::GATEWAY_BOTTOM, Msg::Bottom),
+                    (fixed::GATEWAY_PAGE_UP, Msg::Page(-1)),
+                    (fixed::GATEWAY_PAGE_DOWN, Msg::Page(1)),
+                    (fixed::GATEWAY_CHOOSE, Msg::Confirm),
+                ])
+            } else {
+                // the form's moves, Enter on Save, the completion of the variable's name
+                let mut keys = vec![
+                    (fixed::FORM_PREVIOUS, Msg::Mark((index + count - 1) % count)),
+                    (fixed::FORM_NEXT, Msg::Mark((index + 1) % count)),
+                ];
+                if index == SAVE {
+                    keys.push((fixed::ONBOARD_CONFIRM, Msg::Save));
+                }
+                if index == VARIABLE {
+                    keys.push((fixed::GATEWAY_COMPLETE, Msg::Complete));
+                }
+                fixed_keys(keys)
+            };
+            let keys = taken(&keys);
             node.set_on_key_event(Some(Rc::new(move |node, key: KeyPress| {
                 if guarded(node, key.clone()) == KeyEventResult::Handled {
                     return KeyEventResult::Handled;
                 }
-                let is = |id| pressed_fixed(id, &key);
-                let msg = if index == LIST {
-                    if is(fixed::GATEWAY_PREVIOUS) {
-                        Some(Msg::Up)
-                    } else if is(fixed::GATEWAY_NEXT) {
-                        Some(Msg::Down)
-                    } else if is(fixed::GATEWAY_TOP) {
-                        Some(Msg::Top)
-                    } else if is(fixed::GATEWAY_BOTTOM) {
-                        Some(Msg::Bottom)
-                    } else if is(fixed::GATEWAY_PAGE_UP) {
-                        Some(Msg::Page(-1))
-                    } else if is(fixed::GATEWAY_PAGE_DOWN) {
-                        Some(Msg::Page(1))
-                    } else if is(fixed::GATEWAY_CHOOSE) {
-                        Some(Msg::Confirm)
-                    } else {
-                        None
-                    }
-                } else if is(fixed::FORM_PREVIOUS) {
-                    Some(Msg::Mark((index + count - 1) % count))
-                } else if is(fixed::FORM_NEXT) {
-                    Some(Msg::Mark((index + 1) % count))
-                } else if is(fixed::ONBOARD_CONFIRM) && index == SAVE {
-                    Some(Msg::Save)
-                } else if is(fixed::GATEWAY_COMPLETE) && index == VARIABLE {
-                    Some(Msg::Complete)
-                } else {
-                    None
-                };
+                let msg = keys(&key);
                 match msg {
                     Some(msg) => {
                         send(msg);

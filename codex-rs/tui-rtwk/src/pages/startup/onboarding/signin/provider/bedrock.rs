@@ -37,7 +37,7 @@ use super::super::{Line, Look, guarded_keys, rows_of, width_of};
 use super::{sized, strings};
 use crate::app::theme::Tokens;
 use crate::app::view::Hs;
-use crate::keymap::{fixed_presses, pressed_fixed, same_press};
+use crate::keymap::{first_of_each, fixed_each, fixed_keys, taken};
 use crate::widgets::key_guard::KeyGuard;
 use crate::widgets::options::Options;
 
@@ -69,6 +69,7 @@ pub struct BedrockState {
     marked: Rc<Cell<i64>>,
 }
 
+#[derive(Clone)]
 pub enum Msg {
     Up,
     Down,
@@ -210,36 +211,30 @@ impl BedrockState {
                 quit.clone(),
             );
             let send = send.clone();
+            // the list's keys, or the access keys' moves
+            let keys = if index == IDLE {
+                let mut keys = fixed_keys([
+                    (fixed::ONBOARD_PREVIOUS, Msg::Up),
+                    (fixed::ONBOARD_NEXT, Msg::Down),
+                    (fixed::ONBOARD_CONFIRM, Msg::Confirm),
+                ]);
+                keys.extend(fixed_each(fixed::PICK_NUMBERS, Msg::Digit));
+                first_of_each(keys)
+            } else if index >= KEYS {
+                let field = index - KEYS;
+                fixed_keys([
+                    (fixed::FORM_PREVIOUS, Msg::Field((field + 2) % 3)),
+                    (fixed::FORM_NEXT, Msg::Field((field + 1) % 3)),
+                ])
+            } else {
+                Vec::new()
+            };
+            let keys = taken(&keys);
             node.set_on_key_event(Some(Rc::new(move |node, key: KeyPress| {
                 if guarded(node, key.clone()) == KeyEventResult::Handled {
                     return KeyEventResult::Handled;
                 }
-                let is = |id| pressed_fixed(id, &key);
-                let msg = if index == IDLE {
-                    let digit = fixed_presses(fixed::PICK_NUMBERS)
-                        .iter()
-                        .position(|digit| same_press(digit, &key));
-                    if is(fixed::ONBOARD_PREVIOUS) {
-                        Some(Msg::Up)
-                    } else if is(fixed::ONBOARD_NEXT) {
-                        Some(Msg::Down)
-                    } else if is(fixed::ONBOARD_CONFIRM) {
-                        Some(Msg::Confirm)
-                    } else {
-                        digit.map(Msg::Digit)
-                    }
-                } else if index >= KEYS {
-                    let field = index - KEYS;
-                    if is(fixed::FORM_PREVIOUS) {
-                        Some(Msg::Field((field + 2) % 3))
-                    } else if is(fixed::FORM_NEXT) {
-                        Some(Msg::Field((field + 1) % 3))
-                    } else {
-                        None
-                    }
-                } else {
-                    None
-                };
+                let msg = keys(&key);
                 match msg {
                     Some(msg) => {
                         send(msg);

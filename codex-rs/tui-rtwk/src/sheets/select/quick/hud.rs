@@ -21,7 +21,7 @@ use codex_tui_core::screens::select::quick_dials::{
 
 use super::strings;
 use crate::app::theme::Tokens;
-use crate::keymap::{first_of_each, fixed_names, taken};
+use crate::keymap::{first_of_each, fixed_each, fixed_keys, taken};
 use crate::widgets::hud::{self, column_count, grid};
 
 /// The gap between two keys of the last row (`COMMAND_SEPARATOR`).
@@ -53,21 +53,16 @@ pub enum Step {
 impl Step {
     /// The keys of the open menu, by name (the oracle's fixed keys).
     fn table() -> Vec<(String, Step)> {
-        let one = |id, step| fixed_names(id).into_iter().map(move |name| (name, step));
-        let mut keys: Vec<(String, Step)> = one(fixed::DISMISS, Step::Close)
-            .chain(one(fixed::ENTER, Step::Hold))
-            .chain(one(fixed::QUICK_NEW, Step::New))
-            .chain(one(fixed::QUICK_SETTINGS, Step::Settings))
-            .chain(one(fixed::QUICK_EDIT, Step::Edit))
-            .chain(one(fixed::QUICK_DELETE, Step::Delete))
-            .collect();
+        let mut keys = fixed_keys([
+            (fixed::DISMISS, Step::Close),
+            (fixed::ENTER, Step::Hold),
+            (fixed::QUICK_NEW, Step::New),
+            (fixed::QUICK_SETTINGS, Step::Settings),
+            (fixed::QUICK_EDIT, Step::Edit),
+            (fixed::QUICK_DELETE, Step::Delete),
+        ]);
         // the digit keys of `QUICK_SLOT` are the slots `0` to `9` in order
-        keys.extend(
-            fixed_names(fixed::QUICK_SLOT)
-                .into_iter()
-                .zip(0u8..)
-                .map(|(name, slot)| (name, Step::Slot(slot))),
-        );
+        keys.extend(fixed_each(fixed::QUICK_SLOT, |slot| Step::Slot(slot as u8)));
         first_of_each(keys)
     }
 

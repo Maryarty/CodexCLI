@@ -34,7 +34,7 @@ use super::super::{Line, Look, column_of, guarded_keys, rows_of, width_of};
 use super::{sized, strings};
 use crate::app::theme::Tokens;
 use crate::app::view::Hs;
-use crate::keymap::{event_is_fixed, pressed_fixed};
+use crate::keymap::{event_is_fixed, fixed_keys, taken};
 use crate::widgets::key_guard::KeyGuard;
 
 /// The guidance; `acknowledge` runs on Enter or a tap on its row.
@@ -48,6 +48,7 @@ pub struct GovCloudState {
     node: FocusNode,
 }
 
+#[derive(Clone)]
 pub enum Msg {
     Up,
     Down,
@@ -84,18 +85,17 @@ impl State for GovCloudState {
         // The quit keys (Ctrl+C, Ctrl+D, q) meet the guidance's node first;
         // nothing is held back, no key opened this screen.
         let guarded = guarded_keys(KeyGuard::default(), now, Rc::new(|| false), quit);
+        let keys = taken(&fixed_keys([
+            (fixed::ONBOARD_PREVIOUS, Msg::Up),
+            (fixed::ONBOARD_NEXT, Msg::Down),
+            (fixed::ONBOARD_CONFIRM, Msg::Acknowledge),
+        ]));
         self.node
             .set_on_key_event(Some(Rc::new(move |node, key: KeyPress| {
                 if guarded(node, key.clone()) == KeyEventResult::Handled {
                     return KeyEventResult::Handled;
                 }
-                let msg = if pressed_fixed(fixed::ONBOARD_PREVIOUS, &key) {
-                    Msg::Up
-                } else if pressed_fixed(fixed::ONBOARD_NEXT, &key) {
-                    Msg::Down
-                } else if pressed_fixed(fixed::ONBOARD_CONFIRM, &key) {
-                    Msg::Acknowledge
-                } else {
+                let Some(msg) = keys(&key) else {
                     return KeyEventResult::Ignored;
                 };
                 send(msg);

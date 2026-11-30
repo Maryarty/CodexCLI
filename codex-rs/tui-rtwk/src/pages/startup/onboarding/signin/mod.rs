@@ -50,7 +50,9 @@ use codex_tui_core::screens::onboarding::auth::{self, Method, Provider, SignIn};
 
 use crate::app::theme::Tokens;
 use crate::app::view::Hs;
-use crate::keymap::{bind_fixed, bind_fixed_with, event_is_fixed, fixed_presses, pressed_fixed};
+use crate::keymap::{
+    bind_fixed, bind_fixed_with, event_is_fixed, fixed_keys, fixed_presses, taken,
+};
 use crate::l10n::strings as shared;
 use crate::widgets::key_guard::{GuardKey, KeyGuard};
 use crate::widgets::measure;
@@ -244,17 +246,19 @@ pub(crate) fn guarded_keys(
     typing: Rc<dyn Fn() -> bool>,
     quit: Rc<dyn Fn()>,
 ) -> FocusOnKeyEventCallback {
+    // the quit chord is `true`, the `q` is `false`
+    let quits = taken(&fixed_keys([(fixed::PICK_QUIT, true), (fixed::PICK_LEAVE, false)]));
     Rc::new(move |_, key| {
         if guard.press(GuardKey::of_press(&key), now()) {
             return KeyEventResult::Handled;
         }
-        let chord = pressed_fixed(fixed::PICK_QUIT, &key);
-        let q = pressed_fixed(fixed::PICK_LEAVE, &key);
-        if chord || (q && !typing()) {
-            quit();
-            return KeyEventResult::Handled;
+        match quits(&key) {
+            Some(chord) if chord || !typing() => {
+                quit();
+                KeyEventResult::Handled
+            }
+            _ => KeyEventResult::Ignored,
         }
-        KeyEventResult::Ignored
     })
 }
 

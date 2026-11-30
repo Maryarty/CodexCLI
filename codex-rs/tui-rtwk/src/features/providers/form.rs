@@ -40,8 +40,7 @@ use codex_tui_core::keymap::fixed;
 use super::strings;
 use crate::app::theme::Tokens;
 use crate::features::verb;
-use crate::keymap::press::is_escape;
-use crate::keymap::pressed_fixed;
+use crate::keymap::{fixed_keys, taken};
 use crate::widgets::interest::Interest;
 use crate::widgets::key_guard::{GuardKey, KeyGuard};
 use crate::widgets::measure;
@@ -230,25 +229,25 @@ impl FormState {
             let send = send.clone();
             let guard = self.guard.clone();
             let clock = clock.clone();
+            // Esc, the form's moves, Enter on Save, the completion of the variable's name
+            let mut keys = vec![
+                (fixed::DISMISS, Msg::Back),
+                (fixed::FORM_PREVIOUS, Msg::Mark((index + count - 1) % count)),
+                (fixed::FORM_NEXT, Msg::Mark((index + 1) % count)),
+            ];
+            if index == save {
+                keys.push((fixed::ONBOARD_CONFIRM, Msg::Save));
+            }
+            if Some(index) == variable {
+                keys.push((fixed::GATEWAY_COMPLETE, Msg::Complete));
+            }
+            let keys = taken(&fixed_keys(keys));
             node.set_on_key_event(Some(Rc::new(move |_, key: KeyPress| {
                 let now = clock.as_ref().map_or(Duration::ZERO, |clock| clock.now());
                 if guard.press(GuardKey::of_press(&key), now) {
                     return KeyEventResult::Handled;
                 }
-                let is = |id| pressed_fixed(id, &key);
-                let msg = if is_escape(&key) {
-                    Some(Msg::Back)
-                } else if is(fixed::FORM_PREVIOUS) {
-                    Some(Msg::Mark((index + count - 1) % count))
-                } else if is(fixed::FORM_NEXT) {
-                    Some(Msg::Mark((index + 1) % count))
-                } else if is(fixed::ONBOARD_CONFIRM) && index == save {
-                    Some(Msg::Save)
-                } else if is(fixed::GATEWAY_COMPLETE) && Some(index) == variable {
-                    Some(Msg::Complete)
-                } else {
-                    None
-                };
+                let msg = keys(&key);
                 match msg {
                     Some(msg) => {
                         send(msg);
