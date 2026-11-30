@@ -1,5 +1,4 @@
-//! The UI hubs' registries (ADR-012 for the UI, `docs/rtwk-port/architecture.md`): what a key
-//! does, where a target opens, what an item or a mode of the transcript draws is a file and one
+//! The UI hubs' registries (ADR-012 for the UI, `docs/rtwk-port/architecture.md`): where a target opens, what an item or a mode of the transcript draws is a file and one
 //! line of a list, never an arm of a hub's match. Each list has a registration test (its files
 //! exist and have the shape the list's generator needs, no file is left out), each hub a
 //! ratchet (no arm of a registry's kind in the hub, its line count only falls), and the
@@ -29,7 +28,6 @@ fn read(rel: &str) -> String {
 /// files of its directory (`pub mod` lines and the list macro).
 fn hub_text(dir: &str) -> String {
     let generated = match dir {
-        KEY_ACTIONS => registry::actions_text(&crate_dir().join(dir)),
         TRANSCRIPT => registry::modes_text(&crate_dir().join(dir)),
         CELLS => registry::cells_text(&crate_dir().join(dir)),
         _ => panic!("{dir} has no generated list"),
@@ -108,17 +106,6 @@ fn lines_of(rel: &str) -> usize {
     read(rel).lines().count()
 }
 
-/// Every `.rs` file of `dir` (not recursive), by stem.
-fn stems(dir: &str) -> BTreeSet<String> {
-    std::fs::read_dir(crate_dir().join(dir))
-        .unwrap_or_else(|e| panic!("{dir}: {e}"))
-        .flatten()
-        .map(|entry| entry.path())
-        .filter(|path| path.extension().is_some_and(|ext| ext == "rs"))
-        .filter_map(|path| path.file_stem().map(|s| s.to_string_lossy().into_owned()))
-        .collect()
-}
-
 /// The sources of the UI crate (`src/`), but those of `skip`, as `(path, code lines)`.
 fn ui_sources(skip: impl Fn(&str) -> bool) -> Vec<(String, Vec<String>)> {
     let mut files = Vec::new();
@@ -153,111 +140,6 @@ fn collect(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
 
 fn assert_clean(what: &str, fails: Vec<String>) {
     assert!(fails.is_empty(), "{what}:\n{}", fails.join("\n"));
-}
-
-// ---------------------------------------------------------------------------------------------
-// Registry 1: key actions (`src/pages/session/key_actions/`, `action_list!`)
-
-const KEY_ACTIONS: &str = "src/pages/session/key_actions";
-
-/// `(file, Marker)` of every entry of `action_list!`.
-fn key_action_entries() -> Vec<(String, String)> {
-    entries(&hub_text(KEY_ACTIONS), "action_list")
-        .iter()
-        .map(|entry| {
-            let (file, marker) = entry
-                .split_once("=>")
-                .unwrap_or_else(|| panic!("action_list! entry `{entry}` is not `file => Marker`"));
-            (file.trim().to_owned(), marker.trim().to_owned())
-        })
-        .collect()
-}
-
-#[test]
-fn action_list_names_a_file_and_a_key_action_each() {
-    let list = key_action_entries();
-    assert!(!list.is_empty(), "action_list! has no entry");
-    let module = hub_text(KEY_ACTIONS);
-    let mut fails = Vec::new();
-    let mut ids = BTreeSet::new();
-    for (file, marker) in &list {
-        let path = format!("{KEY_ACTIONS}/{file}.rs");
-        if !exists(&path) {
-            fails.push(format!("action_list! names `{file}`, {path} is not a file"));
-            continue;
-        }
-        if !module
-            .lines()
-            .any(|line| line.trim() == format!("pub mod {file};"))
-        {
-            fails.push(format!(
-                "{path} is not a `pub mod {file};` of key_actions/mod.rs"
-            ));
-        }
-        let text = read(&path);
-        if !text.contains(&format!("impl KeyAction for {marker}")) {
-            fails.push(format!("{path} has no `impl KeyAction for {marker}`"));
-        }
-        let id = code(&text)
-            .into_iter()
-            .find(|line| line.contains("const ID: ActionId"))
-            .map(|line| line.trim().to_owned());
-        match id {
-            Some(id) if !ids.insert(id.clone()) => {
-                fails.push(format!("{path}: `{id}` is the id of another action too"));
-            }
-            Some(_) => {}
-            None => fails.push(format!("{path} has no `const ID: ActionId = ..`")),
-        }
-    }
-    assert_clean("the key action list", fails);
-}
-
-#[test]
-fn every_key_action_file_is_in_the_list() {
-    let listed: BTreeSet<String> = key_action_entries().into_iter().map(|(f, _)| f).collect();
-    let files: BTreeSet<String> = stems(KEY_ACTIONS)
-        .into_iter()
-        .filter(|name| name != "mod")
-        .collect();
-    let orphans: Vec<&String> = files.difference(&listed).collect();
-    assert!(
-        orphans.is_empty(),
-        "files of {KEY_ACTIONS} that action_list! does not name (a file nobody lists is dead): {orphans:?}"
-    );
-}
-
-/// The hubs match on no action: `keys.rs` generates the enum from the list and `session_page.rs`
-/// hands the key to `Action::run`; an arm `Action::<Marker> =>` anywhere in the UI is a route
-/// round the registry. (Naming an action as a value, `ChatMsg::Action(Action::Warnings)`, is the
-/// verb the registry dispatches; the feature door, `Action::Feature`, is generic.)
-#[test]
-fn key_hubs_match_on_no_action() {
-    let markers: Vec<String> = key_action_entries().into_iter().map(|(_, m)| m).collect();
-    let mut fails = Vec::new();
-    for (name, lines) in ui_sources(|name| name.starts_with(&format!("{KEY_ACTIONS}/"))) {
-        for (index, line) in lines.iter().enumerate() {
-            for marker in &markers {
-                let needle = format!("Action::{marker}");
-                if let Some(at) = line.find(&needle) {
-                    let rest = &line[at + needle.len()..];
-                    let rest = rest.trim_start_matches([')', ' ']);
-                    if rest.starts_with("=>") || rest.starts_with('|') {
-                        fails.push(format!("{name}:{}: {}", index + 1, line.trim()));
-                    }
-                }
-            }
-        }
-    }
-    assert_clean(
-        "an arm on a key action outside its file (the hub dispatches through `Action::run`)",
-        fails,
-    );
-    let keys = read("src/pages/session/keys.rs");
-    assert!(
-        keys.contains("key_actions::action_list!(action_enum);"),
-        "keys.rs generates `Action` from `action_list!`"
-    );
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -555,9 +437,9 @@ fn feature_view_has_the_cell_and_actions_doors() {
             "{CELLS}/note.rs does not ask `features::cell` for a feature's note"
         ));
     }
-    if !read("src/pages/session/keys.rs").contains("features::run_action(") {
+    if !read("src/pages/session/chat_keys.rs").contains("features::run_action(") {
         fails.push(
-            "src/pages/session/keys.rs does not run a feature's key through `features::run_action`"
+            "src/pages/session/chat_keys.rs does not run a feature's key through `features::run_action`"
                 .to_owned(),
         );
     }
@@ -567,13 +449,12 @@ fn feature_view_has_the_cell_and_actions_doors() {
 // ---------------------------------------------------------------------------------------------
 // The lists are the files' (fw-hubs-c5): no hand line of a list, no cell file without its head
 
-/// The four hubs take their list from `build.rs` (`include!`), so a slice, action, mode or cell
+/// The hubs take their list from `build.rs` (`include!`), so a slice, action, mode or cell
 /// is a file and two branches that each add one do not meet on a line.
 #[test]
 fn the_lists_are_generated_from_the_files() {
     let mut fails = Vec::new();
     for (hub, include, list) in [
-        (KEY_ACTIONS, "/key_actions.rs", "action_list"),
         (TRANSCRIPT, "/transcript.rs", "mode_list"),
         (CELLS, "/cells.rs", "cell_list"),
     ] {
@@ -662,7 +543,6 @@ fn every_cell_view_has_its_head_line() {
 
 const HUBS: &[(&str, usize)] = &[
     ("src/pages/session/open.rs", 78),
-    ("src/pages/session/keys.rs", 90),
     ("src/pages/session/actions.rs", 471),
     ("src/pages/session/cells/dispatch.rs", 93),
     ("src/pages/session/transcript/mod.rs", 108),
@@ -676,7 +556,7 @@ fn hubs_only_shrink() {
         let current = lines_of(rel);
         if current > *budget {
             fails.push(format!(
-                "{rel}: {current} lines > the budget {budget}; what the hub gained is a file of a registry (key_actions/, cells/, transcript/<mode>.rs, a slice's opener)"
+                "{rel}: {current} lines > the budget {budget}; what the hub gained is a file of a registry (cells/, transcript/<mode>.rs, a slice's opener)"
             ));
         }
     }

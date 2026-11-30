@@ -17,7 +17,7 @@ use crate::app::view::Hs;
 use crate::features;
 use crate::pages::session::actions::run;
 use crate::pages::session::composer::strings;
-use crate::pages::session::session_page::{Chat, ChatState};
+use crate::widgets::thread_ui::ThreadUi;
 
 /// What a line that is a message for the model does while a turn runs:
 /// Enter steers it (`apply` decides), Tab queues it behind the turn.
@@ -42,15 +42,15 @@ impl Delivery {
 
 /// The message `line` is: the draft with its images and mentions when it is the draft, else
 /// the line as text (a popup's pick).
-pub(in crate::pages::session) fn message(
+pub(in crate::pages::session) fn message<S: 'static>(
     line: &str,
-    w: &Chat,
-    cx: &mut Cx<'_, ChatState>,
+    ui: &ThreadUi,
+    cx: &mut Cx<'_, S>,
     states: &ScreenStates,
 ) -> UserMessage {
     let table = strings::of(cx);
-    let draft = w.ui.draft.submission_with(
-        &w.ui.composer,
+    let draft = ui.draft.submission_with(
+        &ui.composer,
         |n| table.image(n),
         states.popovers.sources().mentions,
     );
@@ -63,8 +63,8 @@ pub(in crate::pages::session) fn message(
 
 /// A message of the user's own: it goes to the thread and answers the questions that wait there
 /// (`clear_pending_questions`).
-pub(in crate::pages::session) fn send(
-    cx: &mut Cx<'_, ChatState>,
+pub(in crate::pages::session) fn send<S: 'static>(
+    cx: &mut Cx<'_, S>,
     hs: &Hs,
     message: UserMessage,
     thread: Option<ThreadId>,
@@ -77,10 +77,10 @@ pub(in crate::pages::session) fn send(
 
 /// Tab behind a running turn keeps the line as it is: a command or a shell line is parsed when
 /// its turn comes, never now (`queued_input_action`).
-pub(in crate::pages::session) fn keep(
+pub(in crate::pages::session) fn keep<S: 'static>(
     line: &str,
-    w: &Chat,
-    cx: &mut Cx<'_, ChatState>,
+    ui: &ThreadUi,
+    cx: &mut Cx<'_, S>,
     hs: &Hs,
     thread: &ThreadId,
     states: &ScreenStates,
@@ -88,8 +88,8 @@ pub(in crate::pages::session) fn keep(
     let record = popovers::Intent::Record(line.to_string());
     cx.emit(&hs.screen, ScreenIntent::from(record));
     // a literal paste keeps its placeholder in the queue's row, the expansion is the turn's text
-    let queued = Queued::of(message(line, w, cx, states), w.ui.draft.shell())
-        .shown_as(&w.ui.composer.text());
+    let queued =
+        Queued::of(message(line, ui, cx, states), ui.draft.shell()).shown_as(&ui.composer.text());
     let intent = ScreenThreadIntent::Chat(chat::ThreadIntent::Queue(queued));
     cx.emit(&hs.thread_screen, (thread.clone(), intent));
 }
@@ -139,10 +139,10 @@ pub(in crate::pages::session) fn scope_select(
 
 /// The queued command that is due runs through the dispatch a typed line does
 /// (`submit_queued_slash_prompt`); what it did is the thread's to hear of (`QueueRan`).
-pub(in crate::pages::session) fn run_due(
+pub(in crate::pages::session) fn run_due<S: rtwk::State>(
     due: &DueCommand,
-    w: &Chat,
-    cx: &mut Cx<'_, ChatState>,
+    ui: &ThreadUi,
+    cx: &mut Cx<'_, S>,
     hs: &Hs,
 ) -> Option<Ran> {
     let mut ran = Some(Ran::Dispatched(none_opened()));
@@ -150,7 +150,7 @@ pub(in crate::pages::session) fn run_due(
     run(
         &line.text,
         Some(DeferredLine::Due(due)),
-        w,
+        ui,
         cx,
         hs,
         Delivery::Drain,

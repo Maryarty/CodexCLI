@@ -1,383 +1,327 @@
-//! The session page: the transcript, a status line and the composer, one `Component` (`Chat`,
-//! its `ChatState` and `ChatMsg`).
-//!
-//! One owner, by reason: the page's state is shared. The key handler of the composer's node, the
-//! build and the update all read and write the same cells (the draft's flags, the shortcut
-//! overlay, the banner's gate, the fork in flight), so the type cannot be cut into components
-//! without handing those cells around. What can be cut is cut: each concern is a file of
-//! `session/`, a child module of this one (it sees the state's fields) that holds its code and
-//! nothing of the state's shape. A package that changes a concern edits its file, not this one:
-//!
-//! - `frame`    what one build reads (providers, thread, drawn slice), the control's chord leaf
-//! - `input`    the composer node's key handler, the focus's bindings, the footer's hints
-//! - `reader`   the transcript's pane, the selection's and browsing's keys
-//! - `slot`     what stands where the composer is (composer, fork wait, locks) and its footer
-//! - `bottom`   the bottom pane: status, banners, control, composer's place, selector
-//! - `title`    the terminal title
-//! - `overlay`  the blank sheet of a window too small to draw
-//! - `send`     Enter, Tab's queue, a picked command, the edit-queued key
-//! - `questions` the editor of the model's questions in the composer's place
-//! - `escape`   Esc's ladder
-//! - `leave`    Ctrl+C and Ctrl+D a feature takes first (the return from a side conversation)
-//! - `presets`  the shortcut menu of `/presets` over the composer: its keys and its verbs
-//! - `lock`     the keys of a read-only thread and of a provider-error lock
-//! - `edges`    the model's one-shots
-//!
-//! What stays here: the types, the state's lifecycle, the update's routing (one line per
-//! message, the short ones in place) and the build's order. Its line count is a ratchet
-//! (`tests/rules/ui_registry.rs`, `hubs_only_shrink`).
+//! The session page (tree §0, §1): the transcript over the bottom pane, assembled from widgets
+//! that read what they show themselves. Its keys are rtwk's Shortcuts and Actions: the page binds
+//! its keys (and the leader chords) to intents (`intents.rs`); the composer's layers raise the
+//! keys they take before the field as intents too; the page's `Actions` do them
+//! (`page_actions.rs`). The banner gate is the page's one piece of state, given to the tree below.
 
-use std::cell::RefCell;
 use std::rc::Rc;
 
-use rtwk::focus::FocusNode;
-use rtwk::navigation::{Navigator, PageRoute};
-use rtwk::provider::read;
+use rtwk::binding::{AppBinding, ScreenMode};
+use rtwk::focus::{
+    Action, ActionCx, Actions, AnyIntent, CallbackAction, Focus, Intent, KeyBindings, KeyCombo,
+    KeyEventResult, KeyPress, Shortcuts,
+};
+use rtwk::foundation::{Listenable, ListenableBuilder};
+use rtwk::layout::{Alignment, Stack, StackFit};
+use rtwk::provider::{Provider, read, select};
 use rtwk::{AnyWidget, Cx, Handler, Rebuild, State, StatefulWidget, impl_widget};
 
-use codex_tui_core::commands::Target;
-use codex_tui_core::ids::ThreadId;
+use codex_tui_core::app::SessionSlice;
 use codex_tui_core::keymap::Keymap;
+use codex_tui_core::keymap::actions::{
+    CHAT_DECREASE_REASONING_EFFORT, CHAT_EDIT_QUEUED_MESSAGE, CHAT_INCREASE_REASONING_EFFORT,
+    CHAT_INTERRUPT_TURN, CHAT_NEXT_PERMISSION_MODE, CHAT_PREVIOUS_PERMISSION_MODE,
+    CHAT_TOGGLE_VOICE, PAGER_CLOSE_TRANSCRIPT, VOICE_TOGGLE_VOICE_MUTE,
+};
+use codex_tui_core::keymap::fixed;
+use codex_tui_core::screens::select::reasoning::Direction;
 use codex_tui_core::threads::ThreadModel;
 
-use crate::app::debug::menu::DebugMenu;
-use crate::app::view::Hs;
-use crate::features::PageKey;
-use crate::pages::session::key_actions::Keyed;
-use crate::pages::session::open::open;
-use crate::widgets::directives::Edge;
-use crate::widgets::thread_ui::ThreadUi;
+use crate::pages::session::composer::chords;
+use crate::pages::session::transcript::view::Transcript;
+use crate::widgets::finder::Mode as FindMode;
+use crate::widgets::thread_ui::{Overlay, ThreadUi};
 
 use super::Presentation;
-use super::actions::reasoning_shortcut;
 use super::banners::BannerGate;
-use super::hook_reveal;
-
-#[path = "session/bottom.rs"]
-mod bottom;
-#[path = "session/cloud_wait.rs"]
-mod cloud_wait;
-#[path = "session/edges.rs"]
-mod edges;
-#[path = "session/escape.rs"]
-mod escape;
-#[path = "session/frame.rs"]
-mod frame;
-#[path = "session/input.rs"]
-mod input;
-#[path = "session/leave.rs"]
-mod leave;
-#[path = "session/lock.rs"]
-mod lock;
-#[path = "session/msg.rs"]
-mod msg;
-#[path = "session/overlay.rs"]
-mod overlay;
-#[path = "session/presets.rs"]
-mod presets;
-#[path = "session/questions.rs"]
-mod questions;
-#[path = "session/reader.rs"]
-mod reader;
-#[path = "footer/safety.rs"]
-pub(super) mod safety;
-#[path = "session/send.rs"]
-mod send;
-#[path = "session/slot.rs"]
-mod slot;
-#[path = "session/title.rs"]
-mod title;
-
-pub use msg::ChatMsg;
+use super::bottom_pane::{self, BottomPane};
+use super::chat_keys::{self, ChatKey};
+use super::intents::*;
+use super::page_actions as act;
+use super::side_pane;
 
 /// The chat screen of one thread's controllers.
 #[derive(Clone)]
-pub struct Chat {
+pub struct SessionPage {
     pub ui: Rc<ThreadUi>,
     pub(super) presentation: Presentation,
 }
 
-impl PartialEq for Chat {
-    fn eq(&self, other: &Chat) -> bool {
+impl PartialEq for SessionPage {
+    fn eq(&self, other: &SessionPage) -> bool {
         Rc::ptr_eq(&self.ui, &other.ui) && self.presentation == other.presentation
     }
 }
 
-/// What the page keeps beside its widgets (ids and flags only, R14): the model's one-shots reach it
-/// as [`Edge`]s from the listener in its tree (`widgets/directives.rs`).
-pub struct ChatState {
-    /// The handler the page's edges arrive on, made once so the listener's widget stays equal.
-    edges: Option<Handler<Edge>>,
-    /// The editor of the model's questions: open or not, and its drafts.
-    asking: Rc<questions::Asking>,
-    /// A queued command opened a sheet: the queue goes on when the page is in front again.
-    resume: bool,
-    /// The read-only thread this page asked to fork and heard no answer of (the oracle's
-    /// `fork_in_progress`): its notice gives way to "Forking conversation…", the keys wait. A failed
-    /// fork ends it.
-    forking: Option<Forking>,
-    /// The shortcut overlay is expanded above the composer (the oracle's
-    /// `FooterMode::ShortcutOverlay`).
-    shortcuts: bool,
-    draft_empty: bool,
-    /// The revision of the composer's reverse history search (Ctrl+R) this
-    /// page drew: its footer stands in the key footer's place, and a change of
-    /// the search draws the page again.
-    search_rev: u64,
-    /// The composer is in shell mode: the footer label, no submit by the queue key.
-    draft_shell: bool,
-    /// The footer's modal-editing label this page drew (none with it off).
-    draft_vim: Option<&'static str>,
-    /// The composer's focus node.
-    node: FocusNode,
-    /// The backend banner and the page: what it shows, and its rows' cursor.
+impl_widget!(stateful eq SessionPage);
+
+/// The banner gate, and the widget's controllers for the actions' callbacks (an rtwk callback
+/// sees its state, not its widget).
+pub struct SessionPageScope {
     banner: BannerGate,
-    /// The keymap the key handler reads its actions' keys from; told by `did_change_dependencies`.
-    keymap: Rc<RefCell<Rc<Keymap>>>,
-    /// The active thread's UI controllers (kept current across thread switches for key handlers).
-    ui: Rc<RefCell<Rc<ThreadUi>>>,
-    /// The hook runs the status row holds back until they have run 300 ms.
-    hooks: hook_reveal::Reveal,
+    ui: Rc<ThreadUi>,
+    focused: bool,
 }
 
-impl StatefulWidget for Chat {
-    type State = ChatState;
+type St = SessionPageScope;
 
-    fn create_state(&self) -> ChatState {
-        ChatState {
-            edges: None,
-            asking: self.ui.questions.0.clone(),
-            resume: false,
-            forking: None,
-            shortcuts: false,
-            draft_empty: self.ui.composer.text().is_empty(),
-            search_rev: self.ui.draft.search_rev(),
-            draft_shell: self.ui.draft.shell(),
-            draft_vim: self.ui.draft.vim_label(),
-            node: if self.presentation == Presentation::Solo {
-                FocusNode::new()
-            } else {
-                super::side_pane::composer_node(&self.ui)
-            },
+/// A handler of the page's state for an event (Rebuild answered by the closure).
+macro_rules! cb {
+    ($cx:expr, $event:ty, $f:expr) => {
+        $cx.callback_with::<$event>($f)
+    };
+}
+
+impl StatefulWidget for SessionPage {
+    type State = SessionPageScope;
+
+    fn create_state(&self) -> SessionPageScope {
+        SessionPageScope {
             banner: BannerGate::new(),
-            keymap: Rc::new(RefCell::new(Rc::new(Keymap::defaults()))),
-            ui: Rc::new(RefCell::new(self.ui.clone())),
-            hooks: hook_reveal::Reveal::default(),
+            ui: self.ui.clone(),
+            focused: self.presentation.focused(),
         }
     }
 }
 
-impl_widget!(stateful eq Chat);
+impl State for SessionPageScope {
+    type Widget = SessionPage;
+    type Msg = ();
 
-/// A fork in flight: the thread it copies (the failure of a fork is the app's `fork_failed`
-/// signal, a directive the listener turns into `Edge::ForkFailed`).
-#[derive(Clone, Debug, PartialEq)]
-struct Forking {
-    thread: ThreadId,
-}
-
-/// What the page's drawing follows of its own state: an update that changes none of these draws
-/// nothing again.
-#[derive(PartialEq)]
-struct Shown {
-    shortcuts: bool,
-    confirmed: bool,
-    primed: bool,
-    draft_empty: bool,
-    draft_shell: bool,
-    draft_vim: Option<&'static str>,
-    search_rev: u64,
-    detailed: bool,
-}
-
-impl ChatState {
-    /// The fork the page waits on in this thread.
-    fn forking_of(&self, thread: &ThreadModel) -> bool {
-        self.forking
-            .as_ref()
-            .is_some_and(|fork| fork.thread == *thread.id())
-    }
-
-    fn shown(&self, ui: &ThreadUi) -> Shown {
-        Shown {
-            shortcuts: self.shortcuts,
-            confirmed: ui.draft.is_confirmed(),
-            primed: ui.modes.primed(),
-            draft_empty: self.draft_empty,
-            draft_shell: self.draft_shell,
-            draft_vim: self.draft_vim,
-            search_rev: self.search_rev,
-            detailed: ui.modes.detailed(),
-        }
-    }
-}
-
-impl State for ChatState {
-    type Widget = Chat;
-    type Msg = ChatMsg;
-
-    fn init_state(&mut self, w: &Chat, cx: &mut Cx<'_, Self>) {
-        self.edges = Some(cx.map(ChatMsg::Edge));
-        input::install(self, w.presentation != Presentation::Solo, cx);
-    }
-
-    fn did_change_dependencies(&mut self, _: &Chat, cx: &mut Cx<'_, Self>) {
-        *self.keymap.borrow_mut() = crate::keymap::keymap(cx);
-    }
-
-    fn did_update_widget(&mut self, old: &Chat, w: &Chat, cx: &mut Cx<'_, Self>) {
-        let mut refocus = false;
+    fn did_update_widget(&mut self, old: &SessionPage, w: &SessionPage, cx: &mut Cx<'_, Self>) {
+        self.focused = w.presentation.focused();
         if !Rc::ptr_eq(&old.ui, &w.ui) {
-            if w.presentation != Presentation::Solo {
-                refocus = self.node.has_primary_focus();
-                self.node.set_on_key_event(None);
-                self.node = super::side_pane::composer_node(&w.ui);
-                input::install(self, true, cx);
-            }
-            self.close_editor();
-            self.asking = w.ui.questions.0.clone();
-            *self.ui.borrow_mut() = w.ui.clone();
-            self.sync_draft(w);
-            // the thread under the page changed: what it had open closes, and the fork it waited
-            // on is another thread's
+            // the thread under the page changed: what it had open closes
+            old.ui.questions.0.open.set(false);
             old.ui.modes.close();
-            self.banner.quick_menu.set(false);
-            self.forking = None;
+            old.ui.overlay.set_value(Overlay::None);
+            self.ui = w.ui.clone();
         }
-        if w.presentation.focused()
-            && (refocus || !old.presentation.focused())
-            && !super::side_pane::tabs_focused(cx)
-        {
-            self.node.request_focus();
+        if w.presentation.focused() && !old.presentation.focused() && !side_pane::tabs_focused(cx) {
+            w.ui.composer_node.request_focus();
         }
     }
 
     fn dispose(&mut self) {
-        self.node.set_on_key_event(None);
         self.banner.options.dispose();
-        self.hooks.dispose();
     }
 
-    fn update(&mut self, msg: ChatMsg, w: &Chat, cx: &mut Cx<'_, Self>) -> Rebuild {
-        // the model's one-shots are no input: no gate of the keys applies to them
-        if let ChatMsg::Edge(edge) = msg {
-            return self.edge(edge, w, cx);
-        }
-        // the build shows the run whose delay passed
-        if msg == ChatMsg::HookRevealed {
-            return Rebuild::Yes;
-        }
-        if let Some(rebuild) = self.provisional_input(&msg, w, cx) {
-            return rebuild;
-        }
-        let hs = read::<Hs, _>(cx);
-        let modes = &w.ui.modes;
-        let previous = self.shown(&w.ui);
-        // a fork in flight takes no key (`handle_key_event`)
-        if self.forking_of(&read::<ThreadModel, _>(cx)) {
-            return Rebuild::No;
-        }
-        // any other input between the two Escs ends the pair
-        if !matches!(msg, ChatMsg::Escape) {
-            modes.interrupt();
-        }
-        match msg {
-            ChatMsg::BannerPick(row) => {
-                if let Some(banner) = self.banner.keys.get().backend {
-                    banner.pick(row, &hs, cx);
-                }
-                return Rebuild::No;
-            }
-            ChatMsg::BannerDismiss => {
-                return match self.banner.keys.get().backend {
-                    Some(banner) => banner.dismiss(&self.banner, &hs, cx),
-                    None => Rebuild::No,
-                };
-            }
-            ChatMsg::Submit(text) => self.submit(&text, w, cx, &hs, previous.primed),
-            ChatMsg::Page(pages) => w.ui.follow.page(i64::from(pages)),
-            ChatMsg::Beginning => {
-                crate::pages::session::transcript::history::to_beginning(cx, &w.ui.follow)
-            }
-            ChatMsg::Latest => w.ui.follow.jump_to_latest(),
-            ChatMsg::Selection(key) => {
-                reader::selected(w, cx, &hs, key);
-                return Rebuild::No;
-            }
-            ChatMsg::Browse(step) => reader::browsed(w, cx, &hs, step),
-            ChatMsg::QueueDraft => self.queue_draft(w, cx, &hs),
-            ChatMsg::EditQueued => return self.edit_key(cx, &hs),
-            ChatMsg::Question(outcome) => return self.outcome(outcome, cx, &hs),
-            ChatMsg::Reasoning(direction) => reasoning_shortcut(cx, &hs, direction),
-            ChatMsg::Picked(text) => self.picked(&text, w, cx, &hs),
-            ChatMsg::RetryWriter => lock::retry(cx, &hs),
-            ChatMsg::ProviderContinue => lock::provider_continue(cx, &hs),
-            ChatMsg::ProviderNew => lock::provider_new(cx, &hs),
-            ChatMsg::ProviderOthers => {
-                if lock::provider_others(modes, cx) {
-                    return Rebuild::Yes;
-                }
-            }
-            ChatMsg::ForkWriter => {
-                if self.fork_writer(cx, &hs) {
-                    return Rebuild::Yes;
-                }
-            }
-            ChatMsg::QuitReadOnly => cx.emit(&hs.quit, ()),
-            ChatMsg::CtrlD if leave::taken(PageKey::Quit, w, cx, &hs) => return Rebuild::No,
-            ChatMsg::CtrlC => leave::ctrl_c(w, cx, &hs),
-            ChatMsg::Presets(key) => return presets::key(key, self, w, cx, &hs),
-            ChatMsg::CtrlD => {
-                if w.ui.composer.text().is_empty() {
-                    let thread = read::<ThreadModel, _>(cx);
-                    if !thread.is_running() {
-                        cx.emit(&hs.quit, ());
-                    }
-                }
-            }
-            ChatMsg::Edge(_) | ChatMsg::HookRevealed => {}
-            ChatMsg::Changed(text) => {
-                self.sync_draft(w);
-                w.ui.draft.sync_confirmed(&w.ui.composer);
-                // a paste or an edit while prompts are browsed ends browsing
-                w.ui.modes.cancel_browsing(&w.ui.follow);
-                if self.shortcuts && !text.is_empty() {
-                    // Any other edit puts the overlay away (`FooterMode`).
-                    self.shortcuts = false;
-                }
-            }
-            ChatMsg::Cycle if !self.shortcuts => cx.emit(&hs.cycle, ()),
-            ChatMsg::Cycle => {}
-            ChatMsg::Shortcuts => self.shortcuts = !self.shortcuts,
-            ChatMsg::Agents => {
-                if w.ui.composer.text().is_empty() || read::<ThreadModel, _>(cx).read_only() {
-                    open(cx, Target::Agents);
-                }
-            }
-            ChatMsg::DebugMenu => {
-                drop(Navigator::of(cx).push::<()>(PageRoute::<()>::new(|_| DebugMenu.into())));
-            }
-            ChatMsg::Action(action) => action.run(cx, &Keyed { hs: &hs, ui: &w.ui }),
-            ChatMsg::Workspace(action) => {
-                if w.presentation.focused() {
-                    super::side_pane::take(cx, action);
-                }
-            }
-            ChatMsg::Interrupt => return escape::interrupt(&read::<ThreadModel, _>(cx), cx, &hs),
-            ChatMsg::Escape => {
-                if let Some(rebuild) = self.escape(w, cx, &hs) {
-                    return rebuild;
-                }
-            }
-        }
-        if previous == self.shown(&w.ui) {
-            Rebuild::No
-        } else {
-            Rebuild::Yes
-        }
+    fn build(&self, w: &SessionPage, cx: &mut Cx<'_, Self>) -> AnyWidget {
+        let ui = &w.ui;
+        let keymap = crate::keymap::keymap(cx);
+        let workspace = w.presentation != Presentation::Solo;
+        let (can_interrupt, running) =
+            select::<ThreadModel, _, _>(cx, |t| (t.can_interrupt(), t.task_running()));
+        let pane = BottomPane { ui: ui.clone(), presentation: w.presentation };
+        let inline = AppBinding::maybe_of(cx).is_some_and(|b| b.mode() == ScreenMode::Inline);
+        let inline_draft =
+            inline && super::transcript_header::startup_draft(&read::<SessionSlice, _>(cx));
+        let pet = bottom_pane::page_pet(cx, &pane);
+        let page = bottom_pane::page(transcript(ui, inline_draft), pane.into(), inline_draft, pet);
+        let page: AnyWidget = chords::leader_layer(&keymap, workspace, page.into());
+        let keys = page_keys(cx, &keymap, workspace, can_interrupt);
+        let page = Shortcuts::combos(keys, page).debug_label("session-page");
+        let gates = act::Gates::of(cx, ui);
+        let page = actions(cx, ui, running, can_interrupt, gates, page.into());
+        let page = find_keys(ui, &keymap, page);
+        let page = hints(cx, &keymap, can_interrupt, page);
+        // the overlay and the draft change the page's shape: the page listens to them itself
+        let listen = Rc::new(<dyn Listenable>::merge([
+            Some(ui.overlay.listenable() as Rc<dyn Listenable>),
+            Some(ui.draft.listenable() as Rc<dyn Listenable>),
+        ]));
+        let shown = ListenableBuilder::new(listen, move |_, _| page.clone());
+        Provider::value(self.banner.clone()).child(shown).into()
     }
+}
 
-    fn build(&self, w: &Chat, cx: &mut Cx<'_, Self>) -> AnyWidget {
-        overlay::view(self, w, cx)
+/// The transcript node with its startup header and welcome blossom (shown over an empty draft).
+fn transcript(ui: &Rc<ThreadUi>, inline_draft: bool) -> Stack {
+    let blossom = ui.composer.text().is_empty()
+        && !ui.draft.shell()
+        && ui.overlay.value() == Overlay::None
+        && ui.draft.search_state().is_none();
+    Stack::new()
+        .fit(StackFit::Passthrough)
+        .alignment(Alignment::CENTER)
+        .child(Transcript::live((**ui).clone(), inline_draft, blossom))
+}
+
+/// The page's keys: the fixed keys, Tab's queue and the chat's key actions, each to its intent.
+fn page_keys(
+    cx: &mut Cx<'_, St>,
+    keymap: &Keymap,
+    workspace: bool,
+    can_interrupt: bool,
+) -> Vec<(KeyCombo, AnyIntent)> {
+    let mut pairs: Vec<(KeyCombo, AnyIntent)> = Vec::new();
+    let mut bind = |key: KeyPress, intent: AnyIntent| {
+        let combo = KeyCombo::of(key);
+        if !pairs.iter().any(|(bound, _)| *bound == combo) {
+            pairs.push((combo, intent));
+        }
+    };
+    let fixed_keys = [
+        (fixed::INTERRUPT_OR_QUIT, AnyIntent::new(InterruptIntent)),
+        (fixed::QUIT_ON_EMPTY, AnyIntent::new(QuitIntent)),
+        (fixed::ESCAPE, AnyIntent::new(EscapeIntent)),
+        (fixed::DEBUG_KEY, AnyIntent::new(DebugMenuIntent)),
+        (fixed::TRANSCRIPT_PAGE_UP, AnyIntent::new(ScrollIntent(Scroll::Page(-1)))),
+        (fixed::TRANSCRIPT_PAGE_DOWN, AnyIntent::new(ScrollIntent(Scroll::Page(1)))),
+        (fixed::TRANSCRIPT_TOP, AnyIntent::new(ScrollIntent(Scroll::Top))),
+        (fixed::TRANSCRIPT_TOP_ALT, AnyIntent::new(ScrollIntent(Scroll::Top))),
+        (fixed::TRANSCRIPT_LATEST, AnyIntent::new(ScrollIntent(Scroll::Latest))),
+        (fixed::TRANSCRIPT_LATEST_ALT, AnyIntent::new(ScrollIntent(Scroll::Latest))),
+    ];
+    for (id, intent) in fixed_keys {
+        for key in crate::keymap::presses(keymap, id) {
+            let claimed = workspace && side_pane::claims_key(keymap, &key);
+            // a chord prefix belongs to the leader layer; a configured turn binding wins over
+            // the page's keys (the physical Escape still runs the ladder)
+            let prefix =
+                id == fixed::DEBUG_KEY && chords::is_any_chord_prefix(keymap, workspace, &key);
+            let turn = id != fixed::ESCAPE
+                && can_interrupt
+                && crate::keymap::pressed(keymap, CHAT_INTERRUPT_TURN, &key);
+            if !(claimed || prefix || turn) {
+                bind(key, intent.clone());
+            }
+        }
     }
+    for key in crate::keymap::presses(keymap, fixed::TAB) {
+        bind(key, AnyIntent::new(QueueDraftIntent));
+    }
+    let voice = ChatKey::VoiceMute.enabled(cx);
+    for (chat_key, key) in chat_keys::presses(keymap) {
+        let id = chat_key.id();
+        let skip = (workspace && side_pane::claims_key(keymap, &key))
+            || chat_key == ChatKey::CloseTranscript
+            || (id == CHAT_TOGGLE_VOICE
+                && [CHAT_NEXT_PERMISSION_MODE, CHAT_PREVIOUS_PERMISSION_MODE]
+                    .into_iter()
+                    .any(|p| crate::keymap::pressed(keymap, p, &key)))
+            || (id == VOICE_TOGGLE_VOICE_MUTE && !voice)
+            || (id != VOICE_TOGGLE_VOICE_MUTE
+                && voice
+                && crate::keymap::pressed(keymap, VOICE_TOGGLE_VOICE_MUTE, &key));
+        if !skip {
+            bind(key, AnyIntent::new(ChatKeyIntent(chat_key)));
+        }
+    }
+    pairs
+}
+
+/// Tab's queue is the page's only for a draft it may send (`queue_keys`): read when the key comes.
+struct QueueAction {
+    ui: Rc<ThreadUi>,
+    running: bool,
+    on: Handler<QueueDraftIntent>,
+}
+
+impl Action<QueueDraftIntent> for QueueAction {
+    fn is_enabled(&self, _: &QueueDraftIntent) -> bool {
+        let shell = self.ui.draft.shell();
+        (self.running || !shell)
+            && !(self.ui.composer.text().is_empty() && !shell)
+            && self.ui.draft.search_state().is_none()
+    }
+    fn invoke(&self, intent: &QueueDraftIntent, cx: &mut ActionCx<'_>) {
+        cx.emit(&self.on, intent.clone());
+    }
+}
+
+fn on<T: Intent + Clone>(h: Handler<T>) -> CallbackAction<T> {
+    CallbackAction::new(h)
+}
+
+/// The page's actions: one per intent.
+fn actions(
+    cx: &mut Cx<'_, St>,
+    ui: &Rc<ThreadUi>,
+    running: bool,
+    can_interrupt: bool,
+    gates: act::Gates,
+    child: AnyWidget,
+) -> AnyWidget {
+    // the leader chords' intents wait on the gates (the key passes on while they do not)
+    let queue = cb!(cx, QueueDraftIntent, |s, _, cx| {
+        act::queue(&s.ui, cx);
+        Rebuild::No
+    });
+    Actions::new(child)
+        .action(on(cb!(cx, InterruptIntent, |s, _, cx| { act::ctrl_c(&s.ui, cx); Rebuild::No })))
+        .action(on(cb!(cx, QuitIntent, |s, _, cx| { act::ctrl_d(&s.ui, cx); Rebuild::No })))
+        .action(on(cb!(cx, EscapeIntent, |s, _, cx| { act::escape(&s.ui, cx); Rebuild::No })))
+        .action(on(cb!(cx, DebugMenuIntent, |_, _, cx| { act::debug_menu(cx); Rebuild::No })))
+        .action(on(cb!(cx, ScrollIntent, |s, i, cx| { act::scroll(&s.ui, cx, i.0); Rebuild::No })))
+        .action(QueueAction { ui: ui.clone(), running, on: queue })
+        .action(on(cb!(cx, EditQueuedIntent, |s, _, cx| { act::edit_queued(&s.ui, cx); Rebuild::No })))
+        .action(on(cb!(cx, AgentsIntent, |s, _, cx| { act::agents(&s.ui, cx); Rebuild::No })))
+        .action(on(cb!(cx, ShortcutsIntent, |s, _, _| { act::toggle_shortcuts(&s.ui); Rebuild::No })))
+        .action(on(cb!(cx, InterruptTurnIntent, |_, _, cx| { act::interrupt_turn(cx); Rebuild::No })).enabled(can_interrupt))
+        .action(on(cb!(cx, ReasoningIntent, |_, i, cx| { act::reasoning(cx, i.0); Rebuild::No })))
+        .action(gates.gate(on(cb!(cx, ChatKeyIntent, |s, i, cx| { act::chat_key(&s.ui, cx, i.0); Rebuild::No })), act::Gates::chat_key))
+        .action(on(cb!(cx, BannerIntent, |s, i, cx| { act::banner(&s.banner, cx, i.0); Rebuild::Yes })))
+        .action(gates.gate(on(cb!(cx, PresetsIntent, |s, i, cx| { act::presets(&s.ui, cx, i.0); Rebuild::No })), act::Gates::presets))
+        .action(gates.gate(on(cb!(cx, ChangeHostIntent, |s, _, cx| { act::change_host(&s.ui, cx); Rebuild::No })), act::Gates::change_host))
+        .action(on(cb!(cx, SelectionIntent, |s, i, cx| { act::selection(&s.ui, cx, i.0); Rebuild::No })))
+        .action(gates.gate(on(cb!(cx, BrowseIntent, |s, i, cx| { act::browse(&s.ui, cx, i.0); Rebuild::No })), act::Gates::browse))
+        .action(on(cb!(cx, WorkspaceIntent, |s, i, cx| { if s.focused { side_pane::take(cx, i.0); } Rebuild::No })))
+        .action(on(cb!(cx, PickIntent, |s, i, cx| { act::pick(&s.ui, cx, &i.0); Rebuild::No })))
+        .into()
+}
+
+/// The Find field is a sibling of the composer: its selection keys reach this common ancestor,
+/// and a close key its query did not use must not close the reader or reach a chat action.
+fn find_keys(ui: &Rc<ThreadUi>, keymap: &Rc<Keymap>, child: AnyWidget) -> AnyWidget {
+    let (ui, keymap) = (ui.clone(), keymap.clone());
+    Focus::new(child)
+        .on_key_event(move |_, key| {
+            if ui.find.paused()
+                && !ui.select.active()
+                && crate::pages::session::transcript::selection::key(&key).is_some()
+            {
+                // the selection's copy keys while Find holds a match: the composer's layer takes
+                // them when it has the focus; here only the Find field's own keys arrive
+                KeyEventResult::Ignored
+            } else if ui.find.mode() == FindMode::Editing
+                && crate::keymap::pressed(&keymap, PAGER_CLOSE_TRANSCRIPT, &key)
+            {
+                KeyEventResult::Handled
+            } else {
+                KeyEventResult::Ignored
+            }
+        })
+        .into()
+}
+
+/// The footer's entries are these bindings' hints: every key it shows is bound here.
+fn hints(cx: &mut Cx<'_, St>, keymap: &Keymap, can_interrupt: bool, child: AnyWidget) -> AnyWidget {
+    let pages = crate::l10n::strings::of(cx).pages;
+    let edit = cb!(cx, (), |s, (), cx| { act::edit_queued(&s.ui, cx); Rebuild::No });
+    let agents = cb!(cx, (), |s, (), cx| { act::agents(&s.ui, cx); Rebuild::No });
+    let overlay = cb!(cx, (), |s, (), _| { act::toggle_shortcuts(&s.ui); Rebuild::No });
+    let lower = cb!(cx, (), |_, (), cx| { act::reasoning(cx, Direction::Lower); Rebuild::No });
+    let higher = cb!(cx, (), |_, (), cx| { act::reasoning(cx, Direction::Raise); Rebuild::No });
+    let interrupt = cb!(cx, (), |_, (), cx| { act::interrupt_turn(cx); Rebuild::No });
+    // Shift+Left is the edit-queued key before it is Left's agents (the chat's own keys first)
+    let mut keys = crate::keymap::bindings(keymap, CHAT_EDIT_QUEUED_MESSAGE, &edit);
+    keys.push(("left".to_string(), agents));
+    keys.push((pages.key_shortcuts.to_string(), overlay));
+    keys.extend(crate::keymap::bindings(keymap, CHAT_DECREASE_REASONING_EFFORT, &lower));
+    keys.extend(crate::keymap::bindings(keymap, CHAT_INCREASE_REASONING_EFFORT, &higher));
+    if can_interrupt {
+        let escape = crate::keymap::names(keymap, fixed::ESCAPE);
+        keys.extend(
+            crate::keymap::bindings(keymap, CHAT_INTERRUPT_TURN, &interrupt)
+                .into_iter()
+                .filter(|(key, _)| !escape.contains(key)),
+        );
+    }
+    KeyBindings::new(crate::keymap::first_of_each(keys), child)
+        .hints([
+            ("left", pages.hint_agents),
+            (pages.key_shortcuts, pages.hint_shortcuts),
+        ])
+        .into()
 }

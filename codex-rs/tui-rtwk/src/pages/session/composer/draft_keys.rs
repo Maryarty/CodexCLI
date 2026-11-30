@@ -1,8 +1,8 @@
 //! Draft-level keys of the composer (`EditingKeys` layer nearest the `TextArea`, tree §1b, §3).
 //!
-//! Replaces the draft half of `session/input.rs`:
-//! - `PageUp`/`PageDown` (`TRANSCRIPT_PAGE_*`), `Ctrl+Home`/`Ctrl+End`, `Alt+<`/`Alt+>` → `Page` /
-//!   `Beginning` / `Latest` (before the field moves its caret).
+//! Each key is raised as an intent for the page's `Actions` (`pages/session/intents.rs`):
+//! - `PageUp`/`PageDown` (`TRANSCRIPT_PAGE_*`), `Ctrl+Home`/`Ctrl+End`, `Alt+<`/`Alt+>` →
+//!   `ScrollIntent` (before the field moves its caret).
 //! - Inline banner digits `1..=n` and `DISMISS` (Esc) on an empty draft with no turn running.
 //! - `CHAT_EDIT_QUEUED_MESSAGE` (Shift+Left) when queued messages, rejected steers or waiting
 //!   questions exist (before the field's shift-selection).
@@ -16,9 +16,9 @@ use std::rc::Rc;
 
 use rtwk::binding::InputListener;
 use rtwk::editing::{EditingKeys, KeyCx, TextEditingController};
-use rtwk::focus::{FocusNode, KeyPress};
+use rtwk::focus::{AnyIntent, FocusNode, KeyPress};
 use rtwk::provider::Provider;
-use rtwk::{AnyWidget, Cx, Handler};
+use rtwk::{AnyWidget, Cx};
 use rtwk_core::input::{InputEvent, KeyKind};
 
 use codex_tui_core::keymap::Keymap;
@@ -28,55 +28,23 @@ use codex_tui_core::keymap::fixed;
 use crate::keymap::press::PaneActivationGuard;
 use crate::keymap::{holds_ctrl_or_alt, pressed, pressed_fixed, unmodified};
 use crate::pages::session::banners::BannerGate;
+use crate::pages::session::intents::{
+    AgentsIntent, Banner, BannerIntent, EditQueuedIntent, QuitIntent, Scroll, ScrollIntent,
+    ShortcutsIntent,
+};
 use crate::pages::session::transcript;
-use crate::widgets::thread_ui::{Input, ThreadUi};
+use crate::widgets::thread_ui::{Input, Overlay, ThreadUi};
 
 use super::vim;
 
-/// Actions raised by [`DraftKeys`] to the session page.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum DraftAction {
-    /// PageUp (-1) or PageDown (1) on the transcript.
-    Page(i8),
-    /// Jump to the transcript's first row (`Ctrl+Home`, `Alt+<`).
-    Beginning,
-    /// Jump to the transcript's latest row (`Ctrl+End`, `Alt+>`).
-    Latest,
-    /// Choose row `row` of the shown inline banner.
-    BannerPick(usize),
-    /// Dismiss the shown inline banner via Esc.
-    BannerDismiss,
-    /// Pop the newest queued message or open waiting questions.
-    EditQueued,
-    /// `Ctrl+D` on an empty draft.
-    CtrlD,
-    /// `?` on an empty draft: toggle the shortcut overlay.
-    Shortcuts,
-    /// Plain `←` on an empty draft: open the agents page.
-    Agents,
-}
-
-/// Live props handed to [`DraftKeys`] by the session page's build (no `Cell` memo on `ChatState`).
-#[derive(Clone)]
+/// What the composer reads from the thread when it builds (the keys read the rest live).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct DraftKeysConfig {
-    pub(crate) banner: BannerGate,
     /// A turn is running: banner digits and banner Esc yield to the turn.
     pub(crate) running: bool,
-    /// The shortcut overlay is open: Esc closes the overlay instead of dismissing a banner.
-    pub(crate) overlay: bool,
-    /// Questions wait (editor closed) or messages/steers are queued: `CHAT_EDIT_QUEUED_MESSAGE`
-    /// wins over the field's selection.
+    /// Questions wait or messages/steers are queued: `CHAT_EDIT_QUEUED_MESSAGE` wins over the
+    /// field's selection (while no overlay stands over the composer).
     pub(crate) edit_queued: bool,
-    pub(crate) on_action: Handler<DraftAction>,
-}
-
-impl PartialEq for DraftKeysConfig {
-    fn eq(&self, other: &DraftKeysConfig) -> bool {
-        self.running == other.running
-            && self.overlay == other.overlay
-            && self.edit_queued == other.edit_queued
-            && self.on_action == other.on_action
-    }
 }
 
 /// Wraps `child` (the `TextArea`) in the `DraftKeys` `EditingKeys` layer — mounted nearest to
@@ -88,16 +56,17 @@ pub(crate) fn install<S: 'static>(
     ui: &Rc<ThreadUi>,
     node: &FocusNode,
     keymap: &Rc<Keymap>,
-    config: &DraftKeysConfig,
-    tell: Rc<dyn Fn(DraftAction)>,
+    config: DraftKeysConfig,
+    tell: Rc<dyn Fn(AnyIntent)>,
     child: AnyWidget,
 ) -> AnyWidget {
     let ui_keys = ui.clone();
     let keymap_keys = keymap.clone();
-    let banner = config.banner.clone();
-    let running = config.running;
-    let overlay = config.overlay;
-    let edit_queued = config.edit_queued;
+    let banner = Provider::<BannerGate>::maybe_of(cx, false);
+    let DraftKeysConfig {
+        running,
+        edit_queued,
+    } = config;
     let activation = Provider::<PaneActivationGuard>::maybe_of(cx, false);
     let activation_keys = activation.clone();
 
@@ -106,15 +75,14 @@ pub(crate) fn install<S: 'static>(
             take_key(
                 &ui_keys,
                 &keymap_keys,
-                &banner,
+                banner.as_deref(),
                 running,
-                overlay,
                 edit_queued,
                 activation_keys.as_deref(),
                 c,
                 key,
                 kcx,
-                |action| tell(action),
+                |intent| tell(intent),
             )
         }),
         child,
@@ -123,7 +91,6 @@ pub(crate) fn install<S: 'static>(
 
     let ui_rep = ui.clone();
     let node_rep = node.clone();
-    let menu = config.banner.quick_menu.clone();
     let submit_on_enter = crate::keymap::press_for(fixed::ENTER)
         .is_some_and(|key| pressed(keymap, COMPOSER_SUBMIT, &key));
     InputListener::with_raw_key_repeats(editing, move |event| {
@@ -146,7 +113,7 @@ pub(crate) fn install<S: 'static>(
             && !ui_rep.modes.browsing()
             && !ui_rep.selection.held()
             && !ui_rep.activity.focused()
-            && !menu.get()
+            && ui_rep.overlay.value() != Overlay::Presets
             && ui_rep.composer.text().is_empty()
             && !ui_rep.draft.shell()
             && ui_rep.draft.remote_count() == 0
@@ -160,15 +127,14 @@ pub(crate) fn install<S: 'static>(
 fn take_key(
     ui: &ThreadUi,
     keymap: &Keymap,
-    banner: &BannerGate,
+    banner: Option<&BannerGate>,
     running: bool,
-    overlay: bool,
     edit_queued: bool,
     activation: Option<&PaneActivationGuard>,
     c: &TextEditingController,
     key: &KeyPress,
     kcx: KeyCx,
-    mut emit: impl FnMut(DraftAction),
+    mut emit: impl FnMut(AnyIntent),
 ) -> bool {
     if let Some(activation) = activation {
         activation.fresh(key);
@@ -177,7 +143,7 @@ fn take_key(
         return false;
     }
     if let Some(pages) = transcript::follow::pager_key(key, c) {
-        emit(DraftAction::Page(pages));
+        emit(AnyIntent::new(ScrollIntent(Scroll::Page(pages))));
         return true;
     }
     // Ctrl+Home, Ctrl+End and their Alt twins jump the transcript wherever the caret is
@@ -192,7 +158,8 @@ fn take_key(
     }
     // Banner numbers and Esc: only on an empty composer, off a paste, with no turn running and no
     // modifier (`handle_inline_banner_key`).
-    if c.text().is_empty()
+    if let Some(banner) = banner
+        && c.text().is_empty()
         && !ui.draft.in_burst()
         && !vim::mode(&ui.draft).searching
         && unmodified(key)
@@ -200,8 +167,11 @@ fn take_key(
         && !running
     {
         let keys = banner.keys.get();
-        if pressed_fixed(fixed::DISMISS, key) && keys.dismissible && !overlay {
-            emit(DraftAction::BannerDismiss);
+        if pressed_fixed(fixed::DISMISS, key)
+            && keys.dismissible
+            && ui.overlay.value() != Overlay::Shortcuts
+        {
+            emit(AnyIntent::new(BannerIntent(Banner::Dismiss)));
             return true;
         }
         if let Some(row) = key
@@ -210,19 +180,23 @@ fn take_key(
             .filter(|n| (1..=keys.actions).contains(n))
         {
             banner.options.set(row - 1);
-            emit(DraftAction::BannerPick(row - 1));
+            emit(AnyIntent::new(BannerIntent(Banner::Pick(row - 1))));
             return true;
         }
     }
     // Edit-queued key goes to waiting questions or the queue before the field's own keys
     // (`handle_question_key`, the queue's pop).
-    if edit_queued && !ui.draft.in_burst() && pressed(keymap, CHAT_EDIT_QUEUED_MESSAGE, key) {
-        emit(DraftAction::EditQueued);
+    if edit_queued
+        && ui.overlay.value() == Overlay::None
+        && !ui.draft.in_burst()
+        && pressed(keymap, CHAT_EDIT_QUEUED_MESSAGE, key)
+    {
+        emit(AnyIntent::new(EditQueuedIntent));
         return true;
     }
     // Ctrl+D on an empty composer quits (`on_ctrl_d`); the field would treat it as delete-forward.
     if c.text().is_empty() && !ui.draft.in_burst() && pressed_fixed(fixed::QUIT_ON_EMPTY, key) {
-        emit(DraftAction::CtrlD);
+        emit(AnyIntent::new(QuitIntent));
         return true;
     }
     // Keys held as a paste belong to the burst detector, not shortcuts (`is_in_paste_burst`).
@@ -234,7 +208,7 @@ fn take_key(
         return false;
     }
     if pressed_fixed(fixed::OPEN_SHORTCUTS, key) {
-        emit(DraftAction::Shortcuts);
+        emit(AnyIntent::new(ShortcutsIntent));
         return true;
     }
     if pressed_fixed(fixed::OPEN_AGENTS_FROM_LEFT, key)
@@ -243,19 +217,19 @@ fn take_key(
         && vim::agents_key_available(&ui.draft, keymap)
         && !pressed(keymap, CHAT_EDIT_QUEUED_MESSAGE, key)
     {
-        emit(DraftAction::Agents);
+        emit(AnyIntent::new(AgentsIntent));
         return true;
     }
     false
 }
 
-fn jump_of(key: &KeyPress) -> Option<DraftAction> {
+fn jump_of(key: &KeyPress) -> Option<AnyIntent> {
     if pressed_fixed(fixed::TRANSCRIPT_TOP, key) || pressed_fixed(fixed::TRANSCRIPT_TOP_ALT, key) {
-        Some(DraftAction::Beginning)
+        Some(AnyIntent::new(ScrollIntent(Scroll::Top)))
     } else if pressed_fixed(fixed::TRANSCRIPT_LATEST, key)
         || pressed_fixed(fixed::TRANSCRIPT_LATEST_ALT, key)
     {
-        Some(DraftAction::Latest)
+        Some(AnyIntent::new(ScrollIntent(Scroll::Latest)))
     } else {
         None
     }

@@ -8,16 +8,19 @@ mod actions;
 mod activity;
 pub mod backtrack;
 mod banners;
+mod chat_keys;
 pub(crate) mod blossom;
 pub mod cells;
 pub mod composer;
 mod external_writer;
 pub(crate) mod footer;
+mod bottom_pane;
+mod composer_slot;
 mod hook_reveal;
-mod key_actions;
-mod keys;
+mod intents;
 mod live;
 pub mod open;
+mod page_actions;
 pub mod popovers;
 mod popup;
 mod rename;
@@ -76,7 +79,7 @@ pub fn debug_entries() -> Vec<DebugEntry> {
         description: "a chat transcript with a streamed answer",
         script: include_str!("fixtures/streamed_answer.jsonl"),
         open: EntryOpen::Route(|seeded: &Seeded| {
-            session_page::Chat {
+            session_page::SessionPage {
                 ui: seeded.thread_ui.get(seeded.core.session().active.as_ref()),
                 presentation: Presentation::Solo,
             }
@@ -91,7 +94,7 @@ pub fn debug_entries() -> Vec<DebugEntry> {
 /// The chat of the active thread inside a seeded debug entry (the popovers
 /// entry runs the real composer on a model a fixture script made).
 pub fn seeded(seeded: &Seeded<'_>) -> AnyWidget {
-    session_page::Chat {
+    session_page::SessionPage {
         ui: seeded.thread_ui.get(seeded.core.session().active.as_ref()),
         presentation: Presentation::Solo,
     }
@@ -103,7 +106,7 @@ pub fn home(app: &crate::app::UiApp) -> AnyWidget {
     if let Some(pair) = side_pane::Dock::of(app) {
         return pair.keyed();
     }
-    session_page::Chat {
+    session_page::SessionPage {
         ui: app.ui.thread_ui.get(app.core.session().active.as_ref()),
         presentation: Presentation::Solo,
     }

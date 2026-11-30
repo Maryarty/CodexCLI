@@ -22,9 +22,7 @@ use crate::features;
 use crate::pages::session::composer::clear_sent;
 use crate::pages::session::composer::queue::{self, DeferredLine, Delivery};
 use crate::pages::session::open::{note_opened, open};
-
-/// The chat screen of one thread's controllers.
-use super::session_page::*;
+use crate::widgets::thread_ui::ThreadUi;
 
 pub(super) use super::strings::failure_text;
 
@@ -39,13 +37,13 @@ pub(super) fn prompt(text: &'static str, style: Style) -> AnyWidget {
 /// else is a message for the model.
 /// F2 and `/warnings`: the viewer over the retained warnings (with none it
 /// shows its empty page, `No warnings`).
-pub(super) fn open_warnings(cx: &mut Cx<'_, ChatState>) {
+pub(super) fn open_warnings<S: 'static>(cx: &mut Cx<'_, S>) {
     super::open::open_warnings(cx);
 }
 
 /// A settings shortcut (`Shift+Tab`, `Alt+,`, `Alt+.`) on a thread its parent controls says so
 /// and does nothing (`add_error_message(PARENT_OWNED_INPUT_MESSAGE)`); true when it refused.
-pub(super) fn refuses_parent_owned(cx: &mut Cx<'_, ChatState>, hs: &Hs) -> bool {
+pub(super) fn refuses_parent_owned<S: 'static>(cx: &mut Cx<'_, S>, hs: &Hs) -> bool {
     let thread = read::<ThreadModel, _>(cx);
     if !thread.screen_slots().chat.parent_owned {
         return false;
@@ -60,8 +58,8 @@ pub(super) fn refuses_parent_owned(cx: &mut Cx<'_, ChatState>, hs: &Hs) -> bool 
 
 /// `handle_reasoning_shortcut`: one step of the model's reasoning effort, or the line that says
 /// why there is none.
-pub(super) fn reasoning_shortcut(
-    cx: &mut Cx<'_, ChatState>,
+pub(super) fn reasoning_shortcut<S: 'static>(
+    cx: &mut Cx<'_, S>,
     hs: &Hs,
     direction: codex_tui_core::screens::select::reasoning::Direction,
 ) {
@@ -83,17 +81,23 @@ pub(super) fn reasoning_shortcut(
     );
 }
 
-pub(super) fn run_line(line: &str, w: &Chat, cx: &mut Cx<'_, ChatState>, hs: &Hs, send: Delivery) {
-    run(line, None, w, cx, hs, send, &mut Some(Ran::Submitted));
+pub(super) fn run_line<S: rtwk::State>(
+    line: &str,
+    ui: &ThreadUi,
+    cx: &mut Cx<'_, S>,
+    hs: &Hs,
+    send: Delivery,
+) {
+    run(line, None, ui, cx, hs, send, &mut Some(Ran::Submitted));
 }
 
 /// `line` as the composer sends it. A deferred line supplies its own images and mentions.
 /// The result tells how to continue if this dispatch came from the queue.
-pub(super) fn run(
+pub(super) fn run<S: rtwk::State>(
     line: &str,
     deferred: Option<DeferredLine<'_>>,
-    w: &Chat,
-    cx: &mut Cx<'_, ChatState>,
+    ui: &ThreadUi,
+    cx: &mut Cx<'_, S>,
     hs: &Hs,
     send: Delivery,
     ran: &mut Option<Ran>,
@@ -102,7 +106,7 @@ pub(super) fn run(
     // An empty line is nothing to run: the composer was already taken by the
     // pick or the submit that came with the same Enter. Remote images alone
     // are a message (`user_message.remote_image_urls.is_empty()`).
-    if !drained && line.trim().is_empty() && w.ui.draft.remote_count() == 0 {
+    if !drained && line.trim().is_empty() && ui.draft.remote_count() == 0 {
         return;
     }
     let clear_sent = |ui: &_| {
@@ -122,9 +126,7 @@ pub(super) fn run(
         &states.chat.service_tiers,
     );
     let mut flags = states.chat.flags;
-    if w.presentation != super::Presentation::Solo {
-        flags.side_conversation_active = read::<FeatureStates, _>(cx).side.is_side(thread.id());
-    }
+    flags.side_conversation_active = read::<FeatureStates, _>(cx).side.is_side(thread.id());
     flags.service_tier_commands_enabled = !tiers.is_empty();
     let facts = DispatchCx {
         flags,
@@ -135,18 +137,18 @@ pub(super) fn run(
         thread_started: matches!(session.status, Session::Ready),
         has_backend_auth: states.chat.signed_in,
     };
-    let screen = |cx: &mut Cx<'_, ChatState>, intent: chat::Intent| {
+    let screen = |cx: &mut Cx<'_, S>, intent: chat::Intent| {
         cx.emit(&hs.screen, ScreenIntent::from(intent));
     };
     // What the line answered with is a note of the thread it was sent in.
-    let say = |cx: &mut Cx<'_, ChatState>, note: Note| {
+    let say = |cx: &mut Cx<'_, S>, note: Note| {
         let intent = chat::Intent::Note {
             thread: source.clone(),
             note,
         };
         cx.emit(&hs.screen, ScreenIntent::from(intent));
     };
-    let record = |cx: &mut Cx<'_, ChatState>| {
+    let record = |cx: &mut Cx<'_, S>| {
         if !drained {
             let intent = popovers::Intent::Record(line.to_string());
             cx.emit(&hs.screen, ScreenIntent::from(intent));
@@ -166,14 +168,14 @@ pub(super) fn run(
         return;
     }
     // (Tab behind a running turn: a command or a shell line is parsed when its turn comes)
-    if send.queues(line, thread.busy(), w.ui.draft.shell()) {
-        queue::keep(line, w, cx, hs, thread.id(), &states);
+    if send.queues(line, thread.busy(), ui.draft.shell()) {
+        queue::keep(line, ui, cx, hs, thread.id(), &states);
         return;
     }
     // A draft in shell mode runs as the user's own shell command (`!cmd`,
     // `submit_shell_command`), through the thread, a turn or none running;
     // before the first thread the app keeps it with the messages.
-    if let Some(shell) = composer::shell_line(line, !drained && w.ui.draft.shell()) {
+    if let Some(shell) = composer::shell_line(line, !drained && ui.draft.shell()) {
         // a thread that exists but is not taking input (no connection) keeps
         // the draft; with no thread yet the app queues it
         if !facts.thread_started && source.is_some() {
@@ -181,12 +183,12 @@ pub(super) fn run(
         }
         match shell {
             ShellLine::Help => {
-                clear_sent(&w.ui);
+                clear_sent(ui);
                 say(cx, Note::from(Notice::ShellHelp));
             }
             ShellLine::Run(command) => {
                 record(cx);
-                clear_sent(&w.ui);
+                clear_sent(ui);
                 let intent = chat::Intent::Shell {
                     thread: source.clone(),
                     command,
@@ -205,9 +207,9 @@ pub(super) fn run(
             *ran = Some(Ran::Submitted);
             if let Some(deferred) = deferred {
                 cx.emit(&hs.submit, (source.clone(), deferred.message().clone()));
-            } else if !line.trim().is_empty() || w.ui.draft.remote_count() > 0 {
+            } else if !line.trim().is_empty() || ui.draft.remote_count() > 0 {
                 record(cx);
-                let message = queue::message(line, w, cx, &states);
+                let message = queue::message(line, ui, cx, &states);
                 queue::send(cx, hs, message, source.clone());
             }
         }
@@ -220,7 +222,7 @@ pub(super) fn run(
         }) => {
             *ran = Some(queue::opened_by(command));
             record(cx);
-            clear_sent(&w.ui);
+            clear_sent(ui);
             let args = features::OpenArgs::of(
                 feature,
                 Cwd::new(review_cwd(&states, &thread)),
@@ -232,7 +234,7 @@ pub(super) fn run(
         Outcome::Open(opened) => {
             *ran = Some(queue::opened_by(opened.command));
             record(cx);
-            clear_sent(&w.ui);
+            clear_sent(ui);
             if opened.target == Target::Usage {
                 let intent =
                     ScreenIntent::Usage(codex_tui_core::screens::usage::Intent::RefreshRateLimits);
@@ -313,9 +315,14 @@ pub(super) fn run(
                 crate::sheets::pets::command(cx, &opened.args);
                 note_opened(opened.target);
             } else if opened.command == SlashCommand::Presets {
-                // the menu opens where presets can be used (`open_quick_dial_menu`): the page says
-                // so after this line is run
-                cx.local_sender()(ChatMsg::Presets(crate::sheets::select::hud::Step::Open));
+                // the menu opens where presets can be used (`open_quick_dial_menu`): the page's
+                // `Actions` say so
+                rtwk::focus::Actions::maybe_invoke(
+                    cx,
+                    &rtwk::focus::AnyIntent::new(crate::pages::session::intents::PresetsIntent(
+                        crate::sheets::select::hud::Step::Open,
+                    )),
+                );
             } else if shown_by_presenter {
                 note_opened(opened.target);
             } else {
@@ -329,9 +336,9 @@ pub(super) fn run(
             ..
         } => {
             record(cx);
-            clear_sent(&w.ui);
-            let on = !w.ui.draft.vim_enabled();
-            w.ui.draft.set_vim_enabled(on);
+            clear_sent(ui);
+            let on = !ui.draft.vim_enabled();
+            ui.draft.set_vim_enabled(on);
             say(cx, Note::from(NoteKey::Toggled(Toggle::Vim, on)));
         }
         Outcome::Session {
@@ -340,12 +347,12 @@ pub(super) fn run(
         } => {
             *ran = super::rename::run(cx, hs, &thread, name, command);
             record(cx);
-            clear_sent(&w.ui);
+            clear_sent(ui);
         }
         Outcome::Session { command, intent } => {
             *ran = Some(queue::session_ran(command));
             record(cx);
-            clear_sent(&w.ui);
+            clear_sent(ui);
             screen(
                 cx,
                 chat::Intent::Session {
@@ -357,7 +364,7 @@ pub(super) fn run(
         }
         Outcome::Tier(tier) => {
             record(cx);
-            clear_sent(&w.ui);
+            clear_sent(ui);
             // the tier the thread runs on now, else the config's
             let current = match &thread.screen_slots().chat.service_tier {
                 Some(tier) => tier.clone(),
@@ -371,7 +378,7 @@ pub(super) fn run(
         }
         Outcome::Insert(text) => {
             if !drained {
-                w.ui.composer.reset(text);
+                ui.composer.reset(text);
             }
         }
         Outcome::Quit => cx.emit(&hs.quit, ()),
@@ -382,8 +389,8 @@ pub(super) fn run(
                 record(cx);
             }
             match (notice.keeps_draft(), notice.is_recalled()) {
-                (false, _) => clear_sent(&w.ui),
-                (true, true) => w.ui.draft.recorded(&w.ui.composer),
+                (false, _) => clear_sent(ui),
+                (true, true) => ui.draft.recorded(&ui.composer),
                 (true, false) => {}
             }
             say(cx, Note::from(notice));

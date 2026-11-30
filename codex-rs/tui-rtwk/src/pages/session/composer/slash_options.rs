@@ -10,14 +10,13 @@
 //!   filling `Attrs::REVERSE` across the whole selected row.
 //! - Fuzzy-matched characters bolded in unselected rows (matched after the leading `/`).
 //! - Disabled rows rendered dim without `› ` even if nothing is selectable.
-//! - Pointer tap picks the clicked row (`Slash::choose`), mouse wheel steps the highlight, and a
-//!   pointer-up outside the popup dismisses it (`Slash::hide`) while keeping the draft.
+//! - Pointer tap picks the clicked row (`Slash::choose`) and the mouse wheel steps the highlight.
 
 use std::rc::Rc;
 
 use rtwk::editing::Suggestion;
 use rtwk::foundation::{Listenable, ListenableBuilder, VoidCallback};
-use rtwk::gestures::{GestureDetector, Listener, MouseTracker, PointerEvent};
+use rtwk::gestures::{GestureDetector, Listener, PointerEvent};
 use rtwk::layout::{
     Axis, BoxConstraints, BoxWidget, Column, ConstrainedBox, CrossAxisAlignment, Expanded, FlexFit,
     Flexible, MainAxisSize, Row, SizedBox, UNBOUNDED,
@@ -42,59 +41,6 @@ fn visibility_listenable(ui: &ThreadUi) -> Rc<impl Listenable + 'static> {
         Some(ui.draft.slash().listenable() as Rc<dyn Listenable>),
         Some(ui.find.listenable() as Rc<dyn Listenable>),
     ]))
-}
-
-/// Wraps a page subtree so any pointer press outside [`SlashOptions`] dismisses the open slash
-/// popup while keeping the draft.
-pub fn dismiss_scope(ui: Rc<ThreadUi>, child: AnyWidget) -> AnyWidget {
-    DismissScope { ui, child }.into()
-}
-
-#[derive(Clone)]
-struct DismissScope {
-    ui: Rc<ThreadUi>,
-    child: AnyWidget,
-}
-
-impl PartialEq for DismissScope {
-    fn eq(&self, other: &DismissScope) -> bool {
-        Rc::ptr_eq(&self.ui, &other.ui) && self.child == other.child
-    }
-}
-
-impl_widget!(stateful eq DismissScope);
-
-struct DismissScopeState;
-
-impl StatefulWidget for DismissScope {
-    type State = DismissScopeState;
-
-    fn create_state(&self) -> DismissScopeState {
-        DismissScopeState
-    }
-}
-
-impl State for DismissScopeState {
-    type Widget = DismissScope;
-    type Msg = u64;
-
-    fn update(&mut self, press: u64, w: &DismissScope, _: &mut Cx<'_, Self>) -> Rebuild {
-        w.ui.draft
-            .slash()
-            .dismiss_outside_press(press, w.ui.composer.text());
-        Rebuild::No
-    }
-
-    fn build(&self, w: &DismissScope, cx: &mut Cx<'_, Self>) -> AnyWidget {
-        let tracker = MouseTracker::of(cx);
-        Listener::new()
-            .behavior(HitTestBehavior::Translucent)
-            .on_pointer_down(
-                cx.map(move |_: PointerEvent| tracker.as_ref().map_or(0, MouseTracker::presses)),
-            )
-            .child(w.child.clone())
-            .into()
-    }
 }
 
 /// Mounts the slash command options view as a column child inside `ComposerBox`: zero height when
@@ -163,7 +109,6 @@ enum Msg {
     Changed,
     Pick(usize),
     Scroll(i32),
-    InsideDown(u64),
 }
 
 #[derive(Default)]
@@ -233,9 +178,6 @@ impl State for SlashOptionsState {
                     }
                 }
             }
-            Msg::InsideDown(press) => {
-                slash.note_inside_press(press);
-            }
         }
         Rebuild::No
     }
@@ -247,10 +189,6 @@ impl State for SlashOptionsState {
         }
         let max_rows_cap = w.max_rows;
         let on_scroll = cx.map(|e: PointerEvent| Msg::Scroll(e.scroll_y()));
-        let tracker = MouseTracker::of(cx);
-        let on_inside_down = cx.map(move |_: PointerEvent| {
-            Msg::InsideDown(tracker.as_ref().map_or(0, MouseTracker::presses))
-        });
 
         let visible_start = shown.scroll_top.min(shown.items.len());
         let visible_end = (visible_start + MAX_POPUP_ROWS).min(shown.items.len());
@@ -273,7 +211,6 @@ impl State for SlashOptionsState {
             .behavior(HitTestBehavior::Opaque)
             .scroll_axis(Axis::Vertical)
             .on_scroll(on_scroll)
-            .on_pointer_down(on_inside_down)
             .child(body)
             .into()
     }

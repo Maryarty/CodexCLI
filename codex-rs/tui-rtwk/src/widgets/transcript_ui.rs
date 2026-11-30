@@ -59,6 +59,28 @@ impl PartialEq for QuestionsHold {
     }
 }
 
+impl QuestionsHold {
+    /// The editor of the waiting questions is open.
+    pub fn is_open(&self) -> bool {
+        self.0.open.get()
+    }
+
+    /// Opens or closes the editor; whether it was open.
+    pub fn set_open(&self, open: bool) -> bool {
+        self.0.open.replace(open)
+    }
+
+    /// An answer went out from the editor: the next accepted submit is not the composer's.
+    pub fn mark_answered(&self, answered: bool) {
+        self.0.answered.set(answered);
+    }
+
+    /// Whether the submit the model accepted was an answer (and forget it).
+    pub fn take_answered(&self) -> bool {
+        self.0.answered.replace(false)
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct QuestionsInner {
     pub(crate) open: Cell<bool>,

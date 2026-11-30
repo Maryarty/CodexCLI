@@ -8,20 +8,19 @@
 //! `UnmatchedKeys::Replay`:
 //!
 //! - [`editor_shortcuts`] on `Composer`: prefixes that only start editor chords (1 s timeout).
-//! - [`leader_shortcuts`] on `SessionPage`: prefixes that start any leader chord (no timeout),
+//! - [`leader_layer`] on the session page: prefixes that start any leader chord (no timeout),
 //!   carrying any editor chords that share that prefix first, then the leader chords, then
 //!   `<prefix> escape` and `<prefix> <prefix>` to cancel.
 //!
-//! `ChordGuide` (`chord_guide.rs`) reads `FocusManagerKeys::active_keys()` directly and downcasts
-//! the `Binding::Intent` payloads of the holding layer — no `ComposerDraft.chord` state exists.
-
-use std::collections::HashSet;
-use std::rc::Rc;
+//! A leader chord is bound straight to the page's intent (`pages/session/intents.rs`) and the
+//! page's `Actions` do it; its guide row is the binding's hint. `ChordGuide` (`chord_guide.rs`)
+//! reads `FocusManagerKeys::active_keys()` directly — no `ComposerDraft.chord` state exists.
 
 use rtwk::focus::{
     Action, ActionCx, Actions, AnyIntent, Intent, KeyCombo, KeyPress, Shortcuts, UnmatchedKeys,
 };
 use rtwk::{AnyWidget, Handler};
+use std::collections::HashSet;
 
 use codex_tui_core::keymap::actions::{
     CHAT_OPEN_PRESETS, GLOBAL_CHANGE_HOST, GLOBAL_OPEN_TRANSCRIPT, GLOBAL_SELECT_TRANSCRIPT,
@@ -30,10 +29,14 @@ use codex_tui_core::keymap::actions::{
 use codex_tui_core::keymap::{ActionId, Binding, Keymap, Stroke};
 
 use crate::keymap::{combo_of, first_of_each, name_of_binding, stroke_label};
+use crate::pages::session::chat_keys::ChatKey;
+use crate::pages::session::intents::{
+    BrowseIntent, ChangeHostIntent, ChatKeyIntent, PresetsIntent, WorkspaceIntent,
+};
+use crate::pages::session::live::browse::Browse;
 use crate::pages::session::side_pane;
+use crate::sheets::select::hud::Step as PresetStep;
 use crate::widgets::composer_draft::{ComposerDraft, KEY_CHORD_TIMEOUT};
-use crate::widgets::finder::Mode as FindMode;
-use crate::widgets::thread_ui::{Input, ThreadUi};
 
 use super::editing::{EDITS, Edit};
 use super::vim;
@@ -41,14 +44,25 @@ use super::vim;
 /// Label of `global.change_host` in the chord guide (`action_label`).
 const CHANGE_HOST_LABEL: &str = "Change Where to Run";
 
-/// Leader-layer actions in oracle guide order (`leader_defaults::register`).
-const LEADER_SPEC: [(ActionId, LeaderTarget); 6] = [
-    (GLOBAL_CHANGE_HOST, LeaderTarget::ChangeHost),
-    (GLOBAL_SELECT_TRANSCRIPT, LeaderTarget::SelectTranscript),
-    (CHAT_OPEN_PRESETS, LeaderTarget::OpenPresets),
-    (VOICE_TOGGLE_VOICE_MUTE, LeaderTarget::VoiceMute),
-    (PAGER_CLOSE_TRANSCRIPT, LeaderTarget::CloseTranscript),
-    (GLOBAL_OPEN_TRANSCRIPT, LeaderTarget::OpenTranscript),
+/// Leader-layer actions in oracle guide order (`leader_defaults::register`), each with the intent
+/// its chord raises.
+const LEADER_SPEC: [(ActionId, fn() -> AnyIntent); 6] = [
+    (GLOBAL_CHANGE_HOST, || AnyIntent::new(ChangeHostIntent)),
+    (GLOBAL_SELECT_TRANSCRIPT, || {
+        AnyIntent::new(ChatKeyIntent(ChatKey::Select))
+    }),
+    (CHAT_OPEN_PRESETS, || {
+        AnyIntent::new(PresetsIntent(PresetStep::Open))
+    }),
+    (VOICE_TOGGLE_VOICE_MUTE, || {
+        AnyIntent::new(ChatKeyIntent(ChatKey::VoiceMute))
+    }),
+    (PAGER_CLOSE_TRANSCRIPT, || {
+        AnyIntent::new(ChatKeyIntent(ChatKey::CloseTranscript))
+    }),
+    (GLOBAL_OPEN_TRANSCRIPT, || {
+        AnyIntent::new(BrowseIntent(Browse::Details))
+    }),
 ];
 
 /// An editor chord completed on the composer (`f12 e` → `Edit::LineEnd`).
@@ -68,33 +82,12 @@ pub struct CancelEditorChordIntent;
 
 impl Intent for CancelEditorChordIntent {}
 
-/// Which page-level leader action a completed leader chord invokes.
-#[derive(Clone, Debug, PartialEq)]
-pub enum LeaderTarget {
-    ChangeHost,
-    SelectTranscript,
-    OpenPresets,
-    VoiceMute,
-    CloseTranscript,
-    OpenTranscript,
-    Workspace(side_pane::Msg),
-}
-
-/// A leader chord completed on the session page (`ctrl+x p` → `OpenPresets`).
-#[derive(Clone, Debug, PartialEq)]
-pub struct LeaderChordIntent {
-    pub target: LeaderTarget,
-    pub prefix_label: String,
-    pub key_label: String,
-    pub action_label: String,
-}
-
-impl Intent for LeaderChordIntent {}
-
-/// Cancels a held persistent leader chord (`<prefix> escape` or `<prefix> <prefix>`).
+/// Cancels a held persistent leader chord (`<prefix> escape` or `<prefix> <prefix>`). The prefix
+/// is named for the guide's title (empty: a workspace prefix, which has no guide).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CancelLeaderChordIntent {
     pub prefix: KeyCombo,
+    pub prefix_label: String,
 }
 
 impl Intent for CancelLeaderChordIntent {}
@@ -146,151 +139,35 @@ impl Action<CancelEditorChordIntent> for CancelEditorChordAction {
     fn invoke(&self, _intent: &CancelEditorChordIntent, _cx: &mut ActionCx<'_>) {}
 }
 
-/// Live gates checked by [`LeaderChordAction`] and [`CancelLeaderChordAction`].
-#[derive(Clone)]
-pub struct LeaderGates {
-    pub ui: Rc<ThreadUi>,
-    pub keymap: Rc<Keymap>,
-    /// Backend control (`Local  ⌃x b to cycle`) is visible (`ChangeHost` enabled).
-    pub control: bool,
-    /// A voice control owns mute (`VoiceMute` enabled).
-    pub voice_controls: bool,
-    /// Docked workspace pane is active.
-    pub workspace: bool,
-    /// This pane is the focused pane.
-    pub focused: bool,
-    /// Startup gate is provisional: only editor chords work, not page leader actions.
-    pub provisional: bool,
-    /// The composer itself is mounted (not forking, read-only, provider-locked or question editor).
-    pub composer_active: bool,
-}
-
-impl LeaderGates {
-    fn blocked(&self) -> bool {
-        self.ui.draft.searching() || self.ui.find.mode() == FindMode::Editing
-    }
-
-    fn may_close(&self) -> bool {
-        self.ui.modes.detailed()
-            && !self.ui.modes.browsing()
-            && !self.ui.find.active()
-            && self.ui.modes.input() == Input::Plain
-            && !self.ui.selection.held()
-            && !self.ui.select.active()
-            && !self.ui.select.extending()
-            && !self.ui.activity.focused()
-            && !self.ui.copy.active()
-    }
-
-    fn target_enabled(&self, target: &LeaderTarget) -> bool {
-        if self.blocked() {
-            return false;
-        }
-        match target {
-            LeaderTarget::ChangeHost => self.control && !self.provisional && self.composer_active,
-            LeaderTarget::SelectTranscript | LeaderTarget::OpenPresets => {
-                !self.provisional && self.composer_active
-            }
-            LeaderTarget::VoiceMute => self.voice_controls && !self.provisional,
-            LeaderTarget::CloseTranscript => self.may_close() && !self.provisional,
-            LeaderTarget::OpenTranscript => self.ui.modes.browsing() && !self.provisional,
-            LeaderTarget::Workspace(_) => self.workspace && self.focused && !self.provisional,
-        }
-    }
-
-    /// Whether any real chord (leader or editor) on `prefix` is enabled right now.
-    fn prefix_has_active_chord(&self, prefix: KeyCombo) -> bool {
-        if self.blocked() {
-            return false;
-        }
-        let editor_ready = self.composer_active && {
-            let mode = vim::mode(&self.ui.draft);
-            !mode.normal && !mode.searching
-        };
-        if editor_ready
-            && EDITS.iter().any(|(_, id)| {
-                action_chords(&self.keymap, *id)
-                    .into_iter()
-                    .any(|(p, _)| p == prefix)
-            })
-        {
-            return true;
-        }
-        if LEADER_SPEC.iter().any(|(id, target)| {
-            self.target_enabled(target)
-                && action_chords(&self.keymap, *id)
-                    .into_iter()
-                    .any(|(p, _)| p == prefix)
-        }) {
-            return true;
-        }
-        if self.workspace
-            && self.focused
-            && !self.provisional
-            && side_pane::chords(&self.keymap)
-                .into_iter()
-                .any(|(p, _, _)| p == prefix)
-        {
-            return true;
-        }
-        false
-    }
-}
-
-/// `Action<LeaderChordIntent>` on `SessionPage`.
-pub struct LeaderChordAction {
-    pub gates: LeaderGates,
-    pub on_invoke: Handler<LeaderTarget>,
-}
-
-impl Action<LeaderChordIntent> for LeaderChordAction {
-    fn is_enabled(&self, intent: &LeaderChordIntent) -> bool {
-        self.gates.target_enabled(&intent.target)
-    }
-
-    fn invoke(&self, intent: &LeaderChordIntent, cx: &mut ActionCx<'_>) {
-        cx.emit(&self.on_invoke, intent.target.clone());
-    }
-}
-
-/// `Action<CancelLeaderChordIntent>` on `SessionPage`.
-pub struct CancelLeaderChordAction {
-    pub gates: LeaderGates,
-}
+/// `Action<CancelLeaderChordIntent>` on the session page: `<prefix> escape` and `<prefix> <prefix>`
+/// end the held leader sequence and take the key.
+pub struct CancelLeaderChordAction;
 
 impl Action<CancelLeaderChordIntent> for CancelLeaderChordAction {
-    fn is_enabled(&self, intent: &CancelLeaderChordIntent) -> bool {
-        self.gates.prefix_has_active_chord(intent.prefix)
+    fn is_enabled(&self, _intent: &CancelLeaderChordIntent) -> bool {
+        true
     }
 
     fn invoke(&self, _intent: &CancelLeaderChordIntent, _cx: &mut ActionCx<'_>) {}
 }
 
-/// Wraps `child` in `SessionPage`'s persistent leader `Actions` + `Shortcuts` layer
-/// (`sequence_timeout(None)`, `UnmatchedKeys::Replay`).
-pub fn leader_layer(
-    gates: LeaderGates,
-    on_invoke: Handler<LeaderTarget>,
-    child: AnyWidget,
-) -> AnyWidget {
-    let keymap = gates.keymap.clone();
-    let workspace = gates.workspace;
-    let pairs = leader_shortcut_pairs(&keymap, workspace);
+/// Wraps `child` in the session page's persistent leader `Actions` + `Shortcuts` layer
+/// (`sequence_timeout(None)`, `UnmatchedKeys::Replay`): each chord raises its intent for the
+/// page's actions, and the guide names it by its hint.
+pub fn leader_layer(keymap: &Keymap, workspace: bool, child: AnyWidget) -> AnyWidget {
+    let (pairs, hints) = leader_shortcut_pairs(keymap, workspace);
     let shortcuts: AnyWidget = if pairs.is_empty() {
         child
     } else {
         Shortcuts::new(pairs, child)
+            .hints(hints)
             .sequence_timeout(None)
             .unmatched(UnmatchedKeys::Replay)
             .debug_label("session-leader-chords")
             .into()
     };
     Actions::new(shortcuts)
-        .action(LeaderChordAction {
-            gates: gates.clone(),
-            on_invoke,
-        })
-        .action(CancelLeaderChordAction { gates })
+        .action(CancelLeaderChordAction)
         .into()
 }
 
@@ -361,18 +238,26 @@ fn leader_prefixes(keymap: &Keymap, workspace: bool) -> HashSet<KeyCombo> {
     set
 }
 
-fn leader_shortcut_pairs(keymap: &Keymap, workspace: bool) -> Vec<(String, AnyIntent)> {
+/// The leader layer's bindings and the hints (the guide's rows) of those that have one.
+type LeaderBindings = (Vec<(String, AnyIntent)>, Vec<(String, String)>);
+
+fn leader_shortcut_pairs(
+    keymap: &Keymap,
+    workspace: bool,
+) -> LeaderBindings {
     let prefixes = leader_prefixes(keymap, workspace);
     if prefixes.is_empty() {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     }
-    let mut pairs: Vec<(String, AnyIntent)> = Vec::new();
-    let mut cancel_prefixes: Vec<(KeyCombo, String)> = Vec::new();
+    // (name, (intent, hint))
+    let mut pairs: Vec<(String, (AnyIntent, Option<String>))> = Vec::new();
+    // each leader prefix once: its combo, its name and its label in the guide's title
+    let mut cancel_prefixes: Vec<(KeyCombo, String, String)> = Vec::new();
     let mut record_prefix = |combo: KeyCombo, stroke: &Stroke| {
-        if !cancel_prefixes.iter().any(|(c, _)| *c == combo)
+        if !cancel_prefixes.iter().any(|(c, ..)| *c == combo)
             && let Some(name) = name_of_binding(&Binding::Single(*stroke))
         {
-            cancel_prefixes.push((combo, name));
+            cancel_prefixes.push((combo, name, stroke_label(stroke)));
         }
     };
     // Editor chords sharing a leader prefix come FIRST so their guide rows precede the leader's
@@ -394,19 +279,22 @@ fn leader_shortcut_pairs(keymap: &Keymap, workspace: bool) -> Vec<(String, AnyIn
             record_prefix(prefix_combo, &prefix);
             pairs.push((
                 seq,
-                AnyIntent::new(EditorChordIntent {
-                    edit,
-                    prefix_label: stroke_label(&prefix),
-                    key_label: stroke_label(&completion),
-                    action_label: action_title(id.name),
-                }),
+                (
+                    AnyIntent::new(EditorChordIntent {
+                        edit,
+                        prefix_label: stroke_label(&prefix),
+                        key_label: stroke_label(&completion),
+                        action_label: action_title(id.name),
+                    }),
+                    None,
+                ),
             ));
         }
     }
     // Leader chords in oracle registration order.
-    for (id, target) in LEADER_SPEC {
+    for (id, intent) in LEADER_SPEC {
         for binding in keymap.bindings(id) {
-            let Binding::Chord { prefix, completion } = binding else {
+            let Binding::Chord { prefix, .. } = binding else {
                 continue;
             };
             let Some(prefix_combo) = combo_of(&prefix) else {
@@ -421,53 +309,51 @@ fn leader_shortcut_pairs(keymap: &Keymap, workspace: bool) -> Vec<(String, AnyIn
             } else {
                 action_title(id.name)
             };
-            pairs.push((
-                seq,
-                AnyIntent::new(LeaderChordIntent {
-                    target: target.clone(),
-                    prefix_label: stroke_label(&prefix),
-                    key_label: stroke_label(&completion),
-                    action_label,
-                }),
-            ));
+            pairs.push((seq, (intent(), Some(action_label))));
         }
     }
+    let mut workspace_prefixes: Vec<(KeyCombo, String)> = Vec::new();
     if workspace {
         for (prefix_combo, completion_combo, msg) in side_pane::chords(keymap) {
             let seq = format!("{prefix_combo} {completion_combo}");
-            if !cancel_prefixes.iter().any(|(c, _)| *c == prefix_combo) {
-                cancel_prefixes.push((prefix_combo, prefix_combo.to_string()));
-            }
-            pairs.push((
-                seq,
-                AnyIntent::new(LeaderChordIntent {
-                    target: LeaderTarget::Workspace(msg),
-                    prefix_label: prefix_combo.to_string(),
-                    key_label: completion_combo.to_string(),
-                    action_label: String::new(),
-                }),
-            ));
+            workspace_prefixes.push((prefix_combo, prefix_combo.to_string()));
+            pairs.push((seq, (AnyIntent::new(WorkspaceIntent(msg)), None)));
         }
     }
     // Esc or pressing the leader prefix a second time cancels the held leader sequence.
     let esc_names = fixed_escape_names();
-    for (prefix_combo, prefix_name) in cancel_prefixes {
-        for esc in &esc_names {
-            pairs.push((
-                format!("{prefix_name} {esc}"),
-                AnyIntent::new(CancelLeaderChordIntent {
-                    prefix: prefix_combo,
-                }),
-            ));
+    let cancels = cancel_prefixes.into_iter().chain(
+        workspace_prefixes
+            .into_iter()
+            .map(|(combo, name)| (combo, name, String::new())),
+    );
+    let mut cancelled: Vec<KeyCombo> = Vec::new();
+    for (prefix_combo, prefix_name, prefix_label) in cancels {
+        if cancelled.contains(&prefix_combo) {
+            continue;
         }
-        pairs.push((
-            format!("{prefix_name} {prefix_name}"),
+        cancelled.push(prefix_combo);
+        let cancel = || {
             AnyIntent::new(CancelLeaderChordIntent {
                 prefix: prefix_combo,
-            }),
-        ));
+                prefix_label: prefix_label.clone(),
+            })
+        };
+        for esc in &esc_names {
+            pairs.push((format!("{prefix_name} {esc}"), (cancel(), None)));
+        }
+        pairs.push((format!("{prefix_name} {prefix_name}"), (cancel(), None)));
     }
-    first_of_each(pairs)
+    let kept = first_of_each(pairs);
+    let hints = kept
+        .iter()
+        .filter_map(|(name, (_, hint))| Some((name.clone(), hint.clone()?)))
+        .collect();
+    let pairs = kept
+        .into_iter()
+        .map(|(name, (intent, _))| (name, intent))
+        .collect();
+    (pairs, hints)
 }
 
 fn timed_editor_shortcut_pairs(keymap: &Keymap, workspace: bool) -> Vec<(String, AnyIntent)> {

@@ -11,19 +11,28 @@
 
 use rtwk::focus::KeyPress;
 use rtwk::gestures::GestureDetector;
+use rtwk::gestures::PointerEvent;
 use rtwk::layout::{
     BoxWidget, Column, CrossAxisAlignment, EdgeInsets, Expanded, MainAxisSize, Padding, Row, Wrap,
 };
 use rtwk::style::Span;
 use rtwk::widgets::Text;
-use rtwk::{AnyWidget, Cx};
+use rtwk::{AnyWidget, Cx, Handler};
 
 use codex_tui_core::keymap::{Keymap, fixed};
 
 use crate::app::theme::Tokens;
 use crate::keymap::presses;
-use crate::pages::session::session_page::{ChatMsg, ChatState};
 use crate::pages::session::strings::Strings;
+
+/// What a key or a tap of the notice asks for: `c` continues in a new chat, `n` starts fresh,
+/// the third opens the chats to resume.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LockKey {
+    Continue,
+    New,
+    Others,
+}
 
 /// Why the server refused the chat: the failure's kind and the ids of the
 /// providers it names.
@@ -69,8 +78,8 @@ impl Lock {
 }
 
 /// The panel: the lock, the title and the words (`ProviderErrorNotice::as_renderable`).
-pub(in crate::pages::session) fn notice(
-    cx: &mut Cx<'_, ChatState>,
+pub(in crate::pages::session) fn notice<S>(
+    cx: &mut Cx<'_, S>,
     strings: &'static Strings,
     tokens: &Tokens,
     lock: &Lock,
@@ -100,12 +109,13 @@ pub(in crate::pages::session) fn notice(
         .into()
 }
 
-/// The actions under the panel, each a hint that is also a tap target.
+/// The actions under the panel, each a hint that is also a tap target (`tap` makes the handler
+/// of one key's tap).
 pub(in crate::pages::session) fn footer(
-    cx: &mut Cx<'_, ChatState>,
     strings: &'static Strings,
     tokens: &Tokens,
     can_continue: bool,
+    tap: impl Fn(LockKey) -> Handler<PointerEvent>,
 ) -> AnyWidget {
     let (key_style, dim) = (tokens.bold(), tokens.dim());
     let mut entries = Vec::new();
@@ -113,21 +123,17 @@ pub(in crate::pages::session) fn footer(
         entries.push((
             strings.provider_continue_key,
             strings.provider_continue,
-            ChatMsg::ProviderContinue,
+            LockKey::Continue,
         ));
     }
-    entries.push((
-        strings.provider_new_key,
-        strings.provider_new,
-        ChatMsg::ProviderNew,
-    ));
+    entries.push((strings.provider_new_key, strings.provider_new, LockKey::New));
     entries.push((
         strings.provider_other_key,
         strings.provider_other,
-        ChatMsg::ProviderOthers,
+        LockKey::Others,
     ));
     let mut hints = Wrap::new().spacing(1).run_spacing(0);
-    for (index, (key, label, msg)) in entries.into_iter().enumerate() {
+    for (index, (key, label, lock)) in entries.into_iter().enumerate() {
         let mut spans = Vec::new();
         if index > 0 {
             spans.push(Span::styled(strings.provider_separator, dim.clone()));
@@ -137,7 +143,7 @@ pub(in crate::pages::session) fn footer(
         hints = hints.child(
             GestureDetector::new()
                 .child(Text::rich(spans))
-                .on_tap(cx.map(move |_| msg.clone())),
+                .on_tap(tap(lock)),
         );
     }
     Padding::new(EdgeInsets::only(2, 0, 0, 0), hints).into()
@@ -148,17 +154,13 @@ pub(in crate::pages::session) fn footer(
 pub(in crate::pages::session) fn keys(
     keymap: &Keymap,
     can_continue: bool,
-) -> Vec<(KeyPress, ChatMsg)> {
-    let mut actions = vec![(fixed::PROVIDER_NEW, ChatMsg::ProviderNew)];
+) -> Vec<(KeyPress, LockKey)> {
+    let mut actions = vec![(fixed::PROVIDER_NEW, LockKey::New)];
     if can_continue {
-        actions.push((fixed::PROVIDER_CONTINUE, ChatMsg::ProviderContinue));
+        actions.push((fixed::PROVIDER_CONTINUE, LockKey::Continue));
     }
     actions
         .into_iter()
-        .flat_map(|(id, msg)| {
-            presses(keymap, id)
-                .into_iter()
-                .map(move |key| (key, msg.clone()))
-        })
+        .flat_map(|(id, lock)| presses(keymap, id).into_iter().map(move |key| (key, lock)))
         .collect()
 }

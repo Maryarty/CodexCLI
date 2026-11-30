@@ -378,7 +378,7 @@ impl StatelessWidget for StatusSlot {
                         .or_else(|| {
                             run.safety_wait.then(|| {
                                 chat::StatusDetails::preserved(
-                                    super::session_page::safety::WAITING,
+                                    super::footer::safety::WAITING,
                                     chat::STATUS_DETAILS_MAX_LINES,
                                 )
                             })

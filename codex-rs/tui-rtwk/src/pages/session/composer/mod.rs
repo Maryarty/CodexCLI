@@ -12,14 +12,14 @@ use std::rc::Rc;
 
 use rtwk::binding::AppBinding;
 use rtwk::editing::{EditingKeys, TextArea};
-use rtwk::focus::FocusNode;
+use rtwk::focus::{Actions, AnyIntent, FocusNode};
 use rtwk::foundation::{Listenable, VoidCallback};
 use rtwk::gestures::IgnorePointer;
 use rtwk::layout::{
     BoxConstraints, Column, ConstrainedBox, CrossAxisAlignment, EdgeInsets, Expanded, Flexible,
     MainAxisSize, Padding, Row, SizedBox, UNBOUNDED,
 };
-use rtwk::provider::{read, select, watch};
+use rtwk::provider::{Provider, read, select, watch};
 use rtwk::style::{Attrs, Style};
 use rtwk::widgets::Text;
 use rtwk::{AnyWidget, Cx, Handler, State, StatefulWidget, impl_widget};
@@ -28,6 +28,7 @@ use rtwk_core::presenter::CursorShape;
 use codex_tui_core::app::facts::TuiSettings;
 use codex_tui_core::app::{ConnectionState, SessionSlice};
 use codex_tui_core::data::history::Lookup;
+use codex_tui_core::features::FeatureStates;
 use codex_tui_core::ids::BackendId;
 use codex_tui_core::kit::paste_burst::PasteBurst;
 use codex_tui_core::screens::composer;
@@ -41,9 +42,11 @@ use crate::app::theme;
 use crate::app::view::Hs;
 use crate::l10n::strings as l10n;
 use crate::pages::session::actions::prompt;
+use crate::pages::session::banners::BannerGate;
 use crate::pages::session::footer::{Aura, Flash, Prompt, Tone};
 use crate::pages::session::popup;
 use crate::pages::session::strings as chat_strings;
+use crate::pages::session::transcript::mode_keys;
 use crate::widgets::thread_ui::ThreadUi;
 
 pub mod alone;
@@ -52,6 +55,7 @@ pub mod burst;
 pub mod chord_guide;
 pub mod chords;
 pub mod draft_keys;
+pub mod edges;
 pub mod editing;
 pub mod footer;
 pub(super) mod images;
@@ -334,11 +338,6 @@ pub struct Composer {
     /// Input is off (`set_input_enabled(false, ..)`): the draft stays, takes no key, shows no
     /// caret and draws this placeholder in its place.
     off: Option<Placeholder>,
-    /// Draft-level keys (`DraftKeys`: `?`, `←`, `Ctrl+D`, banner digits/Esc, `EditQueued`,
-    /// PageUp/Down, Ctrl+Home/End, Enter repeat), mounted in the session page.
-    draft_keys: Option<draft_keys::DraftKeysConfig>,
-    /// The transcript's mode layers (`transcript::mode_keys`), mounted nearest the field.
-    mode_keys: Option<crate::pages::session::transcript::mode_keys::ModeKeysConfig>,
     /// Whether this composer sits inside a docked workspace (so editor-chord partitioning knows
     /// workspace leader prefixes).
     workspace: bool,
@@ -390,8 +389,6 @@ impl PartialEq for Composer {
             && self.history_field == other.history_field
             && self.passive == other.passive
             && self.off == other.off
-            && self.draft_keys == other.draft_keys
-            && self.mode_keys == other.mode_keys
             && self.workspace == other.workspace
     }
 }
@@ -416,8 +413,6 @@ impl Composer {
             history_field: false,
             passive: false,
             off: None,
-            draft_keys: None,
-            mode_keys: None,
             workspace: false,
         }
     }
@@ -441,8 +436,6 @@ impl Composer {
             history_field: false,
             passive: false,
             off: None,
-            draft_keys: None,
-            mode_keys: None,
             workspace: false,
         }
     }
@@ -516,23 +509,6 @@ impl Composer {
     #[must_use]
     pub fn queueing(mut self, running: bool) -> Composer {
         self.queueing = running;
-        self
-    }
-
-    /// Mounts the session page's `DraftKeys` layer nearest to `TextArea`.
-    #[must_use]
-    pub(crate) fn draft_keys(mut self, config: draft_keys::DraftKeysConfig) -> Composer {
-        self.draft_keys = Some(config);
-        self
-    }
-
-    /// Mounts the transcript's mode layers nearest to `TextArea` (they come before the draft's keys).
-    #[must_use]
-    pub(crate) fn mode_keys(
-        mut self,
-        config: crate::pages::session::transcript::mode_keys::ModeKeysConfig,
-    ) -> Composer {
-        self.mode_keys = Some(config);
         self
     }
 
@@ -612,16 +588,13 @@ pub enum ComposerMsg {
     Completed(Rc<str>),
     /// The text or the caret changed: the popup asks for its rows again.
     Refresh,
-    /// The view was built while the slash popup is open: re-check rows against updated states.
-    SyncSlash,
     /// The popup's highlight moved: draw it again.
     Redraw,
     /// An editor chord completed via rtwk `Shortcuts`/`Actions`.
     EditorChord(editing::Edit),
-    /// A draft-level key action raised by `DraftKeys`.
-    Draft(draft_keys::DraftAction),
-    /// A key of a transcript mode that needs the page.
-    Mode(crate::pages::session::transcript::mode_keys::ModeOut),
+    /// A key of the draft or of a transcript mode that is the page's to do: the intent goes to the
+    /// `Actions` above the composer.
+    Raise(AnyIntent),
     /// A global editing shortcut also handled by the history query field.
     BeforeSearch(BeforeSearch),
     /// A key changed the Vim mode: the page's footer names it.
@@ -772,6 +745,17 @@ struct Drawn {
     slash: popup::Slash,
 }
 
+/// What the composer draws of the app's states, selected (it wakes when this changes).
+fn drawn(cx: &mut Cx<'_, ComposerState>) -> Drawn {
+    let thread = read::<ThreadModel, _>(cx);
+    let model = thread.screen_slots().chat.model.clone();
+    let daybreak = popup::Thread::of(&thread, &read::<TuiSettings, _>(cx));
+    select::<ScreenStates, Drawn, _>(cx, move |states| Drawn {
+        popovers: Rc::new(states.popovers.clone()),
+        slash: popup::slash(states, model.as_deref(), &daybreak),
+    })
+}
+
 impl ComposerState {
     /// Why this composer is restricted now: the page's reason, or the lost
     /// connection of the thread's backend (`reconnect.offline`: reconnecting
@@ -846,6 +830,15 @@ impl State for ComposerState {
         self.listen(&w.ui, tell);
         if !w.bare && w.plain.is_none() && !w.ui.composer.text().is_empty() {
             cx.local_sender()(ComposerMsg::Refresh);
+        }
+    }
+
+    /// The slash commands' availability or tiers changed under an open popup: its rows again.
+    fn did_change_dependencies(&mut self, w: &Composer, cx: &mut Cx<'_, Self>) {
+        if w.ui.draft.slash().is_open() {
+            let table = chat_strings::of(cx);
+            let Drawn { popovers, slash } = drawn(cx);
+            self.refresh(w, &popovers, &slash, table);
         }
     }
 
@@ -1004,15 +997,6 @@ impl State for ComposerState {
                     rtwk::Rebuild::No
                 };
             }
-            ComposerMsg::SyncSlash => {
-                let states = read::<ScreenStates, _>(cx);
-                let table = chat_strings::of(cx);
-                let thread = read::<ThreadModel, _>(cx);
-                let model = thread.screen_slots().chat.model.clone();
-                let daybreak = popup::Thread::of(&thread, &read::<TuiSettings, _>(cx));
-                let slash = popup::slash(&states, model.as_deref(), &daybreak);
-                self.refresh(w, &states.popovers, &slash, table);
-            }
             ComposerMsg::EditorChord(edit) => {
                 let states = read::<ScreenStates, _>(cx);
                 let thread = read::<ThreadModel, _>(cx).id().clone();
@@ -1044,15 +1028,8 @@ impl State for ComposerState {
                     return rtwk::Rebuild::Yes;
                 }
             }
-            ComposerMsg::Draft(action) => {
-                if let Some(config) = &w.draft_keys {
-                    cx.emit(&config.on_action, action);
-                }
-            }
-            ComposerMsg::Mode(out) => {
-                if let Some(config) = &w.mode_keys {
-                    cx.emit(&config.on_out, out);
-                }
+            ComposerMsg::Raise(intent) => {
+                Actions::maybe_invoke(cx, &intent);
             }
             ComposerMsg::Redraw => {
                 // a Vim `/` query may have opened: no mention popup meanwhile
@@ -1255,13 +1232,7 @@ impl State for ComposerState {
         }
         // the slice of the app's states the composer draws: what the popups list and the host
         // answered (the file, the clipboard's image), the slash popup's commands
-        let thread = read::<ThreadModel, _>(cx);
-        let model = thread.screen_slots().chat.model.clone();
-        let daybreak = popup::Thread::of(&thread, &read::<TuiSettings, _>(cx));
-        let Drawn { popovers, .. } = select::<ScreenStates, Drawn, _>(cx, move |states| Drawn {
-            popovers: Rc::new(states.popovers.clone()),
-            slash: popup::slash(states, model.as_deref(), &daybreak),
-        });
+        let Drawn { popovers, .. } = drawn(cx);
         let table = strings::of(cx);
         if w.ui.draft.history_waiting() {
             // a read the history waits for may be in the store now
@@ -1270,10 +1241,6 @@ impl State for ComposerState {
         if w.ui.draft.mentions().is_open() {
             // the mentions or the file matches may have changed under it
             cx.local_sender()(ComposerMsg::SyncMentions);
-        }
-        if w.ui.draft.slash().is_open() {
-            // slash command availability/tiers may have changed under it
-            cx.local_sender()(ComposerMsg::SyncSlash);
         }
         let thread = read::<ThreadModel, _>(cx).id().clone();
         if w.ui
@@ -1322,36 +1289,51 @@ impl State for ComposerState {
         let owner = w.plain.as_ref().and_then(|look| look.keys.clone());
         let on_chord = cx.map(ComposerMsg::EditorChord);
         let chord_active = !w.passive && w.off.is_none();
+        // the page's keys (the draft's and the transcript modes') are mounted when the chat page
+        // above provides its banner gate; what they ask for goes up as an intent
+        let paged = !w.bare
+            && w.plain.is_none()
+            && w.node.is_some()
+            && Provider::<BannerGate>::maybe_of(cx, false).is_some();
+        let (running, edit_queued) = if paged {
+            let id = data.thread.clone();
+            let (running, queued) = select::<ThreadModel, (bool, bool), _>(cx, |thread| {
+                (
+                    thread.task_running(),
+                    !thread.queue().is_empty() || !thread.rejected_steers().is_empty(),
+                )
+            });
+            let asking = select::<FeatureStates, bool, _>(cx, move |features| {
+                !features.async_questions.of(&id).is_empty()
+            });
+            (running, queued || asking)
+        } else {
+            (false, false)
+        };
         let tell_draft = cx.local_sender();
+        let raise: Rc<dyn Fn(AnyIntent)> =
+            Rc::new(move |intent| tell_draft(ComposerMsg::Raise(intent)));
         let wrap_keys = |cx: &mut Cx<'_, Self>, child: AnyWidget| -> AnyWidget {
             // Order of `EditingKeys` is nearest-first: `DraftKeys` sits innermost so draft keys
             // run before Codex editing and the field, then Codex editing, then timed editor chords.
-            let child = match &w.mode_keys {
-                Some(config) => {
-                    let forward = tell_draft.clone();
-                    crate::pages::session::transcript::mode_keys::install(
-                        &w.ui,
-                        &keymap,
-                        config.presets.clone(),
-                        Rc::new(move |out| forward(ComposerMsg::Mode(out))),
-                        child,
-                    )
-                }
-                None => child,
+            let child = if paged {
+                mode_keys::install(cx, &w.ui, &keymap, w.workspace, raise.clone(), child)
+            } else {
+                child
             };
-            let inner = match (&w.draft_keys, &w.node) {
-                (Some(config), Some(node)) => {
-                    let forward = tell_draft.clone();
-                    draft_keys::install(
-                        cx,
-                        &w.ui,
-                        node,
-                        &keymap,
-                        config,
-                        Rc::new(move |action| forward(ComposerMsg::Draft(action))),
-                        child,
-                    )
-                }
+            let inner = match &w.node {
+                Some(node) if paged => draft_keys::install(
+                    cx,
+                    &w.ui,
+                    node,
+                    &keymap,
+                    draft_keys::DraftKeysConfig {
+                        running,
+                        edit_queued,
+                    },
+                    raise.clone(),
+                    child,
+                ),
                 _ => child,
             };
             let codex_keys: AnyWidget = EditingKeys::new(

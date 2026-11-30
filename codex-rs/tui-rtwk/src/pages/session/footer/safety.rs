@@ -26,9 +26,8 @@ use codex_tui_core::threads::safety::{Domain, Offer, RetryOffer, Review, ReviewI
 use crate::app::{theme::Tokens, view::Hs};
 use crate::pages::session::{open::open, transcript::pager};
 use crate::widgets::options::{OptionStyles, Options, RichRow};
+use crate::widgets::thread_ui::ThreadUi;
 use crate::widgets::transcript_ui::DismissedRefusal;
-
-use super::{Chat, ChatState};
 
 #[path = "safety/strings.rs"]
 mod strings;
@@ -149,25 +148,14 @@ impl Surface {
     }
 }
 
-pub(super) fn slot(
-    w: &Chat,
-    state: &ChatState,
-    cx: &mut Cx<'_, ChatState>,
-    child: AnyWidget,
-) -> AnyWidget {
+pub(in crate::pages::session) fn slot(ui: &Rc<ThreadUi>, composer_focus: FocusNode, child: AnyWidget) -> AnyWidget {
     // The first thread inherits the provisional composer's controllers.
-    let key = Key::object(&w.ui);
-    let dismissed_refusal = w.ui.refusal.clone();
-    let w = w.clone();
-    let on_stop = cx.callback(move |state, ()| {
-        w.ui.draft.discard(&w.ui.composer);
-        state.close_editor();
-        state.sync_draft(&w);
-    });
+    let key = Key::object(ui);
+    let dismissed_refusal = ui.refusal.clone();
     AnyWidget::from(Slot {
         child,
-        on_stop,
-        composer_focus: state.node.clone(),
+        ui: ui.clone(),
+        composer_focus,
         dismissed_refusal,
     })
     .with_key(key)
@@ -176,7 +164,7 @@ pub(super) fn slot(
 #[derive(Clone, PartialEq)]
 struct Slot {
     child: AnyWidget,
-    on_stop: Handler<()>,
+    ui: Rc<ThreadUi>,
     composer_focus: FocusNode,
     dismissed_refusal: DismissedRefusal,
 }
@@ -463,9 +451,10 @@ impl State for SlotState {
         // Edit controllers and focus only after the old editor has left the tree.
         let first_stop = !self.stopped.replace(stopped) && stopped;
         if first_stop && let Some(binding) = AppBinding::maybe_of(cx) {
-            let on_stop = w.on_stop.clone();
-            binding.add_post_frame_callback(cx.callback_with(move |_, _, cx| {
-                cx.emit(&on_stop, ());
+            let ui = w.ui.clone();
+            binding.add_post_frame_callback(cx.callback_with(move |_, _, _| {
+                ui.draft.discard(&ui.composer);
+                ui.questions.0.open.set(false);
                 Rebuild::No
             }));
         }

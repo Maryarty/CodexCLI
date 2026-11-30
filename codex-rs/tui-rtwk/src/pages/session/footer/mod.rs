@@ -12,6 +12,7 @@ pub use flash::{Flash, Tone};
 mod indicators;
 mod slot;
 pub use slot::FooterSlot;
+pub(in crate::pages::session) mod safety;
 mod sparkle;
 pub use sparkle::Sparkle;
 mod status_rows;

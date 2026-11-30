@@ -179,7 +179,6 @@ struct SlashInner {
     scroll_top: usize,
     hidden_in: Option<Rc<str>>,
     queueing: bool,
-    inside_press: u64,
 }
 
 impl Default for Slash {
@@ -283,19 +282,6 @@ impl Slash {
             self.0.changed.notify_listeners();
         }
         changed
-    }
-
-    /// Records that pointer press `press` landed inside `SlashOptions`.
-    pub fn note_inside_press(&self, press: u64) {
-        self.0.inner.borrow_mut().inside_press = press;
-    }
-
-    /// Dismisses the popup when pointer press `press` landed outside `SlashOptions`.
-    pub fn dismiss_outside_press(&self, press: u64, text: Rc<str>) {
-        let inside = self.0.inner.borrow().inside_press;
-        if inside != press && self.is_open() {
-            self.hide(text);
-        }
     }
 
     /// Closes the popup until the text changes from `text`. Returns whether it was open.

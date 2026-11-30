@@ -23,7 +23,6 @@ use codex_tui_core::threads::naming::Step;
 use codex_tui_core::threads::{Ran, ThreadModel};
 
 use super::composer::queue;
-use super::session_page::ChatState;
 use super::strings;
 use crate::app::view::Hs;
 use crate::features::prompt::{Suggest, TextPrompt};
@@ -33,8 +32,8 @@ use crate::sheets::sheet_options;
 /// is told it. Without, the title is asked for and the dialog shows over the chat at the bottom
 /// like the oracle's pane. What the queue is told of the command: that it opened a dialog, or
 /// that it ran.
-pub(super) fn run(
-    cx: &mut Cx<'_, ChatState>,
+pub(super) fn run<S: 'static>(
+    cx: &mut Cx<'_, S>,
     hs: &Hs,
     thread: &ThreadModel,
     name: Option<String>,
@@ -47,7 +46,7 @@ pub(super) fn run(
             thread: id,
             existing: thread.name().unwrap_or_default().to_owned(),
         };
-        drop(show_dialog::<(), ChatState>(
+        drop(show_dialog::<(), S>(
             cx,
             move |_| dialog.clone().into(),
             sheet_options(),

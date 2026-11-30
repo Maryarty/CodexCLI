@@ -66,12 +66,57 @@ pub struct ThreadUi {
     pub refusal: DismissedRefusal,
     /// Async-questions editor open flag and saved drafts.
     pub questions: QuestionsHold,
+    /// What stands over the composer: nothing, the shortcut overlay (`?`) or the `/presets` menu.
+    pub overlay: OverlayController,
     /// Retained thread snapshot while Find highlights a live-tail match.
     pub held_find: HeldFind,
     /// Retained thread snapshot while select mode reads a running tool.
     pub selected_tool: SelectedTool,
     /// Retained thread snapshot while a native selection holds the live tail.
     pub selected_revision: SelectedRevision,
+}
+
+/// What the bottom pane shows over the composer (`FooterMode::ShortcutOverlay`, `quick_dial_menu`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Overlay {
+    #[default]
+    None,
+    Shortcuts,
+    Presets,
+}
+
+/// The overlay a thread's bottom pane shows, shared by the widgets that read it and the keys that
+/// change it; equal to its clones (by pointer).
+#[derive(Clone)]
+pub struct OverlayController(Rc<ValueNotifier<Overlay>>);
+
+impl Default for OverlayController {
+    fn default() -> Self {
+        OverlayController(Rc::new(ValueNotifier::new(Overlay::None)))
+    }
+}
+
+impl PartialEq for OverlayController {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl OverlayController {
+    /// What stands over the composer now.
+    pub fn value(&self) -> Overlay {
+        self.0.value()
+    }
+
+    /// Shows `overlay` (listeners hear a change only).
+    pub fn set_value(&self, overlay: Overlay) {
+        self.0.set_value(overlay);
+    }
+
+    /// What a widget listens to for the overlay to change.
+    pub fn listenable(&self) -> Rc<dyn Listenable> {
+        self.0.clone()
+    }
 }
 
 impl Default for ThreadUi {
@@ -99,6 +144,7 @@ impl Default for ThreadUi {
             first_prompt: FirstPrompt::default(),
             refusal: DismissedRefusal::default(),
             questions: QuestionsHold::default(),
+            overlay: OverlayController::default(),
             held_find: HeldFind::default(),
             selected_tool: SelectedTool::default(),
             selected_revision: SelectedRevision::default(),

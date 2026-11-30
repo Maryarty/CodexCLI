@@ -9,13 +9,14 @@
 //! leader prefixes) is owned by `Shortcuts::sequence_timeout`, which notifies `keys_changed()`.
 
 use rtwk::binding::{AppBinding, Timer};
+use rtwk::controls::KeyHintsBar;
 use rtwk::focus::{Binding, FocusManager, FocusManagerKeys, FocusNode};
 use rtwk::foundation::VoidCallback;
 use rtwk::layout::{
     Align, Alignment, BorderType, BoxWidget, Column, CrossAxisAlignment, Divider, EdgeInsets,
     Expanded, MainAxisSize, Padding, Row, SizedBox,
 };
-use rtwk::style::{Span, Style};
+use rtwk::style::{Glyphs, Span, Style};
 use rtwk::text::{Text, TextOverflow, TextWrap, segmenter_of};
 use rtwk::{
     AnyWidget, Cx, LayoutBuilder, Rebuild, State, StatefulWidget, StatelessWidget, impl_widget,
@@ -26,7 +27,7 @@ use crate::pages::session::strings::{self, Strings};
 use crate::widgets::composer_draft::CHORD_REVEAL_DELAY;
 use crate::widgets::hud::{column_count, grid, item};
 
-use super::chords::{EditorChordIntent, LeaderChordIntent};
+use super::chords::{CancelLeaderChordIntent, EditorChordIntent};
 
 /// How much the block tints the page's background (`SHORTCUT_HUD_TINT`).
 const TINT: f64 = 0.052;
@@ -202,10 +203,11 @@ fn held_prefix<S>(cx: &Cx<'_, S>) -> Option<String> {
         if let Some(editor) = intent.downcast_ref::<EditorChordIntent>() {
             return Some(editor.prefix_label.clone());
         }
-        if let Some(leader) = intent.downcast_ref::<LeaderChordIntent>()
-            && !leader.action_label.is_empty()
+        // a leader prefix names itself in its cancel binding (empty: a workspace prefix, no guide)
+        if let Some(cancel) = intent.downcast_ref::<CancelLeaderChordIntent>()
+            && !cancel.prefix_label.is_empty()
         {
-            return Some(leader.prefix_label.clone());
+            return Some(cancel.prefix_label.clone());
         }
         None
     })
@@ -232,33 +234,28 @@ fn active_guide_rows<S>(cx: &Cx<'_, S>) -> Option<(String, Vec<GuideRow>)> {
         let Binding::Intent(intent) = &active.binding else {
             continue;
         };
-        let (prefix, key, label) = if let Some(editor) = intent.downcast_ref::<EditorChordIntent>()
-        {
-            (
-                &editor.prefix_label,
-                &editor.key_label,
-                &editor.action_label,
-            )
-        } else if let Some(leader) = intent.downcast_ref::<LeaderChordIntent>() {
-            if leader.action_label.is_empty() {
-                continue;
+        let (key, label) = if let Some(editor) = intent.downcast_ref::<EditorChordIntent>() {
+            title.get_or_insert_with(|| editor.prefix_label.clone());
+            (editor.key_label.clone(), editor.action_label.clone())
+        } else if let Some(cancel) = intent.downcast_ref::<CancelLeaderChordIntent>() {
+            if !cancel.prefix_label.is_empty() {
+                title.get_or_insert_with(|| cancel.prefix_label.clone());
             }
-            (
-                &leader.prefix_label,
-                &leader.key_label,
-                &leader.action_label,
-            )
+            continue;
+        } else if let Some(hint) = &active.hint {
+            // a leader chord: its keys after the prefix, and its action's name as the hint
+            let key = active.label(Some(&|combo| KeyHintsBar::signs(combo, &Glyphs::UNICODE)));
+            (key, hint.to_string())
         } else {
             continue;
         };
-        title.get_or_insert_with(|| prefix.clone());
-        match rows.iter_mut().find(|(_, existing)| existing == label) {
+        match rows.iter_mut().find(|(_, existing)| *existing == label) {
             Some((keys, _)) => {
-                if !keys.contains(key) {
-                    keys.push(key.clone());
+                if !keys.contains(&key) {
+                    keys.push(key);
                 }
             }
-            None => rows.push((vec![key.clone()], label.clone())),
+            None => rows.push((vec![key], label)),
         }
     }
     (!rows.is_empty()).then(|| (title.unwrap_or_default(), rows))

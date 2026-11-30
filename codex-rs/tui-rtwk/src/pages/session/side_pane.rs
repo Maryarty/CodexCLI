@@ -46,7 +46,7 @@ use crate::widgets::thread_ui::ThreadUi;
 use super::side_tabs::{self, tab_name};
 
 mod chooser;
-use super::{Presentation, session_page::Chat};
+use super::{Presentation, session_page::SessionPage};
 pub(crate) use features::DocumentOpen as Open;
 
 const SPLIT_AT: i32 = 100;
@@ -529,7 +529,7 @@ impl DockState {
         activate: Msg,
         resizing: bool,
     ) -> AnyWidget {
-        let chat = Chat {
+        let chat = SessionPage {
             ui: pane.ui.clone(),
             presentation: if focused {
                 Presentation::Focused
