@@ -1,15 +1,16 @@
 //! The session page: the transcript, a status line and the composer, one `Component` (`Chat`,
 //! its `ChatState` and `ChatMsg`).
 //!
-//! One owner, by reason: the page's state is shared. The key handler of the composer's node, the
-//! build and the update all read and write the same cells (the draft's flags, the shortcut
-//! overlay, the banner's gate, the fork in flight), so the type cannot be cut into components
-//! without handing those cells around. What can be cut is cut: each concern is a file of
-//! `session/`, a child module of this one (it sees the state's fields) that holds its code and
-//! nothing of the state's shape. A package that changes a concern edits its file, not this one:
+//! One owner, by reason: the page's state is shared. The build and the update read and write the
+//! same cells (the draft's flags, the shortcut overlay, the banner's gate, the fork in flight), so
+//! the type cannot be cut into components without handing those cells around. What can be cut is
+//! cut: each concern is a file of `session/`, a child module of this one (it sees the state's
+//! fields) that holds its code and nothing of the state's shape. A package that changes a concern
+//! edits its file, not this one:
 //!
-//! - `frame`    what one build reads (providers, thread, drawn slice), the control's chord leaf
-//! - `input`    the composer node's key handler, the focus's bindings, the footer's hints
+//! - `frame`    what one build reads (providers, thread, drawn slice)
+//! - `bindings` the keys the page's focus binds, the footer's hints
+//! - `field_keys` the keys the page sees before the composer's field (`FieldKeys`)
 //! - `reader`   the transcript's pane, the selection's and browsing's keys
 //! - `slot`     what stands where the composer is (composer, fork wait, locks) and its footer
 //! - `bottom`   the bottom pane: status, banners, control, composer's place, selector
@@ -27,10 +28,8 @@
 //! message, the short ones in place) and the build's order. Its line count is a ratchet
 //! (`tests/rules/ui_registry.rs`, `hubs_only_shrink`).
 
-use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use rtwk::editing::TextEditingController;
 use rtwk::focus::FocusNode;
 use rtwk::navigation::{Navigator, PageRoute};
 use rtwk::provider::read;
@@ -38,24 +37,22 @@ use rtwk::{AnyWidget, Cx, Handler, Rebuild, State, StatefulWidget, impl_widget};
 
 use codex_tui_core::commands::Target;
 use codex_tui_core::ids::ThreadId;
-use codex_tui_core::keymap::Keymap;
 use codex_tui_core::threads::ThreadModel;
 
 use crate::app::debug::menu::DebugMenu;
 use crate::app::view::Hs;
 use crate::features::PageKey;
-use crate::pages::session::key_actions::Keyed;
 use crate::pages::session::open::open;
-use crate::widgets::composer_draft::ComposerDraft;
 use crate::widgets::directives::Edge;
-use crate::widgets::finder::Finder;
-use crate::widgets::thread_ui::{Modes, TextSelection, ThreadUi};
+use crate::widgets::thread_ui::{Modes, ThreadUi};
 
 use super::Presentation;
 use super::actions::reasoning_shortcut;
 use super::banners::BannerGate;
 use super::hook_reveal;
 
+#[path = "session/bindings.rs"]
+mod bindings;
 #[path = "session/bottom.rs"]
 mod bottom;
 #[path = "session/chord_guide.rs"]
@@ -66,10 +63,10 @@ mod cloud_wait;
 mod edges;
 #[path = "session/escape.rs"]
 mod escape;
+#[path = "session/field_keys.rs"]
+mod field_keys;
 #[path = "session/frame.rs"]
 mod frame;
-#[path = "session/input.rs"]
-mod input;
 #[path = "session/leave.rs"]
 mod leave;
 #[path = "session/lock.rs"]
@@ -115,6 +112,9 @@ impl PartialEq for Chat {
 pub struct ChatState {
     /// The handler the page's edges arrive on, made once so the listener's widget stays equal.
     edges: Option<Handler<Edge>>,
+    /// Where the keys the page reads before the field send its messages, made once for the same
+    /// reason (`FieldKeys`).
+    send: Option<Rc<dyn Fn(ChatMsg)>>,
     /// The editor of the model's questions: open or not, and its drafts.
     asking: Rc<questions::Asking>,
     /// A queued command opened a sheet: the queue goes on when the page is in front again.
@@ -137,45 +137,13 @@ pub struct ChatState {
     draft_shell: bool,
     /// The footer's modal-editing label this page drew (none with it off).
     draft_vim: Option<&'static str>,
-    /// The composer's focus node: the page sees `?` and `←` before the field
-    /// does (`FocusNode::on_key_event`, the primary focus gets a key first).
+    /// The composer's focus node: the page sees `?` and `←` before the field does
+    /// (`FieldKeys`, on this node: the primary focus gets a key first).
     node: FocusNode,
-    /// The backend control shows: its chord (`change_host`, `Ctrl+X b`) is live (`ControlChord`).
-    control: Rc<Cell<bool>>,
     /// The backend banner and the page: what it shows, and its rows' cursor.
     banner: BannerGate,
-    /// A turn runs and the shortcut overlay is open: the banner's keys wait
-    /// (`handle_inline_banner_key`); written by the build, read by the key handler.
-    banner_blocked: Rc<Cell<BannerBlocked>>,
-    /// The keymap the key handler reads its actions' keys from; told by `did_change_dependencies`.
-    keymap: Rc<RefCell<Rc<Keymap>>>,
-    /// The composer of the thread the chat shows now (the page outlives a
-    /// switch of thread; lifecycle updates keep the key handler current).
-    composer: Rc<RefCell<TextEditingController>>,
-    /// Its draft: the two shortcuts wait while keys are held as a paste.
-    draft: Rc<RefCell<ComposerDraft>>,
-    /// The modes of its transcript: browsing the prompts takes keys before
-    /// the field does.
-    modes: Rc<RefCell<Modes>>,
-    /// What the reader selected in its transcript: the copy keys and Esc are its while
-    /// something is selected.
-    selection: Rc<RefCell<TextSelection>>,
-    /// Its Find: the keys of a match being read are Find's.
-    find: Rc<RefCell<Finder>>,
     /// The hook runs the status row holds back until they have run 300 ms.
     hooks: hook_reveal::Reveal,
-}
-
-/// What keeps the banner's keys from the banner (`handle_inline_banner_key`).
-#[derive(Clone, Copy, Debug, Default)]
-struct BannerBlocked {
-    /// A turn runs: the number keys and Esc are the turn's.
-    running: bool,
-    /// The shortcut overlay is open: Esc closes it.
-    overlay: bool,
-    /// Questions wait (the editor is closed) or messages are queued: the edit-queued key is the
-    /// chat's before it is the field's (`Shift+Left` would select).
-    edit: bool,
 }
 
 impl StatefulWidget for Chat {
@@ -184,6 +152,7 @@ impl StatefulWidget for Chat {
     fn create_state(&self) -> ChatState {
         ChatState {
             edges: None,
+            send: None,
             asking: self.ui.held(Rc::default),
             resume: false,
             forking: None,
@@ -198,15 +167,7 @@ impl StatefulWidget for Chat {
             } else {
                 super::side_pane::composer_node(&self.ui)
             },
-            control: Rc::new(Cell::new(false)),
             banner: BannerGate::new(),
-            banner_blocked: Rc::new(Cell::new(BannerBlocked::default())),
-            keymap: Rc::new(RefCell::new(Rc::new(Keymap::defaults()))),
-            composer: Rc::new(RefCell::new(self.ui.composer.clone())),
-            draft: Rc::new(RefCell::new(self.ui.draft.clone())),
-            modes: Rc::new(RefCell::new(self.ui.modes.clone())),
-            selection: Rc::new(RefCell::new(self.ui.selection.clone())),
-            find: Rc::new(RefCell::new(self.ui.find.clone())),
             hooks: hook_reveal::Reveal::default(),
         }
     }
@@ -261,13 +222,9 @@ impl State for ChatState {
     type Widget = Chat;
     type Msg = ChatMsg;
 
-    fn init_state(&mut self, w: &Chat, cx: &mut Cx<'_, Self>) {
+    fn init_state(&mut self, _: &Chat, cx: &mut Cx<'_, Self>) {
         self.edges = Some(cx.map(ChatMsg::Edge));
-        input::install(self, w.presentation != Presentation::Solo, cx);
-    }
-
-    fn did_change_dependencies(&mut self, _: &Chat, cx: &mut Cx<'_, Self>) {
-        *self.keymap.borrow_mut() = crate::keymap::keymap(cx);
+        self.send = Some(cx.local_sender());
     }
 
     fn did_update_widget(&mut self, old: &Chat, w: &Chat, cx: &mut Cx<'_, Self>) {
@@ -275,17 +232,10 @@ impl State for ChatState {
         if !Rc::ptr_eq(&old.ui, &w.ui) {
             if w.presentation != Presentation::Solo {
                 refocus = self.node.has_primary_focus();
-                self.node.set_on_key_event(None);
                 self.node = super::side_pane::composer_node(&w.ui);
-                input::install(self, true, cx);
             }
             self.close_editor();
             self.asking = w.ui.held(Rc::default);
-            *self.composer.borrow_mut() = w.ui.composer.clone();
-            *self.draft.borrow_mut() = w.ui.draft.clone();
-            *self.modes.borrow_mut() = w.ui.modes.clone();
-            *self.selection.borrow_mut() = w.ui.selection.clone();
-            *self.find.borrow_mut() = w.ui.find.clone();
             self.sync_draft(w);
             // the thread under the page changed: what it had open closes, and the fork it waited
             // on is another thread's
@@ -306,7 +256,6 @@ impl State for ChatState {
     }
 
     fn dispose(&mut self) {
-        self.node.set_on_key_event(None);
         self.banner.options.dispose();
         self.hooks.dispose();
     }
@@ -405,7 +354,7 @@ impl State for ChatState {
             ChatMsg::DebugMenu => {
                 drop(Navigator::of(cx).push::<()>(PageRoute::<()>::new(|_| DebugMenu.into())));
             }
-            ChatMsg::Action(action) => action.run(cx, &Keyed { hs: &hs, ui: &w.ui }),
+            ChatMsg::Key(action) => action.run(cx, &hs, &w.ui),
             ChatMsg::Workspace(action) => {
                 if w.presentation.focused() {
                     super::side_pane::take(cx, action);

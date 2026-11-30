@@ -2,14 +2,19 @@
 //! included (`ui_snapshots_small_heights_idle`). The page keeps its layout and clips, and a
 //! blank sheet laid over it covers it independently of the page's layout.
 
+use std::rc::Rc;
+
 use rtwk::binding::{AppBinding, ScreenMode};
 use rtwk::gestures::IgnorePointer;
 use rtwk::layout::{
     BoxWidget, Column, CrossAxisAlignment, Expanded, Flexible, MainAxisSize, SizedBox, Stack,
     StackFit,
 };
+use rtwk::provider::select;
 use rtwk::style::Style;
 use rtwk::{AnyWidget, Cx, LayoutBuilder, StatelessWidget, impl_widget};
+
+use codex_tui_core::screens::ScreenStates;
 
 use codex_tui_core::screens::pets::Motion;
 
@@ -19,8 +24,11 @@ use crate::sheets::pets::ambient;
 use crate::widgets::directives::Listener;
 
 use super::chord_guide::ChordGuide;
-use super::frame::{ControlChord, Frame};
-use super::{Chat, ChatState, bottom, chord_guide, input, reader, slot, title};
+use super::field_keys::{BannerBlocked, FieldKeys, Keys};
+use super::frame::Frame;
+use super::{
+    Chat, ChatMsg, ChatState, Presentation, bindings, bottom, chord_guide, reader, slot, title,
+};
 
 /// The window height under which the chat draws nothing.
 const HIDDEN_BELOW_ROWS: i32 = 4;
@@ -31,6 +39,7 @@ pub(super) fn view(state: &ChatState, w: &Chat, cx: &mut Cx<'_, ChatState>) -> A
         && AppBinding::maybe_of(cx).is_some_and(|binding| binding.mode() == ScreenMode::Inline);
     let transcript = reader::pane(state, w, &frame, inline_draft);
     let slot = slot::slot(state, w, cx, &frame);
+    let editing = slot.editing;
     let body = bottom::body(state, w, cx, &frame, slot);
     let titles = if w.presentation.focused() {
         title::titles(cx, &frame)
@@ -48,26 +57,57 @@ pub(super) fn view(state: &ChatState, w: &Chat, cx: &mut Cx<'_, ChatState>) -> A
         guide,
         pet(state, w, &frame),
     );
-    let focus = input::focus(state, cx, &frame, &w.ui, w.presentation, page);
-    // A directive can replace the keyed focus in the same flush as its input.
-    let control = frame
-        .session
-        .cycle_label(&frame.thread, frame.drawn.offer)
-        .is_some()
-        && !w.ui.draft.searching();
-    let mut shown = Stack::new()
-        .fit(StackFit::Expand)
-        .child(focus)
-        .child(ControlChord {
-            live: control,
-            cell: state.control.clone(),
+    let voice = select::<ScreenStates, bool, _>(cx, |screens| screens.voice.has_control_owner());
+    let focus = bindings::focus(state, cx, &frame, &w.ui, w.presentation, voice, page);
+    let mut shown = Stack::new().fit(StackFit::Expand).child(focus);
+    if let Some(send) = &state.send {
+        shown = shown.child(FieldKeys {
+            keys: field_keys(state, w, &frame, send, voice, editing),
         });
+    }
     if let Some(on_edge) = &state.edges {
         shown = shown.child(Listener {
             on_edge: on_edge.clone(),
         });
     }
-    input::hints(cx, &frame, AnyWidget::from(shown))
+    bindings::hints(cx, &frame, AnyWidget::from(shown))
+}
+
+/// What the keys before the composer's field read of this build.
+fn field_keys(
+    state: &ChatState,
+    w: &Chat,
+    frame: &Frame,
+    send: &Rc<dyn Fn(ChatMsg)>,
+    voice: bool,
+    editing: bool,
+) -> Keys {
+    let thread = &frame.thread;
+    let menu = state.banner.quick_menu.get();
+    Keys {
+        node: state.node.clone(),
+        ui: w.ui.clone(),
+        keymap: frame.keymap.clone(),
+        send: send.clone(),
+        banner: state.banner.clone(),
+        blocked: BannerBlocked {
+            running: thread.task_running(),
+            overlay: state.shortcuts,
+            edit: !editing
+                && !menu
+                && !state.shortcuts
+                && (frame.run.asking > 0
+                    || !thread.queue().is_empty()
+                    || !thread.rejected_steers().is_empty()),
+        },
+        control: frame
+            .session
+            .cycle_label(thread, frame.drawn.offer)
+            .is_some()
+            && !w.ui.draft.searching(),
+        voice,
+        workspace: w.presentation != Presentation::Solo,
+    }
 }
 
 /// The transcript above the bottom pane, the guide of a held chord at the bottom right, and the

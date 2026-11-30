@@ -4,7 +4,7 @@
 use std::rc::Rc;
 
 use crate::pages::session::banners::BannerId;
-use crate::pages::session::keys::Action;
+use crate::pages::session::keys::ChatAction;
 use crate::pages::session::live::browse::Browse;
 use crate::pages::session::transcript::selection::Key as SelectionKey;
 use crate::widgets::directives::Edge;
@@ -40,8 +40,8 @@ pub enum ChatMsg {
     CtrlD,
     /// The hidden key: the debug menu over the chat.
     DebugMenu,
-    /// A key action of the chat (`keys::defaults`).
-    Action(Action),
+    /// A key action of the chat (`keys::presses`).
+    Key(ChatAction),
     /// A workspace shortcut from the focused pane's composer.
     Workspace(super::super::side_pane::Msg),
     /// PageUp (-1) and PageDown (1): the transcript a page.

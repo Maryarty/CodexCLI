@@ -36,7 +36,7 @@ use codex_tui_core::screens::startup::Action;
 
 use super::frame::Frame;
 use super::slot::Slot;
-use super::{BannerBlocked, Chat, ChatState};
+use super::{Chat, ChatState};
 
 pub(super) fn body(
     state: &ChatState,
@@ -177,16 +177,6 @@ pub(super) fn body(
                 .child(Text::new(chat_strings.backend_cycle).style(tokens.dim())),
         );
     }
-    state.banner_blocked.set(BannerBlocked {
-        running: thread.task_running(),
-        overlay: state.shortcuts,
-        edit: !editing
-            && !menu
-            && !state.shortcuts
-            && (run.asking > 0
-                || !thread.queue().is_empty()
-                || !thread.rejected_steers().is_empty()),
-    });
     // the threads that wait for an approval, right above the composer (`bottom_pane`)
     let body = body.child(PendingThreadsBanner);
     let banners = BackendBanners {

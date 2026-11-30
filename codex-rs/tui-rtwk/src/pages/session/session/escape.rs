@@ -78,7 +78,7 @@ impl ChatState {
             }
             return Some(Rebuild::Yes);
         }
-        if super::input::may_close_transcript(&w.ui)
+        if super::field_keys::may_close_transcript(&w.ui)
             && crate::keymap::press_for(fixed::ESCAPE).is_some_and(|esc| {
                 let keymap = crate::keymap::keymap(cx);
                 crate::keymap::pressed(&keymap, PAGER_CLOSE_TRANSCRIPT, &esc)

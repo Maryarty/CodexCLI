@@ -8,11 +8,11 @@
 
 use rtwk::focus::KeyPress;
 
+use codex_tui_core::keymap::actions::GLOBAL_OPEN_TRANSCRIPT;
 use codex_tui_core::keymap::fixed;
 use codex_tui_core::keymap::{ActionId, Keymap};
 
 use crate::keymap::presses;
-use crate::pages::session::keys::Action;
 use crate::pages::session::transcript::pager;
 use crate::widgets::thread_ui::{Follow, Modes};
 
@@ -58,7 +58,7 @@ pub fn key(keymap: &Keymap, press: &KeyPress) -> Option<Browse> {
             .into_iter()
             .map(|(key, msg)| (key, Browse::Pager(msg))),
     )
-    .chain(step(Action::OpenTranscript.id(), Browse::Details))
+    .chain(step(GLOBAL_OPEN_TRANSCRIPT, Browse::Details))
     .find(|(key, _)| key == press)
     .map(|(_, step)| step)
 }

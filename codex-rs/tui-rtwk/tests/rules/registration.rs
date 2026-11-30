@@ -4,7 +4,7 @@
 //! the UI crate that test files are modules of (`screens`, `pages`, `oracle`, `shell`) and the
 //! core's `tests/all.rs` have no list: `build.rs` of `test-mods` writes it from the files
 //! (`core_all!` for the core), and `tests/rules/test_roots.rs` keeps hand-written `mod` lines out
-//! of the UI roots. The registration lists of the sources (`feature_list!`, `action_list!`,
+//! of the UI roots. The registration lists of the sources (`feature_list!`,
 //! `mode_list!`, `cell_list!`, `sheet_list!`) are written the same way (`test-mods/registry.rs`);
 //! the tests at the end bite on its scans.
 
@@ -189,17 +189,6 @@ fn the_ui_list_scans_bite() {
     assert_eq!(registry::cell_pattern("//! doc\n// cell:\n"), None);
     let late = format!("{}// cell: Item::User(_)\n", "//\n".repeat(20));
     assert_eq!(registry::cell_pattern(&late), None);
-    let dir = tempfile::tempdir().expect("a temp dir");
-    let root = dir.path();
-    put(root, "find.rs", "impl KeyAction for Find {}\n");
-    put(root, "mod.rs", "pub trait KeyAction {}\n");
-    let text = registry::actions_text(root).expect("actions");
-    assert!(
-        text.contains("find => Find;") && text.contains("pub mod find;"),
-        "{text}"
-    );
-    put(root, "stray.rs", "pub struct NotAnAction;\n");
-    assert!(registry::actions_text(root).is_err());
     let modes = tempfile::tempdir().expect("a temp dir");
     put(
         modes.path(),

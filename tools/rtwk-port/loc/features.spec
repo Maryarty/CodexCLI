@@ -101,7 +101,7 @@ oracle tui/src/chatwidget.rs tui/src/chatwidget/input_flow.rs tui/src/chatwidget
        tui/src/chatwidget/interaction.rs tui/src/bottom_pane/mod.rs tui/src/bottom_pane/view_stack.rs
        tui/src/bottom_pane/bottom_pane_view.rs
 port   tui-rtwk/src/pages/session/session/** tui-rtwk/src/pages/session/session_page.rs
-       tui-rtwk/src/pages/session/key_actions/** tui-rtwk/src/pages/session/keys.rs
+       tui-rtwk/src/pages/session/keys.rs
        tui-rtwk/src/pages/session/mod.rs tui-rtwk/src/pages/session/actions.rs tui-rtwk/src/widgets/thread_ui.rs
        tui-rtwk/src/widgets/directives.rs tui-rtwk/core/src/screens/chat.rs tui-rtwk/core/src/screens/chat/**
 

@@ -21,7 +21,7 @@ use crate::pages::session::composer::vim as composer_vim;
 use crate::pages::session::composer::{Composer, Placeholder};
 use crate::pages::session::external_writer;
 use crate::pages::session::footer::{Flash, Footer, Line};
-use crate::pages::session::keys::Action;
+use crate::pages::session::keys::ChatAction;
 use crate::pages::session::live::provider_error;
 use crate::pages::session::transcript;
 use crate::widgets::status_line::{Notice, with_warning_notice};
@@ -184,7 +184,7 @@ pub(super) fn slot(state: &ChatState, w: &Chat, cx: &mut Cx<'_, ChatState>, fram
                 }),
                 flash: None,
                 on_queue: Some(cx.send(ChatMsg::QueueDraft)),
-                on_warnings: Some(cx.send(ChatMsg::Action(Action::Warnings))),
+                on_warnings: Some(cx.send(ChatMsg::Key(ChatAction::Warnings))),
                 on_close: Some(cx.send(ChatMsg::Shortcuts)),
             };
             hints = Some(props.clone());
