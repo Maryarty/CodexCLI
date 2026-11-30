@@ -14,7 +14,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use rtwk::focus::{Focus, FocusNode, KeyBindings, KeyEventResult};
-use rtwk::foundation::{Listenable, ListenableBuilder, VoidCallback};
+use rtwk::foundation::{Listenable, ListenableBuilder, Listening};
 use rtwk::layout::{Column, CrossAxisAlignment, Expanded, MainAxisSize, SizedBox};
 use rtwk::navigation::Navigator;
 use rtwk::provider::{read, select};
@@ -110,8 +110,8 @@ fn seeded_with(seeded: &Seeded<'_>, chrome: Chrome) -> AnyWidget {
 pub struct SheetState {
     /// The leader of `select_transcript` was pressed: the next key may complete the chord.
     leader: Rc<Cell<bool>>,
-    /// The listener on select mode that closes the sheet when the mode is refused.
-    selecting: RefCell<Option<(select::Select, VoidCallback)>>,
+    /// Select mode of the thread shown, to close the sheet when the pane refuses the mode.
+    selecting: Option<Listening>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -126,9 +126,11 @@ pub enum Msg {
     Selection(selection::Key),
     /// `select_transcript` (`leader [`): select mode begins (`begin_select_mode`).
     Select,
-    /// Select mode ended by Exit or by Enter's copy, or was refused (nothing to select): the
-    /// sheet closes with it (`ExitSelectMode`, `finish_select_follow`, `pending_select_mode`).
+    /// Select mode ended by Exit or by Enter's copy: the sheet closes with it
+    /// (`ExitSelectMode`, `finish_select_follow`).
     Left,
+    /// Select mode moved: the pane may have refused it (`pending_select_mode`).
+    Selecting,
     Esc,
     Older,
     Newer,
@@ -145,43 +147,28 @@ impl StatefulWidget for TranscriptSheet {
     fn create_state(&self) -> SheetState {
         SheetState {
             leader: Rc::default(),
-            selecting: RefCell::new(None),
+            selecting: None,
         }
     }
 }
 
 impl_widget!(stateful eq TranscriptSheet);
 
-impl SheetState {
-    /// The pane ends select mode where nothing is selectable (`begin_select_mode` refused): the
-    /// sheet closes with it, as the overlay that finds nothing to select is done. One listener, on
-    /// the select mode of the thread shown.
-    fn listen_select(&self, select: &select::Select, send: Rc<dyn Fn(Msg)>) {
-        let mut held = self.selecting.borrow_mut();
-        if held.as_ref().is_some_and(|(held, _)| held == select) {
-            return;
-        }
-        if let Some((old, listener)) = held.take() {
-            old.listenable().remove_listener(&listener);
-        }
-        let refused = select.clone();
-        let listener: VoidCallback = Rc::new(move || {
-            if refused.refused() {
-                send(Msg::Left);
-            }
-        });
-        select.listenable().add_listener(listener.clone());
-        *held = Some((select.clone(), listener));
-    }
-}
-
 impl State for SheetState {
     type Widget = TranscriptSheet;
     type Msg = Msg;
 
+    fn init_state(&mut self, w: &TranscriptSheet, cx: &mut Cx<'_, Self>) {
+        self.selecting = Some(Listening::new(
+            cx,
+            select::of(&w.find).listenable(),
+            Msg::Selecting,
+        ));
+    }
+
     fn dispose(&mut self) {
-        if let Some((select, listener)) = self.selecting.get_mut().take() {
-            select.listenable().remove_listener(&listener);
+        if let Some(selecting) = &self.selecting {
+            selecting.cancel();
         }
     }
 
@@ -205,8 +192,19 @@ impl State for SheetState {
                 select::of(&w.find).begin(&w.follow);
                 w.modes.hold(Input::Select);
             }
+            Msg::Selecting => {
+                if let Some(selecting) = &self.selecting {
+                    selecting.handled();
+                }
+                // the pane ends select mode where nothing is selectable (`begin_select_mode`
+                // is refused): the sheet that was to hold it is done
+                if select::of(&w.find).refused() {
+                    w.modes.hold(Input::Plain);
+                    Navigator::maybe_pop(cx);
+                }
+            }
             Msg::Left => {
-                // the mode has ended already (`Select::take`, or refused by the pane)
+                // the mode has ended already (`Select::take`)
                 w.modes.hold(Input::Plain);
                 Navigator::maybe_pop(cx);
             }
@@ -413,7 +411,6 @@ impl State for SheetState {
         ];
         let jump_keys = jumps.each_ref().map(|(id, _)| *id);
         let back: Rc<RefCell<Option<FocusNode>>> = Rc::default();
-        self.listen_select(&caret, send.clone());
         let mut focus = Focus::new(column)
             .autofocus()
             // what the reader selected while Find is open: its copy keys and Esc come first

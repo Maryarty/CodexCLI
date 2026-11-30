@@ -50,6 +50,16 @@ impl Screen {
         }
     }
 
+    /// How many elements of the live tree are of the widget type `widget`: the rows a list has
+    /// built, to see that a long list builds only the ones it shows.
+    pub fn built(&self, widget: &str) -> usize {
+        let tree = self.h.t.tree().expect("app is mounted");
+        tree.elements()
+            .into_iter()
+            .filter(|e| tree.name_of(*e).starts_with(widget))
+            .count()
+    }
+
     /// Builds every element of the app again `times` times, each with `gap` of the fake clock
     /// after it (none: the clock stands), then the frame it makes; panics when nothing was built.
     pub fn rebuild(&mut self, times: usize, gap: Duration) -> &mut Screen {
