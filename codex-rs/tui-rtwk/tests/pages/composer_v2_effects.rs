@@ -5,32 +5,49 @@
 //! sheet leaves for the caret. Spec: the oracle's `paste_image` and `popover insert` tests.
 #![allow(clippy::expect_used, clippy::disallowed_methods)]
 
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
+use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
 
 use rtwk::AnyWidget;
-use rtwk::app::{AppView, ViewCx};
-use rtwk::editing::{TextArea, TextEditingController};
+use rtwk::app::AppView;
+use rtwk::app::ViewCx;
+use rtwk::editing::TextArea;
+use rtwk::editing::TextEditingController;
 use rtwk::focus::FocusNode;
-use rtwk::provider::{MultiProvider, Provider};
+use rtwk::provider::MultiProvider;
+use rtwk::provider::Provider;
 
-use codex_tui_core::app::{AppEv, Intent};
-use codex_tui_core::ids::{BackendId, RequestKey, ThreadId, Ticket};
+use codex_tui_core::app::AppEv;
+use codex_tui_core::app::Intent;
+use codex_tui_core::ids::BackendId;
+use codex_tui_core::ids::RequestKey;
+use codex_tui_core::ids::ThreadId;
+use codex_tui_core::ids::Ticket;
 use codex_tui_core::kit::history::HistoryEntry;
-use codex_tui_core::screens::popovers::{self, Ev};
-use codex_tui_core::screens::{ScreenEv, ScreenIntent, ScreenThreadIntent};
+use codex_tui_core::screens::ScreenEv;
+use codex_tui_core::screens::ScreenIntent;
+use codex_tui_core::screens::ScreenThreadIntent;
+use codex_tui_core::screens::popovers::Ev;
+use codex_tui_core::screens::popovers::{self};
 use codex_tui_rtwk::app::UiApp;
-use codex_tui_rtwk::app::run::{localized, root};
+use codex_tui_rtwk::app::run::localized;
+use codex_tui_rtwk::app::run::root;
 use codex_tui_rtwk::app::view::Hs;
 use codex_tui_rtwk::l10n::Lang;
-use codex_tui_rtwk::pages::session::composer_v2::effects::{Arrivals, ComposerEffects};
-use codex_tui_rtwk::pages::session::composer_v2::history::{HistoryController, Recall};
+use codex_tui_rtwk::pages::session::composer_v2::effects::Arrivals;
+use codex_tui_rtwk::pages::session::composer_v2::effects::ComposerEffects;
+use codex_tui_rtwk::pages::session::composer_v2::history::HistoryController;
+use codex_tui_rtwk::pages::session::composer_v2::history::Recall;
 use codex_tui_rtwk::pages::session::composer_v2::paste::ClipboardImage;
-use codex_tui_rtwk::services::backend::fake::{FAKE_THREAD, FakeServer};
+use codex_tui_rtwk::services::backend::fake::FAKE_THREAD;
+use codex_tui_rtwk::services::backend::fake::FakeServer;
 use codex_tui_rtwk::services::shell::Backend;
 
-use crate::common::{Harness, ms, start_driven};
+use crate::common::Harness;
+use crate::common::ms;
+use crate::common::start_driven;
 
 /// A draft that attaches a file by writing its name in the text.
 struct Draft {
@@ -149,6 +166,7 @@ fn view(app: &UiApp, cx: &mut ViewCx<'_, '_, UiApp>) -> AnyWidget {
         draft: rig.draft.clone(),
         clipboard: rig.clipboard.clone(),
         history: rig.history,
+        asks: Default::default(),
         child: area.into(),
     };
     MultiProvider::new()

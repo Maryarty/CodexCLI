@@ -9,30 +9,52 @@
 //! walk only needs it as an entry to save and to show, which is [`Recall`].
 
 use std::cell::RefCell;
-use std::rc::{Rc, Weak};
+use std::rc::Rc;
+use std::rc::Weak;
 
-use rtwk::editing::{EditingKeys, TextEditingController};
-use rtwk::focus::{FocusNode, KeyPress};
-use rtwk::foundation::{ChangeNotifier, Listenable, Listening, VoidCallback};
+use rtwk::AnyWidget;
+use rtwk::Cx;
+use rtwk::State;
+use rtwk::StatefulWidget;
+use rtwk::StatelessWidget;
+use rtwk::editing::EditingKeys;
+use rtwk::editing::TextEditingController;
+use rtwk::focus::FocusNode;
+use rtwk::focus::KeyPress;
+use rtwk::foundation::ChangeNotifier;
+use rtwk::foundation::Listenable;
+use rtwk::foundation::VoidCallback;
+use rtwk::impl_widget;
 use rtwk::provider::select;
-use rtwk::{AnyWidget, Cx, State, StatefulWidget, StatelessWidget, impl_widget};
 
-use codex_tui_core::data::history::{Lookup, Store};
-use codex_tui_core::keymap::actions::{
-    COMPOSER_HISTORY_SEARCH_NEXT, COMPOSER_HISTORY_SEARCH_PREVIOUS,
-};
-use codex_tui_core::keymap::fixed::{
-    HISTORY_NEXT, HISTORY_PREVIOUS, SEARCH_ACCEPT, SEARCH_CANCEL, SEARCH_CANCEL_BYTE,
-};
-use codex_tui_core::keymap::{ActionId, Keymap};
-use codex_tui_core::kit::history::{
-    HistoryEntry, HistorySearch, PromptWalk, Response, SearchPreview, SearchStatus, WalkDirection,
-};
+use codex_tui_core::data::history::Lookup;
+use codex_tui_core::data::history::Store;
+use codex_tui_core::keymap::ActionId;
+use codex_tui_core::keymap::Keymap;
+use codex_tui_core::keymap::actions::COMPOSER_HISTORY_SEARCH_NEXT;
+use codex_tui_core::keymap::actions::COMPOSER_HISTORY_SEARCH_PREVIOUS;
+use codex_tui_core::keymap::fixed::HISTORY_NEXT;
+use codex_tui_core::keymap::fixed::HISTORY_PREVIOUS;
+use codex_tui_core::keymap::fixed::SEARCH_ACCEPT;
+use codex_tui_core::keymap::fixed::SEARCH_CANCEL;
+use codex_tui_core::keymap::fixed::SEARCH_CANCEL_BYTE;
+use codex_tui_core::kit::history::HistoryEntry;
+use codex_tui_core::kit::history::HistorySearch;
+use codex_tui_core::kit::history::PromptWalk;
+use codex_tui_core::kit::history::Response;
+use codex_tui_core::kit::history::SearchPreview;
+use codex_tui_core::kit::history::SearchStatus;
+use codex_tui_core::kit::history::WalkDirection;
 use codex_tui_core::kit::paste::sanitize_paste;
-use codex_tui_core::screens::{ScreenIntent, ScreenStates, Shared, popovers};
+use codex_tui_core::screens::ScreenStates;
+use codex_tui_core::screens::Shared;
+use codex_tui_core::screens::popovers;
 
-use crate::keymap::{keymap, pressed, unmodified};
-use crate::pages::session::page_actions::hs;
+use crate::keymap::keymap;
+use crate::keymap::pressed;
+use crate::keymap::unmodified;
+
+use super::effects::Asks;
 
 /// What the walk needs of the draft (`DraftController` is it): the draft as an entry, where its
 /// caret is in that entry's text (a shell draft's text has its `!`), and the draft rebuilt from
@@ -58,8 +80,8 @@ struct Inner {
     store: RefCell<Shared<Store>>,
     walk: RefCell<PromptWalk>,
     search: RefCell<Option<Search>>,
-    /// What the file is asked for, until [`HistoryLink`] sends it.
-    asks: RefCell<Vec<Lookup>>,
+    /// What the file is asked for (`Asking` sends the page the lookups).
+    asks: Asks,
     /// The query as the footer shows it (a newline is `↵`, a tab `⇥`).
     query: TextEditingController,
     /// The query field's node; it takes the focus when the search opens.
@@ -91,7 +113,7 @@ impl HistoryController {
             store: RefCell::default(),
             walk: RefCell::default(),
             search: RefCell::default(),
-            asks: RefCell::default(),
+            asks: Asks::default(),
             query: TextEditingController::default(),
             field: FocusNode::new(),
             changed: ChangeNotifier::new(),
@@ -161,9 +183,9 @@ impl HistoryController {
         self.ask(asks);
     }
 
-    /// What the file is asked for since the last call, oldest first.
-    pub fn take_asks(&self) -> Vec<Lookup> {
-        std::mem::take(&mut *self.0.asks.borrow_mut())
+    /// What the walk asks of the history file.
+    pub fn asks(&self) -> Asks {
+        self.0.asks.clone()
     }
 
     /// Up (`older`) or Down: the draft shows the entry that way, when the walk answers to the
@@ -331,7 +353,9 @@ impl HistoryController {
 
     fn ask(&self, asks: Vec<Lookup>) {
         if !asks.is_empty() {
-            self.0.asks.borrow_mut().extend(asks);
+            self.0
+                .asks
+                .ask(asks.into_iter().map(popovers::Intent::Lookup));
             self.0.changed.notify_listeners();
         }
     }
@@ -371,8 +395,8 @@ impl StatelessWidget for HistoryKeys {
         let keys = keymap(cx);
         let (history, up, down) = (self.history.clone(), self.move_up, self.move_down);
         EditingKeys::new(
-            move |_, key, here| {
-                if here.read_only || history.searching() {
+            move |_, key, _| {
+                if history.searching() {
                     return false;
                 }
                 if pressed(&keys, COMPOSER_HISTORY_SEARCH_PREVIOUS, key) {
@@ -393,9 +417,9 @@ impl StatelessWidget for HistoryKeys {
     }
 }
 
-/// The file's end of the history, around the composer: what the store says goes to the walk, what
-/// the walk asks of the file leaves as the page's intent. No widget of its own; its child is the
-/// composer.
+/// The file's end of the history, around the composer: what the store says goes to the walk (what
+/// the walk asks of the file leaves through [`HistoryController::asks`], `Asking`). No widget of
+/// its own; its child is the composer.
 #[derive(Clone)]
 pub struct HistoryLink {
     pub history: HistoryController,
@@ -410,16 +434,14 @@ impl PartialEq for HistoryLink {
 
 impl_widget!(stateful eq HistoryLink);
 
-/// Listens to the walk for asks.
-pub struct LinkState {
-    listening: Option<Listening>,
-}
+/// Nothing to keep: the store is read as it moves.
+pub struct LinkState;
 
 impl StatefulWidget for HistoryLink {
     type State = LinkState;
 
     fn create_state(&self) -> LinkState {
-        LinkState { listening: None }
+        LinkState
     }
 }
 
@@ -427,31 +449,9 @@ impl State for LinkState {
     type Widget = HistoryLink;
     type Msg = ();
 
-    fn init_state(&mut self, w: &HistoryLink, cx: &mut Cx<'_, Self>) {
-        self.listening = Some(Listening::new(cx, Rc::new(w.history.clone()), ()));
-    }
-
     fn did_change_dependencies(&mut self, w: &HistoryLink, cx: &mut Cx<'_, Self>) {
         let store = select::<ScreenStates, Shared<Store>, _>(cx, |s| s.popovers.history.clone());
         w.history.bind(store);
-    }
-
-    fn dispose(&mut self) {
-        if let Some(listening) = &self.listening {
-            listening.cancel();
-        }
-    }
-
-    fn update(&mut self, _msg: (), w: &HistoryLink, cx: &mut Cx<'_, Self>) -> rtwk::Rebuild {
-        if let Some(listening) = &self.listening {
-            listening.handled();
-        }
-        let page = hs(cx);
-        for lookup in w.history.take_asks() {
-            let intent = ScreenIntent::from(popovers::Intent::Lookup(lookup));
-            cx.emit(&page.screen, intent);
-        }
-        rtwk::Rebuild::No
     }
 
     fn build(&self, w: &HistoryLink, _cx: &mut Cx<'_, Self>) -> AnyWidget {

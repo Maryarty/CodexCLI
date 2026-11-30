@@ -3,16 +3,18 @@
 //! only: the list's text, Find and copy never see it. A plain primary press on it jumps to the
 //! prompt's row and ends what the press interrupts (a held range, Find, copy mode, the F4 walk).
 //!
-//! [`PromptHeader`] listens to the list's visible range (`address.visible()`, the one seam over
-//! rtwk's `lazy-window-index`) and, for the first row it names, asks the thread for the prompt to
-//! pin: when the range moves the header rebuilds, and not when a delta streams in. Until rtwk
-//! gives the list that range the notifier holds `None` and nothing is drawn; its tests are
-//! `kit::pending("rtwk lazy-window-index")`.
+//! [`PromptHeader`] listens to the list's visible items (`ListController::
+//! visible_items_listenable`) and, for the first row they name, asks the thread for the prompt to
+//! pin: when the range moves the header rebuilds, and not when a delta streams in. Before the
+//! list is laid out the controller names no items and nothing is drawn.
 
-use rtwk::foundation::ValueListenableBuilder;
+use std::rc::Rc;
+
+use rtwk::foundation::ListenableBuilder;
 use rtwk::gestures::{GestureDetector, PointerEvent};
 use rtwk::layout::{BoxWidget, EdgeInsets, Padding, SizedBox};
 use rtwk::provider::{read, select};
+use rtwk::scroll::ListController;
 use rtwk::style::{Attrs, Span};
 use rtwk::text::{Text, TextOverflow};
 use rtwk::{
@@ -97,6 +99,8 @@ fn prompt_of(t: &ThreadModel, row: &Row) -> Option<(String, bool)> {
 /// the list's own.
 #[derive(Clone, PartialEq)]
 pub struct PromptHeader {
+    /// The list's controller (the thread's `follow`): the items on screen are its.
+    pub list: ListController,
     /// The detailed transcript (Ctrl+T): the search for a prompt does not stop at the heading.
     pub detailed: bool,
 }
@@ -105,16 +109,19 @@ impl_widget!(stateless eq PromptHeader);
 
 impl StatelessWidget for PromptHeader {
     fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
-        let visible = read::<TranscriptModes, _>(cx).address.visible();
-        let detailed = self.detailed;
-        ValueListenableBuilder::new(visible, move |_, range, _| match range {
-            Some(range) => Pinning {
-                top: *range.start(),
-                detailed,
-            }
-            .into(),
-            None => SizedBox::shrink().into(),
-        })
+        let (list, detailed) = (self.list.clone(), self.detailed);
+        ListenableBuilder::new(
+            Rc::new(self.list.visible_items_listenable()),
+            move |_, _| match list.visible_items() {
+                Some(seen) => Pinning {
+                    list: list.clone(),
+                    top: seen.first,
+                    detailed,
+                }
+                .into(),
+                None => SizedBox::shrink().into(),
+            },
+        )
         .into()
     }
 }
@@ -122,6 +129,7 @@ impl StatelessWidget for PromptHeader {
 /// The header for the list whose first visible row is `top`.
 #[derive(Clone, PartialEq)]
 struct Pinning {
+    list: ListController,
     top: usize,
     detailed: bool,
 }
@@ -148,7 +156,7 @@ impl State for PinState {
 
     fn build(&self, w: &Pinning, cx: &mut Cx<'_, Self>) -> AnyWidget {
         let plan = read::<Plan, _>(cx);
-        let (top, detailed) = (w.top, w.detailed);
+        let (top, detailed, list) = (w.top, w.detailed, w.list.clone());
         let Some(pin) = select::<ThreadModel, Option<Pinned>, _>(cx, move |t| {
             pinned(t, &plan.rows, top, detailed)
         }) else {
@@ -174,7 +182,7 @@ impl State for PinState {
         let jump: Handler<PointerEvent> = cx.callback(move |_, e: PointerEvent| {
             if e.button == 0 && e.modifiers.is_empty() {
                 modes.leave();
-                modes.address.show(row);
+                list.jump_to_index(row);
             }
         });
         LayoutBuilder::new(move |_, room| {

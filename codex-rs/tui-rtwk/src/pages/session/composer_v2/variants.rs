@@ -5,13 +5,20 @@
 
 use std::rc::Rc;
 
+use rtwk::AnyWidget;
+use rtwk::Cx;
+use rtwk::StatelessWidget;
 use rtwk::editing::TakeKey;
 use rtwk::focus::AnyIntent;
-use rtwk::layout::{
-    BoxWidget, Column, CrossAxisAlignment, EdgeInsets, Expanded, MainAxisSize, Row,
-};
+use rtwk::impl_widget;
+use rtwk::layout::BoxWidget;
+use rtwk::layout::Column;
+use rtwk::layout::CrossAxisAlignment;
+use rtwk::layout::EdgeInsets;
+use rtwk::layout::Expanded;
+use rtwk::layout::MainAxisSize;
+use rtwk::layout::Row;
 use rtwk::style::Style;
-use rtwk::{AnyWidget, Cx, StatelessWidget, impl_widget};
 
 use codex_tui_core::screens::composer::too_large;
 
@@ -20,7 +27,10 @@ use crate::l10n::strings as l10n;
 use crate::pages::session::actions::prompt;
 use crate::pages::session::strings as chat_strings;
 
-use super::box_::{ChatComposer, Field, Keys, Layers};
+use super::box_::ChatComposer;
+use super::box_::Field;
+use super::box_::Keys;
+use super::box_::Layers;
 use super::controllers::ComposerControllers;
 use super::footer::ComposerFooter;
 

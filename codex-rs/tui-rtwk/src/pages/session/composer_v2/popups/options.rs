@@ -12,19 +12,34 @@ mod unified;
 
 use std::rc::Rc;
 
+use rtwk::AnyWidget;
+use rtwk::BuildCx;
+use rtwk::Handler;
 use rtwk::controls::SelectionController;
 use rtwk::focus::AnyIntent;
 use rtwk::foundation::ListenableBuilder;
-use rtwk::gestures::{GestureDetector, PointerEvent};
-use rtwk::hooks::{HookBuilder, Hooks, use_context, use_value_listenable};
-use rtwk::layout::{
-    BoxConstraints, BoxWidget, ConstrainedBox, EdgeInsets, FlexFit, Flexible, Row, SizedBox,
-    UNBOUNDED,
-};
-use rtwk::scroll::{ListController, ListView};
-use rtwk::style::{Attrs, Span, Style, TerminalBrightness};
-use rtwk::text::{Text, TextOverflow, segmenter_of};
-use rtwk::{AnyWidget, BuildCx, Handler, LayoutBuilder};
+use rtwk::gestures::GestureDetector;
+use rtwk::gestures::PointerEvent;
+use rtwk::hooks::HookBuilder;
+use rtwk::hooks::Hooks;
+use rtwk::hooks::use_context;
+use rtwk::hooks::use_value_listenable;
+use rtwk::layout::BoxConstraints;
+use rtwk::layout::BoxWidget;
+use rtwk::layout::ConstrainedBox;
+use rtwk::layout::EdgeInsets;
+use rtwk::layout::FlexFit;
+use rtwk::layout::Flexible;
+use rtwk::layout::SizedBox;
+use rtwk::layout::UNBOUNDED;
+use rtwk::scroll::ListController;
+use rtwk::scroll::ListView;
+use rtwk::style::Attrs;
+use rtwk::style::Span;
+use rtwk::style::Style;
+use rtwk::style::TerminalBrightness;
+use rtwk::text::Text;
+use rtwk::text::TextOverflow;
 
 use codex_tui_core::data::mention::MentionKind;
 use codex_tui_core::data::mention::Row as Candidate;
@@ -32,10 +47,14 @@ use codex_tui_core::kit::mentions::files::Empty;
 use codex_tui_core::kit::mentions::search_mode::SearchMode;
 use codex_tui_core::kit::mentions::session::Active;
 
-use super::{Highlight, MentionController, SlashController, closed};
+use super::Highlight;
+use super::MentionController;
+use super::SlashController;
+use super::closed;
 use crate::app::theme;
 use crate::pages::session::intents::PickIntent;
-use crate::pages::session::popovers::strings::{self, Strings};
+use crate::pages::session::popovers::strings::Strings;
+use crate::pages::session::popovers::strings::{self};
 
 /// The most rows either popup lists at once (`MAX_POPUP_ROWS`).
 const MAX_ROWS: i32 = 8;
@@ -374,12 +393,9 @@ impl Part {
         .into()
     }
 
-    /// The hint line: each key bold and its word dim, `left` and `right`
-    /// cells in. One `Text` per key and per word: the text layout gives a
-    /// blank between two styled spans the style of the span before it, and the
-    /// oracle's blank after a key is dim. The last word is cut at the end;
-    /// with `dots`, a line that does not fit is cut with a `…` on its last cell
-    /// (`mentions_v2/footer.rs`), measured under a `LayoutBuilder`.
+    /// The hint line: each key bold and its word dim, `left` and `right` cells in, one line of
+    /// spans. Cut at the end: with `dots` the last cell is a `…` (`mentions_v2/footer.rs`), else
+    /// the line is clipped.
     fn hint(
         &self,
         parts: &[(&'static str, &'static str)],
@@ -388,44 +404,19 @@ impl Part {
         dots: bool,
     ) -> AnyWidget {
         let (bold, dim) = (self.look.bold.clone(), self.look.dim.clone());
-        let parts = parts.to_vec();
-        let line: AnyWidget = if dots {
-            LayoutBuilder::new(move |cx, constraints| {
-                let seg = segmenter_of(cx);
-                let room = usize::try_from(constraints.max_width).unwrap_or(0);
-                let mut pieces: Vec<(String, Style)> = Vec::new();
-                for (keys, word) in &parts {
-                    pieces.push(((*keys).to_string(), bold.clone()));
-                    pieces.push(((*word).to_string(), dim.clone()));
-                }
-                let total: usize = pieces.iter().map(|(text, _)| seg.width(text)).sum();
-                if total > room {
-                    pieces = cut_pieces(pieces, room, |text| seg.width(text));
-                }
-                let mut row = Row::new();
-                for (text, style) in pieces {
-                    row = row.child(Text::line(text).style(style));
-                }
-                row.into()
+        let spans: Vec<Span> = parts
+            .iter()
+            .flat_map(|(keys, word)| {
+                [
+                    Span::styled(*keys, bold.clone()),
+                    Span::styled(*word, dim.clone()),
+                ]
             })
-            .into()
+            .collect();
+        let overflow = if dots {
+            TextOverflow::Ellipsis
         } else {
-            let mut row = Row::new();
-            let last = parts.len().saturating_sub(1);
-            for (at, (keys, word)) in parts.iter().enumerate() {
-                row = row.child(Text::line(*keys).style(bold.clone()));
-                let word = Text::line(*word).style(dim.clone());
-                row = if at == last {
-                    row.child(Flexible {
-                        flex: 1,
-                        fit: FlexFit::Loose,
-                        child: word.into(),
-                    })
-                } else {
-                    row.child(word)
-                };
-            }
-            row.into()
+            TextOverflow::Clip
         };
         SizedBox::new(
             None,
@@ -433,47 +424,12 @@ impl Part {
             Some(
                 BoxWidget::new()
                     .padding(EdgeInsets::only(left, 0, right, 0))
-                    .child(line)
+                    .child(Text::rich_line(spans).overflow(overflow))
                     .into(),
             ),
         )
         .into()
     }
-}
-
-/// `pieces` cut to `room` cells with a `…` on the last cell, in the style of the piece it cuts.
-fn cut_pieces(
-    pieces: Vec<(String, Style)>,
-    room: usize,
-    width: impl Fn(&str) -> usize,
-) -> Vec<(String, Style)> {
-    let mut left = room.saturating_sub(1);
-    let mut out = Vec::new();
-    let mut style = Style::default();
-    for (text, piece_style) in pieces {
-        style = piece_style.clone();
-        let mut kept = String::new();
-        let mut cut = false;
-        for ch in text.chars() {
-            let cells = width(&ch.to_string());
-            if cells > left {
-                cut = true;
-                break;
-            }
-            left -= cells;
-            kept.push(ch);
-        }
-        if !kept.is_empty() {
-            out.push((kept, piece_style));
-        }
-        if cut {
-            break;
-        }
-    }
-    if room > 0 {
-        out.push(("\u{2026}".to_string(), style));
-    }
-    out
 }
 
 /// The first `take` characters of `text` in `style`, the ones at `indices`

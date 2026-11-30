@@ -8,9 +8,19 @@
 //!   `queue`, Tab), undo and redo of the plain draft, and the Editor context's actions, which the
 //!   draft does whole-element (`DraftController::do_editor`). A key the user remapped away from
 //!   an editor action is swallowed, so the field's own default for it does not come back.
-//! - [`DraftKeys`], the page's: what a key of an empty draft asks of the page (the transcript
-//!   scrolls, a banner row, the queue's pop, quit, `?`, `←`) goes up as an intent; the layer
-//!   keeps no state and the page's `Actions` decide.
+//! - [`DraftKeys`], the page's, after the global keys and before the burst (which holds a first
+//!   char back): the page's keys that the field takes before any `Shortcuts` above it can see
+//!   them, so they cannot go up by themselves. Plain characters it takes as text (`?` on an
+//!   empty draft, a banner's digit) and keys it eats as its own (`←`, `Shift+←`, `PageUp` and
+//!   `PageDown`, which move its caret by rows and to the text's ends, `Ctrl+Home`, `Ctrl+End`) are raised as intents through `tell` (`intents::raise`, the box's relay), the
+//!   page's `Actions` decide. TEMPORARY: row G43 of rtwk-gaps.md, it goes when
+//!   `KeyCx::invoke(intent)` lands (the field calls `Actions::maybe_invoke` from its context
+//!   after a handler, and this layer, `tell` and the box's relay are gone). What the field does
+//!   NOT take (Tab, Esc, Ctrl+D at the end of the text, Alt+<, Alt+>) is not here: it goes up as a key does in Flutter, to the page's `Shortcuts` and
+//!   `Actions` (`chat_keys.rs`, `action_table.rs`), whose actions ask the draft themselves. It
+//!   asks nothing of the layers after it: a history or Vim search types in its own field, and
+//!   the popups' keys are none of the page's. The banner's Esc is here only while the page's
+//!   Esc ladder has no banner step (the page's, when it gets one, takes it out).
 //!
 //! The editor's action table here is the one meaning of "which key is which edit" in the
 //! composer; Vim's Insert and Replace carry the same actions through the draft
@@ -18,33 +28,61 @@
 
 use std::rc::Rc;
 
-use rtwk::binding::{AppBinding, InputListener};
+use rtwk::AnyWidget;
+use rtwk::Cx;
+use rtwk::StatelessWidget;
+use rtwk::binding::AppBinding;
+use rtwk::binding::InputListener;
 use rtwk::editing::EditingKeys;
-use rtwk::focus::{AnyIntent, KeyPress};
+use rtwk::focus::AnyIntent;
+use rtwk::focus::KeyPress;
+use rtwk::impl_widget;
 use rtwk::provider::Provider;
-use rtwk::{AnyWidget, Cx, StatelessWidget, impl_widget};
-use rtwk_core::input::{InputEvent, KeyKind};
+use rtwk_core::input::InputEvent;
+use rtwk_core::input::KeyKind;
 
 use codex_tui_core::ids::ThreadId;
+use codex_tui_core::keymap::ActionId;
+use codex_tui_core::keymap::Keymap;
 use codex_tui_core::keymap::actions::*;
-use codex_tui_core::keymap::fixed::{
-    CLEAR_FOR_CTRL_C, DISMISS, ENTER, FIELD_DOWN, FIELD_UP, OPEN_AGENTS_FROM_LEFT, OPEN_SHORTCUTS,
-    PASTE_IMAGE, QUIT_ON_EMPTY, TAB, TRANSCRIPT_LATEST, TRANSCRIPT_LATEST_ALT,
-    TRANSCRIPT_PAGE_DOWN, TRANSCRIPT_PAGE_UP, TRANSCRIPT_TOP, TRANSCRIPT_TOP_ALT,
-};
-use codex_tui_core::keymap::{ActionId, Keymap};
-use codex_tui_core::kit::vim::{EditorAction, VimMode, VimPending};
+use codex_tui_core::keymap::fixed::CLEAR_FOR_CTRL_C;
+use codex_tui_core::keymap::fixed::DISMISS;
+use codex_tui_core::keymap::fixed::ENTER;
+use codex_tui_core::keymap::fixed::FIELD_DOWN;
+use codex_tui_core::keymap::fixed::FIELD_UP;
+use codex_tui_core::keymap::fixed::OPEN_AGENTS_FROM_LEFT;
+use codex_tui_core::keymap::fixed::OPEN_SHORTCUTS;
+use codex_tui_core::keymap::fixed::PASTE_IMAGE;
+use codex_tui_core::keymap::fixed::TAB;
+use codex_tui_core::keymap::fixed::TRANSCRIPT_LATEST;
+use codex_tui_core::keymap::fixed::TRANSCRIPT_PAGE_DOWN;
+use codex_tui_core::keymap::fixed::TRANSCRIPT_PAGE_UP;
+use codex_tui_core::keymap::fixed::TRANSCRIPT_TOP;
+use codex_tui_core::kit::vim::EditorAction;
+use codex_tui_core::kit::vim::VimMode;
+use codex_tui_core::kit::vim::VimPending;
 
-use crate::keymap::press::{PaneActivationGuard, yielding};
-use crate::keymap::{
-    event_is_fixed, holds_ctrl_or_alt, keymap, press_for, pressed, pressed_fixed, unmodified,
-};
+use crate::keymap::event_is_fixed;
+use crate::keymap::holds_ctrl_or_alt;
+use crate::keymap::keymap;
+use crate::keymap::press::PaneActivationGuard;
+use crate::keymap::press::yielding;
+use crate::keymap::press_for;
+use crate::keymap::pressed;
+use crate::keymap::pressed_fixed;
+use crate::keymap::unmodified;
 use crate::pages::session::banners::BannerGate;
-use crate::pages::session::intents::{
-    AgentsIntent, Banner, BannerIntent, EditQueuedIntent, QueueDraftIntent, QuitIntent, Scroll,
-    ScrollIntent, ShortcutsIntent, VimToggledIntent,
-};
-use crate::widgets::thread_ui::{Overlay, OverlayController};
+use crate::pages::session::intents::AgentsIntent;
+use crate::pages::session::intents::Banner;
+use crate::pages::session::intents::BannerIntent;
+use crate::pages::session::intents::EditQueuedIntent;
+use crate::pages::session::intents::QueueDraftIntent;
+use crate::pages::session::intents::Scroll;
+use crate::pages::session::intents::ScrollIntent;
+use crate::pages::session::intents::ShortcutsIntent;
+use crate::pages::session::intents::VimToggledIntent;
+use crate::widgets::thread_ui::Overlay;
+use crate::widgets::thread_ui::OverlayController;
 
 use super::chords::ChordHost;
 use super::controllers::ComposerControllers;
@@ -126,10 +164,7 @@ impl StatelessWidget for GlobalKeys {
         let binding = AppBinding::maybe_of(cx);
         let (c, thread, tell) = (self.c.clone(), self.thread.clone(), self.tell.clone());
         EditingKeys::new(
-            yielding(move |_, key, here| {
-                if here.read_only {
-                    return false;
-                }
+            yielding(move |_, key, _| {
                 let now = || {
                     binding
                         .as_ref()
@@ -206,9 +241,7 @@ impl StatelessWidget for EditKeys {
         let km = keymap(cx);
         let (c, submit, tell) = (self.c.clone(), self.submit.clone(), self.tell.clone());
         EditingKeys::new(
-            yielding(move |_, key, here| {
-                !here.read_only && edit_key(&c, &km, key, submit.as_deref(), &*tell)
-            }),
+            yielding(move |_, key, _| edit_key(&c, &km, key, submit.as_deref(), &*tell)),
             self.child.clone(),
         )
         .controller(self.c.text.clone())
@@ -344,14 +377,11 @@ impl StatelessWidget for DraftKeys {
                 overlay.clone(),
                 activation.clone(),
             );
-            yielding(move |_, key, here| {
+            yielding(move |_, key, _| {
                 if let Some(guard) = &activation {
                     guard.fresh(key);
                 }
-                !here.read_only
-                    && !c.history.searching()
-                    && c.vim.searching().is_none()
-                    && page_key(&c, &gate, &km, banner.as_deref(), &overlay, key, &*tell)
+                page_key(&c, &gate, &km, banner.as_deref(), &overlay, key, &*tell)
             })
         };
         let layer = EditingKeys::new(keys, self.child.clone()).controller(c.text.clone());
@@ -396,11 +426,10 @@ fn page_key(
     tell: &dyn Fn(AnyIntent),
 ) -> bool {
     let empty = c.text.text().is_empty();
-    // the transcript scrolls wherever the caret is (the field would move it), except while a
-    // popup's rows are the keys' or a selection is held
-    let popup = c.slash.is_open() || c.mentions.is_open();
+    // the transcript scrolls wherever the caret is (the field would move it, by rows and to the
+    // text's ends), except while a selection is held
     let selection = c.text.selection();
-    if unmodified(key) && !popup && selection.is_collapsed() {
+    if unmodified(key) && selection.is_collapsed() {
         let pages = if pressed_fixed(TRANSCRIPT_PAGE_UP, key) {
             Some(-1)
         } else if pressed_fixed(TRANSCRIPT_PAGE_DOWN, key) {
@@ -413,11 +442,12 @@ fn page_key(
             return true;
         }
     }
-    if pressed_fixed(TRANSCRIPT_TOP, key) || pressed_fixed(TRANSCRIPT_TOP_ALT, key) {
+    // Ctrl+Home and Ctrl+End: the field takes them for its caret's ends
+    if pressed_fixed(TRANSCRIPT_TOP, key) {
         tell(AnyIntent::new(ScrollIntent(Scroll::Top)));
         return true;
     }
-    if pressed_fixed(TRANSCRIPT_LATEST, key) || pressed_fixed(TRANSCRIPT_LATEST_ALT, key) {
+    if pressed_fixed(TRANSCRIPT_LATEST, key) {
         tell(AnyIntent::new(ScrollIntent(Scroll::Latest)));
         return true;
     }
@@ -453,11 +483,6 @@ fn page_key(
         && pressed(km, CHAT_EDIT_QUEUED_MESSAGE, key)
     {
         tell(AnyIntent::new(EditQueuedIntent));
-        return true;
-    }
-    // Ctrl+D on an empty draft quits; the field would delete forward
-    if empty && !burst && pressed_fixed(QUIT_ON_EMPTY, key) {
-        tell(AnyIntent::new(QuitIntent));
         return true;
     }
     // keys that arrive as a paste belong to the burst detector, not to shortcuts

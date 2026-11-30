@@ -1,9 +1,11 @@
-//! Select mode (`leader [`): a keyboard caret and a mark over the rows' text. The page's
-//! `SelectionArea` has no keyboard caret yet (rtwk `selection-keyboard-caret`), so the controller
-//! keeps the caret and the mark as (row, byte) and gives them to the area the way an app does
-//! ("a search selects its match"): the marked range is `area.select_between` over
-//! `address.point`, the caret one `SelectionDecoration::caret` through `area.set_decorations`,
-//! the caret's row is kept in view by `address.ensure_visible`. No widget of ours draws a caret.
+//! Select mode (`leader [`): a keyboard caret and a mark over the rows' text. rtwk's keyboard
+//! caret (`SelectionArea::keyboard`, `set_caret`) is a point with an exclusive selection and
+//! moves only by its own keys; the oracle's is a cell with an inclusive mark and vim motions
+//! (gap row `G-new-sel-visual-caret`). So the controller keeps the caret and the mark as
+//! (row, byte) and gives them to the area the way an app does ("a search selects its match"):
+//! the marked range is `area.select_between` over `list.selection_point`, the caret one
+//! `SelectionDecoration::caret` through `area.set_decorations`, the caret's row is kept in view
+//! by `list.ensure_index_visible`. No widget of ours draws a caret.
 //!
 //! The text the caret walks is the rows' region text, the one the list selects in: the rows that
 //! have text, joined by line breaks, in a `TextBuffer`; its lines, characters and words are the
@@ -19,7 +21,7 @@ use rtwk::gestures::{SelectionAreaController, SelectionDecoration};
 use rtwk::render::{Pen, TextMode, string_width};
 use rtwk::style::Attrs;
 
-use super::address::Address;
+use rtwk::scroll::ListController;
 
 /// Where the caret is: a row (oldest first) and a byte in its text.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -50,10 +52,10 @@ pub enum Step {
 }
 
 /// The text the caret walks and the places it names: the area the page selects in and its item
-/// addressing, the rows' region text as the list gives it, how many lines a page is.
+/// list (its item addressing), the rows' region text as the list gives it, how many lines a page is.
 pub struct Doc<'a> {
     pub area: &'a SelectionAreaController,
-    pub address: &'a Address,
+    pub list: &'a ListController,
     pub rows: usize,
     pub page: usize,
     pub text: &'a dyn Fn(usize) -> String,
@@ -445,7 +447,7 @@ impl SelectController {
         self.caret.set_value(caret);
         let point = |at: usize| {
             let at = walk.caret(at);
-            doc.address.point(at.row, at.byte)
+            doc.list.selection_point(at.row, at.byte)
         };
         let Some(at) = point(to) else {
             return;
@@ -461,6 +463,6 @@ impl SelectController {
         let pen = Pen::new().attrs(Attrs::BOLD | Attrs::UNDERLINE | Attrs::REVERSE);
         doc.area
             .set_decorations(vec![SelectionDecoration::caret(at.object, at.offset, pen)]);
-        doc.address.ensure_visible(caret.row);
+        doc.list.ensure_index_visible(caret.row);
     }
 }

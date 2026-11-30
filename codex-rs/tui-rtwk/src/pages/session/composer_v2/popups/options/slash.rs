@@ -5,14 +5,25 @@
 
 use std::rc::Rc;
 
-use rtwk::layout::{CrossAxisAlignment, Expanded, Row, SizedBox};
-use rtwk::style::{Attrs, Style};
-use rtwk::text::{Text, TextOverflow, segmenter_of};
-use rtwk::{AnyWidget, BuildCx, LayoutBuilder};
+use rtwk::AnyWidget;
+use rtwk::BuildCx;
+use rtwk::LayoutBuilder;
+use rtwk::layout::CrossAxisAlignment;
+use rtwk::layout::Expanded;
+use rtwk::layout::Row;
+use rtwk::layout::SizedBox;
+use rtwk::style::Attrs;
+use rtwk::style::Style;
+use rtwk::text::Text;
+use rtwk::text::TextOverflow;
+use rtwk::text::segmenter_of;
 
-use codex_tui_core::commands::{CommandItem, PopupRow};
+use codex_tui_core::commands::CommandItem;
+use codex_tui_core::commands::PopupRow;
 
-use super::{Part, matched, name_column};
+use super::Part;
+use super::matched;
+use super::name_column;
 use crate::l10n::lang;
 use crate::pages::session::strings as session;
 

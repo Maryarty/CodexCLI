@@ -841,6 +841,10 @@ impl Modes {
 #[derive(Clone)]
 pub struct Follow {
     scroll: ListController,
+    /// What names the items of `transcript_v2`'s lazy list (visible items, points, jumps): the
+    /// list's own controller, apart from the scroll view's `scroll` (rtwk `lazy-window-index`).
+    /// When the old `transcript/` goes, `scroll` becomes a plain `ScrollController`.
+    list: ListController,
     unseen: Rc<ValueNotifier<bool>>,
     /// A native range holds the revision being read. Clearing the range alone can
     /// leave that reading position behind the live transcript.
@@ -865,6 +869,7 @@ impl Default for Follow {
             // keeps to the end of the transcript: offset 0 of the old reverse list, the last row
             // of the new one (`transcript_v2`'s scroll view)
             scroll: ListController::with(0, true),
+            list: ListController::new(),
             unseen: Rc::new(ValueNotifier::new(false)),
             selection: Rc::new(RefCell::new(Weak::new())),
             moved: Rc::new(ValueNotifier::new(0)),
@@ -898,6 +903,12 @@ impl Follow {
     /// The controller of the transcript's list.
     pub fn scroll(&self) -> ListController {
         self.scroll.clone()
+    }
+
+    /// The controller of the transcript's lazy list: the items on screen, their points, the jump to
+    /// an item.
+    pub fn list(&self) -> ListController {
+        self.list.clone()
     }
 
     /// How many times the reader moved the view by a key.

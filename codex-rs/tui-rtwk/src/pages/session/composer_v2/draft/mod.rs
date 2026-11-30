@@ -11,38 +11,54 @@
 //! back by undo finds its elements there. The numbering of the images follows the remote rows
 //! above the draft (`remote.listenable()`).
 //!
+//! When rtwk's `TextArea` and `TextField` take app `CaretStops` (`.caret_stops(..)`, row G12 of
+//! rtwk-gaps.md) the atoms stop being state: where a `[Pasted text #1]`, `[Image #2]` or mention
+//! is comes from the text, the caret and the deletes step over it as one stop, and `memo`,
+//! `busy` and the moving of the caret out of an element go. What stays this controller's, in
+//! `EditingKeys`, is the kill ring, the yank and shell mode's `!`.
+//!
 //! **Shell mode**: a `!` that stands first in the text leaves it and becomes the prompt; the entry
 //! and the message put it back in front.
 //!
 //! The draft implements what its neighbours ask of it and nothing more: [`VimDraft`] (the
 //! register, the elements, the editor's actions), [`BurstHost`] (what a paste is), [`MentionHost`]
 //! (a pick becomes an element) and [`Recall`] (the draft as a history entry and back). Answers
-//! for the page — the file searches and the skills used — wait in queues that `ComposerEffects`
-//! takes.
+//! for the page — the file searches and the skills used — are its [`asks`](DraftController::asks),
+//! which `ComposerEffects` sends.
 //!
 //! Files: this one holds the state and what keeps it true (the elements, the kill ring, the
 //! editor's actions, shell mode, the startup confirmation); `sending.rs` what the draft becomes
 //! when it leaves (the message, the history entry, an entry put back); `hosts.rs` the neighbours'
 //! traits.
 
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
+use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::ops::Range;
 use std::path::PathBuf;
-use std::rc::{Rc, Weak};
+use std::rc::Rc;
+use std::rc::Weak;
 
-use rtwk::editing::{TextBuffer, TextEditingController, TextSelection};
-use rtwk::foundation::{ChangeNotifier, Listenable, VoidCallback};
+use rtwk::editing::TextBuffer;
+use rtwk::editing::TextEditingController;
+use rtwk::editing::TextSelection;
+use rtwk::foundation::ChangeNotifier;
+use rtwk::foundation::Listenable;
+use rtwk::foundation::VoidCallback;
 
-use codex_tui_core::data::files::FileSearchAsk;
 use codex_tui_core::kit::mentions::session::ComposerBinding;
-use codex_tui_core::kit::paste::{blockquote_paste, large_paste, sanitize_paste};
-use codex_tui_core::kit::vim::{EditorAction, RegisterKind};
+use codex_tui_core::kit::paste::blockquote_paste;
+use codex_tui_core::kit::paste::large_paste;
+use codex_tui_core::kit::paste::sanitize_paste;
+use codex_tui_core::kit::vim::EditorAction;
+use codex_tui_core::kit::vim::RegisterKind;
 
 use crate::l10n::Lang;
-use crate::pages::session::composer::strings::{Strings, table};
+use crate::pages::session::composer::strings::Strings;
+use crate::pages::session::composer::strings::table;
 use crate::services::images::pasted_image;
 
+use super::effects::Asks;
 use super::images::RemoteImages;
 
 // ------------------------------------------------------------------------ the elements --
@@ -128,8 +144,8 @@ struct Inner {
     st: RefCell<St>,
     /// Our own writes to the text are in progress: the listener leaves them to their author.
     busy: Cell<bool>,
-    file_asks: RefCell<Vec<FileSearchAsk>>,
-    used: RefCell<Vec<String>>,
+    /// What the page is asked for: the file search, a skill's usage (`ComposerEffects`).
+    asks: Asks,
     changed: ChangeNotifier,
 }
 
@@ -179,8 +195,7 @@ impl DraftController {
                 skill_space: None,
             }),
             busy: Cell::new(false),
-            file_asks: RefCell::default(),
-            used: RefCell::default(),
+            asks: Asks::default(),
             changed: ChangeNotifier::new(),
             text: text.clone(),
         });
@@ -863,14 +878,9 @@ impl DraftController {
         self.0.st.borrow_mut().skill_space = at;
     }
 
-    /// The file searches the popup asked for since the last call, oldest first.
-    pub fn take_file_asks(&self) -> Vec<FileSearchAsk> {
-        std::mem::take(&mut *self.0.file_asks.borrow_mut())
-    }
-
-    /// The paths of the skills picked since the last call, for the usage file.
-    pub fn take_used(&self) -> Vec<String> {
-        std::mem::take(&mut *self.0.used.borrow_mut())
+    /// What the draft asks of the page: the file search the popup wants, a picked skill's usage.
+    pub fn asks(&self) -> Asks {
+        self.0.asks.clone()
     }
 
     // ------------------------------------------------------------------------- startup --

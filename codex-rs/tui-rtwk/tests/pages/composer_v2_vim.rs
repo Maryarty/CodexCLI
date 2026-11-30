@@ -9,12 +9,13 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use rtwk::editing::{TextArea, TextEditingController};
+use rtwk::foundation::ListenableBuilder;
 use rtwk::layout::{Column, MainAxisSize};
 use rtwk::provider::Provider;
 use rtwk_test::{Options, Tester};
 
 use codex_tui_core::keymap::Keymap;
-use codex_tui_core::kit::vim::{EditorAction, Register, RegisterKind};
+use codex_tui_core::kit::vim::{EditorAction, Register, RegisterKind, VimMode};
 use codex_tui_rtwk::pages::session::composer_v2::vim::{
     VimController, VimDraft, VimKeys, VimSearchFooter,
 };
@@ -72,10 +73,19 @@ fn rig() -> Rig {
     *draft.text.borrow_mut() = Some(text.clone());
     let vim = VimController::new(text.clone(), draft);
     let mut t = Tester::with(Options::new().size(30, 4));
-    let area = TextArea::new()
-        .controller(text.clone())
-        .max_lines(2)
-        .autofocus(true);
+    // Normal mode is a read-only field: the composer builds it so
+    let shown = vim.clone();
+    let area = ListenableBuilder::new(vim.listenable(), {
+        let text = text.clone();
+        move |_, _| {
+            TextArea::new()
+                .controller(text.clone())
+                .max_lines(2)
+                .autofocus(true)
+                .read_only(shown.enabled() && shown.mode() == VimMode::Normal)
+                .into()
+        }
+    });
     let tree = Column::new()
         .main_axis_size(MainAxisSize::Min)
         .child(VimKeys {
@@ -219,4 +229,31 @@ fn turning_vim_off_types_text_again() {
     r.t.pump_for(crate::common::ms(20));
     r.t.type_text("z");
     assert_eq!(r.says(), "az");
+}
+
+#[test]
+fn a_key_the_table_does_not_list_ends_a_waiting_operator() {
+    let mut r = Rig::draft("abc");
+    r.keys("0 d z");
+    assert!(!r.vim.is_operator_pending());
+    r.keys("x");
+    assert_eq!(r.says(), "bc");
+}
+
+#[test]
+fn r_and_f_wait_for_a_character() {
+    let mut r = Rig::draft("abc");
+    r.keys("0 r z");
+    assert_eq!(r.says(), "zbc");
+    r.keys("0 f c x");
+    assert_eq!(r.says(), "zb");
+    r.keys("0 r esc x");
+    assert_eq!(r.says(), "b");
+}
+
+#[test]
+fn redo_with_nothing_to_redo_is_not_normal_modes() {
+    let mut r = Rig::draft("abc");
+    r.keys("ctrl+r");
+    assert_eq!(r.says(), "abc");
 }

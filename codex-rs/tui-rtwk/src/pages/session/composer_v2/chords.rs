@@ -15,13 +15,26 @@
 
 use std::rc::Rc;
 
-use rtwk::focus::{Action, ActionCx, Actions, AnyIntent, Intent, Shortcuts, UnmatchedKeys};
-use rtwk::{AnyWidget, Cx, StatelessWidget, impl_widget};
+use rtwk::AnyWidget;
+use rtwk::Cx;
+use rtwk::StatelessWidget;
+use rtwk::focus::Action;
+use rtwk::focus::ActionCx;
+use rtwk::focus::Actions;
+use rtwk::focus::AnyIntent;
+use rtwk::focus::Intent;
+use rtwk::focus::Shortcuts;
+use rtwk::focus::UnmatchedKeys;
+use rtwk::impl_widget;
 
+use codex_tui_core::keymap::ActionId;
+use codex_tui_core::keymap::Binding;
+use codex_tui_core::keymap::Context;
+use codex_tui_core::keymap::Keymap;
 use codex_tui_core::keymap::actions::ALL;
-use codex_tui_core::keymap::{ActionId, Binding, Context, Keymap};
 
-use crate::keymap::{keymap, name_of_binding};
+use crate::keymap::keymap;
+use crate::keymap::name_of_binding;
 
 /// What the editor's chords ask of the draft. The composer implements it with the same edits its
 /// single keys do.

@@ -4,7 +4,7 @@
     python3 -I tools/rtwk-port/loc/loc.py                 # table of features.spec
     python3 -I tools/rtwk-port/loc/loc.py --json          # the same as JSON
     python3 -I tools/rtwk-port/loc/loc.py --files session # the files of one feature
-    python3 -I tools/rtwk-port/loc/loc.py --rtwk ~/.cache/codexcli/rtwk-pin-4388
+    python3 -I tools/rtwk-port/loc/loc.py --rtwk ~/.cache/codexcli/rtwk-pin-9877
 
 Rules (identical for both sides; README.md):
 - a line counts when it holds code after comments are removed; blank lines,

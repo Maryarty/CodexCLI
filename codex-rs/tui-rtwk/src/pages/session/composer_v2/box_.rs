@@ -2,12 +2,14 @@
 //! the remote images and the thumbnails, and the box the page mounts in its bottom pane.
 //!
 //! - [`Keys`] is the stack of layers around the field, nearest (asked first) outwards: the owner's
-//!   keys, global keys, the page's draft keys, the burst (it settles what it holds before any
-//!   key below sees it, Ctrl+R's too), remote rows, history, popups, Vim, the edit keys, the
-//!   editor's chords, and around them `ComposerEffects` (answers from outside). A
-//!   layer is there while its concern is: the flags are the variant's (variants.rs), the Vim
-//!   mode picks the chords' and the history's layers, and the field keeps its state through
-//!   them by its `GlobalKey` (`ComposerControllers::field`). Nothing here writes in a build.
+//!   keys, global keys, the page's draft keys (before the burst: it holds a first char back, and
+//!   `?` or a banner's digit is the page's before it is typing), the burst (it settles what it
+//!   holds before any key below sees it, Ctrl+R's too), remote rows, history, popups, Vim, the
+//!   edit keys, the editor's chords, and around them `ComposerEffects` (answers from outside). A
+//!   layer is there while its controller is on (the popups while one is open, Vim while it is on,
+//!   the rows while there are any; the flags are the variant's, variants.rs) and the stack is made
+//!   again as one of them moves; the field keeps its state through that by its `GlobalKey`
+//!   (`ComposerControllers::field`). Nothing here writes in a build.
 //! - [`ChatComposer`] is the full composer: prompt (`›`, or `!` in shell mode), remote image rows,
 //!   thumbnails, the field.
 //! - [`ComposerBox`] is the pane's slot: the popups' options views above the prompt surface (they
@@ -16,16 +18,34 @@
 
 use std::rc::Rc;
 
-use rtwk::editing::{EditingKeys, TakeKey, TextArea, TextEditingController};
-use rtwk::focus::{Actions, AnyIntent};
+use rtwk::AnyWidget;
+use rtwk::Cx;
+use rtwk::Key;
+use rtwk::Rebuild;
+use rtwk::State;
+use rtwk::StatefulWidget;
+use rtwk::StatelessWidget;
+use rtwk::editing::EditingKeys;
+use rtwk::editing::TakeKey;
+use rtwk::editing::TextArea;
+use rtwk::editing::TextEditingController;
+use rtwk::focus::Actions;
+use rtwk::focus::AnyIntent;
+use rtwk::foundation::Listenable;
 use rtwk::foundation::ListenableBuilder;
 use rtwk::gestures::IgnorePointer;
-use rtwk::layout::{
-    BoxWidget, Column, CrossAxisAlignment, EdgeInsets, Expanded, Flexible, MainAxisSize, Row,
-    SizedBox,
-};
-use rtwk::style::{Attrs, Style};
-use rtwk::{AnyWidget, Cx, Key, Rebuild, State, StatefulWidget, StatelessWidget, impl_widget};
+use rtwk::impl_widget;
+use rtwk::layout::BoxWidget;
+use rtwk::layout::Column;
+use rtwk::layout::CrossAxisAlignment;
+use rtwk::layout::EdgeInsets;
+use rtwk::layout::Expanded;
+use rtwk::layout::Flexible;
+use rtwk::layout::MainAxisSize;
+use rtwk::layout::Row;
+use rtwk::layout::SizedBox;
+use rtwk::style::Attrs;
+use rtwk::style::Style;
 use rtwk_core::presenter::CursorShape;
 
 use codex_tui_core::ids::ThreadId;
@@ -36,23 +56,33 @@ use crate::keymap::press::yielding;
 use crate::l10n::strings as l10n;
 use crate::pages::session::actions::prompt;
 use crate::pages::session::composer::strings;
-use crate::pages::session::footer::{Aura, Prompt};
+use crate::pages::session::footer::Aura;
+use crate::pages::session::footer::Prompt;
 use crate::pages::session::strings as chat_strings;
 use crate::sheets::pets::ambient;
-use codex_tui_core::keymap::actions::{
-    EDITOR_MOVE_DOWN, EDITOR_MOVE_UP, VIM_NORMAL_MOVE_DOWN, VIM_NORMAL_MOVE_UP,
-};
+use codex_tui_core::keymap::actions::EDITOR_MOVE_DOWN;
+use codex_tui_core::keymap::actions::EDITOR_MOVE_UP;
+use codex_tui_core::keymap::actions::VIM_NORMAL_MOVE_DOWN;
+use codex_tui_core::keymap::actions::VIM_NORMAL_MOVE_UP;
 
 use super::chords::EditorChords;
 use super::controllers::ComposerControllers;
 use super::draft::What;
-use super::edit_keys::{DraftKeys, EditKeys, Gate, GlobalKeys};
+use super::edit_keys::DraftKeys;
+use super::edit_keys::EditKeys;
+use super::edit_keys::Gate;
+use super::edit_keys::GlobalKeys;
 use super::effects::ComposerEffects;
 use super::history::HistoryKeys;
-use super::images::{AttachmentThumbnails, RemoteImageKeys, RemoteImagesBar, Thumb};
-use super::paste::{BurstHost, BurstKeys};
+use super::images::AttachmentThumbnails;
+use super::images::RemoteImageKeys;
+use super::images::RemoteImagesBar;
+use super::images::Thumb;
+use super::paste::BurstHost;
+use super::paste::BurstKeys;
 use super::popups::PopupKeys;
-use super::popups::options::{MentionOptions, SlashOptions};
+use super::popups::options::MentionOptions;
+use super::popups::options::SlashOptions;
 use super::vim::VimKeys;
 
 // ------------------------------------------------------------------------- the field --
@@ -209,12 +239,19 @@ impl_widget!(stateless eq Keys);
 
 impl StatelessWidget for Keys {
     fn build(&self, _cx: &mut Cx<'_>) -> AnyWidget {
-        if !self.layers.vim {
-            return self.stack(CursorShape::TerminalDefault);
-        }
-        // the mode shows in the caret and picks the chords' and the history's layers
+        // a layer is there while its controller is on: the stack is made again as one of them
+        // moves (the field keeps its state by its `GlobalKey`)
+        let c = &self.c;
+        let on: [Rc<dyn Listenable>; 4] = [
+            Rc::new(c.vim.clone()),
+            c.slash.shown().clone(),
+            c.mentions.session().clone(),
+            c.remote.listenable(),
+        ];
+        let on = <dyn Listenable>::merge(on.map(Some));
         let me = self.clone();
-        ListenableBuilder::new(Rc::new(self.c.vim.clone()), move |_, _| {
+        ListenableBuilder::new(Rc::new(on), move |_, _| {
+            // the mode shows in the caret
             let shape = if me.c.vim.enabled() {
                 match me.c.vim.mode() {
                     VimMode::Insert => CursorShape::Bar,
@@ -231,6 +268,11 @@ impl StatelessWidget for Keys {
 }
 
 impl Keys {
+    /// Vim is on and in Normal mode, and this composer has Vim's keys.
+    fn normal(&self) -> bool {
+        self.layers.vim && self.c.vim.enabled() && self.c.vim.mode() == VimMode::Normal
+    }
+
     fn area(&self, shape: CursorShape) -> AnyWidget {
         let c = &self.c;
         let on_paste = {
@@ -256,6 +298,9 @@ impl Keys {
             .min_lines(1)
             .max_lines(self.field.max_lines)
             .autofocus(self.field.autofocus)
+            // Normal mode: the caret, a selection and Ctrl+C work, plain characters are not
+            // input and go up to the Shortcuts of `VimKeys`
+            .read_only(self.normal())
             // the oracle draws the selection reversed
             .selection_style(Style::new().attrs(Attrs::REVERSE))
             .placeholder_style(Style::new().attrs(Attrs::DIM))
@@ -271,7 +316,7 @@ impl Keys {
         area.with_key(c.field.key())
     }
 
-    /// The layers, nearest the field first as they are wrapped.
+    /// The layers, nearest the field (asked first) outwards as they are wrapped.
     fn stack(&self, shape: CursorShape) -> AnyWidget {
         let (c, l) = (&self.c, self.layers);
         let mut w = self.area(shape);
@@ -289,6 +334,9 @@ impl Keys {
             }
             .into();
         }
+        // the page's keys of an empty draft come before the burst: it holds a first char back (`?`
+        // and the banner's digits are keys of the page before they are typing, as the oracle's
+        // chat asks them before the composer)
         if let Some(gate) = &self.gate {
             w = DraftKeys {
                 c: c.clone(),
@@ -307,7 +355,7 @@ impl Keys {
             }
             .into();
         }
-        if l.remote {
+        if l.remote && !c.remote.is_empty() {
             w = RemoteImageKeys {
                 text: c.text.clone(),
                 remote: c.remote.clone(),
@@ -315,7 +363,7 @@ impl Keys {
             }
             .into();
         }
-        let normal = c.vim.enabled() && c.vim.mode() == VimMode::Normal;
+        let normal = self.normal();
         // an operator waits for its motion: Up and Down are the motion's, not the history's
         if l.history && !c.vim.is_operator_pending() {
             let (move_up, move_down) = if normal {
@@ -331,7 +379,7 @@ impl Keys {
             }
             .into();
         }
-        if l.popups {
+        if l.popups && (c.slash.is_open() || c.mentions.is_open()) {
             w = PopupKeys {
                 text: c.text.clone(),
                 slash: c.slash.clone(),
@@ -340,7 +388,7 @@ impl Keys {
             }
             .over(w);
         }
-        if l.vim {
+        if l.vim && c.vim.enabled() {
             w = VimKeys {
                 vim: c.vim.clone(),
                 child: w,
@@ -370,6 +418,7 @@ impl Keys {
                 draft: Rc::new(c.draft.clone()),
                 clipboard: c.clipboard.clone(),
                 history: c.history.clone(),
+                asks: c.draft.asks(),
                 child: w,
             }
             .into(),

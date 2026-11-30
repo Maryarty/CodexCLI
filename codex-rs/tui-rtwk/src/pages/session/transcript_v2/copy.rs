@@ -17,7 +17,7 @@
 //!
 //! The keys are a table ([`KEYS`]) to [`Step`]s that the controller's methods run; the composer's
 //! mode layer maps a key to its step and turns [`Keyed::Copy`] into a `CopyJob`. Marking a block
-//! inside a tall item shows the item (`address.ensure_visible`: rtwk gives the list no rect
+//! inside a tall item shows the item (`list.ensure_index_visible`: rtwk gives the list no rect
 //! inside an item).
 
 use std::rc::Rc;
@@ -30,12 +30,12 @@ use rtwk_rich::markdown::{Block, MdBlock, MdInline, parse_markdown};
 
 use codex_tui_core::threads::{Item, ItemKey, Transcript};
 
-use super::address::Address;
 use super::plan::{Plan, Row};
 use crate::oracle_strings::transcript::{
     COPY_MODE_BLOCKQUOTE, COPY_MODE_CODE_BLOCK, COPY_MODE_WHOLE_RESPONSE,
 };
 use crate::pages::session::cells::strings::Strings;
+use rtwk::scroll::ListController;
 
 /// What a cell fills for the copy target it holds: the whole row of its item, or one top-level
 /// block of its Markdown.
@@ -91,7 +91,7 @@ pub struct Doc<'a> {
     pub cutter: Cutter,
     pub transcript: &'a Transcript,
     pub plan: &'a Plan,
-    pub address: &'a Address,
+    pub list: &'a ListController,
     /// The session's directory (the response's file directives read against it).
     pub cwd: &'a str,
 }
@@ -215,7 +215,7 @@ impl CopyController {
             .current()
             .and_then(|target| doc.plan.position(&rtwk::Key::value(target.item)));
         if let Some(row) = row {
-            doc.address.ensure_visible(row);
+            doc.list.ensure_index_visible(row);
         }
     }
 }

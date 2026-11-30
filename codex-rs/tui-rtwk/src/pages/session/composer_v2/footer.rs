@@ -12,20 +12,30 @@ mod strings;
 
 use std::rc::Rc;
 
-use rtwk::editing::{EditingKeys, TextField};
+use rtwk::AnyWidget;
+use rtwk::Cx;
+use rtwk::StatelessWidget;
+use rtwk::editing::EditingKeys;
+use rtwk::editing::TextField;
 use rtwk::focus::FocusScope;
 use rtwk::foundation::ListenableBuilder;
 use rtwk::gestures::IgnorePointer;
-use rtwk::layout::{Flexible, IntrinsicWidth, Row, SizedBox};
-use rtwk::style::{Attrs, Span, Style};
+use rtwk::impl_widget;
+use rtwk::layout::Flexible;
+use rtwk::layout::IntrinsicWidth;
+use rtwk::layout::Row;
+use rtwk::layout::SizedBox;
+use rtwk::style::Attrs;
+use rtwk::style::Span;
+use rtwk::style::Style;
 use rtwk::text::TextOverflow;
 use rtwk::widgets::Text;
-use rtwk::{AnyWidget, Cx, StatelessWidget, impl_widget};
 
 use codex_tui_core::kit::history::SearchStatus;
 
 use super::history::HistoryController;
-use super::vim::{VimController, VimSearchFooter};
+use super::vim::VimController;
+use super::vim::VimSearchFooter;
 use crate::app::theme::Tokens;
 use crate::keymap::keymap;
 

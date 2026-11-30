@@ -11,8 +11,10 @@ use crate::l10n::Lang;
 use super::draft::DraftController;
 use super::history::HistoryController;
 use super::images::RemoteImages;
-use super::paste::{ClipboardImage, PasteBurst};
-use super::popups::{MentionController, SlashController};
+use super::paste::ClipboardImage;
+use super::paste::PasteBurst;
+use super::popups::MentionController;
+use super::popups::SlashController;
 use super::vim::VimController;
 
 /// What a thread's composer holds across rebuilds and thread switches (kept in `ThreadUi`).

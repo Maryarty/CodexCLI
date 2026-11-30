@@ -12,30 +12,44 @@
 //! [`ClipboardImage`] is Ctrl+V's controller: the 250 ms repeat window and the read the host was
 //! asked for. Its answer is taken by `effects::ComposerEffects`.
 
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
-use rtwk::binding::{AppBinding, Timer};
-use rtwk::editing::{EditingKeys, TextEditingController};
+use rtwk::AnyWidget;
+use rtwk::Cx;
+use rtwk::Rebuild;
+use rtwk::State;
+use rtwk::StatefulWidget;
+use rtwk::binding::AppBinding;
+use rtwk::binding::Timer;
+use rtwk::editing::EditingKeys;
+use rtwk::editing::TextEditingController;
 use rtwk::focus::KeyPress;
-use rtwk::foundation::{ChangeNotifier, Listenable, Listening, ValueNotifier};
-use rtwk::{AnyWidget, Cx, Rebuild, State, StatefulWidget, impl_widget};
+use rtwk::foundation::Listenable;
+use rtwk::foundation::Listening;
+use rtwk::foundation::ValueNotifier;
+use rtwk::impl_widget;
 
-use codex_tui_core::ids::{ClipboardRead, ThreadId};
+use codex_tui_core::ids::ClipboardRead;
+use codex_tui_core::ids::ThreadId;
 use codex_tui_core::keymap::fixed;
-use codex_tui_core::kit::paste_burst::{self, CharDecision, FlushResult, Moment};
+use codex_tui_core::kit::paste_burst::CharDecision;
+use codex_tui_core::kit::paste_burst::FlushResult;
+use codex_tui_core::kit::paste_burst::Moment;
+use codex_tui_core::kit::paste_burst::{self};
 
-use crate::keymap::{pressed_fixed, types_text, unmodified};
+use crate::keymap::pressed_fixed;
+use crate::keymap::types_text;
+use crate::keymap::unmodified;
 
 // ------------------------------------------------------------------- the controller --
 
-/// The burst detector of one composer (a `ChangeNotifier` over core's machine: it tells when the
+/// The burst detector of one composer (a `ValueNotifier` over core's machine: it tells when the
 /// machine moved, so the timer layer can arm itself). Clones share it.
 #[derive(Clone)]
 pub struct PasteBurst {
-    machine: Rc<RefCell<paste_burst::PasteBurst>>,
-    moved: Rc<ChangeNotifier>,
+    machine: Rc<ValueNotifier<paste_burst::PasteBurst>>,
 }
 
 impl PartialEq for PasteBurst {
@@ -55,28 +69,25 @@ impl PasteBurst {
     /// `PasteBurst::with_active_idle_timeout`).
     pub fn new(machine: paste_burst::PasteBurst) -> PasteBurst {
         PasteBurst {
-            machine: Rc::new(RefCell::new(machine)),
-            moved: Rc::new(ChangeNotifier::new()),
+            machine: Rc::new(ValueNotifier::new(machine)),
         }
     }
 
     /// Typing is in a burst: buffering, a buffer not empty, or a first char held back (the page's
     /// `?` and `←` wait, `is_in_paste_burst`).
     pub fn in_burst(&self) -> bool {
-        self.machine.borrow().is_active()
+        self.machine.with(paste_burst::PasteBurst::is_active)
     }
 
     /// Tells when the machine was moved by a key or a flush.
     pub fn listenable(&self) -> Rc<dyn Listenable> {
-        self.moved.clone()
+        self.machine.clone()
     }
 
     /// What the burst holds, for the draft to take now (before Ctrl+C clears, before vim is
     /// toggled, before Esc leaves shell mode): the buffer and a held first char.
     pub fn flush_before_modified_input(&self) -> Option<String> {
-        let flushed = self.machine.borrow_mut().flush_before_modified_input();
-        self.moved.notify_listeners();
-        flushed
+        self.step(paste_burst::PasteBurst::flush_before_modified_input)
     }
 
     /// What the burst holds goes into the draft now, through the host: before a key that reads or
@@ -94,15 +105,17 @@ impl PasteBurst {
 
     /// After a real paste event: the window and the buffer are spent.
     pub fn clear_after_explicit_paste(&self) {
-        self.machine.borrow_mut().clear_after_explicit_paste();
-        self.moved.notify_listeners();
+        self.step(paste_burst::PasteBurst::clear_after_explicit_paste);
     }
 
     /// Runs `f` on the machine, then tells the listeners.
     fn step<R>(&self, f: impl FnOnce(&mut paste_burst::PasteBurst) -> R) -> R {
-        let out = f(&mut self.machine.borrow_mut());
-        self.moved.notify_listeners();
-        out
+        let mut out = None;
+        self.machine.update(|machine| out = Some(f(machine)));
+        match out {
+            Some(out) => out,
+            None => unreachable!("`ValueNotifier::update` runs its closure"),
+        }
     }
 }
 
@@ -356,9 +369,9 @@ impl State for BurstState {
         let (burst, host) = (w.burst.clone(), w.host.clone());
         let binding = AppBinding::maybe_of(cx);
         EditingKeys::new(
-            move |text, key, field| {
+            move |text, key, _| {
                 let now = binding.as_ref().map_or(Duration::ZERO, |b| b.clock().now());
-                !field.read_only && take(&burst, &*host, text, key, now)
+                take(&burst, &*host, text, key, now)
             },
             w.child.clone(),
         )

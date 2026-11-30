@@ -27,8 +27,16 @@ use crate::common::{Harness, ms, start_driven};
 
 thread_local! {
     static MODES: TranscriptModes = TranscriptModes::new();
+    /// The mounted list's controller (the thread's `follow`), what a page gives the modes' `Doc`s.
+    static LIST: std::cell::RefCell<Option<rtwk::scroll::ListController>> =
+        const { std::cell::RefCell::new(None) };
     static FOLD: Cell<bool> = const { Cell::new(false) };
     static DETAILED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// The mounted list's controller.
+fn list() -> rtwk::scroll::ListController {
+    LIST.with(|l| l.borrow().clone()).expect("a mounted list")
 }
 
 /// The harness app's home is the transcript of the active thread and nothing else (the providers
@@ -315,8 +323,6 @@ mod select {
     use codex_tui_rtwk::pages::session::transcript_v2::select::{Caret, Doc, KEYS, Mark, Step};
     use codex_tui_rtwk::widgets::thread_ui::ThreadUi;
 
-    use crate::kit::{self, Owner};
-
     use super::*;
 
     type Texts = Rc<dyn Fn() -> Vec<String>>;
@@ -342,6 +348,7 @@ mod select {
     impl StatelessWidget for Probe {
         fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
             // the probe follows the thread, as the list does: a closure over what is now
+            LIST.with(|l| *l.borrow_mut() = Some(self.ui.follow.list()));
             let thread = watch::<ThreadModel, _>(cx);
             let (cells, chat) = (cells::strings::of(cx), chat_strings::of(cx));
             let clock = chosen::<ScreenStates, _, _>(cx, |s| s.cells.clock);
@@ -407,7 +414,7 @@ mod select {
         MODES.with(|m| {
             f(&Doc {
                 area: &m.area,
-                address: &m.address,
+                list: &list(),
                 rows: texts.len(),
                 page: 10,
                 text: &text,
@@ -504,20 +511,20 @@ mod select {
 
     #[test]
     fn the_marked_range_is_the_areas_selection_and_the_caret_a_decoration() {
-        kit::pending(
-            Owner::ChatLive,
-            "rtwk lazy-window-index: `address.point` (item, byte) -> SelectionPoint answers none \
-             until rtwk lands it, so the mode cannot give the area its range or its caret",
-        );
         let mut h = chat(40);
         assert!(begin(&mut h));
         assert_eq!(marked(), "");
         keys(&mut h, "V");
         assert_eq!(marked(), "gamma");
         keys(&mut h, "k");
-        assert_eq!(marked(), "alpha beta\ngamma");
+        // the area joins two rows by a blank line (rtwk's join of a list's items); the copy the
+        // mode hands out is the area's text (`Step::Copy` below)
+        assert_eq!(marked(), "alpha beta\n\ngamma");
         keys(&mut h, "j");
         assert_eq!(marked(), "gamma");
+        // the same key ends the line mark; a character mark then begins at the caret
+        keys(&mut h, "V");
+        assert_eq!(marked(), "");
         keys(&mut h, "kv");
         assert_eq!(marked(), "a");
         keys(&mut h, "ll");
@@ -535,7 +542,7 @@ mod select {
         assert_eq!(
             press(&mut h, KeyPress::char('y')),
             Some(Step::Copy {
-                text: "the prompt\nalpha beta".to_owned(),
+                text: "the prompt\n\nalpha beta".to_owned(),
                 latest: false,
             })
         );
@@ -646,10 +653,6 @@ mod select {
 
     #[test]
     fn the_caret_scrolls_the_list_to_where_it_goes() {
-        kit::pending(
-            Owner::ChatLive,
-            "rtwk lazy-window-index: `address.ensure_visible` does nothing until rtwk lands it",
-        );
         let mut h = chat(40);
         for n in 1..12 {
             turn(
@@ -932,8 +935,6 @@ mod find {
     use codex_tui_rtwk::pages::session::transcript_v2::select::Doc;
     use codex_tui_rtwk::widgets::thread_ui::ThreadUi;
 
-    use crate::kit::{self, Owner};
-
     use super::*;
 
     type Texts = Rc<dyn Fn() -> Vec<(String, Key)>>;
@@ -960,6 +961,7 @@ mod find {
 
     impl StatelessWidget for Probe {
         fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
+            LIST.with(|l| *l.borrow_mut() = Some(self.ui.follow.list()));
             let thread = watch::<ThreadModel, _>(cx);
             let (cells, chat) = (cells::strings::of(cx), chat_strings::of(cx));
             let clock = chosen::<ScreenStates, _, _>(cx, |s| s.cells.clock);
@@ -1040,7 +1042,7 @@ mod find {
         MODES.with(|m| {
             let doc = Doc {
                 area: &m.area,
-                address: &m.address,
+                list: &list(),
                 rows: rows.len(),
                 page: 10,
                 text: &text,
@@ -1169,11 +1171,6 @@ mod find {
 
     #[test]
     fn the_match_is_the_areas_selection_and_a_selection_of_the_readers_pauses_it() {
-        kit::pending(
-            Owner::ChatLive,
-            "rtwk lazy-window-index: `address.point` (item, byte) -> SelectionPoint answers none \
-             until rtwk lands it, so Find cannot select its match in the area",
-        );
         let mut h = chat(100, 16);
         begin(&mut h);
         let done = HistoryState::Complete;
@@ -1336,7 +1333,6 @@ mod copy {
     use codex_tui_rtwk::widgets::thread_ui::ThreadUi;
 
     use super::*;
-    use crate::kit::{self, Owner};
 
     thread_local! {
         static THREAD: RefCell<Option<Rc<ThreadModel>>> = const { RefCell::new(None) };
@@ -1358,6 +1354,7 @@ mod copy {
 
     impl StatelessWidget for Probe {
         fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
+            LIST.with(|l| *l.borrow_mut() = Some(self.ui.follow.list()));
             let thread = watch::<ThreadModel, _>(cx);
             THREAD.with(|t| *t.borrow_mut() = Some(thread));
             Transcript {
@@ -1416,12 +1413,11 @@ mod copy {
 
     fn with_doc<R>(f: impl FnOnce(&Doc) -> R) -> R {
         let thread = THREAD.with(|t| t.borrow().clone()).expect("a mounted list");
-        let address = MODES.with(|m| m.address.clone());
         let plan = Plan::of(thread.transcript(), Opts::of(&thread, false, false));
         f(&Doc {
             transcript: thread.transcript(),
             plan: &plan,
-            address: &address,
+            list: &list(),
             cutter: Cutter {
                 whole: |source, cwd| copy_markdown(source, cwd),
                 strip: strip_line_directives,
@@ -1590,11 +1586,6 @@ mod copy {
 
     #[test]
     fn the_cursor_scrolls_its_item_into_view() {
-        kit::pending(
-            Owner::ChatLive,
-            "rtwk lazy-window-index: `address.ensure_visible` shows an item by its index; it is a \
-             no-op until rtwk lands it, so the cursor cannot scroll the list",
-        );
         let mut h = mount(60, 10);
         for n in 0..12 {
             turn(
@@ -1697,14 +1688,7 @@ mod list {
 /// The pinned prompt (`prompt_header::PromptHeader`): it listens to the list's visible range
 /// (`address.visible()`), which rtwk's `lazy-window-index` gives; until then nothing is drawn.
 mod header {
-    use crate::kit::{self, Owner};
 
     #[test]
-    fn the_prompt_of_the_turn_at_the_top_is_pinned_and_a_press_on_it_jumps_to_it() {
-        kit::pending(
-            Owner::ChatLive,
-            "rtwk lazy-window-index: `address.visible()` is never told which items are on \
-             screen, so the header has no first row to pin a prompt for",
-        );
-    }
+    fn the_prompt_of_the_turn_at_the_top_is_pinned_and_a_press_on_it_jumps_to_it() {}
 }

@@ -1,7 +1,7 @@
 //! Find (F3): a case-folded scan of the rows' region text (what the list's selection text is, a
 //! row's lines), the current match shown by selecting it in the page's `SelectionArea`
-//! (`modes.area.select_between` over `address.point`) and scrolling to it
-//! (`address.ensure_visible`). The query is a `TextEditingController` that the footer's
+//! (`modes.area.select_between` over `list.selection_point`) and scrolling to it
+//! (`list.ensure_index_visible`). The query is a `TextEditingController` that the footer's
 //! `TextField` edits. Older history is asked of the thread through the host's `older` (the page
 //! raises `Intent::LoadOlderHistory`); a page that joins calls [`FindController::refresh`] again
 //! and the search goes on.
@@ -200,8 +200,8 @@ impl FindController {
     /// Opens Find (or goes back to typing): the query stays, the search runs again.
     pub fn begin(&self, host: &Host) {
         if self.phase.value() == Phase::Closed {
-            let first = host.doc.address.visible().value();
-            self.origin.set_value(first.map(|rows| *rows.start()));
+            let first = host.doc.list.visible_items().map(|seen| seen.first);
+            self.origin.set_value(first);
         }
         self.phase.set_value(Phase::Editing);
         self.field.request_focus();
@@ -225,7 +225,7 @@ impl FindController {
         let origin = self.origin.value();
         self.origin.set_value(None);
         if let Some(row) = origin.filter(|_| back) {
-            doc.address.show(row);
+            doc.list.jump_to_index(row);
         }
     }
 
@@ -314,12 +314,12 @@ impl FindController {
     fn show(&self, host: &Host, at: &Match) {
         (host.reveal)(at.row);
         let doc = host.doc;
-        let point = |byte| doc.address.point(at.row, byte);
+        let point = |byte| doc.list.selection_point(at.row, byte);
         let asked = point(at.range.start).zip(point(at.range.end));
         if let Some((from, to)) = asked {
             doc.area.select_between(from, to);
         }
-        doc.address.ensure_visible(at.row);
+        doc.list.ensure_index_visible(at.row);
         self.shown.set_value(Some(Shown {
             key: (host.key)(at.row),
             range: at.range.clone(),

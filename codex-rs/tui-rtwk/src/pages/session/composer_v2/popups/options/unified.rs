@@ -4,19 +4,39 @@
 
 use std::rc::Rc;
 
+use rtwk::AnyWidget;
+use rtwk::Handler;
+use rtwk::LayoutBuilder;
 use rtwk::gestures::PointerEvent;
-use rtwk::layout::{
-    BoxWidget, Column, CrossAxisAlignment, EdgeInsets, Expanded, MainAxisSize, Row, SizedBox,
-};
-use rtwk::style::{Attrs, Span, Style};
-use rtwk::text::{Text, TextOverflow, segmenter_of};
-use rtwk::{AnyWidget, Handler, LayoutBuilder};
+use rtwk::layout::BoxWidget;
+use rtwk::layout::Column;
+use rtwk::layout::CrossAxisAlignment;
+use rtwk::layout::EdgeInsets;
+use rtwk::layout::Expanded;
+use rtwk::layout::MainAxisSize;
+use rtwk::layout::Row;
+use rtwk::layout::SizedBox;
+use rtwk::style::Attrs;
+use rtwk::style::Span;
+use rtwk::style::Style;
+use rtwk::text::Text;
+use rtwk::text::TextOverflow;
+use rtwk::text::segmenter_of;
 
-use codex_tui_core::data::mention::{MentionType, Row as Candidate};
+use codex_tui_core::data::mention::MentionType;
+use codex_tui_core::data::mention::Row as Candidate;
 use codex_tui_core::kit::mentions::files::Empty;
-use codex_tui_core::kit::mentions::row::{file_name_start, primary};
+use codex_tui_core::kit::mentions::row::file_name_start;
+use codex_tui_core::kit::mentions::row::primary;
 
-use super::{At, Look, MAX_ROWS, POPUP_HEIGHT, Part, Strings, TAG_CELLS, matched};
+use super::At;
+use super::Look;
+use super::MAX_ROWS;
+use super::POPUP_HEIGHT;
+use super::Part;
+use super::Strings;
+use super::TAG_CELLS;
+use super::matched;
 use crate::widgets::dots::dots_end;
 use crate::widgets::tab_strip::Tabs;
 

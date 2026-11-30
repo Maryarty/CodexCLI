@@ -8,11 +8,14 @@
 //! the engine's `VimText` is [`Host`], a view over `text` and the draft, made for one command.
 //!
 //! The keys are not matched here but looked up: a table of keymap actions (`NORMAL`, `OPERATOR`,
-//! `OBJECT`) says what each means to the engine, [`crate::keymap`] says which key is
-//! the action's (so the user's `tui.keymap` holds, chords too), and `VimKeys` mounts one
-//! `EditingKeys` per mode (Normal, Insert, Replace) over the field. The layer is asked ahead of
-//! the field, so a Normal key never types; Insert's own keys stay the field's and the layers'
-//! outside this one, and Insert only tells the engine what was typed or done for `.`.
+//! `OBJECT`) says what each means to the engine and [`crate::keymap`] says which key is the
+//! action's (so the user's `tui.keymap` holds, chords too). Normal mode is a read-only field
+//! (the composer builds it so: the caret, a selection and Ctrl+C still work, plain characters
+//! stop being input) under a `Shortcuts` of the table's keys, sequences included (`g g`, `d i (`,
+//! one second, `UnmatchedKeys::Replay`), whose `Actions` call the controller. Insert and Replace
+//! are the field's input: one `EditingKeys` that only tells the engine what was typed or done
+//! for `.`. The one other `EditingKeys` is for a command waiting for a key the table cannot list
+//! (the character of `r` and `f`; any other key ends a waiting operator).
 //!
 //! Undo: every command and every Insert session is one step of the controller's own
 //! `UndoHistory` (whole drafts) until the text controller has undo groups
@@ -28,29 +31,74 @@ use std::cell::RefCell;
 use std::ops::Range;
 use std::rc::Rc;
 
-use rtwk::editing::{
-    EditingKeys, TextBuffer, TextEditingController, TextEditingValue, TextField, TextSelection,
-};
-use rtwk::focus::{FocusScope, KeyPress};
-use rtwk::foundation::{ChangeNotifier, Listenable, ListenableBuilder, VoidCallback};
-use rtwk::layout::{Expanded, Row, SizedBox};
+use rtwk::AnyWidget;
+use rtwk::Cx;
+use rtwk::StatelessWidget;
+use rtwk::editing::EditingKeys;
+use rtwk::editing::TextBuffer;
+use rtwk::editing::TextEditingController;
+use rtwk::editing::TextEditingValue;
+use rtwk::editing::TextField;
+use rtwk::editing::TextSelection;
+use rtwk::focus::Action;
+use rtwk::focus::ActionCx;
+use rtwk::focus::Actions;
+use rtwk::focus::AnyIntent;
+use rtwk::focus::FocusScope;
+use rtwk::focus::Intent;
+use rtwk::focus::KeyPress;
+use rtwk::focus::Shortcuts;
+use rtwk::focus::UnmatchedKeys;
+use rtwk::foundation::ChangeNotifier;
+use rtwk::foundation::Listenable;
+use rtwk::foundation::ListenableBuilder;
+use rtwk::foundation::VoidCallback;
+use rtwk::impl_widget;
+use rtwk::layout::Expanded;
+use rtwk::layout::Row;
+use rtwk::layout::SizedBox;
 use rtwk::style::Style;
 use rtwk::text::Text;
-use rtwk::{AnyWidget, Cx, StatelessWidget, impl_widget};
 
+use codex_tui_core::keymap::ActionId;
+use codex_tui_core::keymap::Keymap;
 use codex_tui_core::keymap::actions::*;
-use codex_tui_core::keymap::fixed::{
-    ENTER, ESCAPE, SEARCH_ACCEPT, SEARCH_CANCEL, SEARCH_CANCEL_BYTE, SEARCH_ERASE, SLASH_COMPLETE,
-};
-use codex_tui_core::keymap::{ActionId, Keymap};
-use codex_tui_core::kit::vim::{
-    EditorAction, Find, Input, Motion, Normal, Object, Operator, OperatorKey, Register,
-    RegisterKind, UndoHistory, Vim, VimDirection, VimMode, VimPending, VimScope, VimText,
-    matching_ranges,
-};
+use codex_tui_core::keymap::fixed::ENTER;
+use codex_tui_core::keymap::fixed::ESCAPE;
+use codex_tui_core::keymap::fixed::SEARCH_ACCEPT;
+use codex_tui_core::keymap::fixed::SEARCH_CANCEL;
+use codex_tui_core::keymap::fixed::SEARCH_CANCEL_BYTE;
+use codex_tui_core::keymap::fixed::SEARCH_ERASE;
+use codex_tui_core::keymap::fixed::SLASH_COMPLETE;
+use codex_tui_core::kit::vim::EditorAction;
+use codex_tui_core::kit::vim::Find;
+use codex_tui_core::kit::vim::Input;
+use codex_tui_core::kit::vim::Motion;
+use codex_tui_core::kit::vim::Normal;
+use codex_tui_core::kit::vim::Object;
+use codex_tui_core::kit::vim::Operator;
+use codex_tui_core::kit::vim::OperatorKey;
+use codex_tui_core::kit::vim::Register;
+use codex_tui_core::kit::vim::RegisterKind;
+use codex_tui_core::kit::vim::UndoHistory;
+use codex_tui_core::kit::vim::Vim;
+use codex_tui_core::kit::vim::VimDirection;
+use codex_tui_core::kit::vim::VimMode;
+use codex_tui_core::kit::vim::VimPending;
+use codex_tui_core::kit::vim::VimScope;
+use codex_tui_core::kit::vim::VimText;
+use codex_tui_core::kit::vim::matching_ranges;
 
 use super::edit_keys::editor_action;
-use crate::keymap::{chords_of, keymap, pressed, pressed_fixed, types_text, unmodified};
+use crate::keymap::chords_of;
+use crate::keymap::first_of_each;
+use crate::keymap::fixed_names;
+use crate::keymap::keymap;
+use crate::keymap::names;
+use crate::keymap::pressed;
+use crate::keymap::pressed_fixed;
+use crate::keymap::types_text;
+use crate::keymap::unmodified;
 
 // ---------------------------------------------------------------- the draft --
 
@@ -306,14 +354,6 @@ const OBJECT: &[(ActionId, Input)] = &[
     row(VIM_TEXT_OBJECT_BACKTICK, Input::Object(Object::Backtick)),
 ];
 
-/// What a key is among the rows of a table.
-enum Hit<T> {
-    Matched(T),
-    /// The first key of a chord of some row: the next completes it.
-    Held,
-    Miss,
-}
-
 // ---------------------------------------------------------------- the controller --
 
 /// A snapshot of the draft, one step of Vim's history.
@@ -329,8 +369,6 @@ struct Inner {
     draft: Rc<dyn VimDraft>,
     vim: RefCell<Vim>,
     history: RefCell<UndoHistory<Snapshot>>,
-    /// The first key of a chord the table has a row for, until the next key.
-    held: RefCell<Option<KeyPress>>,
     /// The `/` and `?` query, the footer field's controller.
     query: TextEditingController,
     changes: ChangeNotifier,
@@ -361,7 +399,6 @@ impl VimController {
             draft,
             vim: RefCell::new(Vim::new()),
             history: RefCell::new(UndoHistory::default()),
-            held: RefCell::new(None),
             query: TextEditingController::default(),
             changes: ChangeNotifier::new(),
         }))
@@ -436,7 +473,6 @@ impl VimController {
     pub fn set_enabled(&self, on: bool) {
         self.0.vim.borrow_mut().set_enabled(on);
         self.0.history.borrow_mut().reset();
-        self.0.held.borrow_mut().take();
         self.0.changes.notify_listeners();
     }
 
@@ -540,7 +576,6 @@ impl VimController {
         let out = f(&mut self.0.vim.borrow_mut(), &mut host);
         self.settle(false);
         if self.shown() != before {
-            self.0.held.borrow_mut().take();
             self.0.changes.notify_listeners();
         }
         out
@@ -568,128 +603,119 @@ impl VimController {
 
     // -- keys
 
-    /// Which of `rows` the key is: one key of the user's keymap, or the second of a chord whose
-    /// first the previous key held.
-    fn resolve<T: Copy>(
-        &self,
-        km: &Keymap,
-        rows: impl Iterator<Item = (ActionId, T)> + Clone,
-        key: &KeyPress,
-    ) -> Hit<T> {
-        if let Some(first) = self.0.held.borrow_mut().take() {
-            for (id, what) in rows.clone() {
-                let done = chords_of(km, id)
-                    .iter()
-                    .any(|(prefix, rest)| prefix.accepts_press(&first) && rest.accepts_press(key));
-                if done {
-                    return Hit::Matched(what);
+    /// The table of what waits now: Normal's commands, a waiting operator's motions (its own
+    /// doubled key first: `dd`), a text object's kinds; none while a character is waited for.
+    fn waiting_for(&self) -> Vec<ActionId> {
+        match self.pending() {
+            VimPending::None => NORMAL.iter().map(|(id, _)| *id).collect(),
+            VimPending::Operator(operator) => std::iter::once(line_key(operator))
+                .chain(OPERATOR.iter().copied())
+                .map(|(id, _)| id)
+                .collect(),
+            VimPending::TextObject { .. } => OBJECT.iter().map(|(id, _)| *id).collect(),
+            VimPending::Replace | VimPending::Find { .. } => Vec::new(),
+        }
+    }
+
+    /// The keys of [`waiting_for`](Self::waiting_for), each bound to its row: what `VimKeys`
+    /// gives its `Shortcuts`. `/` on a draft is the search's, on an empty one the commands'
+    /// ([`VimSlash`]).
+    fn bindings(&self, km: &Keymap) -> Vec<(String, AnyIntent)> {
+        let slash = fixed_names(SLASH_COMPLETE);
+        let normal = matches!(self.pending(), VimPending::None);
+        let named = self.waiting_for().into_iter().flat_map(|id| {
+            let slash = (normal && id == VIM_SEARCH_FORWARD).then_some(&slash);
+            names(km, id).into_iter().map(move |name| {
+                let intent = if slash.is_some_and(|keys| keys.contains(&name)) {
+                    AnyIntent::new(VimSlash)
+                } else {
+                    AnyIntent::new(VimKey(id))
+                };
+                (name, intent)
+            })
+        });
+        first_of_each(named.collect())
+    }
+
+    /// Does the row of `id` in the table that waits now.
+    fn run(&self, id: ActionId) {
+        match self.pending() {
+            VimPending::None => {
+                if let Some((_, cmd)) = NORMAL.iter().find(|(row, _)| *row == id) {
+                    self.command(*cmd);
                 }
             }
-        }
-        for (id, what) in rows.clone() {
-            if pressed(km, id, key) {
-                return Hit::Matched(what);
-            }
-        }
-        for (id, _) in rows {
-            if chords_of(km, id)
-                .iter()
-                .any(|(prefix, _)| prefix.accepts_press(key))
-            {
-                *self.0.held.borrow_mut() = Some(key.clone());
-                return Hit::Held;
-            }
-        }
-        Hit::Miss
-    }
-
-    /// A printable key no command is bound to: Normal mode takes it, and types nothing.
-    fn swallows(key: &KeyPress) -> bool {
-        types_text(key)
-    }
-
-    /// Normal mode's key: the command, or what a waiting one takes. A key it does not take
-    /// (Ctrl+C, an Esc with nothing to cancel) is the layers' outside.
-    fn normal(&self, km: &Keymap, key: &KeyPress) -> bool {
-        match self.pending() {
-            VimPending::None => self.normal_command(km, key),
             VimPending::Operator(operator) => {
                 let rows = std::iter::once(line_key(operator)).chain(OPERATOR.iter().copied());
-                match self.resolve(km, rows, key) {
-                    Hit::Matched(Op::Key(what)) => {
+                match rows.into_iter().find(|(row, _)| *row == id) {
+                    Some((_, Op::Key(what))) => {
                         self.edit(|vim, host| vim.input(host, Input::Operator(what)));
-                        true
                     }
-                    Hit::Matched(Op::Search(direction)) => {
-                        self.begin_search(direction);
-                        true
-                    }
-                    Hit::Held => true,
-                    Hit::Miss => self.ends_pending(key),
+                    Some((_, Op::Search(direction))) => self.begin_search(direction),
+                    None => {}
                 }
             }
-            VimPending::TextObject { .. } => match self.resolve(km, OBJECT.iter().copied(), key) {
-                Hit::Matched(what) => {
-                    self.edit(|vim, host| vim.input(host, what));
-                    true
+            VimPending::TextObject { .. } => {
+                if let Some((_, what)) = OBJECT.iter().find(|(row, _)| *row == id) {
+                    self.edit(|vim, host| vim.input(host, *what));
                 }
-                Hit::Held => true,
-                Hit::Miss => self.ends_pending(key),
-            },
+            }
+            VimPending::Replace | VimPending::Find { .. } => {}
+        }
+    }
+
+    fn command(&self, cmd: Cmd) {
+        match cmd {
+            Cmd::Do(what) => self.edit(|vim, host| vim.input(host, Input::Normal(what))),
+            Cmd::Undo => self.undo(),
+            Cmd::Redo => self.redo(),
+            Cmd::Search(direction) => self.begin_search(direction),
+            Cmd::Repeat { reverse } => {
+                self.edit(|vim, host| vim.repeat_search(host, reverse));
+            }
+        }
+    }
+
+    /// `/` in Normal mode: on an empty draft it opens the commands, in Insert mode; else it is
+    /// the forward search.
+    fn slash(&self) {
+        if self.0.text.text().is_empty() {
+            self.edit(|vim, host| {
+                vim.enter_insert(host);
+                vim.type_text(host, "/");
+            });
+        } else {
+            self.begin_search(VimDirection::Forward);
+        }
+    }
+
+    /// The key a waiting command takes that the table cannot list, before the field and the
+    /// `Shortcuts` see it: the character of `r` and `f` (Esc and any key that is no character end
+    /// the command), and a key that is none of the waiting table's ends the operator or the text
+    /// object (a printable key, Enter and Esc are spent on it; a submit is not).
+    fn waited_key(&self, km: &Keymap, key: &KeyPress) -> bool {
+        match self.pending() {
+            VimPending::None => false,
             VimPending::Replace | VimPending::Find { .. } => {
                 let ch = key.ch.filter(|_| types_text(key));
                 self.edit(|vim, host| vim.input(host, Input::Char(ch)));
                 ch.is_some() || pressed_fixed(ESCAPE, key)
             }
-        }
-    }
-
-    fn normal_command(&self, km: &Keymap, key: &KeyPress) -> bool {
-        match self.resolve(km, NORMAL.iter().copied(), key) {
-            Hit::Matched(Cmd::Do(what)) => {
-                self.edit(|vim, host| vim.input(host, Input::Normal(what)));
-                true
-            }
-            Hit::Matched(Cmd::Undo) => {
-                self.undo();
-                true
-            }
-            // Ctrl+R is the history search's while there is nothing to redo
-            Hit::Matched(Cmd::Redo) => {
-                let redo = self.can_redo();
-                if redo {
-                    self.redo();
+            VimPending::Operator(_) | VimPending::TextObject { .. } => {
+                // any stroke of a row's binding is the table's (a chord's second key too)
+                let listed = self.waiting_for().into_iter().any(|id| {
+                    pressed(km, id, key)
+                        || chords_of(km, id)
+                            .iter()
+                            .any(|(a, b)| a.accepts_press(key) || b.accepts_press(key))
+                });
+                if listed {
+                    return false;
                 }
-                redo
+                self.edit(|vim, host| vim.input(host, Input::Other));
+                types_text(key) || pressed_fixed(ENTER, key) || pressed_fixed(ESCAPE, key)
             }
-            Hit::Matched(Cmd::Search(direction)) => {
-                let slash =
-                    pressed_fixed(SLASH_COMPLETE, key) && direction == VimDirection::Forward;
-                if slash && self.0.text.text().is_empty() {
-                    // an empty draft: `/` opens the commands, in Insert mode
-                    self.edit(|vim, host| {
-                        vim.enter_insert(host);
-                        vim.type_text(host, "/");
-                    });
-                } else {
-                    self.begin_search(direction);
-                }
-                true
-            }
-            Hit::Matched(Cmd::Repeat { reverse }) => {
-                self.edit(|vim, host| vim.repeat_search(host, reverse));
-                true
-            }
-            Hit::Held => true,
-            Hit::Miss => Self::swallows(key),
         }
-    }
-
-    /// A key no row of the waiting command's table is: the command ends; a printable key, Enter
-    /// and Esc are taken by it (a submit is not one), the others go on.
-    fn ends_pending(&self, key: &KeyPress) -> bool {
-        self.edit(|vim, host| vim.input(host, Input::Other));
-        Self::swallows(key) || pressed_fixed(ENTER, key) || pressed_fixed(ESCAPE, key)
     }
 
     /// Insert mode's key: the field types it or the editor's layers do it; this layer only tells
@@ -764,9 +790,45 @@ impl VimController {
 
 // ---------------------------------------------------------------- the layers --
 
-/// Vim's keys over the field below: Normal's commands, Insert's record, Replace's overwrite. One
-/// `EditingKeys` whose handler is the mode's; with Vim off the handler takes nothing, so the
-/// field below keeps its place in the tree when Vim is switched.
+/// A key of Normal mode, or of a command waiting for its next key: the row of the table that
+/// waits (`VimController::waiting_for`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct VimKey(pub ActionId);
+impl Intent for VimKey {}
+
+/// `/` in Normal mode (the key of `slash_complete`): the commands on an empty draft, else the
+/// search.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct VimSlash;
+impl Intent for VimSlash {}
+
+/// The action of [`VimKey`]: the controller does the row. `redo` is Normal mode's only while it
+/// has a step to redo.
+struct Run(VimController);
+
+impl Action<VimKey> for Run {
+    fn is_enabled(&self, key: &VimKey) -> bool {
+        key.0 != VIM_NORMAL_REDO || self.0.can_redo()
+    }
+
+    fn invoke(&self, key: &VimKey, _cx: &mut ActionCx<'_>) {
+        self.0.run(key.0);
+    }
+}
+
+/// The action of [`VimSlash`].
+struct Slash(VimController);
+
+impl Action<VimSlash> for Slash {
+    fn invoke(&self, _key: &VimSlash, _cx: &mut ActionCx<'_>) {
+        self.0.slash();
+    }
+}
+
+/// Vim's keys over the field below, made again as the mode or a waiting command moves; the
+/// composer mounts it while Vim is on (with Vim off it is the field itself, and the composer
+/// makes the field read-only in Normal mode). Normal: `Shortcuts` of the waiting table's keys
+/// over `Actions` over the field; Insert and Replace: one `EditingKeys` each.
 #[derive(Clone)]
 pub struct VimKeys {
     pub vim: VimController,
@@ -782,20 +844,31 @@ impl StatelessWidget for VimKeys {
         let child = self.child.clone();
         ListenableBuilder::new(self.vim.listenable(), move |_, _| {
             let keys = vim.clone();
-            let km = km.clone();
-            let layer = match (vim.enabled(), vim.mode()) {
-                (false, _) => EditingKeys::new(|_, _, _| false, child.clone()),
-                (true, VimMode::Normal) => {
-                    EditingKeys::new(move |_, key, _| keys.normal(&km, key), child.clone())
-                }
-                (true, VimMode::Insert) => {
-                    EditingKeys::new(move |_, key, _| keys.insert(&km, key), child.clone())
-                }
-                (true, VimMode::Replace) => {
-                    EditingKeys::new(move |_, key, _| keys.replace(&km, key), child.clone())
-                }
+            let text = vim.0.text.clone();
+            let edit = |handler: Box<dyn Fn(&KeyPress) -> bool>| {
+                EditingKeys::new(move |_, key, _| handler(key), child.clone())
+                    .controller(text.clone())
             };
-            layer.controller(vim.0.text.clone()).into()
+            let km = km.clone();
+            match (vim.enabled(), vim.mode()) {
+                (false, _) => child.clone(),
+                (true, VimMode::Insert) => edit(Box::new(move |key| keys.insert(&km, key))).into(),
+                (true, VimMode::Replace) => {
+                    edit(Box::new(move |key| keys.replace(&km, key))).into()
+                }
+                (true, VimMode::Normal) => {
+                    let bindings = vim.bindings(&km);
+                    let waited = vim.clone();
+                    let field = edit(Box::new(move |key| waited.waited_key(&km, key)));
+                    let actions = Actions::new(field)
+                        .action(Run(vim.clone()))
+                        .action(Slash(vim.clone()));
+                    Shortcuts::new(bindings, actions)
+                        .unmatched(UnmatchedKeys::Replay)
+                        .debug_label("vim normal")
+                        .into()
+                }
+            }
         })
         .into()
     }

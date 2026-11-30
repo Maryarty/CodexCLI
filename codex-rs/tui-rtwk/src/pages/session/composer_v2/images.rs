@@ -10,14 +10,31 @@
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use rtwk::editing::{EditingKeys, TextEditingController};
+use rtwk::AnyWidget;
+use rtwk::Cx;
+use rtwk::LayoutBuilder;
+use rtwk::StatelessWidget;
+use rtwk::editing::EditingKeys;
+use rtwk::editing::TextEditingController;
 use rtwk::focus::KeyPress;
-use rtwk::foundation::{Listenable, ListenableBuilder, ValueNotifier};
+use rtwk::foundation::Listenable;
+use rtwk::foundation::ListenableBuilder;
+use rtwk::foundation::ValueNotifier;
 use rtwk::graphics::GraphicsScope;
-use rtwk::layout::{Column, CrossAxisAlignment, MainAxisSize, Row, SizedBox};
-use rtwk::style::{Attrs, Style};
+use rtwk::impl_widget;
+use rtwk::layout::BoxConstraints;
+use rtwk::layout::Column;
+use rtwk::layout::ConstrainedBox;
+use rtwk::layout::CrossAxisAlignment;
+use rtwk::layout::MainAxisSize;
+use rtwk::layout::Row;
+use rtwk::layout::SizedBox;
+use rtwk::layout::UNBOUNDED;
+use rtwk::scroll::ListController;
+use rtwk::scroll::ListView;
+use rtwk::style::Attrs;
+use rtwk::style::Style;
 use rtwk::text::Text;
-use rtwk::{AnyWidget, Cx, LayoutBuilder, StatelessWidget, impl_widget};
 use rtwk_core::graphics::GraphicsProtocol;
 
 use codex_protocol::models::local_image_label_text;
@@ -35,14 +52,17 @@ struct Rows {
 }
 
 /// The remote images of a draft and the row selected among them (Flutter's controller: one
-/// `ValueNotifier`, clones share it). The selection is the keyboard's only: setting or taking
-/// the URLs ends it.
+/// `ValueNotifier` and the `ListController` of the rows' window, clones share them). The
+/// selection is the keyboard's only: setting or taking the URLs ends it. Selecting a row shows it.
 #[derive(Clone)]
-pub struct RemoteImages(Rc<ValueNotifier<Rows>>);
+pub struct RemoteImages(Rc<ValueNotifier<Rows>>, ListController);
 
 impl Default for RemoteImages {
     fn default() -> Self {
-        RemoteImages(Rc::new(ValueNotifier::new(Rows::default())))
+        RemoteImages(
+            Rc::new(ValueNotifier::new(Rows::default())),
+            ListController::new(),
+        )
     }
 }
 
@@ -122,11 +142,17 @@ impl RemoteImages {
             }
             rows.selected = (!rows.urls.is_empty()).then(|| row.min(rows.urls.len() - 1));
         });
+        if let Some(row) = self.selected() {
+            self.1.ensure_index_visible(row);
+        }
         true
     }
 
     fn select(&self, row: Option<usize>) -> bool {
         self.0.update(|rows| rows.selected = row);
+        if let Some(row) = row {
+            self.1.ensure_index_visible(row);
+        }
         true
     }
 }
@@ -192,10 +218,10 @@ impl StatelessWidget for RemoteImageKeys {
     fn build(&self, _cx: &mut Cx<'_>) -> AnyWidget {
         let remote = self.remote.clone();
         EditingKeys::new(
-            move |text, key, here| {
+            move |text, key, _| {
                 let selection = text.selection();
-                // a mouse selection or a read-only field is the field's
-                if here.read_only || !selection.is_collapsed() {
+                // a mouse selection is the field's
+                if !selection.is_collapsed() {
                     remote.deselect();
                     return false;
                 }
@@ -211,7 +237,7 @@ impl StatelessWidget for RemoteImageKeys {
 // ------------------------------------------------------------------------------ the rows --
 
 /// The rows `[Image #n]` of the remote images, the selected one reversed, and a blank row under
-/// them. Shows at most `max_rows` of them, those ending at the selected one.
+/// them. Shows at most `max_rows` of them in a window that follows the selected one.
 #[derive(Clone)]
 pub struct RemoteImagesBar {
     pub remote: RemoteImages,
@@ -244,25 +270,35 @@ impl_widget!(stateless eq RemoteImagesBar);
 impl StatelessWidget for RemoteImagesBar {
     fn build(&self, _cx: &mut Cx<'_>) -> AnyWidget {
         let (remote, max_rows) = (self.remote.clone(), self.max_rows.max(1));
+        let height = i32::try_from(max_rows).map_or(UNBOUNDED, |rows| rows.min(UNBOUNDED));
         ListenableBuilder::new(remote.0.clone(), move |cx, _| {
             let (len, selected) = (remote.len(), remote.selected());
             if len == 0 {
                 return SizedBox::fixed(0, 0).into();
             }
             let label = Tokens::of(cx).info();
-            let first = selected.unwrap_or_default().saturating_sub(max_rows - 1);
-            let mut rows = Column::new()
-                .main_axis_size(MainAxisSize::Min)
-                .cross_axis_alignment(CrossAxisAlignment::Start);
-            for index in (first..len).take(max_rows) {
+            let rows = ListView::builder(len, move |index| {
                 let style = if selected == Some(index) {
                     label.clone().merge(&Style::new().attrs(Attrs::REVERSE))
                 } else {
                     label.clone()
                 };
-                rows = rows.child(Text::line(local_image_label_text(index + 1)).style(style));
-            }
-            rows.child(SizedBox::fixed(0, 1)).into()
+                Text::line(local_image_label_text(index + 1))
+                    .style(style)
+                    .into()
+            })
+            .item_extent(1)
+            .shrink_wrap(true)
+            .controller(remote.1.clone());
+            Column::new()
+                .main_axis_size(MainAxisSize::Min)
+                .cross_axis_alignment(CrossAxisAlignment::Start)
+                .child(ConstrainedBox::new(
+                    BoxConstraints::new(0, UNBOUNDED, 0, height),
+                    rows,
+                ))
+                .child(SizedBox::fixed(0, 1))
+                .into()
         })
         .into()
     }

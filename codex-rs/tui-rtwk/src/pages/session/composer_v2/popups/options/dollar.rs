@@ -3,14 +3,30 @@
 
 use std::rc::Rc;
 
-use rtwk::layout::{Column, CrossAxisAlignment, Expanded, MainAxisSize, Row, SizedBox};
-use rtwk::style::{Attrs, Span, Style};
-use rtwk::text::{Text, TextOverflow, segmenter_of};
-use rtwk::{AnyWidget, LayoutBuilder};
+use rtwk::AnyWidget;
+use rtwk::LayoutBuilder;
+use rtwk::layout::Column;
+use rtwk::layout::CrossAxisAlignment;
+use rtwk::layout::Expanded;
+use rtwk::layout::MainAxisSize;
+use rtwk::layout::Row;
+use rtwk::layout::SizedBox;
+use rtwk::style::Attrs;
+use rtwk::style::Span;
+use rtwk::style::Style;
+use rtwk::text::Text;
+use rtwk::text::TextOverflow;
+use rtwk::text::segmenter_of;
 
 use codex_tui_core::data::mention::MentionKind;
 
-use super::{DollarRow, Look, MAX_ROWS, Part, Strings, matched, name_column};
+use super::DollarRow;
+use super::Look;
+use super::MAX_ROWS;
+use super::Part;
+use super::Strings;
+use super::matched;
+use super::name_column;
 
 /// The cells the `$` popup keeps for descriptions, else it hides them
 /// (`SelectionDescriptionLayout::should_hide_column`).

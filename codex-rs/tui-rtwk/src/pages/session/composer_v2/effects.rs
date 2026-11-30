@@ -6,7 +6,10 @@
 //!   file to attach, or the note that it failed) and tells the model the read is over;
 //! - the external editor's text, handed to the thread's composer once (`features::handed`);
 //! - the text a sheet left for the caret (`popovers::Intent::InsertText`), taken once;
-//! - the history's file (C2's [`HistoryLink`], mounted here: answers in, asks out).
+//! - the history's file (C2's [`HistoryLink`], mounted here: the store in) and what the controllers
+//!   ask of the page (the file search, a skill's usage, a lookup in the history file): each
+//!   controller holds an [`Asks`], and an [`Asking`] around the composer sends the page what it
+//!   says.
 //!
 //! The model's answers are read in `did_change_dependencies` (`select`: it comes again only when
 //! the answer for this thread moved), the composer's own changes through a `Listening` on its
@@ -16,19 +19,133 @@
 use std::path::PathBuf;
 use std::rc::Rc;
 
+use rtwk::AnyWidget;
+use rtwk::Cx;
+use rtwk::Rebuild;
+use rtwk::State;
+use rtwk::StatefulWidget;
 use rtwk::editing::TextEditingController;
+use rtwk::foundation::Listenable;
 use rtwk::foundation::Listening;
+use rtwk::foundation::ValueNotifier;
+use rtwk::foundation::VoidCallback;
+use rtwk::impl_widget;
 use rtwk::provider::select;
-use rtwk::{AnyWidget, Cx, Rebuild, State, StatefulWidget, impl_widget};
 
 use codex_tui_core::commands::Notice;
-use codex_tui_core::ids::{ClipboardRead, ThreadId};
-use codex_tui_core::screens::{ScreenIntent, ScreenStates, chat, popovers};
+use codex_tui_core::ids::ClipboardRead;
+use codex_tui_core::ids::ThreadId;
+use codex_tui_core::screens::ScreenIntent;
+use codex_tui_core::screens::ScreenStates;
+use codex_tui_core::screens::chat;
+use codex_tui_core::screens::popovers;
 use codex_tui_core::threads::Note;
 
-use super::history::{HistoryController, HistoryLink};
+use super::history::HistoryController;
+use super::history::HistoryLink;
 use super::paste::ClipboardImage;
 use crate::pages::session::page_actions::hs;
+
+/// What a controller asks of the page, as the page's intents: the latest ask, told to the
+/// listeners (a `ValueNotifier`: an answer is an event of the controller, not a queue it keeps).
+/// Every ask is the reaction to one input, and the page is told before the next input is handled,
+/// so no ask is passed over by a later one.
+#[derive(Clone)]
+pub struct Asks(Rc<ValueNotifier<Vec<popovers::Intent>>>);
+
+impl Default for Asks {
+    fn default() -> Asks {
+        Asks(Rc::new(ValueNotifier::new(Vec::new())))
+    }
+}
+
+impl Asks {
+    /// Asks the page for `intents` (nothing: no ask).
+    pub fn ask(&self, intents: impl IntoIterator<Item = popovers::Intent>) {
+        let intents: Vec<_> = intents.into_iter().collect();
+        if !intents.is_empty() {
+            self.0.update(|latest| *latest = intents);
+        }
+    }
+
+    /// What was asked last.
+    pub fn latest(&self) -> Vec<popovers::Intent> {
+        self.0.value()
+    }
+}
+
+impl Listenable for Asks {
+    fn add_listener(&self, listener: VoidCallback) {
+        self.0.add_listener(listener);
+    }
+    fn remove_listener(&self, listener: &VoidCallback) {
+        self.0.remove_listener(listener);
+    }
+}
+
+impl PartialEq for Asks {
+    fn eq(&self, other: &Asks) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+/// Sends the page what `asks` says whenever a controller asks, and shows `child`.
+#[derive(Clone, PartialEq)]
+pub struct Asking {
+    pub asks: Asks,
+    pub child: AnyWidget,
+}
+
+impl_widget!(stateful eq Asking);
+
+/// The listening on the asks.
+pub struct AskingState {
+    listening: Option<Listening>,
+}
+
+impl StatefulWidget for Asking {
+    type State = AskingState;
+
+    fn create_state(&self) -> AskingState {
+        AskingState { listening: None }
+    }
+}
+
+impl State for AskingState {
+    type Widget = Asking;
+    type Msg = ();
+
+    fn init_state(&mut self, w: &Asking, cx: &mut Cx<'_, Self>) {
+        self.listening = Some(Listening::new(cx, Rc::new(w.asks.clone()), ()));
+    }
+
+    fn did_update_widget(&mut self, _old: &Asking, w: &Asking, _cx: &mut Cx<'_, Self>) {
+        if let Some(listening) = &mut self.listening {
+            listening.set(&(Rc::new(w.asks.clone()) as Rc<dyn Listenable>));
+        }
+    }
+
+    fn dispose(&mut self) {
+        if let Some(listening) = &self.listening {
+            listening.cancel();
+        }
+    }
+
+    fn update(&mut self, _msg: (), w: &Asking, cx: &mut Cx<'_, Self>) -> Rebuild {
+        if let Some(listening) = &self.listening {
+            listening.handled();
+        }
+        let page = hs(cx);
+        for intent in w.asks.latest() {
+            cx.emit(&page.screen, ScreenIntent::from(intent));
+        }
+        Rebuild::No
+    }
+
+    fn build(&self, w: &Asking, _cx: &mut Cx<'_, Self>) -> AnyWidget {
+        w.child.clone()
+    }
+}
 
 /// What the draft does with what arrived (`DraftController` implements it).
 pub trait Arrivals {
@@ -47,6 +164,8 @@ pub struct ComposerEffects {
     pub draft: Rc<dyn Arrivals>,
     pub clipboard: ClipboardImage,
     pub history: HistoryController,
+    /// What the draft asks of the page (the file search, a skill's usage).
+    pub asks: Asks,
     pub child: AnyWidget,
 }
 
@@ -66,6 +185,7 @@ impl PartialEq for ComposerEffects {
             && self.text == other.text
             // the draft is the one of this text: a new `Rc` of it is not a change
             && self.clipboard == other.clipboard
+            && self.asks == other.asks
             && self.link() == other.link()
     }
 }
@@ -146,7 +266,15 @@ impl State for EffectsState {
     }
 
     fn build(&self, w: &ComposerEffects, _cx: &mut Cx<'_, Self>) -> AnyWidget {
-        w.link().into()
+        Asking {
+            asks: w.asks.clone(),
+            child: Asking {
+                asks: w.history.asks(),
+                child: w.link().into(),
+            }
+            .into(),
+        }
+        .into()
     }
 }
 

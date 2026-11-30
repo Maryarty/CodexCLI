@@ -10,12 +10,19 @@ use rtwk::editing::TextSelection;
 use codex_tui_core::data::mention::Mention;
 use codex_tui_core::data::task::valid_thread_path;
 use codex_tui_core::ids::ThreadId;
-use codex_tui_core::kit::history::{HistoryEntry, MentionBinding, TextElement};
+use codex_tui_core::kit::history::HistoryEntry;
+use codex_tui_core::kit::history::MentionBinding;
+use codex_tui_core::kit::history::TextElement;
+use codex_tui_core::kit::mentions::rebind::find_next_mention_token_range;
 use codex_tui_core::kit::mentions::session::ComposerBinding;
-use codex_tui_core::kit::mentions::{rebind::find_next_mention_token_range, tool_mentions};
-use codex_tui_core::threads::{LocalImage, TaskRef, UserMessage};
+use codex_tui_core::kit::mentions::tool_mentions;
+use codex_tui_core::threads::LocalImage;
+use codex_tui_core::threads::TaskRef;
+use codex_tui_core::threads::UserMessage;
 
-use super::{DraftController, Element, What};
+use super::DraftController;
+use super::Element;
+use super::What;
 
 impl DraftController {
     // ------------------------------------------------------------------------ sending --

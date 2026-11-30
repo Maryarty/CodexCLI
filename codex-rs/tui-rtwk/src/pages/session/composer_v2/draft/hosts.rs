@@ -6,12 +6,18 @@ use std::ops::Range;
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use rtwk::editing::{TextEditingController, TextSelection};
+use rtwk::editing::TextEditingController;
+use rtwk::editing::TextSelection;
 
 use codex_tui_core::data::files::FileSearchAsk;
 use codex_tui_core::kit::history::HistoryEntry;
-use codex_tui_core::kit::mentions::session::{ComposerBinding, MentionPick, PickAction};
-use codex_tui_core::kit::vim::{EditorAction, Register, RegisterKind};
+use codex_tui_core::kit::mentions::session::ComposerBinding;
+use codex_tui_core::kit::mentions::session::MentionPick;
+use codex_tui_core::kit::mentions::session::PickAction;
+use codex_tui_core::kit::vim::EditorAction;
+use codex_tui_core::kit::vim::Register;
+use codex_tui_core::kit::vim::RegisterKind;
+use codex_tui_core::screens::popovers;
 
 use super::super::effects::Arrivals;
 use super::super::history::Recall;
@@ -20,7 +26,9 @@ use super::super::popups::MentionHost;
 use super::super::vim::VimDraft;
 use crate::services::images::pasted_image;
 
-use super::{DraftController, Element, What};
+use super::DraftController;
+use super::Element;
+use super::What;
 
 impl Recall for DraftController {
     fn entry(&self) -> HistoryEntry {
@@ -173,7 +181,9 @@ impl MentionHost for DraftController {
 
     fn picked(&self, pick: &MentionPick, space: Option<usize>) {
         if let Some(path) = &pick.usage {
-            self.0.used.borrow_mut().push(path.clone());
+            self.0
+                .asks
+                .ask([popovers::Intent::RecordMention(path.clone())]);
         }
         let skill =
             matches!(&pick.action, PickAction::Element { text, .. } if text.starts_with('$'));
@@ -181,6 +191,6 @@ impl MentionHost for DraftController {
     }
 
     fn ask(&self, ask: FileSearchAsk) {
-        self.0.file_asks.borrow_mut().push(ask);
+        self.0.asks.ask([popovers::Intent::SearchFiles(ask)]);
     }
 }

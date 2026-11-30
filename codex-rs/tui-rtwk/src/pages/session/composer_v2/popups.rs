@@ -4,7 +4,12 @@
 //! (`ValueNotifier`s), the options views ABOVE the field ([`options`], composed in the page's
 //! layout: the oracle's rows come out of the transcript, not a floating overlay), and
 //! [`PopupKeys`], one `EditingKeys` layer whose keys are a table of keymap actions
-//! ([`KEYS`]) meaning a [`PopupKey`], done by the controllers.
+//! ([`KEYS`]) meaning a [`PopupKey`], done by the controllers. It is an `EditingKeys`, not a
+//! `Shortcuts` + `Actions`: ↑ ↓ ← → and Enter are keys the field eats (and `/` is text), and the
+//! editor's keys above it would take Ctrl+P, Ctrl+N and Tab, all before any `Shortcuts` sees
+//! them. rtwk's own `Autocomplete` is first in the same order for the same reason (modal while
+//! its suggestions show); Tab and Esc alone could go up, and half a table on another door is
+//! two mechanisms. `PickIntent` goes to the page by the box's relay (G43).
 //!
 //! The domain is core's: `kit::mentions::session::MentionSession` (which popup, its rows, what a
 //! pick puts in the draft, what a dismissed token stays hidden for) and `commands::CommandPopup`
@@ -15,35 +20,54 @@
 pub mod options;
 
 use std::ops::Range;
-use std::rc::{Rc, Weak};
+use std::rc::Rc;
+use std::rc::Weak;
 
+use rtwk::AnyWidget;
 use rtwk::controls::SelectionController;
-use rtwk::editing::{EditingKeys, KeyCx, TextEditingController};
-use rtwk::focus::{AnyIntent, KeyPress};
-use rtwk::foundation::{Listenable, ValueNotifier};
+use rtwk::editing::EditingKeys;
+use rtwk::editing::TextEditingController;
+use rtwk::focus::AnyIntent;
+use rtwk::focus::KeyPress;
+use rtwk::foundation::Listenable;
+use rtwk::foundation::ValueNotifier;
 use rtwk::scroll::ListController;
-use rtwk::{AnyWidget, widgets::SizedBox};
+use rtwk::widgets::SizedBox;
 
-use codex_tui_core::commands::{
-    CommandFlags, CommandItem, CommandPopup, CommandPopupFlags, PopupRow, ServiceTierCommand,
-    has_slash_command_prefix,
-};
-use codex_tui_core::data::files::{FileMatches, FileSearchAsk};
+use codex_tui_core::commands::CommandFlags;
+use codex_tui_core::commands::CommandItem;
+use codex_tui_core::commands::CommandPopup;
+use codex_tui_core::commands::CommandPopupFlags;
+use codex_tui_core::commands::PopupRow;
+use codex_tui_core::commands::ServiceTierCommand;
+use codex_tui_core::commands::has_slash_command_prefix;
+use codex_tui_core::data::files::FileMatches;
+use codex_tui_core::data::files::FileSearchAsk;
 use codex_tui_core::data::mention::Mention;
 use codex_tui_core::data::task::TaskMention;
 use codex_tui_core::data::usage::MentionUsage;
 use codex_tui_core::keymap::ActionId;
-use codex_tui_core::keymap::fixed::{
-    DISMISS, POPUP_ACCEPT, POPUP_COMPLETE, POPUP_NEXT, POPUP_PREVIOUS, POPUP_TAB_NEXT,
-    POPUP_TAB_PREVIOUS, SLASH_COMPLETE,
-};
-use codex_tui_core::kit::mentions::session::{
-    Active, ComposerBinding, MentionPick, MentionSession, PickAction, Separator, Sources,
-    completion_separator, starts_after_element,
-};
+use codex_tui_core::keymap::fixed::DISMISS;
+use codex_tui_core::keymap::fixed::POPUP_ACCEPT;
+use codex_tui_core::keymap::fixed::POPUP_COMPLETE;
+use codex_tui_core::keymap::fixed::POPUP_NEXT;
+use codex_tui_core::keymap::fixed::POPUP_PREVIOUS;
+use codex_tui_core::keymap::fixed::POPUP_TAB_NEXT;
+use codex_tui_core::keymap::fixed::POPUP_TAB_PREVIOUS;
+use codex_tui_core::keymap::fixed::SLASH_COMPLETE;
+use codex_tui_core::kit::mentions::session::Active;
+use codex_tui_core::kit::mentions::session::ComposerBinding;
+use codex_tui_core::kit::mentions::session::MentionPick;
+use codex_tui_core::kit::mentions::session::MentionSession;
+use codex_tui_core::kit::mentions::session::PickAction;
+use codex_tui_core::kit::mentions::session::Separator;
+use codex_tui_core::kit::mentions::session::Sources;
+use codex_tui_core::kit::mentions::session::completion_separator;
+use codex_tui_core::kit::mentions::session::starts_after_element;
 use codex_tui_core::kit::mentions::target::Doc;
 
-use crate::keymap::{pressed_fixed, unmodified};
+use crate::keymap::pressed_fixed;
+use crate::keymap::unmodified;
 use crate::pages::session::intents::PickIntent;
 
 // ---- the highlight ---------------------------------------------------------------------
@@ -741,15 +765,12 @@ pub struct PopupKeys {
 impl PopupKeys {
     pub fn over(self, child: impl Into<AnyWidget>) -> AnyWidget {
         let text = self.text.clone();
-        EditingKeys::new(move |_, key, cx| self.take(key, cx), child)
+        EditingKeys::new(move |_, key, _| self.take(key), child)
             .controller(text)
             .into()
     }
 
-    fn take(&self, key: &KeyPress, cx: KeyCx) -> bool {
-        if cx.read_only {
-            return false;
-        }
+    fn take(&self, key: &KeyPress) -> bool {
         let Some(meaning) = key_of(key) else {
             return false;
         };
