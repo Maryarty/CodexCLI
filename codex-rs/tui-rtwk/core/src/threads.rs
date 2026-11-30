@@ -77,7 +77,7 @@ use codex_app_server_protocol::TurnStatus;
 
 use crate::app::AppFx;
 use crate::app::Command;
-use crate::features::{self, FeatureThreadIntent, ThreadCx, ThreadView};
+use crate::features::{self, FeatureThreadIntent, ThreadView};
 use crate::ids::ItemId;
 use crate::ids::ThreadId;
 use crate::ids::Ticket;
@@ -1630,17 +1630,6 @@ impl ThreadModel {
         ThreadView::new(&self.core, &self.slots).with_parts(&self.features)
     }
 
-    /// A feature's `&mut` part and everything else of the thread read-only, at once.
-    fn split_features(&mut self) -> (&mut features::FeatureThreadParts, ThreadView<'_>) {
-        let Self {
-            core,
-            slots,
-            features,
-            ..
-        } = self;
-        (features, ThreadView::new(core, slots))
-    }
-
     pub(crate) fn voice_history_supported(&self) -> bool {
         self.slots.voice.history().canonical()
     }
@@ -1893,7 +1882,7 @@ impl ThreadCore {
         self.reconciling_submissions
     }
 
-    /// The turn that runs, if one does (`ThreadCx::interrupt`).
+    /// The turn that runs, if one does.
     pub(crate) fn running_turn(&self) -> Option<&TurnId> {
         match &self.turn {
             TurnState::Running(running) => Some(&running.turn),
@@ -1932,7 +1921,7 @@ pub struct ThreadFx<'a> {
     cloud: bool,
     /// The app's facts at this moment (the clock the host told, the account, the `[tui]`
     /// settings): what a live completion falls back to when the server's turn carries no duration
-    /// or completion time, and what a feature's thread step reads through `ThreadCx::facts`.
+    /// or completion time.
     /// None where the caller stamped none (a thread's own test): the defaults.
     facts: Option<features::AppFacts<'a>>,
     image_restrictions: Option<&'a BTreeSet<String>>,
@@ -2135,11 +2124,6 @@ impl<'a> ThreadFx<'a> {
             ide_prompt: None,
         });
         Ok(ticket)
-    }
-
-    /// `turn/interrupt` of the running turn `turn` (`ThreadCx::interrupt`).
-    pub(crate) fn interrupt_turn(&mut self, turn: TurnId) {
-        self.interrupt(turn, false);
     }
 
     fn interrupt(&mut self, turn: TurnId, retried: bool) {
@@ -3321,9 +3305,8 @@ fn apply_ev(model: &mut ThreadModel, ev: ThreadEv, fx: &mut ThreadFx<'_>) {
         ))) => give_back(model, vec![UserMessage::text(text)], true),
         ThreadEv::QuietInterrupts(quiet) => model.quiet_interrupts = quiet,
         ThreadEv::FeatureIntent(intent) => {
-            with_features(model, fx, |parts, cx| {
-                features::apply_thread_intent(parts, intent, cx);
-            });
+            let writes = model.has_writer();
+            features::apply_thread_intent(&mut model.features, intent, writes);
         }
         // The thread's own doors take their intents first: the name, then the queue. The model
         // picker can settle a command already issued while its writer is detached; the queue
@@ -3637,17 +3620,6 @@ fn apply_ev(model: &mut ThreadModel, ev: ThreadEv, fx: &mut ThreadFx<'_>) {
             }
         }
     }
-}
-
-/// Runs one step of the features over this thread: their parts `&mut`, the rest read-only.
-/// `Feature::thread_intent` is delivered only where this process writes the thread.
-fn with_features(
-    model: &mut ThreadModel,
-    fx: &mut ThreadFx<'_>,
-    step: impl FnOnce(&mut features::FeatureThreadParts, &mut ThreadCx<'_, '_>),
-) {
-    let (parts, view) = model.split_features();
-    step(parts, &mut ThreadCx::new(view, fx));
 }
 
 /// A live completion the server timed only in part (oracle `FinalMessageSeparator::from_turn_once`):

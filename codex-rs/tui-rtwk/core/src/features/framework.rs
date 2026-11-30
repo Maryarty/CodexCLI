@@ -20,7 +20,7 @@ use codex_app_server_protocol::ThreadGoalGetParams;
 
 use super::{
     AppCx, AppView, Connection, Feature, Never, Out, Refusal, SeedFn, Slash, StructuredFailure,
-    ThreadCx, Tone,
+    Tone,
 };
 use crate::app::effects::{Ask, Done};
 use crate::app::facts::TuiSettings;
@@ -184,7 +184,7 @@ macro_rules! probe {
                     log($name, Hook::Connection(connection));
                 }
 
-                fn thread_intent(part: &mut u32, intent: ThreadIntent, _cx: &mut ThreadCx<'_, '_>) {
+                fn thread_intent(part: &mut u32, intent: ThreadIntent) {
                     *part += intent.0;
                 }
 
@@ -307,27 +307,6 @@ fn app_step(step: impl FnOnce(&mut AppCx<'_>)) {
     let mut cx = AppCx::new(AppView::new(None, &threads, &screens, &tui, &[], None));
     step(&mut cx);
     assert!(cx.into_out().is_empty(), "a probe says nothing");
-}
-
-/// Runs `step` over the model of a thread this process holds, with its effects.
-fn with_thread(step: impl FnOnce(&mut ThreadCx<'_, '_>)) {
-    with_thread_after(|_| {}, step);
-}
-
-/// Like `with_thread`, after `said` made the thread's own effects (what `end_turn`'s
-/// `send_next` does before the features' hooks run).
-fn with_thread_after(
-    said: impl FnOnce(&mut ThreadFx<'_>),
-    step: impl FnOnce(&mut ThreadCx<'_, '_>),
-) {
-    let id = ThreadId::new("t1");
-    let mut threads = ThreadSet::default();
-    let model = threads.open(&id, Origin::Resumed);
-    let (mut out, mut mint) = (AppFx::default(), TicketMint::default());
-    let mut fx = ThreadFx::new(&id, &mut out, &mut mint);
-    said(&mut fx);
-    let mut cx = ThreadCx::new(model.view(), &mut fx);
-    step(&mut cx);
 }
 
 #[test]
@@ -791,23 +770,6 @@ fn the_backend_banner_of_the_thread_in_use_is_a_fact_a_feature_reads() {
     assert!(view(None).facts().backend_banner().is_none());
 }
 
-/// ADR-012: "a feature after it sees the thread already busy". The thread's own `send_next`
-/// says a start before a feature's step runs, and its ticket is the model's only after the
-/// whole `apply`: the view of the step still has to know.
-#[test]
-fn a_thread_step_sees_a_turn_start_that_was_said_before_it() {
-    let mut busy = Vec::new();
-    with_thread(|cx| busy.push(cx.view.busy()));
-    with_thread_after(
-        |fx| {
-            fx.start_turn(UserMessage::text("next"))
-                .expect("the first start");
-        },
-        |cx| busy.push(cx.view.busy()),
-    );
-    assert_eq!(busy, [false, true], "an idle thread is not busy");
-}
-
 /// ADR-003: the effects of a feature's step are the writer's. A thread this process does not
 /// write (another process writes it, the connection was lost, the server refused it for its
 /// provider) is not asked: a feature's ask (`thread_intent`) is not delivered there.
@@ -850,12 +812,12 @@ fn a_thread_this_process_does_not_write_is_not_asked() {
             crate::threads::apply(model, ev, &mut fx);
         }
         let mut parts = FeatureThreadParts::default();
-        let mut cx = ThreadCx::new(model.view(), &mut fx);
-        assert_eq!(cx.view.has_writer(), writes, "{what}");
+        let view = model.view();
+        assert_eq!(view.has_writer(), writes, "{what}");
         apply_thread_intent(
             &mut parts,
             FeatureThreadIntent::from(beta::ThreadIntent(10)),
-            &mut cx,
+            view.has_writer(),
         );
         assert_eq!(
             parts.beta,
@@ -895,13 +857,11 @@ fn a_second_turn_start_in_one_step_is_refused() {
 #[test]
 fn a_thread_intent_reaches_its_features_part() {
     let mut parts = FeatureThreadParts::default();
-    with_thread(|cx| {
-        apply_thread_intent(
-            &mut parts,
-            FeatureThreadIntent::from(beta::ThreadIntent(3)),
-            cx,
-        );
-    });
+    apply_thread_intent(
+        &mut parts,
+        FeatureThreadIntent::from(beta::ThreadIntent(3)),
+        true,
+    );
     assert_eq!((parts.alpha, parts.beta), (0, 3));
 }
 

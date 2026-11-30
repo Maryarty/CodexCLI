@@ -559,7 +559,7 @@ pub enum Command {
         thread: ThreadId,
         command: ScreenCommand,
     },
-    /// An RPC of a feature slice (`AppCx::ask`, `ThreadCx::request`): `thread` is empty for
+    /// An RPC of a feature slice (`AppCx::ask`): `thread` is empty for
     /// an ask about the app.
     #[non_exhaustive]
     Feature {

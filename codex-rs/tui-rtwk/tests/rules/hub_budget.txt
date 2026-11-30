@@ -182,6 +182,8 @@ enum src/features/mod.rs OpenArgs 0
 # and `thread_wake_at` (above) had no implementer outside the framework's probes and left the
 # trait with their dispatch, the thread-RPC door `ThreadCx::request` and the `Settled` thread
 # intent: 31 -> 25.
+# r2-threadcx: `ThreadCx` (its `start_turn`/`interrupt` had no caller, `thread_intent` ignored its `cx`) is gone:
+# `thread_intent(part, intent)`, the writer gate is a `bool` of `apply_thread_intent`; 25 stays.
 methods core/src/features/mod.rs Feature 25
 # fw-hubs-a (P3): the two views a slice reads the app through. `AppView` has 9 `pub fn`s and
 # `ThreadView` 7 (the handles `core`, `slots`, `parts`, `facts` and what depends on the step:

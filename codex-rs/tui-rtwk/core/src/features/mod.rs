@@ -9,7 +9,7 @@
 //! RPCs, notes, wishes and interests are associated types, its steps are methods with default
 //! no-ops. What the feature shows (a menu, a prompt, a sheet) is its UI half's
 //! (`src/features/<f>/`, ADR-013): core says a domain fact (a wish, a note) and takes verbs. It reads the app through `AppView` / `ThreadView` and changes it only through the
-//! outbox of `AppCx` and the effects of `ThreadCx`; it never names `CodexApp` or
+//! outbox of `AppCx`; it never names `CodexApp` or
 //! `ThreadModel` (rule `features_hold_no_app`). The hub carries one generic variant per
 //! component (`Intent::Feature`,
 //! `NoteKey::Feature`, `ThreadEv::FeatureIntent`, `Command::Feature`)
@@ -51,7 +51,7 @@ mod verb;
 pub use crate::threads::structured::{
     Kind as StructuredKind, StructuredTurn, Why as StructuredFailure,
 };
-pub use cx::{AppCx, AppFacts, AppView, ChatFacts, Out, ThreadCx, ThreadView};
+pub use cx::{AppCx, AppFacts, AppView, ChatFacts, Out, ThreadView};
 pub use lifecycle::{Connection, Lifecycle, Refusal, ThreadSpawn};
 pub use remote::Remote;
 pub use settings::SettingId;
@@ -390,12 +390,8 @@ pub trait Feature: 'static {
     }
 
     /// An intent for this thread's part: an ask, applied only under the thread's writer.
-    fn thread_intent(
-        part: &mut Self::ThreadPart,
-        intent: Self::ThreadIntent,
-        cx: &mut ThreadCx<'_, '_>,
-    ) {
-        let _ = (part, intent, cx);
+    fn thread_intent(part: &mut Self::ThreadPart, intent: Self::ThreadIntent) {
+        let _ = (part, intent);
     }
 
     /// Reconcile a thread-local fact with the feature part even without a writer. An intent
@@ -977,15 +973,15 @@ macro_rules! feature_dirs {
         pub fn apply_thread_intent(
             parts: &mut FeatureThreadParts,
             intent: FeatureThreadIntent,
-            cx: &mut ThreadCx<'_, '_>,
+            writes: bool,
         ) {
             match intent {
                 $(FeatureThreadIntent::$variant(intent) => {
                     let part = &mut parts.$name;
                     if let Some(intent) = <$name::$variant as Feature>::thread_fact(part, intent)
-                        && cx.view.has_writer()
+                        && writes
                     {
-                        <$name::$variant as Feature>::thread_intent(part, intent, cx)
+                        <$name::$variant as Feature>::thread_intent(part, intent)
                     }
                 })*
             }

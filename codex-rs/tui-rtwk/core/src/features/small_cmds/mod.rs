@@ -25,7 +25,7 @@ pub(crate) use ide::{ide_opted_in, ide_permit, settle_ide_submit};
 
 use codex_app_server_protocol::{ClientRequest, RequestId};
 
-use super::{AppCx, Connection, Feature, Never, Slash, ThreadCx, ThreadView};
+use super::{AppCx, Connection, Feature, Never, Slash, ThreadView};
 use crate::app::effects::Done;
 use crate::commands::SlashCommand;
 use crate::ids::{ThreadId, TurnId};
@@ -461,7 +461,7 @@ impl Feature for SmallCmds {
         }
     }
 
-    fn thread_intent(part: &mut ThreadPart, intent: ThreadIntent, _cx: &mut ThreadCx<'_, '_>) {
+    fn thread_intent(part: &mut ThreadPart, intent: ThreadIntent) {
         match intent {
             ThreadIntent::Daybreak(enabled) => part.daybreak = Some(enabled),
             ThreadIntent::ResumeDaybreak(enabled) => {
