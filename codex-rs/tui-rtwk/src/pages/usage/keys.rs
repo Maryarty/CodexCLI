@@ -8,6 +8,7 @@
 use std::collections::HashSet;
 
 use codex_tui_core::keymap::actions::*;
+use codex_tui_core::keymap::fixed;
 use codex_tui_core::keymap::{ActionId, Binding, Context, Keymap};
 
 use super::Msg;
@@ -51,11 +52,6 @@ fn taken(keymap: &Keymap) -> HashSet<String> {
         .collect()
 }
 
-/// Whether a key of the page's own is free: no list action is bound to it.
-pub(super) fn free(keymap: &Keymap, name: &str) -> bool {
-    !taken(keymap).contains(name)
-}
-
 /// `?` opens the help only when the keymap leaves both spellings of it alone
 /// (oracle: `help_shortcut_available`).
 pub(super) fn help_available(keymap: &Keymap) -> bool {
@@ -86,12 +82,40 @@ pub(super) fn list(keymap: &Keymap) -> Vec<(String, ListAct)> {
     crate::keymap::first_of_each(out)
 }
 
-/// The pairs, each with the message `act` becomes.
-pub(super) fn messages(keymap: &Keymap) -> Vec<(String, Msg)> {
-    list(keymap)
+/// Every key of the page for one `KeyBindings`, each with its message: the list keys, then the
+/// page's own (Tab, the controls, the digits, `?` while the keymap leaves it alone) that no list
+/// action took.
+pub(super) fn table(keymap: &Keymap) -> Vec<(String, Msg)> {
+    let taken = taken(keymap);
+    let mut out: Vec<(String, Msg)> = list(keymap)
         .into_iter()
         .map(|(name, act)| (name, Msg::List(act)))
-        .collect()
+        .collect();
+    let tabs = [(fixed::USAGE_NEXT_TAB, 1), (fixed::USAGE_PREVIOUS_TAB, -1)];
+    for (id, by) in tabs {
+        out.extend(
+            crate::keymap::fixed_names(id)
+                .into_iter()
+                .map(|name| (name, Msg::Step(by))),
+        );
+    }
+    let letters = [
+        ("r", Msg::Range),
+        ("g", Msg::Group),
+        ("m", Msg::Model),
+        ("shift+r", Msg::Refresh),
+        ("z", Msg::Zoom),
+        ("q", Msg::Close),
+        ("a", Msg::ZeroGroups),
+        ("s", Msg::SortMetric),
+    ];
+    out.extend(letters.map(|(name, msg)| (name.to_owned(), msg)));
+    out.extend((1..=7).map(|n| (n.to_string(), Msg::Pick(n - 1))));
+    if help_available(keymap) {
+        out.push(("?".to_owned(), Msg::Help));
+    }
+    out.retain(|(name, msg)| matches!(msg, Msg::List(_)) || !taken.contains(name));
+    crate::keymap::first_of_each(out)
 }
 
 /// The hint a list action shows (oracle: `hint`): the label of its first
@@ -118,6 +142,13 @@ mod tests {
         Keymap::resolve_unchecked(&KeymapSpec::default().with("list", action, specs))
     }
 
+    fn msg_of(keymap: &Keymap, name: &str) -> Option<Msg> {
+        table(keymap)
+            .into_iter()
+            .find(|(key, _)| key == name)
+            .map(|(_, msg)| msg)
+    }
+
     fn act_of(keymap: &Keymap, name: &str) -> Option<ListAct> {
         list(keymap)
             .into_iter()
@@ -134,7 +165,7 @@ mod tests {
         assert_eq!(act_of(&keymap, "l"), Some(ListAct::Right));
         assert_eq!(act_of(&keymap, "space"), Some(ListAct::Accept));
         assert!(help_available(&keymap));
-        assert!(free(&keymap, "q"));
+        assert_eq!(msg_of(&keymap, "q"), Some(Msg::Close));
     }
 
     #[test]
@@ -143,7 +174,7 @@ mod tests {
         // yield, `h` stays the left arrow, the help is not offered.
         let keymap = with("cancel", &["q"]);
         assert_eq!(act_of(&keymap, "q"), Some(ListAct::Cancel));
-        assert!(!free(&keymap, "q"));
+        assert_eq!(msg_of(&keymap, "q"), Some(Msg::List(ListAct::Cancel)));
         let keymap = with("page_down", &["?"]);
         assert_eq!(act_of(&keymap, "?"), Some(ListAct::PageDown));
         assert!(!help_available(&keymap));
