@@ -1,7 +1,6 @@
 //! The two retained chats share the workspace. The model's active thread
 //! owns input while the other pane keeps its transcript and draft mounted.
 
-use std::cell::Cell;
 use std::rc::Rc;
 
 use codex_tui_core::features::FeatureStates;
@@ -14,7 +13,7 @@ use codex_tui_core::keymap::actions::{
     GLOBAL_RESIZE_PANES, GLOBAL_SIDEBAR_DOWN, GLOBAL_SIDEBAR_UP, GLOBAL_TOGGLE_PANE_ZOOM,
 };
 use codex_tui_core::keymap::{ActionId, Keymap};
-use codex_tui_core::threads::{ThreadModel, UserMessage};
+use codex_tui_core::threads::ThreadModel;
 use rtwk::binding::{AppBinding, InputListener};
 use rtwk::controls::Pressable;
 use rtwk::focus::{Focus, FocusNode, FocusScope, KeyBindings, KeyCombo, KeyEventResult, KeyPress};
@@ -53,11 +52,13 @@ const SPLIT_AT: i32 = 100;
 const PARENT_MIN: i32 = 63;
 const CHILD_MIN: i32 = 36;
 
+/// A retained chat: its model, its UI controllers and the name its tab shows.
 #[derive(Clone)]
-struct Pane {
-    model: Rc<ThreadModel>,
+pub(super) struct Pane {
+    pub(super) model: Rc<ThreadModel>,
     ui: Rc<ThreadUi>,
     temporary: bool,
+    pub(super) name: Option<Str>,
 }
 
 impl PartialEq for Pane {
@@ -65,6 +66,7 @@ impl PartialEq for Pane {
         Rc::ptr_eq(&self.model, &other.model)
             && Rc::ptr_eq(&self.ui, &other.ui)
             && self.temporary == other.temporary
+            && self.name == other.name
     }
 }
 
@@ -75,13 +77,14 @@ pub(super) fn composer_node(ui: &ThreadUi) -> FocusNode {
     ui.held(|| ComposerNode(FocusNode::new())).0
 }
 
+/// What the core says of the workspace: the parent, its open side chats (the tabs), the chat
+/// beside it and which one is active.
 #[derive(Clone, PartialEq)]
 pub(super) struct Dock {
     parent: Pane,
-    child: Option<Pane>,
-    open: Rc<[Pane]>,
-    children: Rc<[ThreadId]>,
-    tab_names: Rc<[Option<Str>]>,
+    tabs: Rc<[Pane]>,
+    /// The side chat shown beside the parent: an index of `tabs`.
+    child: Option<usize>,
     active: ThreadId,
     preferred_width: Option<u8>,
     saved: Option<features::SavedChats>,
@@ -101,28 +104,27 @@ impl Dock {
         } else {
             (active, side.side_of(active))
         };
-        let pane = |id| {
+        let pane = |id: &ThreadId| {
             Some(Pane {
                 model: app.core.thread(id)?.clone(),
                 ui: app.ui.thread_ui.get(Some(id)),
                 temporary: features::side_is_temporary(app.core.features(), id),
+                name: None,
             })
         };
-        let children = side.children_of(parent);
-        let tab_names = children
+        let tabs: Rc<[Pane]> = side
+            .children_of(parent)
             .iter()
-            .map(|id| {
-                app.core
-                    .thread(id)
-                    .and_then(|thread| tab_name(thread, &app.ui.thread_ui.get(Some(id))))
+            .filter_map(pane)
+            .map(|tab| Pane {
+                name: tab_name(&tab.model, &tab.ui),
+                ..tab
             })
             .collect();
         Some(Self {
+            child: child.and_then(|id| tabs.iter().position(|tab| tab.model.id() == id)),
             parent: pane(parent)?,
-            child: child.and_then(pane),
-            open: children.iter().filter_map(pane).collect(),
-            children: Rc::from(children),
-            tab_names,
+            tabs,
             active: active.clone(),
             preferred_width: settings.sidebar_width_percent,
             saved: side.saved(parent).cloned(),
@@ -138,32 +140,33 @@ impl Dock {
         })
     }
 
+    fn child(&self) -> Option<&Pane> {
+        self.child.map(|at| &self.tabs[at])
+    }
+
     fn on_child(&self) -> bool {
-        self.child
-            .as_ref()
+        self.child()
             .is_some_and(|child| child.model.id() == &self.active)
     }
 
     fn active_pane(&self) -> &Pane {
-        self.child
-            .as_ref()
+        self.child()
             .filter(|pane| pane.model.id() == &self.active)
             .unwrap_or(&self.parent)
     }
 
-    fn open_child(&self, id: &ThreadId) -> Option<&Pane> {
-        self.open.iter().find(|pane| pane.model.id() == id)
+    fn tab(&self, id: &ThreadId) -> Option<&Pane> {
+        self.tabs.iter().find(|pane| pane.model.id() == id)
     }
 
     fn has_saved(&self, id: &ThreadId) -> bool {
         matches!(&self.saved, Some(features::SavedChats::Ready(rows)) if rows.iter().any(|row| &row.id == id))
     }
 
+    /// The name of an open tab, or of a saved chat that is not open.
     fn name(&self, id: &ThreadId) -> Option<Str> {
-        self.children
-            .iter()
-            .position(|child| child == id)
-            .and_then(|index| self.tab_names[index].clone())
+        self.tab(id)
+            .and_then(|pane| pane.name.clone())
             .or_else(|| match &self.saved {
                 Some(features::SavedChats::Ready(rows)) => rows
                     .iter()
@@ -181,23 +184,28 @@ impl Dock {
     }
 }
 
+/// What the sidebar shows over the side chat. One value, so a chooser and a document never
+/// stand together.
+enum Shown {
+    Chat,
+    Chooser(chooser::ChooserControls),
+    Doc(u64),
+}
+
 pub(super) struct DockState {
     width: i32,
     split: SplitController,
     tabs_focus: FocusNode,
-    chooser: Option<chooser::ChooserControls>,
     parent_key: GlobalKey,
     child_key: GlobalKey,
     initial_width: Option<u8>,
+    shown: Shown,
     hidden: bool,
-    zoom: Option<ThreadId>,
+    zoom: bool,
     resize: Option<Resize>,
     resize_focus: FocusNode,
     close_pending: Option<PendingClose>,
     docs: Vec<features::DocumentTab>,
-    viewed_doc: Option<u64>,
-    /// The tab the last build showed.
-    shown_doc: Cell<Option<u64>>,
     doc_next: u64,
 }
 
@@ -207,29 +215,34 @@ enum Resize {
     Pointer(i32),
 }
 
+/// A tab of the strip: a side chat or a document.
+#[derive(Clone, Debug, PartialEq)]
+pub enum TabId {
+    Chat(ThreadId),
+    Doc(u64),
+}
+
 #[derive(Clone, PartialEq, Debug)]
 pub enum Msg {
     Width(i32),
     FocusParent,
     FocusChild,
     FocusSidebarContent,
+    FocusTabs,
     Hide,
     Zoom,
-    FocusTabs,
     DismissChooser,
     Choose(chooser::SideChoice, bool),
     Archive(ThreadId),
     OpenDocument(Rc<Open>),
-    SelectDocument(u64),
-    CloseDocument(u64),
     /// A link tapped in a Markdown document: opened as one of a transcript is.
     OpenLink(ThreadId, String),
-    SelectTab(ThreadId),
+    Select(TabId),
+    Close(TabId),
     StepTab(i32),
     StepFocusedTab(i32),
     CloseSelected,
-    CloseTab(ThreadId),
-    CloseDecision(Rc<CloseProof>, bool),
+    CloseDecision(ThreadId, bool),
     Step(i32),
     Nudge(i32),
     Share(u8),
@@ -240,83 +253,41 @@ pub enum Msg {
     Ignore,
 }
 
-#[derive(Debug, PartialEq)]
-pub struct CloseProof {
-    thread: ThreadId,
-    archive: bool,
-    draft: UserMessage,
-    shell: bool,
-    running: bool,
+/// What closing or archiving a side chat would lose, in the words the dialog shows.
+fn losses(pane: &Pane, archive: bool, cx: &mut Cx<'_, DockState>) -> Vec<&'static str> {
+    let words = super::strings::of(cx);
+    let images = super::composer::strings::of(cx);
+    let draft = pane
+        .ui
+        .draft
+        .submission(&pane.ui.composer, |n| images.image(n));
+    [
+        (pane.model.task_running(), words.side_close_turn),
+        (
+            pane.ui.draft.shell()
+                || !draft.text.is_empty()
+                || !draft.images.is_empty()
+                || !draft.remote_images.is_empty(),
+            words.side_close_draft,
+        ),
+        (pane.temporary, words.side_close_history),
+        (archive, words.side_archive_history),
+    ]
+    .into_iter()
+    .filter_map(|(lost, line)| lost.then_some(line))
+    .collect()
 }
 
-impl CloseProof {
-    fn capture(
-        w: &Dock,
-        thread: ThreadId,
-        archive: bool,
-        cx: &mut Cx<'_, DockState>,
-    ) -> Option<Self> {
-        let pane = w.open_child(&thread)?;
-        if pane.ui.draft.in_burst() || (archive && pane.temporary) {
-            return None;
-        }
-        let words = super::composer::strings::of(cx);
-        Some(Self {
-            thread,
-            archive,
-            draft: pane
-                .ui
-                .draft
-                .submission(&pane.ui.composer, |n| words.image(n)),
-            shell: pane.ui.draft.shell(),
-            running: pane.model.task_running(),
-        })
-    }
-
-    fn losses(&self, w: &Dock, cx: &mut Cx<'_, DockState>) -> Vec<&'static str> {
-        let words = super::strings::of(cx);
-        let mut losses = Vec::new();
-        if self.running {
-            losses.push(words.side_close_turn);
-        }
-        if self.shell
-            || !self.draft.text.is_empty()
-            || !self.draft.images.is_empty()
-            || !self.draft.remote_images.is_empty()
-        {
-            losses.push(words.side_close_draft);
-        }
-        if w.open_child(&self.thread)
-            .is_some_and(|pane| pane.temporary)
-        {
-            losses.push(words.side_close_history);
-        }
-        if self.archive {
-            losses.push(words.side_archive_history);
-        }
-        losses
-    }
-
-    fn is_current(&self, w: &Dock, cx: &mut Cx<'_, DockState>) -> bool {
-        Self::capture(w, self.thread.clone(), self.archive, cx).is_some_and(|current| {
-            self.draft == current.draft
-                && self.shell == current.shell
-                && (self.running || !current.running)
-        })
-    }
-
-    fn commit(&self, w: &Dock, cx: &mut Cx<'_, DockState>) {
-        let parent = w.parent.model.id().clone();
-        if self.archive {
-            features::archive_side(cx, parent, self.thread.clone());
-        } else {
-            features::close_side(cx, parent, self.thread.clone());
-        }
-    }
+/// A paste in progress holds a chat open, and a temporary one has no history to archive.
+fn closable(pane: &Pane, archive: bool) -> bool {
+    !pane.ui.draft.in_burst() && !(archive && pane.temporary)
 }
 
 struct PendingClose {
-    proof: Rc<CloseProof>,
+    thread: ThreadId,
+    archive: bool,
+    /// What the dialog said would be lost.
+    losses: Vec<&'static str>,
     dialog: DialogHandle<()>,
 }
 
@@ -391,7 +362,7 @@ pub(crate) fn open_document<S>(cx: &mut Cx<'_, S>, thread: ThreadId, destination
 /// A document tab as the dock's content: Esc closes it and a link of its Markdown opens as one of
 /// a transcript does.
 fn document(cx: &mut Cx<'_, DockState>, tab: &features::DocumentTab, cwd: &str) -> AnyWidget {
-    features::document_view(cx, tab, cwd, Msg::CloseDocument(tab.id), Msg::OpenLink)
+    features::document_view(cx, tab, cwd, Msg::Close(TabId::Doc(tab.id)), Msg::OpenLink)
 }
 
 pub(super) fn interrupt_side<S>(cx: &mut Cx<'_, S>) -> bool {
@@ -423,18 +394,16 @@ impl StatefulWidget for Dock {
             width: 0,
             split: SplitController::new().with_fractions([2.0, 1.0]),
             tabs_focus: FocusNode::new(),
-            chooser: None,
             parent_key: GlobalKey::new(),
             child_key: GlobalKey::new(),
             initial_width: self.preferred_width,
+            shown: Shown::Chat,
             hidden: false,
-            zoom: None,
+            zoom: false,
             resize: None,
             resize_focus: FocusNode::new(),
             close_pending: None,
             docs: Vec::new(),
-            viewed_doc: None,
-            shown_doc: Cell::new(None),
             doc_next: 0,
         }
     }
@@ -442,13 +411,56 @@ impl StatefulWidget for Dock {
 
 impl_widget!(stateful eq Dock);
 
+/// Panes that stay mounted: the ones `shown` are painted, the others are laid out and kept.
+fn layers(layers: impl IntoIterator<Item = (bool, Option<AnyWidget>)>) -> AnyWidget {
+    layers
+        .into_iter()
+        .filter_map(|(shown, pane)| pane.map(|pane| Offstage::new(!shown, pane)))
+        .fold(Stack::new().fit(StackFit::Expand), Stack::child)
+        .into()
+}
+
 impl DockState {
     fn wide(&self) -> bool {
-        self.width >= SPLIT_AT && self.zoom.is_none() && !self.hidden
+        self.width >= SPLIT_AT && !self.zoom && !self.hidden
     }
 
     fn docked(&self, w: &Dock) -> bool {
-        self.wide() && (w.child.is_some() || self.chooser.is_some() || self.viewed_doc.is_some())
+        self.wide() && (w.child.is_some() || !matches!(self.shown, Shown::Chat))
+    }
+
+    fn chooser(&self) -> Option<&chooser::ChooserControls> {
+        match &self.shown {
+            Shown::Chooser(chooser) => Some(chooser),
+            _ => None,
+        }
+    }
+
+    fn viewing(&self) -> Option<&features::DocumentTab> {
+        match self.shown {
+            Shown::Doc(id) => self.docs.iter().find(|tab| tab.id == id),
+            _ => None,
+        }
+    }
+
+    /// The chooser is left; a document stays.
+    fn leave_chooser(&mut self) -> bool {
+        let was = self.chooser().is_some();
+        if was {
+            self.shown = Shown::Chat;
+        }
+        was
+    }
+
+    /// Shows `next`; the document it stops showing keeps where its reader stood.
+    fn show(&mut self, next: Shown) {
+        if let Shown::Doc(left) = self.shown
+            && !matches!(next, Shown::Doc(id) if id == left)
+            && let Some(tab) = self.docs.iter().find(|tab| tab.id == left)
+        {
+            tab.park();
+        }
+        self.shown = next;
     }
 
     fn focus_after_frame(cx: &mut Cx<'_, Self>, focus: FocusNode) {
@@ -471,24 +483,119 @@ impl DockState {
     }
 
     fn open_chooser(&mut self, cx: &mut Cx<'_, Self>, w: &Dock) {
-        if let Some(chooser) = &self.chooser {
+        if let Some(chooser) = self.chooser() {
             chooser.focus.request_focus();
             return;
         }
         self.hidden = false;
-        self.zoom = None;
-        self.viewed_doc = None;
-        let chooser = chooser::ChooserControls::new(w.child.as_ref().map(|child| child.model.id()));
+        self.zoom = false;
+        let chooser = chooser::ChooserControls::new(w.child().map(|child| child.model.id()));
         if w.on_child() {
             Self::focus(cx, &w.parent, &w.active);
         }
         // Native autofocus fills an empty scope. The outgoing composer can still
         // own focus while the chooser and its parent are being mounted.
         Self::focus_after_frame(cx, chooser.focus.clone());
-        self.chooser = Some(chooser);
+        self.show(Shown::Chooser(chooser));
         if w.parent.model.has_turn_history() {
             features::refresh_saved_side(cx, w.parent.model.id().clone());
         }
+    }
+
+    /// A file of a conversation opens as a document tab, a file already open shows again.
+    fn open_document(&mut self, cx: &mut Cx<'_, Self>, open: &Open) {
+        self.hidden = false;
+        self.zoom = false;
+        let at = self
+            .docs
+            .iter()
+            .position(|tab| tab.source.thread == open.thread && tab.source.path == open.file.path);
+        let tab = if let Some(at) = at {
+            // A file whose read failed is read again from the start (the oracle drops the
+            // failed document and opens it anew).
+            if features::document_failed(cx, &self.docs[at].source) {
+                self.doc_next += 1;
+                self.docs[at].read_again(self.doc_next);
+            }
+            self.docs[at].open(open.file.location);
+            &self.docs[at]
+        } else {
+            self.doc_next += 1;
+            self.docs.push(features::DocumentTab::new(self.doc_next, open));
+            &self.docs[self.docs.len() - 1]
+        };
+        let (id, focus) = (tab.id, tab.focus.clone());
+        self.show(Shown::Doc(id));
+        Self::focus_after_frame(cx, focus);
+    }
+
+    fn close_document(&mut self, cx: &mut Cx<'_, Self>, w: &Dock, id: u64) {
+        let Some(at) = self.docs.iter().position(|tab| tab.id == id) else {
+            return;
+        };
+        self.docs.remove(at).dispose();
+        if matches!(self.shown, Shown::Doc(shown) if shown == id) {
+            self.shown = Shown::Chat;
+            Self::focus(cx, w.active_pane(), &w.active);
+        }
+    }
+
+    /// Closes or archives a side chat, once the dialog has said what that loses when it loses
+    /// something.
+    fn close_chat(&mut self, cx: &mut Cx<'_, Self>, w: &Dock, thread: ThreadId, archive: bool) {
+        if self.close_pending.is_some() {
+            return;
+        }
+        let Some(pane) = w.tab(&thread).filter(|pane| closable(pane, archive)) else {
+            return;
+        };
+        let losses = losses(pane, archive, cx);
+        if losses.is_empty() {
+            Self::commit_close(cx, w, thread, archive);
+            return;
+        }
+        let dialog = ConfirmClose {
+            name: w.name(&thread),
+            losses: losses.clone(),
+            archive,
+            on_decision: {
+                let thread = thread.clone();
+                cx.map(move |accepted| Msg::CloseDecision(thread.clone(), accepted))
+            },
+        };
+        let dialog = show_dialog(cx, move |_| dialog.clone().into(), DialogOptions::default());
+        self.close_pending = Some(PendingClose {
+            thread,
+            archive,
+            losses,
+            dialog: dialog.handle(),
+        });
+    }
+
+    fn commit_close(cx: &mut Cx<'_, Self>, w: &Dock, thread: ThreadId, archive: bool) {
+        let parent = w.parent.model.id().clone();
+        if archive {
+            features::archive_side(cx, parent, thread);
+        } else {
+            features::close_side(cx, parent, thread);
+        }
+    }
+
+    /// The side chat after (or before) the one beside the parent, round the tabs.
+    fn step_tab(w: &Dock, cx: &mut Cx<'_, Self>, step: i32) -> Rebuild {
+        let Some(at) = w.child else {
+            return Rebuild::No;
+        };
+        let count = w.tabs.len();
+        let next = if step < 0 {
+            (at + count - 1) % count
+        } else {
+            (at + 1) % count
+        };
+        if next != at {
+            features::select_side(cx, w.parent.model.id().clone(), w.tabs[next].model.id().clone());
+        }
+        Rebuild::Yes
     }
 
     fn keyboard_resize(&self) -> bool {
@@ -543,7 +650,7 @@ impl DockState {
         let controls = Commands(
             cx.map(|msg: Msg| msg),
             self.tabs_focus.clone(),
-            self.chooser.as_ref().map(|chooser| chooser.focus.clone()),
+            self.chooser().map(|chooser| chooser.focus.clone()),
             (activate == Msg::FocusChild && !pane.temporary).then(|| pane.model.id().clone()),
         );
         let chat =
@@ -583,19 +690,16 @@ impl State for DockState {
     type Msg = Msg;
 
     fn did_update_widget(&mut self, old: &Dock, w: &Dock, cx: &mut Cx<'_, Self>) {
-        if old.active != w.active && w.on_child() {
-            self.hidden = false;
-        }
         if old.active != w.active {
-            self.zoom = match (&self.zoom, old.on_child(), w.on_child()) {
-                (Some(_), true, true) => Some(w.active.clone()),
-                _ => None,
-            };
+            self.zoom &= old.on_child() && w.on_child();
+            if w.on_child() {
+                self.hidden = false;
+                if self.leave_chooser() {
+                    Self::focus_after_frame(cx, composer_node(&w.active_pane().ui));
+                }
+            }
         }
-        if old.active != w.active && w.on_child() && self.chooser.take().is_some() {
-            Self::focus_after_frame(cx, composer_node(&w.active_pane().ui));
-        }
-        if self.chooser.is_some()
+        if self.chooser().is_some()
             && !old.parent.model.has_turn_history()
             && w.parent.model.has_turn_history()
         {
@@ -604,10 +708,10 @@ impl State for DockState {
         // Only removal of the conversation displayed in the dock hides that dock. A
         // completed archive for a previous child leaves any newly selected pane alone.
         if !self.hidden
-            && self.chooser.is_none()
+            && self.chooser().is_none()
             && !w.on_child()
-            && let Some(child) = &old.child
-            && w.open_child(child.model.id()).is_none()
+            && let Some(child) = old.child()
+            && w.tab(child.model.id()).is_none()
             && read::<FeatureStates, _>(cx)
                 .side
                 .is_archived(child.model.id())
@@ -617,7 +721,7 @@ impl State for DockState {
         let missing = self
             .close_pending
             .as_ref()
-            .is_some_and(|pending| w.open_child(&pending.proof.thread).is_none());
+            .is_some_and(|pending| w.tab(&pending.thread).is_none());
         if missing && let Some(pending) = self.close_pending.take() {
             pending.dialog.close(None);
         }
@@ -633,13 +737,6 @@ impl State for DockState {
     }
 
     fn update(&mut self, msg: Msg, w: &Dock, cx: &mut Cx<'_, Self>) -> Rebuild {
-        let msg = match msg {
-            Msg::CloseSelected if w.on_child() => Msg::CloseTab(w.active.clone()),
-            Msg::StepFocusedTab(step) if w.on_child() || self.tabs_focus.has_primary_focus() => {
-                Msg::StepTab(step)
-            }
-            other => other,
-        };
         match msg {
             Msg::Width(width) if width != self.width => {
                 self.width = width;
@@ -648,107 +745,104 @@ impl State for DockState {
                 {
                     self.set_child_width((width * i32::from(percent) + 50) / 100);
                 }
-                if let Some(Resize::Keyboard(_)) = self.resize.take() {
-                    Self::focus(cx, w.active_pane(), &w.active);
-                }
-                if width < SPLIT_AT && self.chooser.take().is_some() {
+                let resized = matches!(self.resize.take(), Some(Resize::Keyboard(_)));
+                if (width < SPLIT_AT && self.leave_chooser()) || resized {
                     Self::focus(cx, w.active_pane(), &w.active);
                 }
             }
-            Msg::OpenDocument(open) => {
-                self.hidden = false;
-                self.zoom = None;
-                self.chooser = None;
-                let at = self.docs.iter().position(|tab| {
-                    tab.source.thread == open.thread && tab.source.path == open.file.path
-                });
-                let tab = if let Some(at) = at {
-                    // A file whose read failed is read again from the start (the oracle drops the
-                    // failed document and opens it anew).
-                    if features::document_failed(cx, &self.docs[at].source) {
-                        self.doc_next += 1;
-                        self.docs[at].read_again(self.doc_next);
-                    }
-                    let tab = &mut self.docs[at];
-                    tab.open(open.file.location);
-                    tab.clone()
-                } else {
-                    self.doc_next += 1;
-                    let tab = features::DocumentTab::new(self.doc_next, &open);
-                    self.docs.push(tab.clone());
-                    tab
+            Msg::OpenDocument(open) => self.open_document(cx, &open),
+            Msg::OpenLink(thread, url) => {
+                let Some(open) = Open::link(thread.clone(), &url) else {
+                    features::open_transcript_link(cx, thread, url);
+                    return Rebuild::No;
                 };
-                self.viewed_doc = Some(tab.id);
-                Self::focus_after_frame(cx, tab.focus);
+                self.open_document(cx, &open);
             }
-            Msg::SelectDocument(id) if self.docs.iter().any(|tab| tab.id == id) => {
+            Msg::Select(TabId::Doc(id)) if self.docs.iter().any(|tab| tab.id == id) => {
                 self.hidden = false;
-                self.chooser = None;
-                self.viewed_doc = Some(id);
-                if let Some(tab) = self.docs.iter().find(|tab| tab.id == id) {
+                self.show(Shown::Doc(id));
+                if let Some(tab) = self.viewing() {
                     tab.settled.set(false);
                     Self::focus_after_frame(cx, tab.focus.clone());
                 }
             }
-            Msg::OpenLink(thread, url) => {
-                if let Some(open) = Open::link(thread.clone(), &url) {
-                    return self.update(Msg::OpenDocument(Rc::new(open)), w, cx);
-                }
-                features::open_transcript_link(cx, thread, url);
-                return Rebuild::No;
-            }
-            Msg::CloseDocument(id) => {
-                let Some(at) = self.docs.iter().position(|tab| tab.id == id) else {
-                    return Rebuild::No;
-                };
-                self.docs.remove(at).dispose();
-                if self.viewed_doc == Some(id) {
-                    self.viewed_doc = None;
+            Msg::Select(TabId::Chat(child)) if w.tab(&child).is_some() => {
+                self.hidden = false;
+                self.show(Shown::Chat);
+                if child != w.active {
+                    features::select_side(cx, w.parent.model.id().clone(), child);
+                } else {
                     Self::focus(cx, w.active_pane(), &w.active);
                 }
             }
+            Msg::Close(TabId::Doc(id)) => self.close_document(cx, w, id),
+            Msg::Close(TabId::Chat(thread)) => {
+                self.close_chat(cx, w, thread, false);
+            }
+            Msg::Archive(thread) => self.close_chat(cx, w, thread, true),
+            Msg::CloseSelected if w.on_child() => {
+                self.close_chat(cx, w, w.active.clone(), false);
+            }
+            Msg::CloseDecision(thread, accepted)
+                if self
+                    .close_pending
+                    .as_ref()
+                    .is_some_and(|pending| pending.thread == thread) =>
+            {
+                let Some(pending) = self.close_pending.take() else {
+                    return Rebuild::No;
+                };
+                // A rejected send can bring input back while the dialog owns the keys: the
+                // chat closes only for what the dialog said it would lose.
+                if accepted
+                    && let Some(pane) = w.tab(&thread).filter(|pane| closable(pane, pending.archive))
+                    && losses(pane, pending.archive, cx)
+                        .iter()
+                        .all(|loss| pending.losses.contains(loss))
+                {
+                    Self::commit_close(cx, w, thread, pending.archive);
+                }
+            }
             Msg::FocusParent => {
-                self.chooser = None;
-                self.viewed_doc = None;
+                self.show(Shown::Chat);
                 Self::focus(cx, &w.parent, &w.active);
             }
             Msg::FocusChild => {
-                if let Some(child) = &w.child {
-                    self.chooser = None;
-                    self.viewed_doc = None;
+                if let Some(child) = w.child() {
+                    self.show(Shown::Chat);
                     self.hidden = false;
                     Self::focus(cx, child, &w.active);
                 }
             }
-            Msg::FocusSidebarContent if w.on_child() || self.chooser.is_some() => {
+            Msg::FocusSidebarContent if w.on_child() || self.chooser().is_some() => {
                 self.hidden = true;
-                self.chooser = None;
+                self.leave_chooser();
                 Self::focus(cx, &w.parent, &w.active);
             }
             Msg::FocusSidebarContent if w.child.is_some() => {
                 self.hidden = false;
-                Self::focus(cx, w.child.as_ref().unwrap_or(&w.parent), &w.active);
+                Self::focus(cx, w.child().unwrap_or(&w.parent), &w.active);
             }
             Msg::FocusSidebarContent | Msg::FocusTabs if self.width >= SPLIT_AT => {
                 self.open_chooser(cx, w);
             }
-            Msg::DismissChooser if self.chooser.is_some() => {
-                self.chooser = None;
-                Self::focus(cx, w.child.as_ref().unwrap_or(&w.parent), &w.active);
+            Msg::DismissChooser if self.leave_chooser() => {
+                Self::focus(cx, w.child().unwrap_or(&w.parent), &w.active);
             }
             Msg::Choose(chooser::SideChoice::Files, _) => return Rebuild::No,
-            Msg::Choose(chooser::SideChoice::File(file), keyboard) if self.chooser.is_some() => {
+            Msg::Choose(chooser::SideChoice::File(file), keyboard) if self.chooser().is_some() => {
                 if keyboard {
                     read::<PaneActivationGuard, _>(cx).arm(PaneActivationKey::Enter);
                 }
                 // The chooser opens the file itself: the coordinates a link carried stay with it.
                 let mut file = *file;
                 file.location = None;
-                let open = Open::new(w.parent.model.id().clone(), file);
-                return self.update(Msg::OpenDocument(Rc::new(open)), w, cx);
+                self.open_document(cx, &Open::new(w.parent.model.id().clone(), file));
             }
             Msg::Choose(choice, keyboard)
-                if self.chooser.is_some() && !w.on_child() && w.parent.model.has_turn_history() =>
+                if self.chooser().is_some()
+                    && !w.on_child()
+                    && w.parent.model.has_turn_history() =>
             {
                 if keyboard {
                     read::<PaneActivationGuard, _>(cx).arm(PaneActivationKey::Enter);
@@ -756,7 +850,7 @@ impl State for DockState {
                 let parent = w.parent.model.id().clone();
                 match choice {
                     chooser::SideChoice::Create => features::create_side(cx, parent),
-                    chooser::SideChoice::Open(child) if w.open_child(&child).is_some() => {
+                    chooser::SideChoice::Open(child) if w.tab(&child).is_some() => {
                         features::select_side(cx, parent, child);
                     }
                     chooser::SideChoice::Open(child) if w.has_saved(&child) => {
@@ -765,93 +859,19 @@ impl State for DockState {
                     chooser::SideChoice::Retry => features::refresh_saved_side(cx, parent),
                     chooser::SideChoice::Open(_)
                     | chooser::SideChoice::File(_)
-                    | chooser::SideChoice::Files => {
-                        return Rebuild::No;
-                    }
+                    | chooser::SideChoice::Files => return Rebuild::No,
                 }
             }
-            Msg::SelectTab(child) if w.open_child(&child).is_some() => {
-                self.hidden = false;
-                self.viewed_doc = None;
-                if child != w.active {
-                    features::select_side(cx, w.parent.model.id().clone(), child);
-                } else {
-                    Self::focus(cx, w.active_pane(), &w.active);
-                }
+            Msg::StepTab(step) => return Self::step_tab(w, cx, step),
+            Msg::StepFocusedTab(step) if w.on_child() || self.tabs_focus.has_primary_focus() => {
+                return Self::step_tab(w, cx, step);
             }
-            Msg::StepTab(step) => {
-                let Some(index) = w
-                    .child
-                    .as_ref()
-                    .and_then(|child| w.children.iter().position(|id| id == child.model.id()))
-                else {
-                    return Rebuild::No;
-                };
-                let count = w.children.len();
-                let next = if step < 0 {
-                    (index + count - 1) % count
-                } else {
-                    (index + 1) % count
-                };
-                if next != index {
-                    features::select_side(
-                        cx,
-                        w.parent.model.id().clone(),
-                        w.children[next].clone(),
-                    );
-                }
-            }
-            Msg::Hide if w.on_child() || self.chooser.is_some() => {
+            Msg::Hide if w.on_child() || self.chooser().is_some() => {
                 self.hidden = true;
-                self.chooser = None;
+                self.leave_chooser();
                 Self::focus(cx, &w.parent, &w.active);
             }
-            Msg::Zoom if !self.hidden && self.width >= SPLIT_AT => {
-                self.zoom = self.zoom.is_none().then(|| w.active.clone());
-            }
-            Msg::CloseTab(_) | Msg::Archive(_) if self.close_pending.is_none() => {
-                let (target, archive) = match msg {
-                    Msg::CloseTab(target) => (target, false),
-                    Msg::Archive(target) => (target, true),
-                    _ => unreachable!(),
-                };
-                let Some(proof) = CloseProof::capture(w, target, archive, cx) else {
-                    return Rebuild::No;
-                };
-                let losses = proof.losses(w, cx);
-                if losses.is_empty() {
-                    proof.commit(w, cx);
-                    return Rebuild::No;
-                }
-                let proof = Rc::new(proof);
-                let dialog = ConfirmClose {
-                    name: w.name(&proof.thread),
-                    losses,
-                    archive,
-                    on_decision: {
-                        let proof = proof.clone();
-                        cx.map(move |accepted| Msg::CloseDecision(proof.clone(), accepted))
-                    },
-                };
-                let result =
-                    show_dialog(cx, move |_| dialog.clone().into(), DialogOptions::default());
-                self.close_pending = Some(PendingClose {
-                    proof,
-                    dialog: result.handle(),
-                });
-            }
-            Msg::CloseDecision(proof, accepted)
-                if self
-                    .close_pending
-                    .as_ref()
-                    .is_some_and(|pending| Rc::ptr_eq(&pending.proof, &proof)) =>
-            {
-                self.close_pending = None;
-                // A rejected send can bring input back while the dialog owns the keys.
-                if accepted && proof.is_current(w, cx) {
-                    proof.commit(w, cx);
-                }
-            }
+            Msg::Zoom if !self.hidden && self.width >= SPLIT_AT => self.zoom = !self.zoom,
             Msg::Step(delta) if self.keyboard_resize() => {
                 self.set_child_width(self.child_width() - delta);
             }
@@ -903,6 +923,7 @@ impl State for DockState {
         let wide = self.docked(w);
         let on_child = w.on_child();
         let resize = self.keyboard_resize();
+        let at_chat = matches!(self.shown, Shown::Chat);
         let parent = self.pane(
             cx,
             &w.parent,
@@ -911,74 +932,40 @@ impl State for DockState {
             Msg::FocusParent,
             resize && !on_child,
         );
-        let viewing = self
-            .viewed_doc
-            .and_then(|id| self.docs.iter().find(|tab| tab.id == id))
-            .cloned();
-        // The tab the dock stopped showing keeps where its reader stood (it is still mounted
-        // here: it goes with this build).
-        let before = self.shown_doc.replace(viewing.as_ref().map(|tab| tab.id));
-        if before != viewing.as_ref().map(|tab| tab.id)
-            && let Some(left) = before.and_then(|id| self.docs.iter().find(|tab| tab.id == id))
-        {
-            left.park();
-        }
-        let child = w.child.as_ref().map(|child| {
+        let child = w.child().map(|child| {
             self.pane(
                 cx,
                 child,
                 &self.child_key,
-                on_child && self.chooser.is_none() && viewing.is_none(),
+                on_child && at_chat,
                 Msg::FocusChild,
                 resize && on_child,
             )
         });
+        // The chooser has room in the dock only; a document has it in either layout.
+        let over = match &self.shown {
+            Shown::Chooser(chooser) if wide => Some(chooser.view(w, cx)),
+            Shown::Doc(_) => self.viewing().map(|tab| document(cx, tab, &w.cwd)),
+            _ => None,
+        };
         let shown: AnyWidget = if wide {
-            let docs: Vec<(u64, Str)> = self
-                .docs
-                .iter()
-                .map(|tab| (tab.id, tab.name.clone()))
-                .collect();
             let strip = side_tabs::view(
                 cx,
                 &self.tabs_focus,
-                w.child
-                    .as_ref()
-                    .map(|child| child.model.id())
-                    .filter(|_| viewing.is_none()),
-                &w.children,
-                &w.tab_names,
-                &docs,
-                viewing.as_ref().map(|tab| tab.id),
+                &w.tabs,
+                &self.docs,
+                match self.shown {
+                    Shown::Doc(id) => Some(TabId::Doc(id)),
+                    _ => w.child().map(|child| TabId::Chat(child.model.id().clone())),
+                },
             );
-            let content: AnyWidget = match (&self.chooser, child) {
-                (_, child) if viewing.is_some() => {
-                    let shown = viewing.as_ref().map_or_else(
-                        || SizedBox::shrink().into(),
-                        |tab| document(cx, tab, &w.cwd),
-                    );
-                    match child {
-                        Some(child) => Stack::new()
-                            .fit(StackFit::Expand)
-                            .child(Offstage::new(true, child))
-                            .child(shown)
-                            .into(),
-                        None => shown,
-                    }
-                }
-                (Some(chooser), Some(child)) => Stack::new()
-                    .fit(StackFit::Expand)
-                    .child(Offstage::new(true, child))
-                    .child(chooser.view(w, cx))
-                    .into(),
-                (Some(chooser), None) => chooser.view(w, cx),
-                (None, Some(child)) => child,
-                (None, None) => SizedBox::shrink().into(),
-            };
-            let child = Column::new().child(strip).child(Expanded::new(1, content));
+            let side = Column::new().child(strip).child(Expanded::new(
+                1,
+                layers([(over.is_none(), child), (true, over)]),
+            ));
             let mut split = SplitView::new([
                 SplitPane::new(parent).min_size(PARENT_MIN),
-                SplitPane::new(child).min_size(CHILD_MIN),
+                SplitPane::new(side).min_size(CHILD_MIN),
             ])
             .controller(&self.split);
             if self.close_pending.is_some() {
@@ -996,22 +983,13 @@ impl State for DockState {
                 }))
                 .child(split)
                 .into()
-        } else if let Some(tab) = viewing.as_ref() {
-            let mut stack = Stack::new()
-                .fit(StackFit::Expand)
-                .child(Offstage::new(true, parent));
-            if let Some(child) = child {
-                stack = stack.child(Offstage::new(true, child));
-            }
-            stack.child(document(cx, tab, &w.cwd)).into()
-        } else if let Some(child) = child {
-            Stack::new()
-                .fit(StackFit::Expand)
-                .child(Offstage::new(on_child, parent))
-                .child(Offstage::new(!on_child, child))
-                .into()
         } else {
-            parent
+            let alone = over.is_none();
+            layers([
+                (alone && !on_child, Some(parent)),
+                (alone && on_child, child),
+                (true, over),
+            ])
         };
         let sampled = self.width;
         let tell = cx.local_sender();
@@ -1041,7 +1019,6 @@ impl State for DockState {
                 crate::keymap::bindings(&keymap, *action, &cx.send(msg.clone()))
             })
             .collect();
-        let key = tell.clone();
         let activation = read::<PaneActivationGuard, _>(cx);
         let arm = activation.clone();
         let shown = Focus::new(AbsorbPointer::new().absorbing(resize).child(shown))
@@ -1052,7 +1029,7 @@ impl State for DockState {
                     return KeyEventResult::Ignored;
                 }
                 if let Some(action) = resize_key(&press) {
-                    key(match action {
+                    tell(match action {
                         ResizeKey::Finish(activation) => {
                             arm.arm(activation);
                             Msg::FinishResize
@@ -1065,11 +1042,6 @@ impl State for DockState {
         let shown = KeyBindings::new(crate::keymap::first_of_each(keys), shown);
         let resize_focus = self.resize_focus.clone();
         InputListener::with_raw_key_repeats(shown, move |event| {
-            if let InputEvent::Resize { width, .. } = event
-                && let Ok(width) = i32::try_from(*width)
-            {
-                tell(Msg::Width(width));
-            }
             if matches!(event, InputEvent::Focus(false)) {
                 activation.clear();
             }

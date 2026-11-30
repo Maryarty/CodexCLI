@@ -34,21 +34,11 @@ struct Row {
 }
 
 impl Row {
-    /// The heading of a group of rows, which a tap and the cursor pass.
-    fn heading(cx: &mut Cx<'_, DockState>, label: Str) -> Self {
-        Self {
-            choice: SideChoice::Files,
-            label,
-            press: cx.map(|_: PointerEvent| Msg::Ignore),
-        }
-    }
-}
-
-impl Row {
+    /// A heading has nothing to choose, and a tap of another button chooses nothing.
     fn new(cx: &mut Cx<'_, DockState>, choice: SideChoice, label: Str) -> Self {
         let target = choice.clone();
         let press = cx.map(move |pointer: PointerEvent| {
-            if pointer.button == 0 {
+            if pointer.button == 0 && target != SideChoice::Files {
                 Msg::Choose(target.clone(), false)
             } else {
                 Msg::Ignore
@@ -111,7 +101,8 @@ impl ChooserControls {
             SideChoice::Create,
             Str::Static(words.side_saved_new),
         )];
-        for child in w.children.iter() {
+        for tab in w.tabs.iter() {
+            let child = tab.model.id();
             rows.push(Row::new(
                 cx,
                 SideChoice::Open(child.clone()),
@@ -139,7 +130,7 @@ impl ChooserControls {
                 rows.extend(
                     saved
                         .iter()
-                        .filter(|row| !w.children.contains(&row.id))
+                        .filter(|row| w.tab(&row.id).is_none())
                         .map(|row| {
                             Row::new(
                                 cx,
@@ -154,7 +145,7 @@ impl ChooserControls {
         let files = features::document_files(&w.parent.model, &w.cwd);
         if !files.is_empty() {
             let heading = Str::from(features::document_heading(&files));
-            rows.push(Row::heading(cx, heading));
+            rows.push(Row::new(cx, SideChoice::Files, heading));
         }
         for file in files {
             let label = Str::from(features::document_row(&file, &w.cwd));
@@ -192,7 +183,7 @@ impl ChooserControls {
         .on_submitted(cx.map(|choice| Msg::Choose(choice, true)));
         let tell = cx.local_sender();
         let guard = rtwk::provider::read::<PaneActivationGuard, _>(cx);
-        let has_live = w.child.is_some();
+        let has_live = w.child().is_some();
         let content = title.child(Expanded::new(1, list));
         Focus::new(content)
             .can_request_focus(false)

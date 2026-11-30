@@ -3,7 +3,6 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use codex_tui_core::ids::ThreadId;
 use codex_tui_core::threads::{Item, ThreadModel};
 use rtwk::controls::{Button, Pressable};
 use rtwk::focus::{Focus, FocusNode, KeyEventResult};
@@ -19,10 +18,11 @@ use rtwk::{AnyWidget, Cx, Key, Str};
 
 use crate::keymap::press::{PaneActivationGuard, PaneActivationKey, horizontal_focus};
 
+use crate::features;
 use crate::widgets::thread_ui::ThreadUi;
 use rtwk::provider::read;
 
-use super::side_pane::{DockState, Msg};
+use super::side_pane::{DockState, Msg, Pane, TabId};
 
 /// The first displayed prompt remains the unnamed tab's label when later turns are sent.
 #[derive(Clone, Default)]
@@ -50,31 +50,37 @@ pub(super) fn tab_name(thread: &ThreadModel, ui: &ThreadUi) -> Option<Str> {
     name
 }
 
+/// The strip: the side chats, then the documents, each a label with a close button.
 pub(super) fn view(
     cx: &mut Cx<'_, DockState>,
     focus: &FocusNode,
-    selected: Option<&ThreadId>,
-    children: &[ThreadId],
-    names: &[Option<Str>],
-    docs: &[(u64, Str)],
-    viewing: Option<u64>,
+    chats: &[Pane],
+    docs: &[features::DocumentTab],
+    selected: Option<TabId>,
 ) -> AnyWidget {
     let words = super::strings::of(cx);
-    let mut items = Row::new().main_axis_size(MainAxisSize::Min);
-    for (index, (child, name)) in children.iter().zip(names).enumerate() {
-        let label = name.clone().unwrap_or_else(|| {
-            if children.len() == 1 {
+    let chat_label = |index: usize, pane: &Pane| {
+        pane.name.clone().unwrap_or_else(|| {
+            if chats.len() == 1 {
                 Str::Static(words.side_chat.trim())
             } else {
                 Fmt::new(words.side_tab, [Arg::Int(index as u64 + 1)], &words.num)
                     .to_string()
                     .into()
             }
-        });
-        let selected = selected == Some(child);
+        })
+    };
+    let tabs = chats
+        .iter()
+        .enumerate()
+        .map(|(index, pane)| (TabId::Chat(pane.model.id().clone()), chat_label(index, pane)))
+        .chain(docs.iter().map(|tab| (TabId::Doc(tab.id), tab.name.clone())));
+    let mut items = Row::new().main_axis_size(MainAxisSize::Min);
+    for (id, label) in tabs {
+        let current = selected.as_ref() == Some(&id);
         let select = Pressable::new(move |cx, _| {
             let theme = Theme::of(cx);
-            let style = if selected {
+            let style = if current {
                 &theme.selection
             } else {
                 &theme.primary
@@ -87,21 +93,21 @@ pub(super) fn view(
         .can_request_focus(false)
         .behavior(HitTestBehavior::Opaque)
         .on_tap({
-            let child = child.clone();
-            cx.map(move |_| Msg::SelectTab(child.clone()))
+            let id = id.clone();
+            cx.map(move |_| Msg::Select(id.clone()))
         });
         let close = Button::new(words.side_close_tab_symbol)
             .can_request_focus(false)
             .on_pressed({
-                let child = child.clone();
-                cx.map(move |()| Msg::CloseTab(child.clone()))
+                let id = id.clone();
+                cx.map(move |()| Msg::Close(id.clone()))
             });
-        let middle = child.clone();
+        let middle = id.clone();
         let item = Listener::new()
             .behavior(HitTestBehavior::Translucent)
             .on_pointer_down(cx.map(move |event: PointerEvent| {
                 if event.button == 1 {
-                    Msg::CloseTab(middle.clone())
+                    Msg::Close(middle.clone())
                 } else {
                     Msg::Ignore
                 }
@@ -112,46 +118,10 @@ pub(super) fn view(
                     .child(select)
                     .child(close),
             );
-        items = items.child(AnyWidget::from(item).with_key(Key::value(child.clone())));
-    }
-    for (id, name) in docs {
-        let id = *id;
-        let label = name.clone();
-        let selected = viewing == Some(id);
-        let select = Pressable::new(move |cx, _| {
-            let theme = Theme::of(cx);
-            let style = if selected {
-                &theme.selection
-            } else {
-                &theme.primary
-            };
-            BoxWidget::new()
-                .padding(EdgeInsets::x(1))
-                .child(Text::line(label.clone()).style(style.clone()))
-                .into()
-        })
-        .can_request_focus(false)
-        .behavior(HitTestBehavior::Opaque)
-        .on_tap(cx.map(move |_| Msg::SelectDocument(id)));
-        let close = Button::new(words.side_close_tab_symbol)
-            .can_request_focus(false)
-            .on_pressed(cx.map(move |()| Msg::CloseDocument(id)));
-        let item = Listener::new()
-            .behavior(HitTestBehavior::Translucent)
-            .on_pointer_down(cx.map(move |event: PointerEvent| {
-                if event.button == 1 {
-                    Msg::CloseDocument(id)
-                } else {
-                    Msg::Ignore
-                }
-            }))
-            .child(
-                Row::new()
-                    .main_axis_size(MainAxisSize::Min)
-                    .child(select)
-                    .child(close),
-            );
-        items = items.child(AnyWidget::from(item).with_key(Key::value(("document", id))));
+        items = items.child(AnyWidget::from(item).with_key(match &id {
+            TabId::Chat(thread) => Key::value(thread.clone()),
+            TabId::Doc(doc) => Key::value(("document", *doc)),
+        }));
     }
     let list = SingleChildScrollView::new(items)
         .scroll_direction(Axis::Horizontal)
