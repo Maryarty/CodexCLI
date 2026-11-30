@@ -270,6 +270,44 @@ fn needs_two(items: &[Item], room: i32, sep: i32) -> bool {
     groups[0] > 0 && groups[1] > 0 && groups[0] + GAP + groups[1] > room
 }
 
+fn measure_row(
+    all: &[RenderId],
+    count: usize,
+    mut width_of: impl FnMut(RenderId) -> i32,
+) -> (&[RenderId], &[RenderId], i32) {
+    let (item_ids, sep_ids) = all.split_at(count.min(all.len()));
+    let sep = sep_ids.first().map_or(0, |&s| width_of(s));
+    for &child in item_ids {
+        width_of(child);
+    }
+    (item_ids, sep_ids, sep)
+}
+
+fn items_of(
+    tree: &rtwk::render::RenderTree,
+    item_ids: &[RenderId],
+    room: i32,
+) -> (Vec<RenderId>, Vec<Item>) {
+    item_ids
+        .iter()
+        .filter_map(|&id| {
+            let a = tree.get::<RenderAdaptive>(id)?;
+            let widths: Vec<i32> = a
+                .widths
+                .iter()
+                .map(|&w| if a.give.cut { w.min(room) } else { w })
+                .collect();
+            widths.iter().any(|&w| w > 0).then_some((
+                id,
+                Item {
+                    widths,
+                    give: a.give,
+                },
+            ))
+        })
+        .unzip()
+}
+
 impl RenderObject for RenderAdaptiveRow {
     fn child_model(&self) -> ChildModel {
         ChildModel::Many
@@ -281,30 +319,10 @@ impl RenderObject for RenderAdaptiveRow {
         c: BoxConstraints,
     ) -> Result<Size, RenderError> {
         let all = kids(cx.first_child(), |k| cx.next_sibling(k));
-        let (item_ids, sep_ids) = all.split_at(self.items.min(all.len()));
-        let sep = sep_ids.first().map_or(0, |&s| cx.max_intrinsic_width(s, 1));
-        for &child in item_ids {
-            cx.max_intrinsic_width(child, 1);
-        }
+        let (item_ids, sep_ids, sep) =
+            measure_row(&all, self.items, |id| cx.max_intrinsic_width(id, 1));
         let room = c.max_width;
-        let (ids, items): (Vec<RenderId>, Vec<Item>) = item_ids
-            .iter()
-            .filter_map(|&id| {
-                let a = cx.tree().get::<RenderAdaptive>(id)?;
-                let widths: Vec<i32> = a
-                    .widths
-                    .iter()
-                    .map(|&w| if a.give.cut { w.min(room) } else { w })
-                    .collect();
-                widths.iter().any(|&w| w > 0).then_some((
-                    id,
-                    Item {
-                        widths,
-                        give: a.give,
-                    },
-                ))
-            })
-            .unzip();
+        let (ids, items) = items_of(cx.tree(), item_ids, room);
         let two = c.max_height >= 2 && needs_two(&items, room, sep);
         let sel = fit(&items, room, two, sep);
         let widths = lines(&items, &sel, two, sep);
@@ -363,39 +381,14 @@ impl RenderObject for RenderAdaptiveRow {
         Ok(())
     }
 
-    fn compute_min_intrinsic_height(&mut self, cx: &mut IntrinsicCx<'_>, width: i32) -> i32 {
-        self.compute_max_intrinsic_height(cx, width)
+    fn compute_min_intrinsic_height(&mut self, _: &mut IntrinsicCx<'_>, _: i32) -> i32 {
+        1
     }
 
     fn compute_max_intrinsic_height(&mut self, cx: &mut IntrinsicCx<'_>, width: i32) -> i32 {
         let all = kids(cx.first_child(), |k| cx.next_sibling(k));
-        let (item_ids, sep_ids) = all.split_at(self.items.min(all.len()));
-        let sep = sep_ids.first().map_or(0, |&s| cx.max_intrinsic_width(s, 1));
-        for &child in item_ids {
-            cx.max_intrinsic_width(child, 1);
-        }
-        let items: Vec<Item> = item_ids
-            .iter()
-            .filter_map(|&id| {
-                let a = cx.tree().get::<RenderAdaptive>(id)?;
-                let widths: Vec<i32> = a
-                    .widths
-                    .iter()
-                    .map(|&w| if a.give.cut { w.min(width) } else { w })
-                    .collect();
-                widths.iter().any(|&w| w > 0).then_some(Item {
-                    widths,
-                    give: a.give,
-                })
-            })
-            .collect();
-        let two = needs_two(&items, width, sep);
-        let sel = fit(&items, width, two, sep);
-        items
-            .iter()
-            .zip(sel)
-            .filter_map(|(item, form)| form.map(|_| line(item, two) as i32 + 1))
-            .max()
-            .unwrap_or(0)
+        let (item_ids, _, sep) = measure_row(&all, self.items, |id| cx.max_intrinsic_width(id, 1));
+        let (_, items) = items_of(cx.tree(), item_ids, width);
+        1 + i32::from(needs_two(&items, width, sep))
     }
 }
