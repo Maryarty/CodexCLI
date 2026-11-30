@@ -30,6 +30,7 @@ mod slice;
 pub mod status;
 mod status_surfaces;
 pub mod transcript;
+pub mod transcript_v2;
 mod transcript_activity;
 mod transcript_header;
 mod window_title;
