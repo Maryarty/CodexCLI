@@ -10,14 +10,14 @@
 
 use codex_tui_core::app::effects::{Ask, Done, FEATURE_REQUEST_BIT};
 use codex_tui_core::app::{AppEv, AppFx, CodexApp, Command, Intent, apply_app};
-use codex_tui_core::commands::{DispatchCx, Outcome, SessionIntent, dispatch};
-use codex_tui_core::features::diff::{Intent as DiffIntent, PagerNote, Wish, document};
-use codex_tui_core::features::{FeatureIntent, FeatureWish};
+use codex_tui_core::commands::{DispatchCx, Outcome, SessionIntent, SlashCommand, dispatch};
+use codex_tui_core::features::FeatureWish;
+use codex_tui_core::features::diff::{PagerNote, Wish, document};
 use codex_tui_core::ids::{ThreadId, Ticket};
 use codex_tui_core::rpc::Reply;
-use codex_tui_core::screens::ScreenEv;
 use codex_tui_core::screens::chat::{self, StatusFacts};
 use codex_tui_core::screens::transcript::diff::{Failure, Report};
+use codex_tui_core::screens::{ScreenEv, ScreenIntent};
 use pretty_assertions::assert_eq;
 
 const T: &str = "thread-1";
@@ -58,10 +58,17 @@ fn in_directory(app: &mut CodexApp, cwd: &str) {
     );
 }
 
+/// `/diff` typed in the thread in use, as the dispatcher hands it over (`SessionIntent::Feature`).
 fn diff_verb(app: &mut CodexApp) -> AppFx {
     run(
         app,
-        AppEv::Intent(Intent::Feature(FeatureIntent::from(DiffIntent::Run))),
+        AppEv::Intent(Intent::Screen(ScreenIntent::Chat(chat::Intent::Session {
+            thread: Some(ThreadId::new(T)),
+            command: SlashCommand::Diff,
+            intent: SessionIntent::Feature {
+                args: String::new(),
+            },
+        }))),
     )
 }
 

@@ -18,13 +18,6 @@ use crate::threads::Tone;
 /// The marker type of the feature.
 pub struct Diff;
 
-/// What the user asks of `/diff`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Intent {
-    /// The diff of the session's directory is computed and shown.
-    Run,
-}
-
 /// The diffs asked for: the stamp of the newest (a record by its domain key).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct State {
@@ -78,18 +71,12 @@ feature! {
         const NAME: &'static str = "diff";
         const RUNS: &'static [SlashCommand] = &[SlashCommand::Diff];
         type State = State;
-        type Intent = Intent;
         type Ctx = Ctx;
         type Wish = Wish;
         {
-            /// `/diff`: the host computes it. A verb, no sheet: the queue goes on past it, as the
-            /// oracle's does.
+            /// `/diff`: the diff of the session's directory is computed by the host and shown. A
+            /// verb, no sheet: the queue goes on past it, as the oracle's does.
             fn slash(state: &mut State, _slash: Slash, cx: &mut AppCx<'_>) {
-                Self::intent(state, Intent::Run, cx);
-            }
-
-            fn intent(state: &mut State, intent: Intent, cx: &mut AppCx<'_>) {
-                let Intent::Run = intent;
                 state.stamp += 1;
                 let view = cx.view();
                 let cwd = view.working_directory(view.active());
