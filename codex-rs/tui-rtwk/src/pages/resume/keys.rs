@@ -27,7 +27,10 @@ use crate::widgets::session_list::Move;
 /// a transcript loads cancel stops it and nothing else is the picker's.
 fn table(keymap: &Keymap, loading: bool) -> Vec<(String, Msg)> {
     let own = |names: &[&str], msg: Msg| -> Vec<(String, Msg)> {
-        names.iter().map(|n| ((*n).to_owned(), msg.clone())).collect()
+        names
+            .iter()
+            .map(|n| ((*n).to_owned(), msg.clone()))
+            .collect()
     };
     let mut keys = own(&["ctrl+c"], Msg::Quit);
     if loading {
@@ -54,7 +57,12 @@ fn table(keymap: &Keymap, loading: bool) -> Vec<(String, Msg)> {
     keys.extend(bindings(keymap, LIST_MOVE_LEFT, &Msg::Change(Dir::Prev)));
     keys.extend(bindings(keymap, LIST_MOVE_RIGHT, &Msg::Change(Dir::Next)));
     keys.extend(own(
-        &["backspace", "shift+backspace", "ctrl+backspace", "alt+backspace"],
+        &[
+            "backspace",
+            "shift+backspace",
+            "ctrl+backspace",
+            "alt+backspace",
+        ],
         Msg::Backspace,
     ));
     keys.extend(own(&["ctrl+a"], Msg::Archive));

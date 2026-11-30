@@ -34,10 +34,10 @@ use codex_tui_core::screens::approvals::{ElicitationPrompt, Entered, Intent, Pro
 use codex_tui_core::screens::composer::{MAX_INPUT_CHARS, too_large};
 
 use super::keys::{self, Press};
-use crate::keymap::{bindings, first_of_each};
 use super::strings::{self, Strings};
 use crate::app::theme::Tokens;
 use crate::app::view::Hs;
+use crate::keymap::{bindings, first_of_each};
 use crate::pages::session::composer::{Composer, plain};
 use crate::widgets::options::{OptionRow, OptionStyles, Options};
 use crate::widgets::thread_ui::ThreadUi;

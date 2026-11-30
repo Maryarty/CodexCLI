@@ -314,8 +314,8 @@ impl State for FeaturesState {
         // The surface is the sheet's own (`user_message_style`): a bare dialog
         // leaves what it does not paint to the app under it.
         let surface = tokens.prompt_surface(cx, false);
-        let sheet = Focus::new(Dialog::bare(BoxWidget::new().style(surface).child(column)))
-            .autofocus();
+        let sheet =
+            Focus::new(Dialog::bare(BoxWidget::new().style(surface).child(column))).autofocus();
         bound(cx, keys_of(&keys), sheet)
     }
 }

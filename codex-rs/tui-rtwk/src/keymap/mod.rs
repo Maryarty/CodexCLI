@@ -366,12 +366,6 @@ pub fn types_text(key: &KeyPress) -> bool {
     key.ch.is_some() && !holds_ctrl_or_alt(key)
 }
 
-/// A printable press with no modifier but Shift: typed text a field takes as its own, where a
-/// binding on a plain character (`k`) is not a shortcut.
-pub fn types_plain_text(key: &KeyPress) -> bool {
-    key.ch.is_some() && at_most_shift(key)
-}
-
 /// The presses of every single key of an action, for the code that binds presses to a `Focus`
 /// (`names` is the same for `KeyBindings`): a hardwired action's own keys, or the keymap's.
 pub fn presses(keymap: &Keymap, id: ActionId) -> Vec<KeyPress> {

@@ -417,10 +417,11 @@ impl State for UserInputViewState {
         let send = cx.local_sender();
         // Any key of the dialog ends the countdown, whether the dialog takes it or not (the
         // keys it takes are the layer above the node, `build`).
-        self.node.set_on_key_event(Some(Rc::new(move |_, _: KeyPress| {
-            send(Msg::Snooze);
-            KeyEventResult::Ignored
-        })));
+        self.node
+            .set_on_key_event(Some(Rc::new(move |_, _: KeyPress| {
+                send(Msg::Snooze);
+                KeyEventResult::Ignored
+            })));
         if w.can_auto_resolve()
             && let Some(binding) = AppBinding::maybe_of(cx)
         {
@@ -717,7 +718,7 @@ impl UserInputViewState {
                     .on_submitted(cx.map(Msg::Submitted))
                     .on_changed(cx.map(|_: Rc<str>| Msg::Edited));
                 let field = EditingKeys::new(move |notes, key, _| take(notes, key), field)
-                .controller(state.notes.clone());
+                    .controller(state.notes.clone());
                 Row::new()
                     .child(Padding::new(
                         EdgeInsets::only(0, 0, 1, 0),

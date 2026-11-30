@@ -6,9 +6,9 @@
 
 use std::rc::Rc;
 
-use rtwk::{AnyWidget, Cx, State};
 use rtwk::editing::{EditingKeys, KeyCx, TextEditingController};
 use rtwk::focus::{KeyBindings, KeyPress};
+use rtwk::{AnyWidget, Cx, State};
 
 use codex_tui_core::keymap::Keymap;
 use codex_tui_core::keymap::actions::{

@@ -26,10 +26,10 @@ use rtwk::text::{Text, TextWrap, segmenter_of};
 use rtwk::{AnyWidget, Cx, Rebuild, State, StatefulWidget, impl_widget};
 
 use codex_tui_core::features::FeatureStates;
-use codex_tui_core::keymap::Keymap;
 use codex_tui_core::features::settings::{
     ConfigPanel, Edit, Offer, PanelNotice, Section, SettingId, Value, Which,
 };
+use codex_tui_core::keymap::Keymap;
 
 use super::keys::{ListKey, before, bound, door, table};
 use super::strings::{self, Strings};
@@ -147,10 +147,13 @@ impl ConfigState {
             (_, id) => match editors::dialog_of(id) {
                 Some(which) => {
                     close_dialog::<_, ()>(cx, None);
-                    super::open(cx, super::Args {
-                        which,
-                        inspect: false,
-                    });
+                    super::open(
+                        cx,
+                        super::Args {
+                            which,
+                            inspect: false,
+                        },
+                    );
                 }
                 None if editors::is_choice(id) => self.edit(Editor::Choice(id)),
                 None => {}
@@ -241,8 +244,8 @@ impl State for ConfigState {
             None => self.list_body(&panel, s, &tokens, cx),
         };
         let surface = tokens.prompt_surface(cx, false);
-        let sheet = Focus::new(Dialog::bare(BoxWidget::new().style(surface).child(body)))
-            .autofocus();
+        let sheet =
+            Focus::new(Dialog::bare(BoxWidget::new().style(surface).child(body))).autofocus();
         // The search line's field has the focus while it is open, and its door has the keys.
         if self.editor.is_none() && self.searching {
             return sheet.into();
@@ -348,7 +351,8 @@ impl ConfigState {
             list = list.child(GestureDetector::new().on_tap(tap).child(line));
         }
         if rows.is_empty() {
-            list = list.child(Text::line(format!("{}{}", s.indent, s.no_matches)).style(tokens.dim()));
+            list =
+                list.child(Text::line(format!("{}{}", s.indent, s.no_matches)).style(tokens.dim()));
         }
 
         let labels: Rc<[String]> = s.config_groups.iter().map(|g| (*g).to_string()).collect();
@@ -362,7 +366,12 @@ impl ConfigState {
             styles: (tokens.selected(), Style::new()),
             taps,
         };
-        let hint = hint_of(s, panel, rows.get(self.cursor).map(|at| &panel.rows[*at]), searching);
+        let hint = hint_of(
+            s,
+            panel,
+            rows.get(self.cursor).map(|at| &panel.rows[*at]),
+            searching,
+        );
         let mut column = Column::new()
             .main_axis_size(MainAxisSize::Min)
             .cross_axis_alignment(CrossAxisAlignment::Stretch)
@@ -401,7 +410,9 @@ impl ConfigState {
             .child(blank())
             .child(Padding::new(
                 gutter,
-                Text::new(hint.to_string()).style(tokens.dim()).wrap(TextWrap::Word),
+                Text::new(hint.to_string())
+                    .style(tokens.dim())
+                    .wrap(TextWrap::Word),
             ))
             .into()
     }

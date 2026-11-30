@@ -11,7 +11,6 @@
 //! oracle): a tap puts the cursor on a row, a tap on the row the cursor is on
 //! does what Enter (a switch: Space) does.
 
-
 use rtwk::controls::SelectionController;
 use rtwk::focus::Focus;
 use rtwk::gestures::{GestureDetector, PointerEvent};
@@ -313,8 +312,8 @@ impl State for MemoriesState {
         // The surface is the sheet's own (`user_message_style`): a bare dialog
         // leaves what it does not paint to the app under it.
         let surface = tokens.prompt_surface(cx, false);
-        let sheet = Focus::new(Dialog::bare(BoxWidget::new().style(surface).child(column)))
-            .autofocus();
+        let sheet =
+            Focus::new(Dialog::bare(BoxWidget::new().style(surface).child(column))).autofocus();
         let table = keys_of(&keymap(cx));
         bound(cx, table, sheet)
     }
