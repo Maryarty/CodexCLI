@@ -48,8 +48,6 @@ pub(super) struct Frame {
     pub searching: Option<(String, SearchStatus)>,
     pub run: Run,
     pub reconnecting: bool,
-    /// The page waits on a fork it asked for.
-    pub forking: bool,
     /// The server refused the chat for its model provider: a notice stands where the composer
     /// was, and the keys are the notice's.
     pub provider: Option<provider_error::Lock>,
@@ -93,7 +91,6 @@ impl Frame {
         let reconnecting =
             session.connections.get(&drawn.owner) == Some(&ConnectionState::Reconnecting);
         let chat_strings = chat_strings::of(cx);
-        let forking = state.forking_of(&thread);
         let provider = thread
             .provider_error()
             .and_then(|error| provider_error::Lock::of(&serde_json::to_value(error).ok()?));
@@ -121,7 +118,6 @@ impl Frame {
             searching,
             run,
             reconnecting,
-            forking,
             provider,
             can_continue,
             setting_up,

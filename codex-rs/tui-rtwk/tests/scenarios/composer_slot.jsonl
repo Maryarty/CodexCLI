@@ -1,0 +1,32 @@
+{"scenario":"composer_slot","mock":"multi-turn","seed":"agents-3","size":[100,30],"oracle_args":["-c","analytics.enabled=false","-c","tui.status_line=[]"],"rtwk_args":["--no-daemon","-c","analytics.enabled=false","-c","tui.status_line=[]"],"timeout_ms":20000}
+{"check":"startup","until":"← for agents"}
+{"send":"draft one"}
+{"sleep_ms":300}
+{"check":"draft-typed"}
+{"key":"ctrl-c"}
+{"sleep_ms":250}
+{"send":"/resume"}
+{"sleep_ms":300}
+{"key":"enter"}
+{"wait":"Refactor the parser module"}
+{"sleep_ms":300}
+{"key":"enter"}
+{"check":"resumed-thread","until":"Investigate the flaky upload test"}
+{"send":"follow up"}
+{"sleep_ms":300}
+{"check":"draft-on-resumed"}
+{"key":"ctrl-c"}
+{"sleep_ms":250}
+{"send":"/new"}
+{"sleep_ms":300}
+{"key":"enter"}
+{"sleep_ms":500}
+{"check":"new-thread","until":"← for agents"}
+{"send":"Hello there."}
+{"sleep_ms":300}
+{"key":"enter"}
+{"check":"submitted-turn","until":"How can I help"}
+{"send":"/quit"}
+{"sleep_ms":300}
+{"key":"enter"}
+{"wait_exit":true}

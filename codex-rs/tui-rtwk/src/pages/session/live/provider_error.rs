@@ -1,29 +1,16 @@
-//! The notice that stands in place of the composer when the server refused the
-//! chat for its model provider (oracle `chatwidget/provider_error.rs`,
-//! `bottom_pane_renderable`): the history stays readable, the draft waits in
-//! the thread's composer controller, and three keys leave (`c` continues in a
-//! new chat, `n` starts fresh, Esc opens the chats to resume).
+//! Provider-error lock type (`Lock`) and legacy key helper.
 //!
-//! Flutter's `MaterialBanner` with its actions: a panel of the prompt's surface
-//! (`BoxWidget`), the title and the words beside the lock (`Row`), and the
-//! actions under it as a `Wrap` of tappable hints, which breaks between the
-//! hints where the width gives out.
+//! The `ProviderLock` widget (notice card, footer, taps, `Focus` + `KeyBindings`) now lives in
+//! `pages/session/composer_slot/provider_lock.rs`. `keys` stays only while `session/input.rs`
+//! (held by another slice) still calls it; once `session/input.rs` drops its provider-error
+//! bindings, `Lock` moves into `composer_slot/provider_lock.rs` and this file is deleted whole.
 
 use rtwk::focus::KeyPress;
-use rtwk::gestures::GestureDetector;
-use rtwk::layout::{
-    BoxWidget, Column, CrossAxisAlignment, EdgeInsets, Expanded, MainAxisSize, Padding, Row, Wrap,
-};
-use rtwk::style::Span;
-use rtwk::widgets::Text;
-use rtwk::{AnyWidget, Cx};
 
 use codex_tui_core::keymap::{Keymap, fixed};
 
-use crate::app::theme::Tokens;
 use crate::keymap::presses;
-use crate::pages::session::session_page::{ChatMsg, ChatState};
-use crate::pages::session::strings::Strings;
+use crate::pages::session::session_page::ChatMsg;
 
 /// Why the server refused the chat: the failure's kind and the ids of the
 /// providers it names.
@@ -68,83 +55,8 @@ impl Lock {
     }
 }
 
-/// The panel: the lock, the title and the words (`ProviderErrorNotice::as_renderable`).
-pub(in crate::pages::session) fn notice(
-    cx: &mut Cx<'_, ChatState>,
-    strings: &'static Strings,
-    tokens: &Tokens,
-    lock: &Lock,
-    can_continue: bool,
-    location: Option<&str>,
-    provider_names: &[codex_tui_core::screens::chat::ModelProviderName],
-) -> AnyWidget {
-    let dim = tokens.dim();
-    let mut body = Column::new()
-        .main_axis_size(MainAxisSize::Min)
-        .cross_axis_alignment(CrossAxisAlignment::Stretch)
-        .child(Text::new(strings.provider_title(lock, can_continue)).style(tokens.bold()))
-        .child(Text::new(strings.provider_message(lock, provider_names)).style(dim.clone()));
-    if let Some(address) = location {
-        body = body.child(Text::new(strings.provider_location(address)).style(dim));
-    }
-    BoxWidget::new()
-        .style(tokens.prompt_surface(cx, false))
-        .padding(EdgeInsets::only(2, 1, 2, 1))
-        .child(
-            Row::new()
-                .spacing(2)
-                .cross_axis_alignment(CrossAxisAlignment::Start)
-                .child(Text::line(strings.provider_lock))
-                .child(Expanded::new(1, body)),
-        )
-        .into()
-}
-
-/// The actions under the panel, each a hint that is also a tap target.
-pub(in crate::pages::session) fn footer(
-    cx: &mut Cx<'_, ChatState>,
-    strings: &'static Strings,
-    tokens: &Tokens,
-    can_continue: bool,
-) -> AnyWidget {
-    let (key_style, dim) = (tokens.bold(), tokens.dim());
-    let mut entries = Vec::new();
-    if can_continue {
-        entries.push((
-            strings.provider_continue_key,
-            strings.provider_continue,
-            ChatMsg::ProviderContinue,
-        ));
-    }
-    entries.push((
-        strings.provider_new_key,
-        strings.provider_new,
-        ChatMsg::ProviderNew,
-    ));
-    entries.push((
-        strings.provider_other_key,
-        strings.provider_other,
-        ChatMsg::ProviderOthers,
-    ));
-    let mut hints = Wrap::new().spacing(1).run_spacing(0);
-    for (index, (key, label, msg)) in entries.into_iter().enumerate() {
-        let mut spans = Vec::new();
-        if index > 0 {
-            spans.push(Span::styled(strings.provider_separator, dim.clone()));
-        }
-        spans.push(Span::styled(key, key_style.clone()));
-        spans.push(Span::styled(label, dim.clone()));
-        hints = hints.child(
-            GestureDetector::new()
-                .child(Text::rich(spans))
-                .on_tap(cx.map(move |_| msg.clone())),
-        );
-    }
-    Padding::new(EdgeInsets::only(2, 0, 0, 0), hints).into()
-}
-
-/// The keys of the notice (`handle_key_event`'s `has_provider_error` arm):
-/// plain presses only; Esc is the page's own.
+/// Legacy key list kept only until `session/input.rs` drops its provider-error `Focus` bindings
+/// (runtime keys are handled first by `composer_slot::ProviderLock`).
 pub(in crate::pages::session) fn keys(
     keymap: &Keymap,
     can_continue: bool,

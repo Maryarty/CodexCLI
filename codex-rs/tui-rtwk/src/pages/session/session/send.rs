@@ -31,6 +31,7 @@ impl ChatState {
         // bare `!` is the help line (`submit_shell_command`). Remote
         // images alone are a message of their own.
         self.composer_sends();
+        super::slot::clear_question_answered(read::<ThreadModel, _>(cx).id());
         // Enter on the startup draft confirms it: it is sent when the session is ready
         if self.confirm_startup(text, w, cx) {
             return;
@@ -59,6 +60,7 @@ impl ChatState {
             return;
         }
         self.composer_sends();
+        super::slot::clear_question_answered(thread.id());
         self.startup_confirm = None;
         let draft = submission(&w.ui);
         if !draft.is_empty() || w.ui.draft.remote_count() > 0 {

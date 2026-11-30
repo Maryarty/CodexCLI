@@ -22,7 +22,9 @@ pub enum ChatMsg {
     /// The edit-queued key: the newest queued message goes back to the composer (over questions
     /// that wait, it opens their editor).
     EditQueued,
-    /// What the user decided in the editor of the model's questions.
+    /// Legacy variant kept while `session_page.rs` is held by another slice; `QuestionsEditor`
+    /// handles its own outcomes directly.
+    #[allow(dead_code)]
     Question(crate::sheets::approvals::questions::Outcome),
     /// The reasoning shortcuts: a step down or up (`handle_reasoning_shortcut`).
     Reasoning(codex_tui_core::screens::select::reasoning::Direction),
@@ -34,6 +36,7 @@ pub enum ChatMsg {
     /// a fresh one, Esc (and the third hint) opens the chats to resume.
     ProviderContinue,
     ProviderNew,
+    #[allow(dead_code)]
     ProviderOthers,
     ForkWriter,
     QuitReadOnly,

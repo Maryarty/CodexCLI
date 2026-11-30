@@ -14,7 +14,6 @@ use rtwk::binding::{AppBinding, Timer};
 use rtwk::{AnyWidget, Cx, Rebuild, State, StatefulWidget, impl_widget};
 
 use codex_tui_core::app::{CloudSwitch, SessionSlice};
-use codex_tui_core::screens::composer::restricted::Restricted;
 
 use crate::pages::session::footer::{Footer, Timed};
 use crate::pages::session::strings::Strings;
@@ -42,13 +41,6 @@ impl Hint {
             brief,
         })
     }
-}
-
-/// The composer edits and submits nothing while Cloud is asked (`handle_restricted_key` with
-/// `RestrictedInputMode::DraftHandoff`): Enter, Tab and the queue key are swallowed. A refusal
-/// restricts nothing: the draft is the user's again.
-pub(super) fn restricted(session: &SessionSlice) -> Option<Restricted> {
-    (session.cloud_switch == Some(CloudSwitch::Connecting)).then_some(Restricted::DraftHandoff)
 }
 
 /// The composer's footer with the switch's hint over it (`set_footer_hint_override`), the

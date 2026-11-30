@@ -69,7 +69,9 @@ impl ChatState {
             // was sent.
             Edge::Submitted => {
                 // an answer to a question is no send of the composer: its draft stays
-                if !self.answer_sent() {
+                let thread_id = read::<ThreadModel, _>(cx).id().clone();
+                let answered = self.answer_sent() | super::slot::take_question_answered(&thread_id);
+                if !answered {
                     clear_sent(&w.ui);
                     self.sync_draft(w);
                     if w.ui.follow.away() || w.ui.follow.beginning() {
@@ -96,14 +98,20 @@ impl ChatState {
             }
             Edge::TurnEnded(thread, end) => {
                 let model = read::<ThreadModel, _>(cx);
-                if model.id() != &thread || !self.asking.ended.take(&model, &end.turn) {
+                let controller = super::slot::composer_slot::QuestionsController::of(&w.ui);
+                if model.id() != &thread || !controller.take_turn_end(&model, &end.turn) {
                     return Rebuild::No;
                 }
                 if let Some(restore) = &end.restore {
                     Self::restore_draft(restore, false, w, cx);
                 }
                 let restored = end.restore.is_some();
-                let recovered = self.recover_questions(&thread, &end, &w.ui, cx);
+                let recovered = super::slot::composer_slot::questions::recover_turn_end(
+                    &thread, &end, &w.ui, cx,
+                );
+                if recovered && !controller.is_open() {
+                    self.close_editor();
+                }
                 crate::features::verb(
                     cx,
                     QuestionIntent::TurnEnded {
