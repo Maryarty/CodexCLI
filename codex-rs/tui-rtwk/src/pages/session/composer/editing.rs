@@ -17,12 +17,12 @@ use rtwk::focus::{KeyCombo, KeyPress};
 use codex_tui_core::data::history::Store;
 use codex_tui_core::ids::ThreadId;
 use codex_tui_core::keymap::actions::{
-    COMPOSER_QUEUE, COMPOSER_SUBMIT, EDITOR_DELETE_BACKWARD, EDITOR_DELETE_BACKWARD_WORD,
-    EDITOR_DELETE_FORWARD, EDITOR_DELETE_FORWARD_WORD, EDITOR_INSERT_NEWLINE, EDITOR_KILL_LINE_END,
-    EDITOR_KILL_LINE_START, EDITOR_KILL_WHOLE_LINE, EDITOR_MOVE_DOWN, EDITOR_MOVE_LEFT,
-    EDITOR_MOVE_LINE_END, EDITOR_MOVE_LINE_START, EDITOR_MOVE_RIGHT, EDITOR_MOVE_UP,
-    EDITOR_MOVE_WORD_LEFT, EDITOR_MOVE_WORD_RIGHT, EDITOR_YANK, GLOBAL_COPY,
-    GLOBAL_TOGGLE_VIM_MODE,
+    COMPOSER_QUEUE, COMPOSER_REDO, COMPOSER_SUBMIT, COMPOSER_UNDO, EDITOR_DELETE_BACKWARD,
+    EDITOR_DELETE_BACKWARD_WORD, EDITOR_DELETE_FORWARD, EDITOR_DELETE_FORWARD_WORD,
+    EDITOR_INSERT_NEWLINE, EDITOR_KILL_LINE_END, EDITOR_KILL_LINE_START, EDITOR_KILL_WHOLE_LINE,
+    EDITOR_MOVE_DOWN, EDITOR_MOVE_LEFT, EDITOR_MOVE_LINE_END, EDITOR_MOVE_LINE_START,
+    EDITOR_MOVE_RIGHT, EDITOR_MOVE_UP, EDITOR_MOVE_WORD_LEFT, EDITOR_MOVE_WORD_RIGHT, EDITOR_YANK,
+    GLOBAL_COPY, GLOBAL_TOGGLE_VIM_MODE,
 };
 use codex_tui_core::keymap::fixed::{
     CLEAR_FOR_CTRL_C, DISMISS, ENTER, FIELD_DELETE_BACKWARD, FIELD_DELETE_BACKWARD_WORD,
@@ -46,7 +46,7 @@ use crate::keymap::{
     c0_ctrl_h, combo_of, holds_command_mod, holds_ctrl_or_alt, holds_shift_or_alt, only_shift,
     press_for, pressed, stroke_label, unmodified,
 };
-use crate::widgets::composer_draft::{ComposerDraft, KEY_CHORD_TIMEOUT};
+use crate::widgets::composer_draft::{ComposerDraft, KEY_CHORD_TIMEOUT, line_beside};
 use crate::widgets::composer_sparkle::{Key as SparkleKey, SparkleController};
 
 /// What the handler reads besides the controller: the draft of the same
@@ -247,6 +247,9 @@ fn take_key_inner(data: &KeyData, c: &TextEditingController, key: &KeyPress) -> 
     {
         return true;
     }
+    if free && history_key(data, c, key) {
+        return true;
+    }
     // a popup with rows takes the keys of its list before the editing keys
     // (history on Up and Down, the queue key on Tab)
     if free && mentions::take_key(data, c, key) {
@@ -272,6 +275,12 @@ fn take_key_inner(data: &KeyData, c: &TextEditingController, key: &KeyPress) -> 
         && let Some(took) = composer_key(data, c, key)
     {
         return took;
+    }
+    // `clear_for_ctrl_c`: a draft is cleared (and kept in history) before Ctrl+C interrupts or quits,
+    // in every mode (the bottom pane takes it ahead of Vim's own keys)
+    if pressed(&data.keymap, CLEAR_FOR_CTRL_C, key) && !c.text().is_empty() {
+        (data.tell)(ComposerMsg::ClearForCtrlC);
+        return true;
     }
     if mode.normal {
         return vim::normal(data, c, key, &mode);
@@ -306,6 +315,9 @@ fn restricted_key(
     }
     let expanded = data.draft.restrict(c);
     data.suggest.hide(c.text());
+    if history_key(data, c, key) {
+        return Some(true);
+    }
     let submit = pressed(&data.keymap, COMPOSER_SUBMIT, key);
     let queue = pressed(&data.keymap, COMPOSER_QUEUE, key);
     let plain =
@@ -317,6 +329,23 @@ fn restricted_key(
         (data.tell)(ComposerMsg::Submitted(c.text()));
     }
     Some(true)
+}
+
+/// The ordinary composer's undo and redo (`composer.undo`, `composer.redo`): the controller's
+/// own history takes the last edit back or makes it again (typing a word is one step), the
+/// popups close, and the key is taken even when there is nothing to undo. Vim's modes have
+/// their own (`u`, Ctrl+R) and a plain composer none (`wants_edit_history_key`).
+fn history_key(data: &KeyData, c: &TextEditingController, key: &KeyPress) -> bool {
+    let undo = pressed(&data.keymap, COMPOSER_UNDO, key);
+    if !(undo || pressed(&data.keymap, COMPOSER_REDO, key))
+        || data.draft.is_plain()
+        || vim::mode(&data.draft).enabled
+    {
+        return false;
+    }
+    data.suggest.hide(c.text());
+    data.draft.step_history(c, undo);
+    true
 }
 
 /// Global editing actions that precede both the draft's and the query field's keys.
@@ -602,38 +631,13 @@ pub(super) fn carry_out(data: &KeyData, c: &TextEditingController, action: Edito
     }
 }
 
-/// The caret one logical line up or down, in the column it is in
-/// (`move_up` / `move_down` bound to a key the field does not know).
-fn move_line(c: &TextEditingController, down: bool) {
-    let text = c.buffer();
-    let caret = c.selection().extent_offset;
-    let line = text.line_of(caret);
-    let column = caret - text.line_start(line);
-    let to = if down {
-        let end = text.line_end(line);
-        if end >= text.len() {
-            text.len()
-        } else {
-            let next = end + 1;
-            (next + column).min(text.line_end(text.line_of(next)))
-        }
-    } else if line == 0 {
-        0
-    } else {
-        let prev_end = text.line_start(line) - 1;
-        let prev = text.line_start(text.line_of(prev_end));
-        (prev + column).min(prev_end)
-    };
-    c.move_caret(to, false);
-}
-
 /// Carries out `key` as the field's own editing would (the caret moves and
 /// the character deletions, as `rtwk` writes them).
 fn field_edit(keymap: &Keymap, c: &TextEditingController, key: &KeyPress) {
     let is = |id: ActionId| pressed(keymap, id, key);
     match () {
-        () if is(FIELD_UP) => move_line(c, false),
-        () if is(FIELD_DOWN) => move_line(c, true),
+        () if is(FIELD_UP) => c.move_caret(line_beside(c, false), false),
+        () if is(FIELD_DOWN) => c.move_caret(line_beside(c, true), false),
         () if is(FIELD_DELETE_BACKWARD) && c.selection().is_collapsed() => {
             let caret = c.selection().extent_offset;
             let from = c.buffer().character_start_before(caret);
@@ -1038,12 +1042,6 @@ fn edit_arms(
     if is(FIELD_DELETE_FORWARD_WORD) && collapsed {
         let to = c.buffer().word_end_after(caret, false);
         kill(draft, c, caret, to);
-        return true;
-    }
-    // `clear_for_ctrl_c`: a draft is cleared (and kept in history)
-    // before Ctrl+C interrupts or quits.
-    if is(CLEAR_FOR_CTRL_C) && !c.text().is_empty() {
-        (data.tell)(ComposerMsg::ClearForCtrlC);
         return true;
     }
     if is(FIELD_YANK) {

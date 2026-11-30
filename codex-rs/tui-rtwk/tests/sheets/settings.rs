@@ -1092,7 +1092,7 @@ fn keymap_picker_wide_matches_the_oracle_frame() {
     for text in [
         "Keymap",
         "All configurable shortcuts.",
-        "153 actions, 0 customized, 5 unbound.",
+        "155 actions, 0 customized, 5 unbound.",
         "Customized (0)",
         "Unbound (5)",
         "Type to search shortcuts",

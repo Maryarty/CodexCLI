@@ -43,7 +43,7 @@ fn chord(prefix: &str, completion: &str) -> Binding {
 
 #[test]
 fn the_action_handles_are_the_catalogue() {
-    assert_eq!(ROWS.len(), 173, "the oracle's action count");
+    assert_eq!(ROWS.len(), 175, "the oracle's action count");
     let rows: Vec<_> = ROWS.iter().map(|row| row.id).collect();
     assert_eq!(ALL, rows.as_slice());
 }

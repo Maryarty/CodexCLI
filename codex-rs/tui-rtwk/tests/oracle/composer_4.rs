@@ -650,10 +650,14 @@ fn unavailable_thread_accepts_highlighted_recovery_completion() {
 // ORACLE bottom_pane/chat_composer/reconnect_tests.rs:432 disconnected_edit_invalidates_ordinary_redo kind=ui owner=chat-live
 #[test]
 fn disconnected_edit_invalidates_ordinary_redo() {
-    kit::pending(
-        kit::Owner::ChatLive,
-        "oracle 0.172 (new test, the re-pin carries no feature work): the composer after a disconnect: an edit invalidates the ordinary redo, an unavailable thread accepts the highlighted recovery completion",
-    );
+    // a lost connection leaves the composer its undo: an edit after it drops the redo
+    let mut s = offline(100, 24);
+    s.type_text("a");
+    s.keys("f7");
+    s.assert_composer("");
+    s.type_text("b");
+    s.keys("shift+f7");
+    s.assert_composer("b");
 }
 
 // ---- oracle: bottom_pane/chat_composer/snapshot_tests.rs (3 screen-level tests here; 0 state tests left to chat-live)
@@ -1117,35 +1121,93 @@ fn editor_actions_insert_shell_prefixes() {
 fn ordinary_composer_undo_redo_restores_grouped_typing_and_paste() {
     kit::pending(
         kit::Owner::ChatLive,
-        "oracle 0.172 (new test, the re-pin carries no feature work): the ordinary composer has undo and redo over grouped typing and paste (0.170 had it for the vim modes only)",
+        "rtwk gap G-new-undo-group: the oracle keeps ONE history for the ordinary composer and Vim, so `u` right after turning Vim on undoes the ordinary edits; the port's ordinary undo is the controller's and Vim's per-command undo is its own (a Vim command is several controller steps and the controller has no undo group)",
     );
+    let mut s = chat(60, 9);
+    s.type_text("draft");
+    s.keys("backspace");
+    s.keys("f7");
+    s.assert_composer("draft");
+    s.paste(&"x".repeat(1001));
+    s.keys("f7 f7");
+    s.assert_composer("");
+    s.keys("shift+f7 shift+f7");
+    s.keys("ctrl+c");
+    s.keys("f7 f7");
+    // Vim on, Normal mode: `u` goes on in the same history
+    s.keys("f9");
+    s.type_text("u");
+    s.assert_composer("");
+    s.keys("ctrl+r f9");
+    s.assert_snap("ordinary_composer_undo");
+    // a long run of Backspace is one step, and the character typed after it another
+    let mut s = chat(100, 24);
+    s.paste(&"a".repeat(70));
+    s.keys(&"backspace ".repeat(65));
+    s.type_text("x");
+    s.keys("f7");
+    s.assert_composer("aaaaa");
+    s.keys("f7");
+    s.assert_composer(&"a".repeat(70));
+    s.keys("shift+f7");
+    s.assert_composer("aaaaa");
 }
 
 // ORACLE bottom_pane/chat_composer/edit_history_tests.rs:933 detected_paste_is_separate_from_preceding_typing kind=ui owner=chat-live
 #[test]
 fn detected_paste_is_separate_from_preceding_typing() {
-    kit::pending(
-        kit::Owner::ChatLive,
-        "oracle 0.172 (new test, the re-pin carries no feature work): the ordinary composer has undo and redo over grouped typing and paste (0.170 had it for the vim modes only)",
-    );
+    // a paste that arrives as keys is one undo step apart from the typing before it (the screen
+    // shows a tab as a blank)
+    for (pasted, shown) in [("XY", "aXY"), ("X\nY", "aX\nY"), ("X\tY", "aX Y")] {
+        let mut s = chat(100, 24);
+        s.type_text("a");
+        s.burst(pasted);
+        s.assert_composer(shown);
+        s.keys("f7");
+        s.assert_composer("a");
+        s.keys("shift+f7");
+        s.assert_composer(shown);
+    }
+    // text typed over a selection replaces it as one step, and undo brings the selection's text back
+    // (a word of typing is one step in the controller: the oracle's `日\u{3000}語` has a blank
+    // inside, which the controller would split in two, see G-new-undo-group)
+    let mut s = chat(100, 24);
+    s.type_text("abcdef");
+    s.keys("home right shift+right shift+right");
+    s.type_text("日語");
+    s.assert_composer("a日語def");
+    s.keys("f7");
+    s.assert_composer("abcdef");
+    s.keys("shift+f7");
+    s.assert_composer("a日語def");
 }
 
 // ORACLE bottom_pane/chat_composer/edit_history_tests.rs:993 deferred_command_preserves_undo_until_consumed kind=ui owner=chat-live
 #[test]
 fn deferred_command_preserves_undo_until_consumed() {
-    kit::pending(
-        kit::Owner::ChatLive,
-        "oracle 0.172 (new test, the re-pin carries no feature work): the ordinary composer has undo and redo over grouped typing and paste (0.170 had it for the vim modes only)",
-    );
+    // a command sent from the composer leaves nothing to undo back into the box
+    for command in ["/review", "/diff"] {
+        let mut s = chat(100, 24);
+        s.paste(command);
+        s.keys("enter");
+        s.keys("f7");
+        s.keys("esc");
+        s.assert_composer("");
+    }
 }
 
 // ORACLE bottom_pane/chat_composer/edit_history_tests.rs:1022 altgr_delete_word_is_an_undoable_deletion kind=ui owner=chat-live
 #[test]
 fn altgr_delete_word_is_an_undoable_deletion() {
-    kit::pending(
-        kit::Owner::ChatLive,
-        "oracle 0.172 (new test, the re-pin carries no feature work): the ordinary composer has undo and redo over grouped typing and paste (0.170 had it for the vim modes only)",
-    );
+    // the oracle's test is `#[cfg(windows)]` (AltGr+h arrives as Ctrl+Alt+h, a key an xterm
+    // cannot send); Ctrl+W is the same action: it deletes the word before the caret and the undo
+    // key takes it back
+    let mut s = chat(100, 24);
+    s.type_text("hello world");
+    s.keys("ctrl+w");
+    s.assert_composer("hello");
+    s.keys("f7");
+    s.assert_composer("hello world");
 }
 
 // ---- oracle: bottom_pane/chat_composer/vim_register_tests.rs (11 screen-level tests here; 4 state tests left to chat-live)

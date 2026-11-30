@@ -1,0 +1,118 @@
+{"scenario":"composer","mock":"multi-turn","size":[100,30],"oracle_args":["-c","analytics.enabled=false"],"rtwk_args":["--no-daemon"],"timeout_ms":20000}
+{"check":"startup","until":"← for agents"}
+{"send":"hello"}
+{"sleep_ms":300}
+{"check":"typing"}
+{"send":"\u001b\r"}
+{"send":"second line"}
+{"sleep_ms":300}
+{"check":"multiline"}
+{"key":"ctrl-c"}
+{"sleep_ms":300}
+{"check":"cleared"}
+{"paste":"pasted one\npasted two\npasted three"}
+{"sleep_ms":300}
+{"check":"paste-small"}
+{"key":"ctrl-c"}
+{"sleep_ms":250}
+{"paste":"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"}
+{"sleep_ms":300}
+{"check":"paste-large"}
+{"key":"ctrl-c"}
+{"sleep_ms":250}
+{"send":"@Car"}
+{"sleep_ms":500}
+{"check":"mention-popup"}
+{"key":"esc"}
+{"sleep_ms":250}
+{"key":"ctrl-c"}
+{"sleep_ms":250}
+{"send":"/mo"}
+{"sleep_ms":400}
+{"check":"slash-popup"}
+{"key":"esc"}
+{"sleep_ms":250}
+{"key":"ctrl-c"}
+{"sleep_ms":250}
+{"send":"Hello there."}
+{"sleep_ms":300}
+{"key":"enter"}
+{"check":"submitted","until":"How can I help"}
+{"send":"Show me a python function."}
+{"sleep_ms":300}
+{"key":"enter"}
+{"check":"submitted-2","until":"It returns a greeting."}
+{"key":"up"}
+{"sleep_ms":300}
+{"check":"history-up"}
+{"key":"up"}
+{"sleep_ms":300}
+{"check":"history-up-2"}
+{"key":"down"}
+{"key":"down"}
+{"sleep_ms":300}
+{"check":"history-down"}
+{"key":"ctrl-r"}
+{"send":"Hello"}
+{"sleep_ms":400}
+{"check":"search"}
+{"key":"esc"}
+{"sleep_ms":300}
+{"check":"search-cancelled"}
+{"send":"abc def"}
+{"sleep_ms":300}
+{"send":" ghi"}
+{"sleep_ms":300}
+{"key":"alt-z"}
+{"sleep_ms":300}
+{"check":"undo-alt-z"}
+{"send":"\u001b[18;2~"}
+{"sleep_ms":300}
+{"check":"redo-shift-f7"}
+{"send":"\u001b[18~"}
+{"sleep_ms":300}
+{"check":"undo-f7"}
+{"key":"ctrl-c"}
+{"sleep_ms":200}
+{"send":"!"}
+{"send":"ls -la"}
+{"sleep_ms":300}
+{"check":"shell-mode"}
+{"key":"ctrl-c"}
+{"sleep_ms":200}
+{"send":"/vim"}
+{"sleep_ms":300}
+{"key":"enter"}
+{"sleep_ms":500}
+{"check":"vim-on"}
+{"send":"i"}
+{"send":"vim text here"}
+{"sleep_ms":300}
+{"key":"esc"}
+{"sleep_ms":400}
+{"send":"0"}
+{"send":"dw"}
+{"sleep_ms":300}
+{"check":"vim-normal"}
+{"send":"u"}
+{"sleep_ms":300}
+{"check":"vim-undo"}
+{"send":"A"}
+{"send":" more"}
+{"sleep_ms":300}
+{"key":"esc"}
+{"sleep_ms":400}
+{"send":"uu"}
+{"sleep_ms":300}
+{"check":"vim-undo-insert"}
+{"send":"/"}
+{"send":"text"}
+{"sleep_ms":300}
+{"check":"vim-search-query"}
+{"key":"esc"}
+{"sleep_ms":400}
+{"key":"ctrl-c"}
+{"sleep_ms":200}
+{"key":"ctrl-c"}
+{"sleep_ms":250}
+{"wait_exit":true}

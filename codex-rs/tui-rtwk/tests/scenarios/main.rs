@@ -121,3 +121,22 @@ fn text_100_oracle_is_stable() {
 fn agents_oracle_is_stable() {
     oracle_is_stable("agents");
 }
+
+#[test]
+#[ignore = "pty scenario: run with `~/.cache/rtwk/acargo nextest run --run-ignored only --test scenarios`"]
+fn composer_oracle() {
+    let run = oracle_alone("composer");
+    assert_eq!(run.exit_code, Some(0));
+}
+
+#[test]
+#[ignore = "pty scenario: run with `~/.cache/rtwk/acargo nextest run --run-ignored only --test scenarios`"]
+fn composer_parity() {
+    parity("composer");
+}
+
+#[test]
+#[ignore = "pty scenario: run with `~/.cache/rtwk/acargo nextest run --run-ignored only --test scenarios`"]
+fn composer_oracle_is_stable() {
+    oracle_is_stable("composer");
+}

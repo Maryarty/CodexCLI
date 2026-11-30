@@ -496,26 +496,7 @@ impl VimText for VimHost<'_> {
     }
 
     fn move_vertical(&mut self, down: bool) {
-        let text = self.c.buffer();
-        let caret = self.c.selection().extent_offset;
-        let line = text.line_of(caret);
-        let column = caret - text.line_start(line);
-        let to = if down {
-            let end = text.line_end(line);
-            if end >= text.len() {
-                text.len()
-            } else {
-                let next = end + 1;
-                (next + column).min(text.line_end(text.line_of(next)))
-            }
-        } else if line == 0 {
-            0
-        } else {
-            let prev_end = text.line_start(line) - 1;
-            let prev = text.line_start(text.line_of(prev_end));
-            (prev + column).min(prev_end)
-        };
-        self.set_cursor(to);
+        self.set_cursor(super::line_beside(self.c, down));
     }
 
     fn editor(&mut self, action: EditorAction) -> bool {

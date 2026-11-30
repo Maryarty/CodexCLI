@@ -519,7 +519,8 @@ pub fn clear_cancelled(ui: &ThreadUi) {
 /// text (`record_local_submission`).
 pub fn clear_sent(ui: &ThreadUi) {
     ui.draft.cleared(&ui.composer);
-    ui.composer.clear();
+    // what went out is no edit to undo: the history starts afresh (`edit_history = default`)
+    ui.composer.reset("");
 }
 
 impl StatefulWidget for Composer {

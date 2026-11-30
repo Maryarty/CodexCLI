@@ -67,6 +67,8 @@ pub const COMPOSER_HISTORY_SEARCH_PREVIOUS: ActionId =
     ActionId::new(Context::Composer, "history_search_previous");
 pub const COMPOSER_HISTORY_SEARCH_NEXT: ActionId =
     ActionId::new(Context::Composer, "history_search_next");
+pub const COMPOSER_UNDO: ActionId = ActionId::new(Context::Composer, "undo");
+pub const COMPOSER_REDO: ActionId = ActionId::new(Context::Composer, "redo");
 pub const EDITOR_INSERT_NEWLINE: ActionId = ActionId::new(Context::Editor, "insert_newline");
 pub const EDITOR_MOVE_LEFT: ActionId = ActionId::new(Context::Editor, "move_left");
 pub const EDITOR_MOVE_RIGHT: ActionId = ActionId::new(Context::Editor, "move_right");
@@ -280,6 +282,8 @@ pub const ALL: &[ActionId] = &[
     COMPOSER_TOGGLE_SHORTCUTS,
     COMPOSER_HISTORY_SEARCH_PREVIOUS,
     COMPOSER_HISTORY_SEARCH_NEXT,
+    COMPOSER_UNDO,
+    COMPOSER_REDO,
     EDITOR_INSERT_NEWLINE,
     EDITOR_MOVE_LEFT,
     EDITOR_MOVE_RIGHT,

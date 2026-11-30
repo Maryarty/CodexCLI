@@ -134,6 +134,14 @@ impl ActionId {
         {
             return true;
         }
+        // the composer's undo and redo give way to the keys of Vim's modes
+        let edit =
+            |a: ActionId| a.context == Context::Composer && matches!(a.name, "undo" | "redo");
+        if edit(self) && other.context.allows_plain_chord_prefix()
+            || edit(other) && self.context.allows_plain_chord_prefix()
+        {
+            return false;
+        }
         match (self.context, other.context) {
             // Presets cannot open while a list owns input.
             (Context::Chat, Context::List) => self.name != "open_presets",
@@ -195,6 +203,21 @@ use Context::{
     VimSearch, VimTextObject, Voice,
 };
 
+/// The ordinary composer's undo keys (`built_in_defaults`): Alt+Z (Ctrl+Z on Windows, plus
+/// Super+Z on macOS) and F7; redo is the same with Shift.
+#[cfg(windows)]
+const UNDO: &[&str] = &["ctrl-z", "f7"];
+#[cfg(target_os = "macos")]
+const UNDO: &[&str] = &["alt-z", "super-z", "f7"];
+#[cfg(not(any(windows, target_os = "macos")))]
+const UNDO: &[&str] = &["alt-z", "f7"];
+#[cfg(windows)]
+const REDO: &[&str] = &["ctrl-shift-z", "shift-f7"];
+#[cfg(target_os = "macos")]
+const REDO: &[&str] = &["alt-shift-z", "shift-super-z", "shift-f7"];
+#[cfg(not(any(windows, target_os = "macos")))]
+const REDO: &[&str] = &["alt-shift-z", "shift-f7"];
+
 /// Every configurable action, in the oracle's order.
 pub const ROWS: &[Row] = &[
     row(Global, "change_host", &[]),
@@ -243,6 +266,8 @@ pub const ROWS: &[Row] = &[
     row(Composer, "toggle_shortcuts", &["?", "shift-?"]),
     row(Composer, "history_search_previous", &["ctrl-r"]),
     row(Composer, "history_search_next", &["ctrl-s"]),
+    row(Composer, "undo", UNDO),
+    row(Composer, "redo", REDO),
     row(
         Editor,
         "insert_newline",
@@ -438,6 +463,7 @@ pub fn yields_to_configured(id: ActionId) -> bool {
                 Global,
                 "focus_activity" | "open_warnings" | "toggle_side_conversation"
             ) | (Voice, "toggle_voice_mute")
+                | (Composer, "undo" | "redo")
                 | (
                     Chat,
                     "decrease_reasoning_effort" | "increase_reasoning_effort"

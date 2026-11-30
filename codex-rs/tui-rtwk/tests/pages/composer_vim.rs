@@ -67,6 +67,17 @@ fn escape_leaves_insert_mode_one_cell_left() {
 }
 
 #[test]
+fn ctrl_c_clears_a_draft_in_normal_mode_as_it_does_in_insert() {
+    let mut h = chat();
+    vim_draft(&mut h, "hello");
+    // Normal mode: the bottom pane takes Ctrl+C ahead of Vim's keys, the draft goes (kept for Up)
+    keys(&mut h, "ctrl+c");
+    assert!(!h.t.screen().contains("hello"), "{}", h.t.screen());
+    keys(&mut h, "up");
+    assert_eq!(prompt(&h), "› hello");
+}
+
+#[test]
 fn dot_repeats_the_last_change() {
     let mut h = chat();
     vim_draft(&mut h, "a b c");

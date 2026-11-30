@@ -83,6 +83,10 @@ pub const CHORD_REVEAL_DELAY: std::time::Duration = std::time::Duration::from_mi
 #[derive(Default)]
 struct Inner {
     elements: Vec<Element>,
+    /// The elements a change cut out, with the text they stood in (their offsets are that
+    /// text's): an undo that brings the text back brings them back (`revive`). The last
+    /// `TextEditingController::UNDO_LIMIT`, as the controller keeps that many steps.
+    graveyard: Vec<(Rc<str>, Element)>,
     /// The next `Element::seq`.
     next_seq: u64,
     /// The text the elements are measured on.
@@ -323,6 +327,7 @@ impl ComposerDraft {
         let (start, old_end, new_end) = now
             .change_since(&seen)
             .unwrap_or_else(|| changed(&seen.text(), &now.text()));
+        let mut cut = Vec::new();
         inner.elements.retain_mut(|e| {
             if e.end <= start {
                 true
@@ -331,9 +336,21 @@ impl ComposerDraft {
                 e.end = e.end + new_end - old_end;
                 true
             } else {
+                cut.push(e.clone());
                 false
             }
         });
+        if !cut.is_empty() {
+            let before = seen.text();
+            inner
+                .graveyard
+                .extend(cut.into_iter().map(|e| (before.clone(), e)));
+            let over = inner
+                .graveyard
+                .len()
+                .saturating_sub(TextEditingController::UNDO_LIMIT);
+            inner.graveyard.drain(..over);
+        }
         // a text that no longer holds an element's label there (a reset to
         // another draft) drops it
         let text = now.text();
@@ -355,6 +372,7 @@ impl ComposerDraft {
         {
             let mut inner = self.0.borrow_mut();
             inner.elements.clear();
+            inner.graveyard.clear();
             inner.seen = None;
             inner.search = None;
             inner.search_rev += 1;
@@ -370,9 +388,39 @@ impl ComposerDraft {
         c.reset("");
     }
 
+    /// The ordinary undo (`composer.undo`) or redo (`composer.redo`): the controller's own
+    /// history takes the last step back or makes it again, and the elements that step cut out
+    /// of the text, or put back into it, are the draft's again.
+    pub fn step_history(&self, c: &TextEditingController, undo: bool) {
+        self.sync(c);
+        if undo {
+            c.undo();
+        } else {
+            c.redo();
+        }
+        self.sync(c);
+        let text = c.text();
+        let mut inner = self.0.borrow_mut();
+        let (back, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut inner.graveyard)
+            .into_iter()
+            .partition(|(before, _)| *before == text);
+        inner.graveyard = kept;
+        for (_, e) in back {
+            let free = inner
+                .elements
+                .iter()
+                .all(|o| o.end <= e.start || o.start >= e.end);
+            if free && text.get(e.start..e.end) == Some(&*e.label) {
+                let at = inner.elements.partition_point(|o| o.start < e.start);
+                inner.elements.insert(at, e);
+            }
+        }
+    }
+
     fn clear_elements(&self) {
         let mut inner = self.0.borrow_mut();
         inner.elements.clear();
+        inner.graveyard.clear();
         inner.seen = None;
     }
 
@@ -528,7 +576,11 @@ impl ComposerDraft {
         // the field's listeners read the elements while the text changes:
         // none, rather than the old ones
         {
+            let before = c.text();
             let mut inner = self.0.borrow_mut();
+            inner
+                .graveyard
+                .extend(elements.iter().map(|e| (before.clone(), e.clone())));
             inner.elements.clear();
             inner.seen = None;
         }
@@ -1224,7 +1276,8 @@ impl ComposerDraft {
         let mut elements = Self::entry_elements(&entry, &text, skip);
         self.clear_elements();
         self.set_shell(shell);
-        c.set_text(&text);
+        // a recalled entry is put in, not typed: no step to undo (`set_text_content`)
+        c.reset(&text);
         {
             let mut inner = self.0.borrow_mut();
             for e in &mut elements {
@@ -1304,6 +1357,32 @@ impl ComposerDraft {
             inner.clipboard.retire();
         }
         self.vim_reset_mode(c);
+    }
+}
+
+/// The offset one logical line up or down from the caret, in the column it is in (the line's
+/// end when that is shorter): `up` at the first line goes to the start, `down` at the last to
+/// the end. rtwk's field moves by visual rows; this is the key that moves by lines
+/// (`move_up` / `move_down` bound to a key the field does not know, Vim's `k` and `j`).
+pub fn line_beside(c: &TextEditingController, down: bool) -> usize {
+    let text = c.buffer();
+    let caret = c.selection().extent_offset;
+    let line = text.line_of(caret);
+    let column = caret - text.line_start(line);
+    if down {
+        let end = text.line_end(line);
+        if end >= text.len() {
+            text.len()
+        } else {
+            let next = end + 1;
+            (next + column).min(text.line_end(text.line_of(next)))
+        }
+    } else if line == 0 {
+        0
+    } else {
+        let prev_end = text.line_start(line) - 1;
+        let prev = text.line_start(text.line_of(prev_end));
+        (prev + column).min(prev_end)
     }
 }
 

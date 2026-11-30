@@ -69,14 +69,6 @@ impl ComposerDraft {
         urls
     }
 
-    /// Forgets the remote images with no renumbering (the draft went out
-    /// or was cleared with them).
-    pub fn forget_remote_images(&self) {
-        let mut inner = self.0.borrow_mut();
-        inner.remote.urls.clear();
-        inner.remote.selected = None;
-    }
-
     /// No row is selected any more (any other key, a click in the text).
     /// Whether one was.
     pub fn clear_remote_selection(&self) -> bool {

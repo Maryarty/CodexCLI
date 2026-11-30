@@ -320,6 +320,20 @@ pub const ACTIONS: &[Action] = &[
         gate: None,
     },
     Action {
+        context: "composer",
+        context_label: "Composer",
+        name: "undo",
+        description: "Undo the last composer edit.",
+        gate: None,
+    },
+    Action {
+        context: "composer",
+        context_label: "Composer",
+        name: "redo",
+        description: "Redo the last composer edit.",
+        gate: None,
+    },
+    Action {
         context: "editor",
         context_label: "Editor",
         name: "insert_newline",
