@@ -4,18 +4,19 @@
 //! core's `codex_tui_core::screens::chat`. Nothing outside these two
 //! directories (bar their test files) needs an edit when it grows.
 
+mod action_table;
 mod actions;
 mod activity;
 pub mod backtrack;
 mod banners;
-mod chat_keys;
 pub(crate) mod blossom;
+mod bottom_pane;
 pub mod cells;
+mod chat_keys;
 pub mod composer;
+mod composer_slot;
 mod external_writer;
 pub(crate) mod footer;
-mod bottom_pane;
-mod composer_slot;
 mod hook_reveal;
 mod intents;
 mod live;
@@ -83,7 +84,7 @@ pub fn debug_entries() -> Vec<DebugEntry> {
                 ui: seeded.thread_ui.get(seeded.core.session().active.as_ref()),
                 presentation: Presentation::Solo,
             }
-            .into()
+            .scoped()
         }),
     }];
     entries.extend(footer::entries::debug_entries());
@@ -98,7 +99,7 @@ pub fn seeded(seeded: &Seeded<'_>) -> AnyWidget {
         ui: seeded.thread_ui.get(seeded.core.session().active.as_ref()),
         presentation: Presentation::Solo,
     }
-    .into()
+    .scoped()
 }
 
 /// The `Navigator`'s home: the chat of the active thread.
@@ -110,7 +111,7 @@ pub fn home(app: &crate::app::UiApp) -> AnyWidget {
         ui: app.ui.thread_ui.get(app.core.session().active.as_ref()),
         presentation: Presentation::Solo,
     }
-    .into()
+    .scoped()
 }
 
 /// The route of this screen. The chat screen is the `Navigator`'s home; the

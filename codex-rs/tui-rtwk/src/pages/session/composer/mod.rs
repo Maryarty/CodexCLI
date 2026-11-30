@@ -22,7 +22,7 @@ use rtwk::layout::{
 use rtwk::provider::{Provider, read, select, watch};
 use rtwk::style::{Attrs, Style};
 use rtwk::widgets::Text;
-use rtwk::{AnyWidget, Cx, Handler, State, StatefulWidget, impl_widget};
+use rtwk::{AnyWidget, Cx, GlobalKey, Handler, State, StatefulWidget, impl_widget};
 use rtwk_core::presenter::CursorShape;
 
 use codex_tui_core::app::facts::TuiSettings;
@@ -553,6 +553,7 @@ impl StatefulWidget for Composer {
             edited: Cell::new(None),
             inserted: Cell::new(None),
             query: Cell::new(false),
+            field: GlobalKey::with_label("composer field"),
         }
     }
 }
@@ -574,6 +575,9 @@ pub struct ComposerState {
     /// Whether the `/` query was open at the last redraw: its row is the page's footer, which
     /// hears of the query opening, changing and closing.
     query: Cell<bool>,
+    /// The field's key: it keeps its state as the transcript's modes mount their key layers
+    /// around it.
+    field: GlobalKey,
 }
 
 /// What the composer's own children tell it.
@@ -1203,12 +1207,20 @@ impl State for ComposerState {
 
     fn build(&self, w: &Composer, cx: &mut Cx<'_, Self>) -> AnyWidget {
         let tokens = theme::Tokens::of(cx);
+        // the page's keys (the draft's and the transcript modes') are this composer's when the
+        // chat page above provides its banner gate; what the keys ask for
+        // goes up as an intent
+        let paged = !w.bare
+            && w.plain.is_none()
+            && w.node.is_some()
+            && Provider::<BannerGate>::maybe_of(cx, false).is_some();
         if let Some(off) = w.off {
             // `render_ref`: the dim `›` and the placeholder, the draft not drawn, no caret
             let table = chat_strings::of(cx);
-            return Text::new([table.prompt, off.text(strings::of(cx))].concat())
+            let words = Text::new([table.prompt, off.text(strings::of(cx))].concat())
                 .style(tokens.dim())
                 .into();
+            return words;
         }
         let c = w.ui.composer.clone();
         let mut area = TextArea::new()
@@ -1289,12 +1301,6 @@ impl State for ComposerState {
         let owner = w.plain.as_ref().and_then(|look| look.keys.clone());
         let on_chord = cx.map(ComposerMsg::EditorChord);
         let chord_active = !w.passive && w.off.is_none();
-        // the page's keys (the draft's and the transcript modes') are mounted when the chat page
-        // above provides its banner gate; what they ask for goes up as an intent
-        let paged = !w.bare
-            && w.plain.is_none()
-            && w.node.is_some()
-            && Provider::<BannerGate>::maybe_of(cx, false).is_some();
         let (running, edit_queued) = if paged {
             let id = data.thread.clone();
             let (running, queued) = select::<ThreadModel, (bool, bool), _>(cx, |thread| {
@@ -1317,7 +1323,15 @@ impl State for ComposerState {
             // Order of `EditingKeys` is nearest-first: `DraftKeys` sits innermost so draft keys
             // run before Codex editing and the field, then Codex editing, then timed editor chords.
             let child = if paged {
-                mode_keys::install(cx, &w.ui, &keymap, w.workspace, raise.clone(), child)
+                mode_keys::install(
+                    cx,
+                    &w.ui,
+                    &keymap,
+                    w.workspace,
+                    raise.clone(),
+                    &self.field,
+                    child,
+                )
             } else {
                 child
             };

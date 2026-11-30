@@ -1,19 +1,23 @@
-//! The transcript's modes as key layers (tree §0.2, §3; person 2026-11-30 §8.1): select, copy,
-//! Find reading, activity focus, prompt browsing, a held selection, the presets menu and the
-//! detailed transcript's close key are each one `EditingKeys` over the composer's field. The
-//! composer keeps the focus and its caret (oracle). Each layer is always mounted and answers only
-//! while its mode is on (mounting one would remount the composer); a mode's state is its
-//! controller in `ThreadUi`. rtwk asks the nearest `EditingKeys` first, so the composer mounts
-//! these innermost, before its draft and editing keys. What a layer asks of the page (a copy, a
-//! prompt to edit, a preset, a workspace key) it raises as an intent (`pages/session/intents.rs`).
+//! The transcript's modes as key layers (tree §0.2, §1a, §3; person 2026-11-30 §8.1): select, copy,
+//! Find reading, activity focus, prompt browsing, a held selection, a click's point, the presets
+//! menu and the detailed transcript's close key are each one `EditingKeys` over the composer's
+//! field. The composer keeps the focus and its caret (oracle). The layers are a
+//! `ListenableBuilder` over what decides the mode (the reader's input, Find, the selection, the
+//! activity focus, the overlay): it mounts only the layers whose mode is on now, and the field,
+//! under a `GlobalKey` of the composer, keeps its state as they come and go. rtwk asks the nearest
+//! `EditingKeys` first, so the table below lists the layers nearest first. What a layer asks of
+//! the page (a copy, a prompt to edit, a preset, a workspace key) it raises as an intent
+//! (`pages/session/intents.rs`).
 
 use std::rc::Rc;
 
-use rtwk::editing::{EditingKeys, KeyCx, TextEditingController};
+use rtwk::editing::{EditingKeys, TextEditingController};
 use rtwk::focus::{AnyIntent, KeyPress};
+use rtwk::foundation::{Listenable, ListenableBuilder};
 use rtwk::gestures::MouseTracker;
+use rtwk::layout::SizedBox;
 use rtwk::provider::{Provider, read};
-use rtwk::{AnyWidget, Cx};
+use rtwk::{AnyWidget, Cx, GlobalKey};
 
 use codex_tui_core::app::facts::TuiSettings;
 use codex_tui_core::keymap::Keymap;
@@ -32,169 +36,238 @@ use crate::pages::session::live::browse::{self, Browse};
 use crate::pages::session::side_pane;
 use crate::sheets::select::hud;
 use crate::widgets::finder::{self, Mode as FindMode};
-use crate::widgets::thread_ui::{Input, Overlay, ThreadUi};
+use crate::widgets::thread_ui::{Input, Overlay, OverlayController, ThreadUi};
 
 use super::copy::{self, CopyJob, CopyOrigin};
 use super::select;
 use super::selection::{self, Key as SelectionKey};
 
-type Take = dyn Fn(&ThreadUi, &Keymap, &KeyPress, &dyn Fn(AnyIntent)) -> bool;
+/// What a layer reads and tells (handles the composer gave; no state of its own).
+#[derive(Clone)]
+struct Env {
+    ui: Rc<ThreadUi>,
+    overlay: OverlayController,
+    keymap: Rc<Keymap>,
+    tell: Rc<dyn Fn(AnyIntent)>,
+    mouse: Option<MouseTracker>,
+    activation: Option<Rc<PaneActivationGuard>>,
+}
 
-/// The layers over `child` (the composer's field), outermost first: the workspace's single keys,
-/// the detailed transcript's close key, a click's point, a held selection, browsing, select mode,
-/// copy mode, Find reading, Find's held match, activity focus, the presets menu, and the first
-/// layer (a fresh pane switch key; another key ends the Esc pair). What a layer asks of the page
-/// it raises as an intent through `tell`. The pane switch key's guard, the pointer's presses and
-/// whether the chat is a workspace pane are the composer's to read.
+impl Env {
+    fn out(&self, intent: AnyIntent) {
+        (self.tell)(intent);
+    }
+}
+
+/// One mode's layer: mounted while `on`, it answers `take`.
+struct Layer {
+    on: fn(&Env) -> bool,
+    take: fn(&Env, &KeyPress) -> bool,
+}
+
+/// The layers a mode can have, nearest the field first.
+const LAYERS: [Layer; 10] = [
+    Layer {
+        on: |env| env.overlay.value() == Overlay::Presets,
+        take: take_presets,
+    },
+    Layer {
+        on: |env| activity_on(&env.ui),
+        take: take_activity,
+    },
+    Layer {
+        on: |env| found_on(&env.ui),
+        take: take_found,
+    },
+    Layer {
+        on: |env| env.ui.find.reading(),
+        take: take_find,
+    },
+    Layer {
+        on: |env| env.ui.input() == Input::Copy,
+        take: take_copy,
+    },
+    Layer {
+        on: |env| env.ui.input() == Input::Select,
+        take: take_select,
+    },
+    Layer {
+        on: |env| env.ui.modes.browsing(),
+        take: take_browse,
+    },
+    Layer {
+        on: |env| !env.ui.find.active(),
+        take: take_range,
+    },
+    Layer {
+        on: |env| env.ui.selection.has_pointer_point(),
+        take: take_point,
+    },
+    Layer {
+        on: |env| env.ui.may_close_transcript(),
+        take: take_close_details,
+    },
+];
+
+/// The layers over `child` (the composer's field): the workspace's single keys outermost, then the
+/// layers of the modes that are on, and nearest the field the first layer (a fresh pane switch
+/// key; another key ends the Esc pair). `field` is the composer's `GlobalKey` for the field.
+/// What a layer asks of the page it raises as an intent through `tell`. The pane switch key's
+/// guard, the pointer's presses and whether the chat is a workspace pane are the composer's to read.
 pub fn install<S: rtwk::State>(
     cx: &mut Cx<'_, S>,
     ui: &Rc<ThreadUi>,
     keymap: &Rc<Keymap>,
     workspace: bool,
     tell: Rc<dyn Fn(AnyIntent)>,
+    field: &GlobalKey,
     child: AnyWidget,
 ) -> AnyWidget {
-    let presets_layer: Rc<Take> = Rc::new(take_presets);
-    let workspace_layer: Rc<Take> =
-        Rc::new(move |_, keymap, key, out| workspace && take_workspace(keymap, key, out));
-    let mouse = MouseTracker::of(cx);
-    let point_layer: Rc<Take> = Rc::new(move |ui, _, key, _| {
-        mouse
-            .as_ref()
-            .is_some_and(|mouse| take_point(ui, mouse.presses(), key))
-    });
-    let activation = Provider::<PaneActivationGuard>::maybe_of(cx, false);
-    let first: Rc<Take> = Rc::new(move |ui, _, key, _| {
-        if let Some(activation) = &activation {
-            activation.fresh(key);
-        }
-        // any other input between the two Escs ends the pair
-        if !is_escape(key) {
-            ui.modes.interrupt();
-        }
-        false
-    });
-    // rtwk asks the nearest layer first, so the field's keys are asked in the order `first`,
-    // presets, activity, Find's held match, Find reading, copy, select, browsing, a held range,
-    // a click's point, the detailed close key, the workspace's single keys
-    let layers: [Rc<Take>; 12] = [
-        workspace_layer,
-        Rc::new(take_close_details),
-        point_layer,
-        Rc::new(take_range),
-        Rc::new(take_browse),
-        Rc::new(take_select),
-        Rc::new(take_copy),
-        Rc::new(take_find),
-        Rc::new(take_found),
-        Rc::new(take_activity),
-        presets_layer,
-        first,
-    ];
-    let mut widget = child;
-    for take in layers.into_iter().rev() {
-        let (ui, keymap, tell) = (ui.clone(), keymap.clone(), tell.clone());
-        let composer = ui.composer.clone();
-        widget = EditingKeys::new(
-            yielding(
-                move |_: &TextEditingController, key: &KeyPress, kcx: KeyCx| {
-                    !kcx.read_only && take(&ui, &keymap, key, &|out| tell(out))
-                },
-            ),
-            widget,
-        )
-        .controller(composer)
-        .into();
+    let env = Env {
+        ui: ui.clone(),
+        overlay: OverlayController::of(cx),
+        keymap: keymap.clone(),
+        tell,
+        mouse: MouseTracker::of(cx),
+        activation: Provider::<PaneActivationGuard>::maybe_of(cx, false),
+    };
+    let mode = <dyn Listenable>::merge(
+        [
+            ui.modes.listenable() as Rc<dyn Listenable>,
+            ui.find.listenable(),
+            ui.selection.listenable(),
+            ui.selection.point_listenable(),
+            ui.select.listenable(),
+            ui.activity.listenable(),
+            env.overlay.listenable(),
+        ]
+        .map(Some),
+    );
+    let field = mount(&env, first, child).with_key(field.key());
+    let layers = {
+        let env = env.clone();
+        ListenableBuilder::new(Rc::new(mode), move |_, field| {
+            let field = field.cloned().unwrap_or_else(|| SizedBox::shrink().into());
+            LAYERS
+                .iter()
+                .filter(|layer| (layer.on)(&env))
+                .fold(field, |inner, layer| mount(&env, layer.take, inner))
+        })
+        .child(field)
+    };
+    if workspace {
+        mount(&env, take_workspace, layers.into())
+    } else {
+        layers.into()
     }
-    widget
+}
+
+/// `take` as a door of the composer's field (not in a read-only field).
+fn mount(env: &Env, take: fn(&Env, &KeyPress) -> bool, child: AnyWidget) -> AnyWidget {
+    let composer = env.ui.composer.clone();
+    let env = env.clone();
+    EditingKeys::new(
+        yielding(move |_: &TextEditingController, key: &KeyPress, kcx| {
+            !kcx.read_only && take(&env, key)
+        }),
+        child,
+    )
+    .controller(composer)
+    .into()
+}
+
+/// The first layer: a fresh pane switch key is noted, and any other key between the two Escs ends
+/// the pair; never takes the key.
+fn first(env: &Env, key: &KeyPress) -> bool {
+    if let Some(activation) = &env.activation {
+        activation.fresh(key);
+    }
+    if !is_escape(key) {
+        env.ui.modes.interrupt();
+    }
+    false
 }
 
 /// A workspace pane's single key, after every mode's.
-fn take_workspace(keymap: &Keymap, key: &KeyPress, out: &dyn Fn(AnyIntent)) -> bool {
-    let Some(msg) = side_pane::single(keymap, key) else {
+fn take_workspace(env: &Env, key: &KeyPress) -> bool {
+    let Some(msg) = side_pane::single(&env.keymap, key) else {
         return false;
     };
-    out(AnyIntent::new(WorkspaceIntent(msg)));
+    env.out(AnyIntent::new(WorkspaceIntent(msg)));
     true
 }
 
 /// The detailed transcript (Ctrl+T) closes on its close key, Esc aside (Esc is the page's ladder).
-fn take_close_details(
-    ui: &ThreadUi,
-    keymap: &Keymap,
-    key: &KeyPress,
-    _: &dyn Fn(AnyIntent),
-) -> bool {
-    if !ui.may_close_transcript() || is_escape(key) || !pressed(keymap, PAGER_CLOSE_TRANSCRIPT, key)
-    {
+fn take_close_details(env: &Env, key: &KeyPress) -> bool {
+    if is_escape(key) || !pressed(&env.keymap, PAGER_CLOSE_TRANSCRIPT, key) {
         return false;
     }
+    let ui = &env.ui;
     ui.modes.switch_details(&ui.follow, ui.find.active(), true);
     true
 }
 
 /// The presets menu takes its keys; any other closes it and goes on (`hud::Step::Other`).
-fn take_presets(ui: &ThreadUi, _: &Keymap, key: &KeyPress, out: &dyn Fn(AnyIntent)) -> bool {
-    if ui.overlay.value() != Overlay::Presets {
-        return false;
-    }
+fn take_presets(env: &Env, key: &KeyPress) -> bool {
     let step = hud::Step::of(key);
-    out(AnyIntent::new(PresetsIntent(step)));
+    env.out(AnyIntent::new(PresetsIntent(step)));
     step.is_taken()
 }
 
-/// F4: a fold or a cell of the transcript in focus: the keys of a list; a key not its own lets
-/// go of it and goes on (`handle_disclosure_key`). Not while Find's query is edited.
-fn take_activity(ui: &ThreadUi, keymap: &Keymap, key: &KeyPress, _: &dyn Fn(AnyIntent)) -> bool {
-    if ui.find.mode() == FindMode::Editing || ui.modes.detailed() {
-        return false;
-    }
+/// F4: a fold or a cell of the transcript in focus; not while Find's query is edited, nor in the
+/// detailed transcript.
+fn activity_on(ui: &ThreadUi) -> bool {
+    ui.activity.focused() && ui.find.mode() != FindMode::Editing && !ui.modes.detailed()
+}
+
+/// A key not the focused cell's own lets go of it and goes on (`handle_disclosure_key`).
+fn take_activity(env: &Env, key: &KeyPress) -> bool {
     matches!(
-        ui.activity.key(keymap, key),
+        env.ui.activity.key(&env.keymap, key),
         Some(super::activity_focus::Step::Taken)
     )
 }
 
 /// Esc Esc: the prompts are browsed; another key ends browsing and goes on to the composer.
-fn take_browse(ui: &ThreadUi, keymap: &Keymap, key: &KeyPress, out: &dyn Fn(AnyIntent)) -> bool {
-    if !ui.modes.browsing() {
-        return false;
-    }
+fn take_browse(env: &Env, key: &KeyPress) -> bool {
     // a prefix of `open_transcript` goes on to the leader layer
-    let opens = chords_of(keymap, GLOBAL_OPEN_TRANSCRIPT);
+    let opens = chords_of(&env.keymap, GLOBAL_OPEN_TRANSCRIPT);
     if opens.iter().any(|(prefix, _)| prefix.accepts_press(key)) {
         return false;
     }
-    match browse::key(keymap, key) {
+    match browse::key(&env.keymap, key) {
         Some(step) => {
-            out(AnyIntent::new(BrowseIntent(step)));
+            env.out(AnyIntent::new(BrowseIntent(step)));
             true
         }
         None => {
-            out(AnyIntent::new(BrowseIntent(Browse::Leave)));
+            env.out(AnyIntent::new(BrowseIntent(Browse::Leave)));
             false
         }
     }
 }
 
-/// A held selection (mouse range, Shift+arrows): its arrows extend it, its copy keys and Esc
-/// come before the field's.
-fn take_range(ui: &ThreadUi, _: &Keymap, key: &KeyPress, out: &dyn Fn(AnyIntent)) -> bool {
-    if !ui.find.active() && ui.select.extend(key, &ui.selection) {
+/// A held selection (mouse range, Shift+arrows): its arrows extend it (and begin it), its copy keys
+/// and Esc come before the field's.
+fn take_range(env: &Env, key: &KeyPress) -> bool {
+    let ui = &env.ui;
+    if ui.select.extend(key, &ui.selection) {
         return true;
     }
     if ui.select.active() || !(ui.selection.held() || ui.select.extending()) {
         return false;
     }
     selection::key(key).is_some_and(|taken| {
-        out(AnyIntent::new(SelectionIntent(taken)));
+        env.out(AnyIntent::new(SelectionIntent(taken)));
         true
     })
 }
 
 /// A click's point: Enter keeps it (no copy, no send), Esc clears it, another key lets it go.
-fn take_point(ui: &ThreadUi, presses: u64, key: &KeyPress) -> bool {
-    if !ui.selection.owns_pointer_point(presses) {
+fn take_point(env: &Env, key: &KeyPress) -> bool {
+    let ui = &env.ui;
+    let presses = env.mouse.as_ref().map_or(0, MouseTracker::presses);
+    if env.mouse.is_none() || !ui.selection.owns_pointer_point(presses) {
         return false;
     }
     let step = selection::key(key);
@@ -207,44 +280,43 @@ fn take_point(ui: &ThreadUi, presses: u64, key: &KeyPress) -> bool {
     )
 }
 
-/// A match Find holds (paused): the selection's copy keys and Esc, whatever the composer holds.
-fn take_found(ui: &ThreadUi, _: &Keymap, key: &KeyPress, out: &dyn Fn(AnyIntent)) -> bool {
-    if !ui.find.paused() || ui.select.active() {
-        return false;
-    }
+/// Find holds a match (paused): the selection's copy keys and Esc, whatever the composer holds.
+fn found_on(ui: &ThreadUi) -> bool {
+    ui.find.paused() && !ui.select.active()
+}
+
+fn take_found(env: &Env, key: &KeyPress) -> bool {
     selection::key(key).is_some_and(|taken| {
-        out(AnyIntent::new(SelectionIntent(taken)));
+        env.out(AnyIntent::new(SelectionIntent(taken)));
         true
     })
 }
 
 /// `leader [`: the caret over the transcript; a key of the mode ends here (`handle_select_mode_key`).
-fn take_select(ui: &ThreadUi, keymap: &Keymap, key: &KeyPress, out: &dyn Fn(AnyIntent)) -> bool {
+fn take_select(env: &Env, key: &KeyPress) -> bool {
+    let ui = &env.ui;
     let host = |step: select::Step| match step {
-        select::Step::Copy => out(AnyIntent::new(SelectionIntent(SelectionKey::Copy))),
+        select::Step::Copy => env.out(AnyIntent::new(SelectionIntent(SelectionKey::Copy))),
         select::Step::CopyAndFollow => {
-            out(AnyIntent::new(SelectionIntent(SelectionKey::CopyAndFollow)));
+            env.out(AnyIntent::new(SelectionIntent(SelectionKey::CopyAndFollow)));
             ui.modes.hold(Input::Plain);
         }
         select::Step::Exit => ui.modes.hold(Input::Plain),
         select::Step::Moved | select::Step::Find => {}
     };
-    ui.select.take(keymap, key, &ui.selection, &ui.find, &host)
+    ui.select
+        .take(&env.keymap, key, &ui.selection, &ui.find, &host)
 }
 
 /// F3 once a match is read: the reader's keys (the query's field has its own layer).
-fn take_find(ui: &ThreadUi, _: &Keymap, key: &KeyPress, _: &dyn Fn(AnyIntent)) -> bool {
-    if !ui.find.reading() {
-        return false;
-    }
+fn take_find(env: &Env, key: &KeyPress) -> bool {
+    let ui = &env.ui;
     finder::key(ui.find.mode(), key).is_some_and(|taken| ui.find.take(taken))
 }
 
 /// `/copy`: the mode's keys while it is on (`handle_copy_mode_key`).
-fn take_copy(ui: &ThreadUi, _: &Keymap, key: &KeyPress, out: &dyn Fn(AnyIntent)) -> bool {
-    if !ui.copy.active() || ui.find.active() {
-        return false;
-    }
+fn take_copy(env: &Env, key: &KeyPress) -> bool {
+    let ui = &env.ui;
     let Some(step) = ui.copy.key(key) else {
         return false;
     };
@@ -253,7 +325,7 @@ fn take_copy(ui: &ThreadUi, _: &Keymap, key: &KeyPress, out: &dyn Fn(AnyIntent))
         copy::Step::Copy => {
             // the target is what the area selects: `copying` keeps its own source for the copy
             ui.copy.copying();
-            out(AnyIntent::new(SelectionIntent(SelectionKey::CopyAndFollow)));
+            env.out(AnyIntent::new(SelectionIntent(SelectionKey::CopyAndFollow)));
             ui.modes.hold(Input::Plain);
         }
         copy::Step::Exit => {

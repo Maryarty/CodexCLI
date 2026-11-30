@@ -129,6 +129,10 @@ pub struct SessionSlice {
     /// writes): the page of that thread, which waits on its copy, stops waiting; another thread's
     /// page does not hear of it.
     pub fork_failed: BTreeMap<ThreadId, u32>,
+    /// The threads whose fork was asked of the server and is not answered yet (set when the ask
+    /// leaves, cleared by its reply of any kind, a lost connection included): the page of such a
+    /// thread shows the wait in the place of its composer (`fork_pending`).
+    pub forking: BTreeSet<ThreadId>,
     pub rate_limits: BTreeMap<BackendId, status::RateLimits>,
     /// Every bucket the full reads of each backend left, and its reset credits.
     pub rate_snapshots: BTreeMap<BackendId, status::RateLimitStore>,
@@ -1027,6 +1031,7 @@ impl CodexApp {
                 cloud_switch: None,
                 removed: 0,
                 fork_failed: BTreeMap::new(),
+                forking: BTreeSet::new(),
                 rate_limits: BTreeMap::new(),
                 rate_snapshots: BTreeMap::new(),
                 connections: BTreeMap::new(),
@@ -4346,6 +4351,11 @@ fn send_agents(app: &mut CodexApp, outs: Vec<agents::Out>, fx: &mut AppFx) {
 }
 
 fn send_agent_command(app: &mut CodexApp, out: agents::Out, fx: &mut AppFx) {
+    if let agents::Ctx::Fork { thread } = &out.ctx {
+        Rc::make_mut(&mut app.session)
+            .forking
+            .insert(ThreadId::new(thread));
+    }
     fx.ask(app, AppCtx::Agents(out.ctx), |_, ticket| Command::Screen {
         ticket,
         thread: ThreadId::default(),
@@ -4395,6 +4405,11 @@ fn screen_answer(
     answer: Answer,
     fx: &mut AppFx,
 ) {
+    if let agents::Ctx::Fork { thread } = &ctx {
+        Rc::make_mut(&mut app.session)
+            .forking
+            .remove(&ThreadId::new(thread));
+    }
     if !app
         .screens
         .agents
@@ -4720,6 +4735,11 @@ fn switch_to(
 }
 
 impl SessionSlice {
+    /// The fork of `thread` is asked and not answered: the page of the thread shows the wait.
+    pub fn fork_pending(&self, thread: &ThreadId) -> bool {
+        self.forking.contains(thread)
+    }
+
     /// The backend control is offered while an attached conversation is empty
     /// and another backend is connected (oracle: `visible_new_backend_control`).
     pub fn cycle_label(

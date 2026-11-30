@@ -543,10 +543,13 @@ fn every_cell_view_has_its_head_line() {
 
 const HUBS: &[(&str, usize)] = &[
     ("src/pages/session/open.rs", 78),
-    ("src/pages/session/actions.rs", 471),
+    ("src/pages/session/actions.rs", 468),
     ("src/pages/session/cells/dispatch.rs", 93),
     ("src/pages/session/transcript/mod.rs", 108),
-    ("src/pages/session/session_page.rs", 431),
+    ("src/pages/session/session_page.rs", 252),
+    ("src/pages/session/page_actions.rs", 442),
+    ("src/pages/session/bottom_pane.rs", 635),
+    ("src/pages/session/composer_slot.rs", 655),
 ];
 
 #[test]
@@ -561,4 +564,58 @@ fn hubs_only_shrink() {
         }
     }
     assert_clean("a hub grew", fails);
+}
+
+// ---------------------------------------------------------------------------------------------
+// The page's keys: one intent type and one `Action` per key action (Flutter's `Intent`/`Action`),
+// never an enum of actions with a `match` that runs them
+
+/// The enums of the page's intents (`Scroll`, `Banner`) are matched in the action that does the
+/// intent (`page_actions.rs`) and nowhere else.
+const INTENT_ENUMS: &[(&str, &str)] = &[
+    ("Scroll", "src/pages/session/page_actions.rs"),
+    ("Banner", "src/pages/session/page_actions.rs"),
+];
+
+#[test]
+fn a_key_action_is_matched_only_in_its_own_action() {
+    let mut fails = Vec::new();
+    for (name, lines) in ui_sources(|name| !name.starts_with("src/pages/session/")) {
+        for (index, line) in lines.iter().enumerate() {
+            let at = format!("{name}:{}: {}", index + 1, line.trim());
+            // the removed dispatcher: one intent for every key action, run by a match
+            if line.contains("ChatKey") {
+                fails.push(format!(
+                    "{at}: `ChatKey`/`ChatKeyIntent` is gone: one intent type per action"
+                ));
+            }
+            for (enum_name, home) in INTENT_ENUMS {
+                let needle = format!("{enum_name}::");
+                for (found, _) in line.match_indices(&needle) {
+                    let rest = line[found + needle.len()..].trim_start_matches(|c: char| {
+                        c.is_alphanumeric()
+                            || c == '_'
+                            || c == '('
+                            || c == ')'
+                            || c == ' '
+                            || c == ','
+                    });
+                    if name != *home && (rest.starts_with("=>") || rest.starts_with('|')) {
+                        fails.push(format!("{at}: an arm on `{enum_name}` outside {home}"));
+                    }
+                }
+            }
+        }
+    }
+    for (name, lines) in ui_sources(|name| !name.starts_with("src/")) {
+        for (index, line) in lines.iter().enumerate() {
+            if line.trim_start().starts_with("pub enum ") && line.contains("Intent ") {
+                fails.push(format!(
+                    "{name}:{}: an intent is a struct of its own, not a variant of an enum",
+                    index + 1
+                ));
+            }
+        }
+    }
+    assert_clean("a key action matched outside its own action", fails);
 }

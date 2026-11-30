@@ -33,7 +33,7 @@ use crate::pages::session::intents::{
     ShortcutsIntent,
 };
 use crate::pages::session::transcript;
-use crate::widgets::thread_ui::{Input, Overlay, ThreadUi};
+use crate::widgets::thread_ui::{Input, Overlay, OverlayController, ThreadUi};
 
 use super::vim;
 
@@ -63,6 +63,8 @@ pub(crate) fn install<S: 'static>(
     let ui_keys = ui.clone();
     let keymap_keys = keymap.clone();
     let banner = Provider::<BannerGate>::maybe_of(cx, false);
+    let overlay = OverlayController::of(cx);
+    let overlay_keys = overlay.clone();
     let DraftKeysConfig {
         running,
         edit_queued,
@@ -74,6 +76,7 @@ pub(crate) fn install<S: 'static>(
         crate::keymap::press::yielding(move |c, key, kcx| {
             take_key(
                 &ui_keys,
+                &overlay_keys,
                 &keymap_keys,
                 banner.as_deref(),
                 running,
@@ -113,7 +116,7 @@ pub(crate) fn install<S: 'static>(
             && !ui_rep.modes.browsing()
             && !ui_rep.selection.held()
             && !ui_rep.activity.focused()
-            && ui_rep.overlay.value() != Overlay::Presets
+            && overlay.value() != Overlay::Presets
             && ui_rep.composer.text().is_empty()
             && !ui_rep.draft.shell()
             && ui_rep.draft.remote_count() == 0
@@ -126,6 +129,7 @@ pub(crate) fn install<S: 'static>(
 #[allow(clippy::too_many_arguments)]
 fn take_key(
     ui: &ThreadUi,
+    overlay: &OverlayController,
     keymap: &Keymap,
     banner: Option<&BannerGate>,
     running: bool,
@@ -169,7 +173,7 @@ fn take_key(
         let keys = banner.keys.get();
         if pressed_fixed(fixed::DISMISS, key)
             && keys.dismissible
-            && ui.overlay.value() != Overlay::Shortcuts
+            && overlay.value() != Overlay::Shortcuts
         {
             emit(AnyIntent::new(BannerIntent(Banner::Dismiss)));
             return true;
@@ -187,7 +191,7 @@ fn take_key(
     // Edit-queued key goes to waiting questions or the queue before the field's own keys
     // (`handle_question_key`, the queue's pop).
     if edit_queued
-        && ui.overlay.value() == Overlay::None
+        && overlay.value() == Overlay::None
         && !ui.draft.in_burst()
         && pressed(keymap, CHAT_EDIT_QUEUED_MESSAGE, key)
     {

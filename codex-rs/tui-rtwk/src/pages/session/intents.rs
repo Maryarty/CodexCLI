@@ -7,9 +7,9 @@ use std::rc::Rc;
 
 use rtwk::focus::Intent;
 
+use codex_tui_core::keymap::ActionId;
 use codex_tui_core::screens::select::reasoning::Direction;
 
-use super::chat_keys::ChatKey;
 use super::live::browse::Browse;
 use super::transcript::selection::Key as SelectionKey;
 use crate::sheets::select::hud::Step as PresetStep;
@@ -30,8 +30,7 @@ intents! {
     InterruptIntent;
     /// Ctrl+D: a feature takes it, or the app quits on an empty draft while nothing runs.
     QuitIntent;
-    /// Esc: the page's ladder (overlay, startup draft, editor, locks, browsing, reader, turn,
-    /// backtrack).
+    /// Esc: the page's ladder (overlay, startup draft, browsing, reader, turn, backtrack).
     EscapeIntent;
     /// The hidden key: the debug menu over the chat.
     DebugMenuIntent;
@@ -49,8 +48,32 @@ intents! {
     InterruptTurnIntent;
     /// The reasoning effort a step down or up.
     ReasoningIntent(Direction);
-    /// A key action of the chat (`chat_keys.rs`).
-    ChatKeyIntent(ChatKey);
+    /// `find_transcript` (F3): Find opens on the transcript the reader sees.
+    FindIntent;
+    /// `focus_activity` (F4): the keys of a list walk the folds of the turn details.
+    FocusActivityIntent;
+    /// `open_transcript` (Ctrl+T): the transcript shows its details, or goes back.
+    OpenTranscriptIntent;
+    /// The pager's close key returns the detailed transcript to compact mode.
+    CloseTranscriptIntent;
+    /// `select_transcript` (`leader [` by default): select mode on the transcript.
+    SelectTranscriptIntent;
+    /// `cycle_collaboration_mode` (Shift+Tab, hardwired): Plan and Default in turn.
+    CycleModeIntent;
+    /// The next (`true`) or previous allowed permission mode.
+    PermissionsIntent(bool);
+    /// `toggle_raw_output` (Alt+R, the same as `/raw`).
+    RawOutputIntent;
+    /// `toggle_side_conversation` (Ctrl+/ and its C0 byte).
+    SideIntent;
+    /// The live voice call of this thread.
+    VoiceIntent;
+    /// The live call's microphone mute.
+    VoiceMuteIntent;
+    /// `open_warnings` (F2): the warnings viewer over the chat.
+    WarningsIntent;
+    /// A key a feature owns (`features::actions`): its keymap action.
+    FeatureKeyIntent(ActionId);
     /// A row of the banner shown chosen, or the banner dismissed.
     BannerIntent(Banner);
     /// A key of the `/presets` menu (`Step::Open`: the command ran).

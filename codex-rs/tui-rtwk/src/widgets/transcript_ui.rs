@@ -48,7 +48,9 @@ impl PartialEq for DismissedRefusal {
     }
 }
 
-/// Per-thread async-questions editor state (open flag, saved drafts, applied ends).
+/// Per-thread async-questions editor state (open flag, saved drafts, applied ends): the open flag
+/// is a listenable, so what stands where the composer is (and what hides while the editor shows)
+/// follows it by listening.
 #[derive(Clone, Default)]
 pub struct QuestionsHold(pub(crate) Rc<QuestionsInner>);
 
@@ -61,12 +63,19 @@ impl PartialEq for QuestionsHold {
 impl QuestionsHold {
     /// The editor of the waiting questions is open.
     pub fn is_open(&self) -> bool {
-        self.0.open.get()
+        self.0.open.value()
     }
 
-    /// Opens or closes the editor; whether it was open.
+    /// Opens or closes the editor (listeners hear a change only); whether it was open.
     pub fn set_open(&self, open: bool) -> bool {
-        self.0.open.replace(open)
+        let was = self.0.open.value();
+        self.0.open.set_value(open);
+        was
+    }
+
+    /// What a widget listens to for the editor to open or close.
+    pub fn listenable(&self) -> Rc<dyn Listenable> {
+        self.0.open.clone()
     }
 
     /// An answer went out from the editor: the next accepted submit is not the composer's.
@@ -80,12 +89,22 @@ impl QuestionsHold {
     }
 }
 
-#[derive(Default)]
 pub(crate) struct QuestionsInner {
-    pub(crate) open: Cell<bool>,
+    pub(crate) open: Rc<ValueNotifier<bool>>,
     pub(crate) answered: Cell<bool>,
     pub(crate) saved: Rc<RefCell<Kept>>,
     pub(crate) ended: AppliedQuestionEnds,
+}
+
+impl Default for QuestionsInner {
+    fn default() -> Self {
+        QuestionsInner {
+            open: Rc::new(ValueNotifier::new(false)),
+            answered: Cell::new(false),
+            saved: Rc::default(),
+            ended: AppliedQuestionEnds::default(),
+        }
+    }
 }
 
 // ---- Inline terminal history record ----------------------------------------------------------

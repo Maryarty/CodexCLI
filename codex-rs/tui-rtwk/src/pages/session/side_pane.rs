@@ -536,7 +536,8 @@ impl DockState {
             } else {
                 Presentation::Passive
             },
-        };
+        }
+        .scoped();
         let controls = Commands(
             cx.map(|msg: Msg| msg),
             self.tabs_focus.clone(),

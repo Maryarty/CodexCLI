@@ -148,7 +148,11 @@ impl Surface {
     }
 }
 
-pub(in crate::pages::session) fn slot(ui: &Rc<ThreadUi>, composer_focus: FocusNode, child: AnyWidget) -> AnyWidget {
+pub(in crate::pages::session) fn slot(
+    ui: &Rc<ThreadUi>,
+    composer_focus: FocusNode,
+    child: AnyWidget,
+) -> AnyWidget {
     // The first thread inherits the provisional composer's controllers.
     let key = Key::object(ui);
     let dismissed_refusal = ui.refusal.clone();
@@ -176,6 +180,8 @@ struct SlotState {
     viewed: Option<ReviewId>,
     stopped: Cell<bool>,
     showing_menu: Cell<bool>,
+    /// What a stop does to the draft and the editor: told from the frame after the stop.
+    on_stop: Option<Handler<()>>,
 }
 
 impl StatefulWidget for Slot {
@@ -435,6 +441,15 @@ impl State for SlotState {
         Rebuild::Yes
     }
 
+    fn init_state(&mut self, w: &Slot, cx: &mut Cx<'_, Self>) {
+        let ui = w.ui.clone();
+        self.on_stop = Some(cx.callback_with(move |_, (): (), _| {
+            ui.draft.discard(&ui.composer);
+            ui.questions.set_open(false);
+            Rebuild::No
+        }));
+    }
+
     fn build(&self, w: &Slot, cx: &mut Cx<'_, Self>) -> AnyWidget {
         let current = select::<ThreadModel, _, _>(cx, Facts::of);
         let owner = current.thread.clone();
@@ -450,11 +465,12 @@ impl State for SlotState {
         let surface = self.surface(w, current, can_offer, can_give_feedback);
         // Edit controllers and focus only after the old editor has left the tree.
         let first_stop = !self.stopped.replace(stopped) && stopped;
-        if first_stop && let Some(binding) = AppBinding::maybe_of(cx) {
-            let ui = w.ui.clone();
-            binding.add_post_frame_callback(cx.callback_with(move |_, _, _| {
-                ui.draft.discard(&ui.composer);
-                ui.questions.0.open.set(false);
+        if first_stop
+            && let Some(binding) = AppBinding::maybe_of(cx)
+            && let Some(on_stop) = self.on_stop.clone()
+        {
+            binding.add_post_frame_callback(cx.callback_with(move |_, _, cx| {
+                cx.emit(&on_stop, ());
                 Rebuild::No
             }));
         }

@@ -90,10 +90,9 @@ pub enum Piece<'a> {
 /// in emphasis or a link is not cut out of it, nor one in a heading or a table cell: they are
 /// one row where they stand.)
 pub fn pieces(inlines: &[MdInline]) -> Option<Vec<Piece<'_>>> {
-    if !inlines
-        .iter()
-        .any(|inline| matches!(inline, MdInline::Math { delimiters, .. } if delimiters.is_display()))
-    {
+    if !inlines.iter().any(
+        |inline| matches!(inline, MdInline::Math { delimiters, .. } if delimiters.is_display()),
+    ) {
         return None;
     }
     let mut out = Vec::new();

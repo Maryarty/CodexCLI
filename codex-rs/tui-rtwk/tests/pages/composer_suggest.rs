@@ -135,19 +135,6 @@ fn escape_closes_the_popup_until_the_text_changes() {
 }
 
 #[test]
-fn a_press_outside_the_popup_closes_it_and_keeps_the_draft() {
-    crate::kit::pending(
-        Owner::ChatLive,
-        "rtwk gap G-new-tap-region: a press outside the slash popup cannot close it, rtwk has no TapRegion (a press outside a region, Flutter's `TapRegion.onTapOutside`)",
-    );
-    let mut s = chat();
-    s.type_text("/stat");
-    s.click(0, 0);
-    assert!(!popup_open(&s), "{}", s.rows().join("\n"));
-    s.assert_row(prompt(&s), "› /stat");
-}
-
-#[test]
 fn tab_on_a_mention_puts_it_in_as_enter_does() {
     let mut s = skill();
     s.type_text("$ru");

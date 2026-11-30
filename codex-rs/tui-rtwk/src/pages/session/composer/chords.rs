@@ -29,9 +29,9 @@ use codex_tui_core::keymap::actions::{
 use codex_tui_core::keymap::{ActionId, Binding, Keymap, Stroke};
 
 use crate::keymap::{combo_of, first_of_each, name_of_binding, stroke_label};
-use crate::pages::session::chat_keys::ChatKey;
 use crate::pages::session::intents::{
-    BrowseIntent, ChangeHostIntent, ChatKeyIntent, PresetsIntent, WorkspaceIntent,
+    BrowseIntent, ChangeHostIntent, CloseTranscriptIntent, PresetsIntent, SelectTranscriptIntent,
+    VoiceMuteIntent, WorkspaceIntent,
 };
 use crate::pages::session::live::browse::Browse;
 use crate::pages::session::side_pane;
@@ -49,16 +49,14 @@ const CHANGE_HOST_LABEL: &str = "Change Where to Run";
 const LEADER_SPEC: [(ActionId, fn() -> AnyIntent); 6] = [
     (GLOBAL_CHANGE_HOST, || AnyIntent::new(ChangeHostIntent)),
     (GLOBAL_SELECT_TRANSCRIPT, || {
-        AnyIntent::new(ChatKeyIntent(ChatKey::Select))
+        AnyIntent::new(SelectTranscriptIntent)
     }),
     (CHAT_OPEN_PRESETS, || {
         AnyIntent::new(PresetsIntent(PresetStep::Open))
     }),
-    (VOICE_TOGGLE_VOICE_MUTE, || {
-        AnyIntent::new(ChatKeyIntent(ChatKey::VoiceMute))
-    }),
+    (VOICE_TOGGLE_VOICE_MUTE, || AnyIntent::new(VoiceMuteIntent)),
     (PAGER_CLOSE_TRANSCRIPT, || {
-        AnyIntent::new(ChatKeyIntent(ChatKey::CloseTranscript))
+        AnyIntent::new(CloseTranscriptIntent)
     }),
     (GLOBAL_OPEN_TRANSCRIPT, || {
         AnyIntent::new(BrowseIntent(Browse::Details))
@@ -241,10 +239,7 @@ fn leader_prefixes(keymap: &Keymap, workspace: bool) -> HashSet<KeyCombo> {
 /// The leader layer's bindings and the hints (the guide's rows) of those that have one.
 type LeaderBindings = (Vec<(String, AnyIntent)>, Vec<(String, String)>);
 
-fn leader_shortcut_pairs(
-    keymap: &Keymap,
-    workspace: bool,
-) -> LeaderBindings {
+fn leader_shortcut_pairs(keymap: &Keymap, workspace: bool) -> LeaderBindings {
     let prefixes = leader_prefixes(keymap, workspace);
     if prefixes.is_empty() {
         return (Vec::new(), Vec::new());

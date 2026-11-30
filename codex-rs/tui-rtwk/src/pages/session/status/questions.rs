@@ -37,9 +37,11 @@ impl StatelessWidget for QuestionSummary {
         if let Some(seconds) = self.countdown {
             title.push(Span::styled(strings.countdown(seconds), super::dim()));
         }
+        // a short window clips the summary's hint row (the slash popup takes the room)
         let mut column = Column::new()
             .main_axis_size(MainAxisSize::Min)
             .cross_axis_alignment(CrossAxisAlignment::Start)
+            .overflow_intended(true)
             .child(Text::rich_line(title));
         if let Some(key) = crate::keymap::primary_label(&keymap, CHAT_EDIT_QUEUED_MESSAGE) {
             column = column.child(Text::rich_line(vec![

@@ -20,13 +20,24 @@ use crate::pages::session::composer::submission;
 use crate::pages::session::live::provider_error::LockKey;
 use crate::pages::session::open::open;
 use crate::pages::session::strings as chat_strings;
-use crate::widgets::thread_ui::ThreadUi;
+use crate::widgets::thread_ui::{Overlay, OverlayController, ThreadUi};
 
 use super::ReadOnlyKey;
 
 /// The provisional chat is up while the host checks startup.
 pub(crate) fn provisional<S: 'static>(cx: &mut Cx<'_, S>) -> bool {
     Provider::<ProvisionalDraft>::maybe_of(cx, false).is_some_and(|phase| phase.0)
+}
+
+/// The draft changed: a confirmed startup draft that was edited is no longer confirmed, a paste
+/// or an edit while prompts are browsed ends browsing, and the shortcut panel closes on text.
+pub(super) fn changed<S: 'static>(cx: &mut Cx<'_, S>, text: &str, ui: &ThreadUi) {
+    ui.draft.sync_confirmed(&ui.composer);
+    ui.modes.cancel_browsing(&ui.follow);
+    let overlay = OverlayController::of(cx);
+    if !text.is_empty() && overlay.value() == Overlay::Shortcuts {
+        overlay.set_value(Overlay::None);
+    }
 }
 
 /// Enter in the composer.
@@ -57,7 +68,11 @@ pub(crate) fn queue_draft<S: State>(ui: &ThreadUi, cx: &mut Cx<'_, S>, hs: &Hs) 
     ui.draft.clear_confirmed();
     let draft = submission(ui);
     if !draft.is_empty() || ui.draft.remote_count() > 0 {
-        let send = if thread.busy() { Delivery::Queue } else { Delivery::Submit };
+        let send = if thread.busy() {
+            Delivery::Queue
+        } else {
+            Delivery::Submit
+        };
         run_line(&draft, ui, cx, hs, send);
     }
 }
@@ -74,7 +89,11 @@ pub(crate) fn picked<S: State>(text: &Rc<str>, ui: &ThreadUi, cx: &mut Cx<'_, S>
 }
 
 /// The session may be ready: the confirmed draft is submitted once, as a typed Enter would.
-pub(super) fn startup_ready<S: State>(ui: &ThreadUi, cx: &mut Cx<'_, S>, hs: &Hs) {
+pub(in crate::pages::session) fn startup_ready<S: State>(
+    ui: &ThreadUi,
+    cx: &mut Cx<'_, S>,
+    hs: &Hs,
+) {
     if !ui.draft.is_confirmed() {
         return;
     }

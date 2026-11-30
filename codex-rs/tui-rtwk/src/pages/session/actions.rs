@@ -1,5 +1,6 @@
 //! What a submitted line does: slash commands, the warnings opener, typed failures.
 
+use rtwk::focus::{Actions, AnyIntent};
 use rtwk::layout::{EdgeInsets, Padding};
 use rtwk::provider::read;
 use rtwk::style::Style;
@@ -21,7 +22,9 @@ use crate::app::view::Hs;
 use crate::features;
 use crate::pages::session::composer::clear_sent;
 use crate::pages::session::composer::queue::{self, DeferredLine, Delivery};
-use crate::pages::session::open::{note_opened, open};
+use crate::pages::session::intents::PresetsIntent;
+use crate::pages::session::open::{note_opened, open, open_warnings};
+use crate::sheets::select::hud::Step;
 use crate::widgets::thread_ui::ThreadUi;
 
 pub(super) use super::strings::failure_text;
@@ -30,15 +33,6 @@ pub(super) use super::strings::failure_text;
 pub(super) fn prompt(text: &'static str, style: Style) -> AnyWidget {
     let label = text.trim_end_matches(' ');
     Padding::new(EdgeInsets::only(0, 0, 1, 0), Text::line(label).style(style)).into()
-}
-
-/// A line the user sent from the composer: a command opens its screen, asks
-/// the session or says why not (the decision is core's `dispatch`); anything
-/// else is a message for the model.
-/// F2 and `/warnings`: the viewer over the retained warnings (with none it
-/// shows its empty page, `No warnings`).
-pub(super) fn open_warnings<S: 'static>(cx: &mut Cx<'_, S>) {
-    super::open::open_warnings(cx);
 }
 
 /// A settings shortcut (`Shift+Tab`, `Alt+,`, `Alt+.`) on a thread its parent controls says so
@@ -81,6 +75,9 @@ pub(super) fn reasoning_shortcut<S: 'static>(
     );
 }
 
+/// A line the user sent from the composer: a command opens its screen, asks
+/// the session or says why not (the decision is core's `dispatch`); anything
+/// else is a message for the model.
 pub(super) fn run_line<S: rtwk::State>(
     line: &str,
     ui: &ThreadUi,
@@ -126,7 +123,10 @@ pub(super) fn run<S: rtwk::State>(
         &states.chat.service_tiers,
     );
     let mut flags = states.chat.flags;
-    flags.side_conversation_active = read::<FeatureStates, _>(cx).side.is_side(thread.id());
+    // the screen's flag is the active chat's: a pane of another thread has its own
+    if session.active.as_ref() != Some(thread.id()) {
+        flags.side_conversation_active = read::<FeatureStates, _>(cx).side.is_side(thread.id());
+    }
     flags.service_tier_commands_enabled = !tiers.is_empty();
     let facts = DispatchCx {
         flags,
@@ -247,7 +247,12 @@ pub(super) fn run<S: rtwk::State>(
             }
             // The confirmation of `/archive` and `/delete` is the model's
             // question (is a turn running?), then the select sheet shows it.
-            if let Some(intent) = removal_intent(opened.command) {
+            let removal = match opened.command {
+                SlashCommand::Archive => Some(SessionIntent::Archive),
+                SlashCommand::Delete => Some(SessionIntent::Delete),
+                _ => None,
+            };
+            if let Some(intent) = removal {
                 screen(
                     cx,
                     chat::Intent::Session {
@@ -317,12 +322,7 @@ pub(super) fn run<S: rtwk::State>(
             } else if opened.command == SlashCommand::Presets {
                 // the menu opens where presets can be used (`open_quick_dial_menu`): the page's
                 // `Actions` say so
-                rtwk::focus::Actions::maybe_invoke(
-                    cx,
-                    &rtwk::focus::AnyIntent::new(crate::pages::session::intents::PresetsIntent(
-                        crate::sheets::select::hud::Step::Open,
-                    )),
-                );
+                Actions::maybe_invoke(cx, &AnyIntent::new(PresetsIntent(Step::Open)));
             } else if shown_by_presenter {
                 note_opened(opened.target);
             } else {
@@ -395,16 +395,6 @@ pub(super) fn run<S: rtwk::State>(
             }
             say(cx, Note::from(notice));
         }
-    }
-}
-
-/// What the model is asked before the select sheet shows the confirmation of
-/// `/archive` or `/delete`.
-fn removal_intent(command: SlashCommand) -> Option<SessionIntent> {
-    match command {
-        SlashCommand::Archive => Some(SessionIntent::Archive),
-        SlashCommand::Delete => Some(SessionIntent::Delete),
-        _ => None,
     }
 }
 

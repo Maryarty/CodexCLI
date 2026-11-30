@@ -250,7 +250,14 @@ fn a_failed_fork_of_one_thread_leaves_the_forking_of_another_alone() {
     };
     let _of_a = fork(&mut app, &a);
     let of_b = fork(&mut app, &b);
+    let pending = |app: &CodexApp, thread: &str| app.session().fork_pending(&ThreadId::new(thread));
+    assert!(
+        pending(&app, &a) && pending(&app, &b),
+        "both forks are in flight"
+    );
     run(&mut app, AppEv::Reply(of_b, Reply::failed("refused")));
+    assert!(pending(&app, &a), "A's fork is still in flight");
+    assert!(!pending(&app, &b), "the refusal of B's fork ends its wait");
     let failed = &app.session().fork_failed;
     assert_eq!(failed.get(&ThreadId::new(&b)), Some(&1));
     assert_eq!(failed.get(&ThreadId::new(&a)), None, "A's fork still waits");

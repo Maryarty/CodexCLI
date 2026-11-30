@@ -66,8 +66,6 @@ pub struct ThreadUi {
     pub refusal: DismissedRefusal,
     /// Async-questions editor open flag and saved drafts.
     pub questions: QuestionsHold,
-    /// What stands over the composer: nothing, the shortcut overlay (`?`) or the `/presets` menu.
-    pub overlay: OverlayController,
     /// Retained thread snapshot while Find highlights a live-tail match.
     pub held_find: HeldFind,
     /// Retained thread snapshot while select mode reads a running tool.
@@ -103,6 +101,12 @@ impl PartialEq for OverlayController {
 }
 
 impl OverlayController {
+    /// The overlay of the page above (a fresh one, shared with nobody, where no page stands).
+    pub fn of<S: 'static>(cx: &mut rtwk::Cx<'_, S>) -> OverlayController {
+        rtwk::provider::Provider::<OverlayController>::maybe_of(cx, false)
+            .map_or_else(OverlayController::default, |overlay| (*overlay).clone())
+    }
+
     /// What stands over the composer now.
     pub fn value(&self) -> Overlay {
         self.0.value()
@@ -144,7 +148,6 @@ impl Default for ThreadUi {
             first_prompt: FirstPrompt::default(),
             refusal: DismissedRefusal::default(),
             questions: QuestionsHold::default(),
-            overlay: OverlayController::default(),
             held_find: HeldFind::default(),
             selected_tool: SelectedTool::default(),
             selected_revision: SelectedRevision::default(),
@@ -321,6 +324,8 @@ struct Selected {
     held: Rc<ValueNotifier<bool>>,
     copy_state: Rc<Cell<CopySelectionState>>,
     pointer_point: Cell<Option<(CopySelectionState, u64)>>,
+    /// Whether a click's point is held (its Enter and Esc are the selection's keys).
+    point: Rc<ValueNotifier<bool>>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -373,6 +378,7 @@ impl Default for TextSelection {
             held,
             copy_state,
             pointer_point: Cell::new(None),
+            point: Rc::new(ValueNotifier::new(false)),
         }))
     }
 }
@@ -436,7 +442,18 @@ impl TextSelection {
         let state = self.0.copy_state.get();
         if state.surface == Some(surface) && !self.held() {
             self.0.pointer_point.set(Some((state, press)));
+            self.0.point.set_value(true);
         }
+    }
+
+    /// A click's point is held (it may be stale: `owns_pointer_point` says).
+    pub fn has_pointer_point(&self) -> bool {
+        self.0.point.value()
+    }
+
+    /// Notifies when a click's point is held or let go.
+    pub fn point_listenable(&self) -> Rc<dyn Listenable> {
+        self.0.point.clone()
     }
 
     pub fn owns_pointer_point(&self, press: u64) -> bool {
@@ -445,6 +462,7 @@ impl TextSelection {
 
     pub fn clear_pointer_point(&self) {
         self.0.pointer_point.set(None);
+        self.0.point.set_value(false);
     }
 }
 

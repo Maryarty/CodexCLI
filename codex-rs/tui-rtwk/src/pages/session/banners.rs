@@ -9,6 +9,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use linkify::{LinkFinder, LinkKind};
+use rtwk::foundation::ValueNotifier;
 use rtwk::layout::{
     Column, CrossAxisAlignment, EdgeInsets, Flexible, IntrinsicHeight, MainAxisSize, Padding,
     SizedBox,
@@ -109,21 +110,13 @@ impl BannerId {
     }
 
     /// The dismissal of the banner: the app's, or the page's own record of the occurrence, which
-    /// asks for a new build (the answer is whether it does).
-    pub(crate) fn dismiss<S: 'static>(
-        self,
-        gate: &BannerGate,
-        hs: &Hs,
-        cx: &mut Cx<'_, S>,
-    ) -> Rebuild {
+    /// the banners listen to.
+    pub(crate) fn dismiss<S: 'static>(self, gate: &BannerGate, hs: &Hs, cx: &mut Cx<'_, S>) {
         match self {
-            BannerId::Backend(backend, ticket) => {
-                cx.emit(&hs.dismiss_banner, (backend, ticket));
-                Rebuild::No
-            }
+            BannerId::Backend(backend, ticket) => cx.emit(&hs.dismiss_banner, (backend, ticket)),
             BannerId::Security(occurrence) => {
-                gate.dismissed.set(gate.dismissed.get().max(occurrence));
-                Rebuild::Yes
+                gate.dismissed
+                    .set_value(gate.dismissed.value().max(occurrence));
             }
         }
     }
@@ -148,7 +141,7 @@ pub(crate) struct BannerGate {
     pub(crate) options: Options,
     /// The newest occurrence of the security reminder the user dismissed (0: none): kept here, so
     /// the dismissal survives the usage banner's replacement and the thread switches.
-    pub(crate) dismissed: Rc<Cell<u64>>,
+    pub(crate) dismissed: Rc<ValueNotifier<u64>>,
 }
 
 impl BannerGate {
@@ -156,7 +149,7 @@ impl BannerGate {
         Self {
             keys: Rc::new(Cell::new(BannerKeys::default())),
             options: Options::new(),
-            dismissed: Rc::new(Cell::new(0)),
+            dismissed: Rc::new(ValueNotifier::new(0)),
         }
     }
 }
@@ -178,8 +171,8 @@ impl std::fmt::Debug for BannerGate {
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct BackendBanners {
     pub(super) gate: BannerGate,
-    /// What the page keeps of the dismissed reminders (`gate.dismissed`), told by the page's
-    /// build: a dismissal asks the page for a build, and this is what reaches the banner by it.
+    /// What the gate holds of the dismissed reminders (`gate.dismissed`) when this is built: the
+    /// banners are built again as it changes.
     pub(super) dismissed: u64,
 }
 
@@ -227,7 +220,7 @@ impl State for BackendBannersState {
         let place = place_of(cx, &id);
         let backend = place.backend;
         let active_model = model.as_deref().or(place.status_model.as_deref());
-        let dismissed = widget.dismissed.max(widget.gate.dismissed.get());
+        let dismissed = widget.dismissed.max(widget.gate.dismissed.value());
         let security = select::<FeatureStates, _, _>(cx, move |features| {
             let setup = &features.security_setup;
             setup
