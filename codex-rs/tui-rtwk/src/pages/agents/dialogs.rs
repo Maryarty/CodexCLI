@@ -100,7 +100,7 @@ impl State for ConfirmDialogState {
             (fixed::CONFIRM_NEXT, Msg::Move(1)),
             (fixed::ENTER, Msg::Enter),
         ]);
-        keys.extend(fixed_each(fixed::PICK_NUMBERS, |at| {
+        keys.extend(fixed_each(fixed::PICK_NUMBERS, |at, _| {
             (at < 2).then_some(Msg::Pick(at))
         }));
         bind_table(cx, keys, focus)
@@ -160,7 +160,9 @@ impl State for FailureDialogState {
         };
         let focus = Focus::new(view::failure_dialog(&look, strings, failure)).autofocus();
         let mut keys = fixed_keys([(fixed::DISMISS, Dismiss), (fixed::ENTER, Dismiss)]);
-        keys.extend(fixed_each(fixed::PICK_NUMBERS, |at| (at < 1).then_some(Dismiss)));
+        keys.extend(fixed_each(fixed::PICK_NUMBERS, |at, _| {
+            (at < 1).then_some(Dismiss)
+        }));
         bind_table(cx, keys, focus)
     }
 }

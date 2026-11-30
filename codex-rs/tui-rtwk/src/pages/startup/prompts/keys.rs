@@ -53,7 +53,7 @@ fn of(id: ActionId, cmd: Cmd) -> Vec<(String, Cmd)> {
 
 /// The number keys of `range` (1-based), each its own row.
 fn digits(range: std::ops::RangeInclusive<usize>) -> Vec<(String, Cmd)> {
-    fixed_each(fixed::PICK_NUMBERS, |at| {
+    fixed_each(fixed::PICK_NUMBERS, |at, _| {
         range.contains(&(at + 1)).then_some(Cmd::Number(at + 1))
     })
 }

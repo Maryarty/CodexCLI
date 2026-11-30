@@ -50,9 +50,7 @@ use codex_tui_core::screens::onboarding::auth::{self, Method, Provider, SignIn};
 
 use crate::app::theme::Tokens;
 use crate::app::view::Hs;
-use crate::keymap::{
-    bind_fixed, bind_fixed_with, event_is_fixed, fixed_keys, fixed_presses, taken,
-};
+use crate::keymap::{bind_fixed, bind_table, event_is_fixed, fixed_each, fixed_keys, taken};
 use crate::l10n::strings as shared;
 use crate::widgets::key_guard::{GuardKey, KeyGuard};
 use crate::widgets::measure;
@@ -247,7 +245,10 @@ pub(crate) fn guarded_keys(
     quit: Rc<dyn Fn()>,
 ) -> FocusOnKeyEventCallback {
     // the quit chord is `true`, the `q` is `false`
-    let quits = taken(&fixed_keys([(fixed::PICK_QUIT, true), (fixed::PICK_LEAVE, false)]));
+    let quits = taken(&fixed_keys([
+        (fixed::PICK_QUIT, true),
+        (fixed::PICK_LEAVE, false),
+    ]));
     Rc::new(move |_, key| {
         if guard.press(GuardKey::of_press(&key), now()) {
             return KeyEventResult::Handled;
@@ -599,30 +600,21 @@ impl State for SignInState {
             ),
         };
         focus.child = body;
-        for (id, msg) in [
+        let mut keys = fixed_keys([
             (fixed::PICK_PREVIOUS, Msg::Up),
             (fixed::PICK_NEXT, Msg::Down),
             (fixed::ENTER, Msg::Confirm),
             (fixed::DISMISS, Msg::Cancel),
-        ] {
-            focus = bind_fixed(focus, id, cx.send(msg));
-        }
+        ]);
         // The number keys and the `y`/`n` beside `1` and `2`: each key names its row and the
-        // character it typed.
+        // character it typed. Rows three and four have no other key.
         for (id, row) in [(fixed::PICK_YES, 0), (fixed::PICK_NO, 1)] {
-            focus = bind_fixed_with(focus, id, |_, key| {
-                cx.send(Msg::Index(row, key.ch.unwrap_or('1')))
-            });
+            keys.extend(fixed_each(id, |_, c| Some(Msg::Index(row, c))));
         }
-        // Rows three and four have no other key.
-        for (row, key) in fixed_presses(fixed::PICK_NUMBERS)
-            .into_iter()
-            .enumerate()
-            .take(4)
-            .skip(2)
-        {
-            focus = focus.bind(key.clone(), cx.send(Msg::Index(row, key.ch.unwrap_or('1'))));
-        }
+        keys.extend(fixed_each(fixed::PICK_NUMBERS, |at, c| {
+            (2..4).contains(&at).then_some(Msg::Index(at, c))
+        }));
+        let focus = bind_table(cx, keys, focus);
         // The repeats and releases the focus path cannot tell from presses:
         // a held key moves the highlight and deletes, nothing else
         // (`KeyEventKind::Press` checks of `handle_key_event`); a release

@@ -62,7 +62,9 @@ impl Step {
             (fixed::QUICK_DELETE, Step::Delete),
         ]);
         // the digit keys of `QUICK_SLOT` are the slots `0` to `9` in order
-        keys.extend(fixed_each(fixed::QUICK_SLOT, |slot| Some(Step::Slot(slot as u8))));
+        keys.extend(fixed_each(fixed::QUICK_SLOT, |slot, _| {
+            Some(Step::Slot(slot as u8))
+        }));
         first_of_each(keys)
     }
 

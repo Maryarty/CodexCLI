@@ -351,7 +351,11 @@ fn table(keys: &Keymap, flags: Flags, hots: &Hots) -> Vec<(String, Msg)> {
     }
     // A key of the list is not free for a row's toggle; the answer is the row's, or nothing.
     if let Some(stroke) = hots.toggle.as_ref().filter(|s| list_key_free(keys, s)) {
-        let act = if flags.toggle { Act::Toggle } else { Act::Nothing };
+        let act = if flags.toggle {
+            Act::Toggle
+        } else {
+            Act::Nothing
+        };
         table.extend(name(stroke).map(|name| (name, Msg::Act(act))));
     }
     // A key that types goes to the search line, which keeps the keys of a query.
@@ -370,7 +374,9 @@ fn table(keys: &Keymap, flags: Flags, hots: &Hots) -> Vec<(String, Msg)> {
         table.extend(own(moves(LIST_MOVE_RIGHT), Msg::Act(Act::Right)));
     }
     // Space on a row without a toggle (the placeholder) or with one is not the start of a query.
-    let space_free = !LIST_ACTIONS.iter().any(|id| names(keys, *id).contains(&"space".into()));
+    let space_free = !LIST_ACTIONS
+        .iter()
+        .any(|id| names(keys, *id).contains(&"space".into()));
     if space_free && flags.marked && !flags.toggle && flags.searchable && flags.query_empty {
         table.push(("space".into(), Msg::Act(Act::Nothing)));
     }
@@ -379,7 +385,9 @@ fn table(keys: &Keymap, flags: Flags, hots: &Hots) -> Vec<(String, Msg)> {
     }
     // Backspace is the query's, even when the keymap binds it.
     for (id, act) in [(LIST_CANCEL, Act::Cancel), (LIST_ACCEPT, Act::Accept)] {
-        let keys = names(keys, id).into_iter().filter(|name| name != "backspace");
+        let keys = names(keys, id)
+            .into_iter()
+            .filter(|name| name != "backspace");
         table.extend(own(keys.collect(), Msg::Act(act)));
     }
     if !flags.searchable {

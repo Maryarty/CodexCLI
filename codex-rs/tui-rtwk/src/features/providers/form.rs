@@ -539,7 +539,10 @@ impl FormState {
                     let crowded = segmenter_of(cx).width(&label) + 8 > width;
                     let mut value = Row::new();
                     if Some(index) == variable && width > 1 {
-                        value = value.child(Text::rich([Span::styled(strings::VARIABLE_PREFIX, dim.clone())]));
+                        value = value.child(Text::rich([Span::styled(
+                            strings::VARIABLE_PREFIX,
+                            dim.clone(),
+                        )]));
                     }
                     let value = value.child(Expanded::new(1, input.clone()));
                     if crowded {

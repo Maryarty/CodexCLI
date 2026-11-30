@@ -209,7 +209,7 @@ impl State for UpdatePromptState {
             (fixed::PICK_QUIT, Msg::Choose(UpdateChoice::Skip)),
         ]);
         // The first three number keys choose, in the order of the rows.
-        keys.extend(fixed_each(fixed::PICK_NUMBERS, |at| {
+        keys.extend(fixed_each(fixed::PICK_NUMBERS, |at, _| {
             [
                 UpdateChoice::UpdateNow,
                 UpdateChoice::Skip,

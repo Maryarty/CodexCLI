@@ -45,7 +45,6 @@ pub use entries::debug_entries;
 use super::strings::{self, Strings};
 use crate::app::theme::Tokens;
 use crate::keymap::{primary_label as label, taken};
-use keys::{Ask, typed};
 use crate::pages::session::composer::{
     Composer, burst, plain, search, strings as composer_strings,
 };
@@ -53,6 +52,7 @@ use crate::pages::session::footer::strings as footer_strings;
 use crate::widgets::markdown;
 use crate::widgets::measure::Measure;
 use crate::widgets::thread_ui::ThreadUi;
+use keys::{Ask, typed};
 
 /// The longest a choice may be (bytes): what the oracle bounds the model's suggestions to.
 pub const MAX_OPTION_BYTES: usize = 512;

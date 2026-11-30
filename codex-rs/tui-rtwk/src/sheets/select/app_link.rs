@@ -35,9 +35,7 @@ use codex_tui_core::screens::select::apps::{Link, ModalAction};
 
 use crate::app::theme::Tokens;
 use crate::app::view::Hs;
-use crate::keymap::{
-    bind_table, bindings, fixed_each, fixed_keys, keymap, label, with_c0_ctrl_h,
-};
+use crate::keymap::{bind_table, bindings, fixed_each, fixed_keys, keymap, label, with_c0_ctrl_h};
 use crate::widgets::options::{OptionStyles, Options, RichRow};
 
 pub mod strings;
@@ -373,7 +371,7 @@ impl State for AppLinkState {
             (fixed::ENTER, Msg::Enter),
         ]);
         // A digit answers the row of its place.
-        named.extend(fixed_each(fixed::PICK_NUMBERS, |at| {
+        named.extend(fixed_each(fixed::PICK_NUMBERS, |at, _| {
             (at < rows.len()).then_some(Msg::Pick(at))
         }));
         // The keymap's own list keys (a remapped one moves or answers too).

@@ -17,11 +17,11 @@ pub mod strings;
 
 use std::rc::Rc;
 
-use rtwk::{AnyWidget, Cx, State};
 use rtwk::Handler;
 use rtwk::focus::{Focus, KeyBindings, KeyCombo, KeyPress};
 use rtwk::prelude::{KeyCode, Mods as PressMods};
 use rtwk::provider::watch;
+use rtwk::{AnyWidget, Cx, State};
 
 use codex_tui_core::keymap::fixed::{self, FixedBinding};
 use codex_tui_core::keymap::{ActionId, Binding, Key, Keymap, Mods, Stroke};
@@ -326,11 +326,6 @@ pub fn unmodified(key: &KeyPress) -> bool {
     key.mods == PressMods::NONE
 }
 
-/// Whether two presses are the same key with the same modifiers.
-pub fn same_press(a: &KeyPress, b: &KeyPress) -> bool {
-    a.ch == b.ch && a.mods == b.mods
-}
-
 /// A press with Ctrl held and nothing else.
 pub fn only_ctrl(key: &KeyPress) -> bool {
     key.mods == PressMods::CTRL
@@ -401,30 +396,14 @@ pub fn pressed_fixed(id: ActionId, key: &KeyPress) -> bool {
     fixed::bindings_of(id).is_some_and(|keys| keys.iter().any(|binding| holds(binding, key)))
 }
 
-/// The presses of every key of a hardwired action, in the table's order (a prompt that gives each
-/// key of a set its own answer: the number keys, the `y` beside `1`).
+/// The presses of every key of a hardwired action, in the table's order (a test's keys).
+#[cfg(test)]
 pub fn fixed_presses(id: ActionId) -> Vec<KeyPress> {
     fixed::bindings_of(id)
         .unwrap_or_default()
         .iter()
         .filter_map(|binding| press_of(&Stroke::new(binding.key, binding.mods.pressed())))
         .collect()
-}
-
-/// `focus` with each key of a hardwired action bound to the handler `make` builds for it (the
-/// number keys: each its own row).
-pub fn bind_fixed_with(
-    focus: Focus,
-    id: ActionId,
-    mut make: impl FnMut(usize, &KeyPress) -> Handler<()>,
-) -> Focus {
-    fixed_presses(id)
-        .into_iter()
-        .enumerate()
-        .fold(focus, |focus, (at, key)| {
-            let handler = make(at, &key);
-            focus.bind(key, handler)
-        })
 }
 
 /// The press of a hardwired action's `n`th key (a test's key).
@@ -522,16 +501,20 @@ pub fn fixed_keys<T: Clone>(pairs: impl IntoIterator<Item = (ActionId, T)>) -> V
     )
 }
 
-/// `fixed_keys` of one action whose keys, in the table's order, each have a value of their own, or
-/// none (the number keys: each its row).
-pub fn fixed_each<T>(id: ActionId, value: impl Fn(usize) -> Option<T>) -> Vec<(String, T)> {
+/// `fixed_keys` of one action whose character keys each have a value of their own, or none, from
+/// the key's place in the table and the character it types (the number keys: each its row).
+pub fn fixed_each<T>(id: ActionId, value: impl Fn(usize, char) -> Option<T>) -> Vec<(String, T)> {
     first_of_each(
         fixed::bindings_of(id)
             .unwrap_or_default()
             .iter()
             .enumerate()
-            .flat_map(|(at, binding)| accepted(binding).map(move |name| (name, at)))
-            .filter_map(|(name, at)| Some((name, value(at)?)))
+            .filter_map(|(at, binding)| match binding.key {
+                Key::Char(c) => Some((at, c, binding)),
+                _ => None,
+            })
+            .flat_map(|(at, c, binding)| accepted(binding).map(move |name| (name, at, c)))
+            .filter_map(|(name, at, c)| Some((name, value(at, c)?)))
             .collect(),
     )
 }

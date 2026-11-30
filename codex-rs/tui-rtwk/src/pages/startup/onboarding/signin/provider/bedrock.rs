@@ -218,7 +218,9 @@ impl BedrockState {
                     (fixed::ONBOARD_NEXT, Msg::Down),
                     (fixed::ONBOARD_CONFIRM, Msg::Confirm),
                 ]);
-                keys.extend(fixed_each(fixed::PICK_NUMBERS, |at| Some(Msg::Digit(at))));
+                keys.extend(fixed_each(fixed::PICK_NUMBERS, |at, _| {
+                    Some(Msg::Digit(at))
+                }));
                 first_of_each(keys)
             } else if index >= KEYS {
                 let field = index - KEYS;
