@@ -1,0 +1,487 @@
+//! The composer's tree (mod.rs): the key layers over one `TextArea`, the prompt row, the rows of
+//! the remote images and the thumbnails, and the box the page mounts in its bottom pane.
+//!
+//! - [`Keys`] is the stack of layers around the field, nearest first: global keys, remote rows,
+//!   the page's draft keys, history, popups, burst, Vim, the edit keys, the editor's chords. A
+//!   layer is there while its concern is: the flags are the variant's (variants.rs), the Vim
+//!   mode picks the chords' and the history's layers, and the field keeps its state through
+//!   them by its `GlobalKey` (`ComposerControllers::field`). Nothing here writes in a build.
+//! - [`ChatComposer`] is the full composer: prompt (`›`, or `!` in shell mode), remote image rows,
+//!   thumbnails, the field.
+//! - [`ComposerBox`] is the pane's slot: the popups' options views above the prompt surface (they
+//!   take the rows above the draft: the app's, not the field's), the voice strip, and what the
+//!   page wraps the surface in (the sparkle).
+
+use std::rc::Rc;
+
+use rtwk::editing::{EditingKeys, TakeKey, TextArea, TextEditingController};
+use rtwk::focus::AnyIntent;
+use rtwk::foundation::ListenableBuilder;
+use rtwk::gestures::IgnorePointer;
+use rtwk::layout::{
+    BoxWidget, Column, CrossAxisAlignment, EdgeInsets, Expanded, Flexible, MainAxisSize, Row, SizedBox,
+};
+use rtwk::style::{Attrs, Style};
+use rtwk::{AnyWidget, Cx, Key, StatelessWidget, impl_widget};
+use rtwk_core::presenter::CursorShape;
+
+use codex_tui_core::ids::ThreadId;
+use codex_tui_core::kit::vim::VimMode;
+
+use crate::app::theme::Tokens;
+use crate::keymap::press::yielding;
+use crate::l10n::strings as l10n;
+use crate::pages::session::actions::prompt;
+use crate::pages::session::composer::strings;
+use crate::pages::session::footer::{Aura, Prompt};
+use crate::pages::session::strings as chat_strings;
+use crate::sheets::pets::ambient;
+use codex_tui_core::keymap::actions::{EDITOR_MOVE_DOWN, EDITOR_MOVE_UP, VIM_NORMAL_MOVE_DOWN, VIM_NORMAL_MOVE_UP};
+
+use super::controllers::ComposerControllers;
+use super::edit_keys::{DraftKeys, EditKeys, Gate, GlobalKeys};
+use super::chords::EditorChords;
+use super::draft::What;
+use super::history::HistoryKeys;
+use super::images::{AttachmentThumbnails, RemoteImageKeys, RemoteImagesBar, Thumb};
+use super::paste::{BurstHost, BurstKeys};
+use super::popups::PopupKeys;
+use super::popups::options::{MentionOptions, SlashOptions};
+use super::vim::VimKeys;
+
+// ------------------------------------------------------------------------- the field --
+
+/// The one `TextArea`'s configuration.
+#[derive(Clone)]
+pub struct Field {
+    /// What the empty draft says (the chat's when none); shell mode shows none.
+    pub placeholder: Option<&'static str>,
+    pub max_lines: usize,
+    pub autofocus: bool,
+    /// The preview of a draft the history search stands over, or a docked peer: no mouse.
+    pub passive: bool,
+}
+
+impl Default for Field {
+    fn default() -> Field {
+        Field {
+            placeholder: None,
+            max_lines: 6,
+            autofocus: true,
+            passive: false,
+        }
+    }
+}
+
+/// Which layers a variant mounts around its field.
+#[derive(Clone, Copy)]
+pub struct Layers {
+    pub global: bool,
+    pub remote: bool,
+    pub history: bool,
+    pub popups: bool,
+    pub burst: bool,
+    pub vim: bool,
+    pub chords: bool,
+}
+
+impl Layers {
+    /// The chat's composer.
+    pub const CHAT: Layers = Layers {
+        global: true,
+        remote: true,
+        history: true,
+        popups: true,
+        burst: true,
+        vim: true,
+        chords: true,
+    };
+
+    /// An answer inside a question sheet: no popups, no history walk (Up and Down move in the
+    /// answer), no image rows.
+    pub const PLAIN: Layers = Layers {
+        global: true,
+        remote: false,
+        history: false,
+        popups: false,
+        burst: true,
+        vim: true,
+        chords: true,
+    };
+
+    /// The bare area of the debug menu: the editor and nothing of the chat.
+    pub const BARE: Layers = Layers {
+        global: false,
+        remote: false,
+        history: false,
+        popups: false,
+        burst: true,
+        vim: true,
+        chords: true,
+    };
+}
+
+/// What a burst, and the keys that type, do to the draft: the draft's paste, as one step of
+/// Vim's history, recorded for `.` while Vim is inserting.
+struct Typing {
+    c: ComposerControllers,
+}
+
+impl BurstHost for Typing {
+    fn paste(&self, text: &TextEditingController, pasted: &str) {
+        paste_into(&self.c, text, pasted);
+    }
+
+    fn slash_context(&self, text: &TextEditingController) -> bool {
+        self.c.draft.slash_context(text)
+    }
+
+    fn typing(&self) -> bool {
+        self.c.vim.types_text()
+    }
+}
+
+/// A paste as the draft takes it (a placeholder, a quote, an image), or as plain text.
+fn paste_into(c: &ComposerControllers, text: &TextEditingController, pasted: &str) {
+    let draft = &c.draft;
+    let paste = || {
+        if !draft.paste(pasted) {
+            text.insert(pasted);
+        }
+    };
+    if c.vim.enabled() {
+        c.vim.transaction(paste);
+        if c.vim.mode() != VimMode::Normal {
+            c.vim.record_text(pasted);
+        }
+    } else {
+        paste();
+    }
+}
+
+/// The layers around the field, and the field.
+#[derive(Clone)]
+pub struct Keys {
+    pub c: ComposerControllers,
+    /// The thread of the clipboard's picture; none: no image.
+    pub thread: Option<ThreadId>,
+    /// The page's intents (`PickIntent`, `QueueDraftIntent`, `VimToggledIntent`, the draft keys').
+    pub tell: Rc<dyn Fn(AnyIntent)>,
+    /// Enter, or the key bound to submit; none: Enter breaks the line (the bare area).
+    pub submit: Option<Rc<dyn Fn()>>,
+    /// The page's keys of an empty draft; none outside the page.
+    pub gate: Option<Gate>,
+    pub field: Field,
+    pub layers: Layers,
+    /// The keys the owner of the composer reads first (a sheet's Esc, Ctrl+C, Tab).
+    pub owner: Option<TakeKey>,
+}
+
+impl_widget!(stateless Keys);
+
+impl StatelessWidget for Keys {
+    fn build(&self, _cx: &mut Cx<'_>) -> AnyWidget {
+        if !self.layers.vim {
+            return self.stack(CursorShape::TerminalDefault);
+        }
+        // the mode shows in the caret and picks the chords' and the history's layers
+        let me = self.clone();
+        ListenableBuilder::new(Rc::new(self.c.vim.clone()), move |_, _| {
+            let shape = if me.c.vim.enabled() {
+                match me.c.vim.mode() {
+                    VimMode::Insert => CursorShape::Bar,
+                    VimMode::Normal => CursorShape::Block,
+                    VimMode::Replace => CursorShape::Underline,
+                }
+            } else {
+                CursorShape::TerminalDefault
+            };
+            me.stack(shape)
+        })
+        .into()
+    }
+}
+
+impl Keys {
+    fn area(&self, shape: CursorShape) -> AnyWidget {
+        let c = &self.c;
+        let on_paste = {
+            let c = c.clone();
+            move |pasted: &str| {
+                // a real paste lets what a burst holds go in first and ends the burst's window
+                c.burst.flush(&Typing { c: c.clone() }, &c.text);
+                c.burst.clear_after_explicit_paste();
+                if c.history.searching() {
+                    c.history.paste(pasted);
+                } else if c.vim.searching().is_some() {
+                    c.vim.query().insert(pasted);
+                } else {
+                    paste_into(&c, &c.text, pasted);
+                }
+                true
+            }
+        };
+        let mut area = TextArea::new()
+            .controller(c.text.clone())
+            .focus_node(c.node.clone())
+            .cursor_shape(shape)
+            .min_lines(1)
+            .max_lines(self.field.max_lines)
+            .autofocus(self.field.autofocus)
+            // the oracle draws the selection reversed
+            .selection_style(Style::new().attrs(Attrs::REVERSE))
+            .placeholder_style(Style::new().attrs(Attrs::DIM))
+            .on_paste(on_paste);
+        // shell mode shows no placeholder
+        if let Some(words) = self.field.placeholder.filter(|_| !c.draft.shell()) {
+            area = area.placeholder(words);
+        }
+        let area: AnyWidget = IgnorePointer::new().ignoring(self.field.passive).child(area).into();
+        area.with_key(c.field.key())
+    }
+
+    /// The layers, nearest the field first as they are wrapped.
+    fn stack(&self, shape: CursorShape) -> AnyWidget {
+        let (c, l) = (&self.c, self.layers);
+        let mut w = self.area(shape);
+        if let Some(owner) = self.owner.clone() {
+            w = EditingKeys::new(yielding(move |text, key, here| owner(text, key, here)), w)
+                .controller(c.text.clone())
+                .into();
+        }
+        if l.global {
+            w = GlobalKeys {
+                c: c.clone(),
+                thread: self.thread.clone(),
+                tell: self.tell.clone(),
+                child: w,
+            }
+            .into();
+        }
+        if l.remote {
+            w = RemoteImageKeys {
+                text: c.text.clone(),
+                remote: c.remote.clone(),
+                child: w,
+            }
+            .into();
+        }
+        if let Some(gate) = &self.gate {
+            w = DraftKeys {
+                c: c.clone(),
+                gate: gate.clone(),
+                tell: self.tell.clone(),
+                child: w,
+            }
+            .into();
+        }
+        let normal = c.vim.enabled() && c.vim.mode() == VimMode::Normal;
+        // an operator waits for its motion: Up and Down are the motion's, not the history's
+        if l.history && !c.vim.is_operator_pending() {
+            let (move_up, move_down) = if normal {
+                (VIM_NORMAL_MOVE_UP, VIM_NORMAL_MOVE_DOWN)
+            } else {
+                (EDITOR_MOVE_UP, EDITOR_MOVE_DOWN)
+            };
+            w = HistoryKeys {
+                history: c.history.clone(),
+                move_up,
+                move_down,
+                child: w,
+            }
+            .into();
+        }
+        if l.popups {
+            w = PopupKeys {
+                text: c.text.clone(),
+                slash: c.slash.clone(),
+                mentions: c.mentions.clone(),
+                tell: self.tell.clone(),
+            }
+            .over(w);
+        }
+        if l.burst {
+            w = BurstKeys {
+                text: c.text.clone(),
+                burst: c.burst.clone(),
+                host: Rc::new(Typing { c: c.clone() }),
+                child: w,
+            }
+            .into();
+        }
+        if l.vim {
+            w = VimKeys {
+                vim: c.vim.clone(),
+                child: w,
+            }
+            .into();
+        }
+        w = EditKeys {
+            c: c.clone(),
+            submit: self.submit.clone(),
+            tell: self.tell.clone(),
+            child: w,
+        }
+        .into();
+        // Normal mode's keys would be shadowed by the chords' prefixes
+        if l.chords && !normal {
+            w = EditorChords {
+                host: Rc::new(c.draft.clone()),
+                child: w,
+            }
+            .into();
+        }
+        w
+    }
+}
+
+// ----------------------------------------------------------------------- the composer --
+
+/// The prompt, the remote image rows, the thumbnails and the field.
+#[derive(Clone)]
+pub struct ChatComposer {
+    pub keys: Keys,
+    /// Input is off: the draft stays and is not drawn, the words stand in its place.
+    pub off: Option<&'static str>,
+}
+
+impl_widget!(stateless ChatComposer);
+
+impl StatelessWidget for ChatComposer {
+    fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
+        let tokens = Tokens::of(cx);
+        let table = chat_strings::of(cx);
+        if let Some(off) = self.off {
+            // the dim `›` and the words, the draft not drawn, no caret
+            return rtwk::widgets::Text::new([table.prompt, off].concat())
+                .style(tokens.dim())
+                .into();
+        }
+        let words = strings::of(cx);
+        let chat = l10n::of(cx).chat;
+        let c = self.keys.c.clone();
+        let mut keys = self.keys.clone();
+        if keys.field.placeholder.is_none() {
+            keys.field.placeholder = Some(chat.placeholder);
+        }
+        let passive = keys.field.passive;
+        // shell mode shows its `!` and no placeholder: the field is built again as it changes
+        let (draft, remote) = (c.draft.clone(), c.remote.clone());
+        let history = c.history.clone();
+        let shell_field = keys.clone();
+        let field: AnyWidget = ListenableBuilder::new(Rc::new(draft.clone()), move |_, _| {
+            shell_field.clone().into()
+        })
+        .into();
+        let draft = c.draft.clone();
+        let mark = ListenableBuilder::new(Rc::new(draft.clone()), move |_, _| {
+            if draft.shell() {
+                // `Span::from("!").light_red().bold()`
+                prompt(words.shell_prompt, tokens.shell().attrs(Attrs::BOLD))
+            } else {
+                Prompt {
+                    label: table.prompt,
+                    style: tokens.bold(),
+                }
+                .into()
+            }
+        });
+        let draft_row = Row::new()
+            .cross_axis_alignment(CrossAxisAlignment::Start)
+            .child(mark)
+            .child(Expanded::new(1, field));
+        // the thumbnails of the local images stand while the history search is not over the draft
+        let thumbnails = {
+            let (draft, history) = (c.draft.clone(), history.clone());
+            ListenableBuilder::new(Rc::new(c.draft.clone()), move |_, _| {
+                let images: Vec<Thumb> = draft
+                    .all()
+                    .into_iter()
+                    .filter_map(|e| match e.what {
+                        What::Image(path) => Some(Thumb {
+                            label: e.label.to_string(),
+                            path: (*path).clone(),
+                        }),
+                        _ => None,
+                    })
+                    .collect();
+                if history.searching() || passive {
+                    SizedBox::shrink().into()
+                } else {
+                    AttachmentThumbnails { images }.into()
+                }
+            })
+        };
+        let body = Column::new()
+            .cross_axis_alignment(CrossAxisAlignment::Start)
+            .main_axis_size(MainAxisSize::Min)
+            .child(RemoteImagesBar::new(remote))
+            // the draft is measured first, then what is left is the thumbnails'
+            .child(Flexible::new(1, thumbnails))
+            .child(AnyWidget::from(draft_row).with_key(Key::value("draft")));
+        Aura { child: body.into() }.into()
+    }
+}
+
+// ----------------------------------------------------------------------------- the box --
+
+/// The composer in the session page's bottom pane: the options views of the `@`, `$` and `/`
+/// popups (in the layout, above the prompt surface; at most one is open), the voice strip, and
+/// the prompt surface around the composer, which the page may wrap (the sparkle).
+#[derive(Clone)]
+pub struct ComposerBox {
+    pub chat: ChatComposer,
+    pub voice: AnyWidget,
+    /// What the page puts around the prompt surface.
+    pub around: Option<Rc<dyn Fn(AnyWidget) -> AnyWidget>>,
+}
+
+impl_widget!(stateless ComposerBox);
+
+impl ComposerBox {
+    /// Mounts this box as a column child. It is inflexible, so it asks for the whole axis: an open
+    /// popup takes the rows above the draft before the hints under it do, and the pane clips what
+    /// does not fit at its end.
+    pub fn slot(self) -> AnyWidget {
+        AnyWidget::from(self).with_key(Key::value("composer-box"))
+    }
+}
+
+impl StatelessWidget for ComposerBox {
+    fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
+        let tokens = Tokens::of(cx);
+        let keys = &self.chat.keys;
+        let surface = BoxWidget::new()
+            .style(tokens.prompt_surface(cx, false))
+            .padding(EdgeInsets::only(0, 1, 1, 1))
+            .child(ambient::reserve(self.chat.clone()));
+        let surface: AnyWidget = match &self.around {
+            Some(around) => around(surface.into()),
+            None => surface.into(),
+        };
+        let mut column = Column::new()
+            .main_axis_size(MainAxisSize::Min)
+            .cross_axis_alignment(CrossAxisAlignment::Start)
+            .overflow_intended(true);
+        if !keys.field.passive {
+            column = column
+                .child(
+                    MentionOptions {
+                        mentions: keys.c.mentions.clone(),
+                    }
+                    .widget(),
+                )
+                .child(
+                    SlashOptions {
+                        slash: keys.c.slash.clone(),
+                        tell: keys.tell.clone(),
+                    }
+                    .widget(),
+                );
+        }
+        column
+            .child(self.voice.clone())
+            .child(AnyWidget::from(surface).with_key(Key::value("composer")))
+            .into()
+    }
+}

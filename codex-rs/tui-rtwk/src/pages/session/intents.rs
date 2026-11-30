@@ -91,6 +91,8 @@ intents! {
     WorkspaceIntent(super::side_pane::Msg);
     /// A command picked in a popup (`/…` runs).
     PickIntent(Rc<str>);
+    /// The composer's Vim mode was switched on (`true`) or off: the page says so in a note.
+    VimToggledIntent(bool);
 }
 
 /// Asks the page's `Actions` above `cx` to do `intent` (nothing happens where none is enabled).
