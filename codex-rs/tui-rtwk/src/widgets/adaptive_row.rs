@@ -5,19 +5,11 @@
 //! probe is `arch-gap-proof-layout` (1e07df46c).
 //!
 //! - [`Adaptive`]: one child in several forms, widest first. Given `w` cells it shows the
-//!   widest form no wider than `w`, and nothing when none fits (SwiftUI's `ViewThatFits`).
+//!   widest form no wider than `w`, and nothing when none fits.
 //! - [`AdaptiveRow`]: [`Adaptive`] children side by side in a start group and an end group,
 //!   a separator between two shown children of a group, one free cell at least between the
-//!   groups; on one line, or on two when the host allows two and one would leave out an
-//!   `essential` child. When the children do not fit the row first takes the steps the
-//!   children name (`steps`: at rank `r` this child goes to its next form, or leaves after its
-//!   last), lowest rank first, each only while its line overflows; a line that still overflows
-//!   is filled again by `keep` (highest first), each child at its narrowest form.
-//!
-//! The app says what each child is (its forms, ranks, keep, line); the row counts no width of its
-//! own, it asks the children. The fit runs in layout, so a child that changes is rebuilt alone
-//! and the row is laid out again. A child (or separator) not shown is laid out zero cells
-//! wide, so the default hit test passes it by.
+//!   groups; on one line, or on two when the host allows two and compact essential start + end
+//!   children exceed the width (oracle `passive_hints.rs::desired_rows`).
 
 use rtwk::render::{
     BoxConstraints, Change, ChildModel, IntrinsicCx, LayoutCx, PaintCx, RenderError, RenderId,
@@ -33,12 +25,11 @@ pub struct Give {
     /// Who stays when a line is filled again: the highest first.
     pub keep: i32,
     /// `steps[i]`: the rank at which form `i` gives way to form `i + 1`, or the child leaves
-    /// when `i` is its last form. Fewer steps than forms: the later forms are reached only by
-    /// the refill.
+    /// when `i` is its last form.
     pub steps: Vec<i32>,
     /// The line it takes when the row uses two (0 upper, 1 lower).
     pub line: u8,
-    /// A second line opens to keep it.
+    /// Counts toward opening the second line (`desired_rows`).
     pub essential: bool,
     /// Wider than the room, its last form is cut to the room instead of leaving.
     pub cut: bool,
@@ -46,7 +37,7 @@ pub struct Give {
     pub inset: i32,
 }
 
-/// One child in several forms, widest first (see the module).
+/// One child in several forms, widest first.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Adaptive {
     forms: Vec<AnyWidget>,
@@ -103,7 +94,6 @@ impl RenderObjectWidget for Adaptive {
             return Change::None;
         }
         o.give = self.give.clone();
-        // the row reads it; a child it left out is no relayout boundary, so the mark climbs
         Change::Layout
     }
     fn children(&self) -> Children<'_> {
@@ -115,7 +105,6 @@ impl_widget!(render eq Adaptive);
 #[derive(Debug, Default)]
 pub struct RenderAdaptive {
     give: Give,
-    /// The forms' widths, as the last intrinsic question or layout found them.
     widths: Vec<i32>,
     shown: Option<RenderId>,
 }
@@ -124,8 +113,7 @@ fn kids(first: Option<RenderId>, next: impl Fn(RenderId) -> Option<RenderId>) ->
     std::iter::successors(first, |&c| next(c)).collect()
 }
 
-/// Laid out in no room, so neither painted nor hit; loose, so it is no relayout boundary and a
-/// change in it climbs to the parent.
+/// Laid out in no room, so neither painted nor hit; loose, so a change in it climbs to the parent.
 fn hide(cx: &mut LayoutCx<'_>, child: RenderId) {
     let _ = cx.layout_child_sized(child, BoxConstraints::new(0, 0, 0, 1));
 }
@@ -178,17 +166,6 @@ impl RenderObject for RenderAdaptive {
         self.widths.iter().copied().max().unwrap_or(0)
     }
 
-    fn compute_min_intrinsic_width(&mut self, cx: &mut IntrinsicCx<'_>, height: i32) -> i32 {
-        // as narrow as its narrowest form: nothing of it is cut below that
-        let forms = kids(cx.first_child(), |k| cx.next_sibling(k));
-        forms
-            .iter()
-            .map(|&f| cx.max_intrinsic_width(f, height))
-            .filter(|&w| w > 0)
-            .min()
-            .unwrap_or(0)
-    }
-
     fn compute_min_intrinsic_height(&mut self, cx: &mut IntrinsicCx<'_>, width: i32) -> i32 {
         let forms = kids(cx.first_child(), |k| cx.next_sibling(k));
         forms
@@ -203,12 +180,11 @@ impl RenderObject for RenderAdaptive {
     }
 }
 
-/// Children side by side that give way by priority (see the module). Each child is an
-/// [`Adaptive`] (any other widget, an empty box, counts as absent); the separator goes between
-/// two shown children of a group.
+/// Children side by side that give way by priority. Each child is an [`Adaptive`] (any other
+/// widget, such as an empty box, counts as absent); the separator goes between two shown
+/// children of a group.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AdaptiveRow {
-    /// `[child, separator, child, separator, ...]`.
     children: Vec<AnyWidget>,
 }
 
@@ -243,20 +219,17 @@ pub struct RenderAdaptiveRow {
     shown: Vec<RenderId>,
 }
 
-/// What the fit knows of a child: its forms' widths and how it gives way.
 struct Item {
     widths: Vec<i32>,
     give: Give,
 }
 
-/// One free cell at least between the groups.
 const GAP: i32 = 1;
 
 fn line(item: &Item, two: bool) -> usize {
     usize::from(two && item.give.line > 0)
 }
 
-/// The widths of the lines with these forms.
 fn lines(items: &[Item], sel: &[Option<usize>], two: bool, sep: i32) -> [i32; 2] {
     let mut groups = [[0; 2]; 2];
     for (item, form) in items.iter().zip(sel) {
@@ -268,10 +241,8 @@ fn lines(items: &[Item], sel: &[Option<usize>], two: bool, sep: i32) -> [i32; 2]
     groups.map(|[s, e]| s + e + if s > 0 && e > 0 { GAP } else { 0 })
 }
 
-/// The form each child shows in `room` cells (none: left out).
 fn fit(items: &[Item], room: i32, two: bool, sep: i32) -> Vec<Option<usize>> {
     let mut sel: Vec<Option<usize>> = items.iter().map(|_| Some(0)).collect();
-    // 1. the children's own steps, lowest rank first, while their line overflows
     let mut steps: Vec<(i32, usize, Option<usize>)> = items
         .iter()
         .enumerate()
@@ -293,7 +264,6 @@ fn fit(items: &[Item], room: i32, two: bool, sep: i32) -> Vec<Option<usize>> {
         }
         sel[i] = to;
     }
-    // 2. a line that still overflows: filled again by keep, each at its narrowest form
     let over = lines(items, &sel, two, sep).map(|w| w > room);
     let mut order: Vec<usize> = (0..items.len())
         .filter(|&i| over[line(&items[i], two)])
@@ -311,18 +281,21 @@ fn fit(items: &[Item], room: i32, two: bool, sep: i32) -> Vec<Option<usize>> {
     sel
 }
 
-/// Two lines when one would leave out an essential child that two keep.
+/// Two lines when compact essential start items + compact essential end items exceed `room`
+/// (oracle `passive_hints.rs::desired_rows`).
 fn needs_two(items: &[Item], room: i32, sep: i32) -> bool {
-    let one = fit(items, room, false, sep);
-    let two = fit(items, room, true, sep);
-    items
-        .iter()
-        .enumerate()
-        .any(|(i, item)| item.give.essential && one[i].is_none() && two[i].is_some())
+    let mut groups = [0i32; 2];
+    for item in items.iter().filter(|i| i.give.essential) {
+        let cells = *item.widths.last().unwrap_or(&0);
+        let g = &mut groups[usize::from(item.give.end)];
+        let next = *g + cells + if *g > 0 { sep } else { 0 };
+        if next <= room {
+            *g = next;
+        }
+    }
+    groups[0] > 0 && groups[1] > 0 && groups[0] + GAP + groups[1] > room
 }
 
-/// The children that are an [`Adaptive`] with a form, each with its separator: what the row asks
-/// them. A child that is cut is no wider than the room.
 fn items_of(
     pairs: &[(RenderId, RenderId)],
     room: i32,
@@ -368,7 +341,6 @@ impl RenderObject for RenderAdaptiveRow {
         let sep = pairs
             .first()
             .map_or(0, |&(_, s)| cx.max_intrinsic_width(s, 1));
-        // ask every child first, so the widths each keeps are fresh
         for &(child, _) in &pairs {
             cx.max_intrinsic_width(child, 1);
         }
@@ -376,8 +348,6 @@ impl RenderObject for RenderAdaptiveRow {
         let (ids, items) = items_of(&pairs, room, cx.tree());
         let two = c.max_height >= 2 && needs_two(&items, room, sep);
         let sel = fit(&items, room, two, sep);
-        // where each shown child and separator goes: (x, line, width); the start group from the
-        // left, the end group against the right
         let mut child_at = vec![None; ids.len()];
         let mut sep_at = vec![None; ids.len()];
         let mut used = 0;
@@ -393,7 +363,6 @@ impl RenderObject for RenderAdaptiveRow {
                 let w = |i: usize| items[i].widths[sel[i].unwrap_or(0)];
                 let width: i32 = group.iter().map(|&i| w(i)).sum::<i32>()
                     + sep * (group.len() as i32 - 1).max(0);
-                // a lone child that asks for it stands off the edge while the line has room
                 let inset = match group[..] {
                     [only] if end && line_width < room => items[only].give.inset,
                     _ => 0,
@@ -439,30 +408,11 @@ impl RenderObject for RenderAdaptiveRow {
         Ok(())
     }
 
-    fn compute_max_intrinsic_width(&mut self, cx: &mut IntrinsicCx<'_>, height: i32) -> i32 {
-        // every shown child at its widest form, as the row lays out when it all fits
-        let pairs = pairs_of(kids(cx.first_child(), |k| cx.next_sibling(k)));
-        let sep = pairs
-            .first()
-            .map_or(0, |&(_, s)| cx.max_intrinsic_width(s, height));
-        let mut group = [0; 2];
-        for &(child, _) in &pairs {
-            cx.max_intrinsic_width(child, height);
-        }
-        let (_, items) = items_of(&pairs, i32::MAX, cx.tree());
-        for item in &items {
-            let g = &mut group[usize::from(item.give.end)];
-            *g += item.widths[0] + if *g > 0 { sep } else { 0 };
-        }
-        group[0] + group[1] + if group[0] > 0 && group[1] > 0 { GAP } else { 0 }
-    }
-
     fn compute_min_intrinsic_height(&mut self, _: &mut IntrinsicCx<'_>, _: i32) -> i32 {
         1
     }
 
     fn compute_max_intrinsic_height(&mut self, cx: &mut IntrinsicCx<'_>, width: i32) -> i32 {
-        // the second line only where this width calls for it
         let pairs = pairs_of(kids(cx.first_child(), |k| cx.next_sibling(k)));
         let sep = pairs
             .first()

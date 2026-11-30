@@ -1,63 +1,95 @@
-{"scenario":"footer","mock":"token-usage","size":[100,30],"oracle_args":["-c","analytics.enabled=false","-c","tui.status_line=[]"],"rtwk_args":["--no-daemon","-c","analytics.enabled=false","-c","tui.status_line=[]"],"timeout_ms":20000}
-{"check":"startup","until":"← for agents"}
-{"send":"hello"}
+{"scenario":"footer","mock":"token-usage","size":[100,30],"oracle_args":["-c","analytics.enabled=false","-c","tui.status_line=[]","-c","tui.animations=false"],"rtwk_args":["-c","analytics.enabled=false","-c","tui.status_line=[]","-c","tui.animations=false"],"timeout_ms":20000}
+{"check":"startup","until":"← for agents","gap":"non-footer: codex-rtwk shows desktop-app Tip row in startup banner (host/startup)"}
+{"send":"\u001bOQ"}
 {"sleep_ms":300}
-{"check":"typing"}
-{"key":"ctrl-c"}
-{"sleep_ms":300}
-{"check":"cleared"}
-{"send":"?"}
-{"sleep_ms":300}
-{"check":"shortcuts-open"}
+{"check":"warnings-open","gap":"non-footer: desktop-app Tip row in startup banner (host/startup)"}
 {"key":"esc"}
 {"sleep_ms":300}
-{"check":"shortcuts-closed"}
-{"send":"!ls"}
+{"check":"warnings-closed","gap":"non-footer: desktop-app Tip row in startup banner (host/startup)"}
+{"send":"hello"}
 {"sleep_ms":300}
-{"check":"shell-mode"}
+{"check":"typing","gap":"non-footer: desktop-app Tip row in startup banner (host/startup)"}
 {"key":"ctrl-c"}
 {"sleep_ms":300}
-{"check":"shell-cleared"}
+{"check":"cleared","gap":"non-footer: desktop-app Tip row in startup banner (host/startup)"}
+{"send":"?"}
+{"sleep_ms":300}
+{"check":"shortcuts-open","gap":"non-footer: Tip row + ShortcutOverlay 1-row height and ⌃j vs ⇧enter newline label (sp-slot)"}
+{"key":"esc"}
+{"sleep_ms":300}
+{"check":"shortcuts-closed","gap":"non-footer: desktop-app Tip row in startup banner (host/startup)"}
+{"send":"!ls"}
+{"sleep_ms":300}
+{"check":"shell-mode","gap":"non-footer: desktop-app Tip row in startup banner (host/startup)"}
+{"key":"ctrl-c"}
+{"sleep_ms":300}
+{"check":"shell-cleared","gap":"non-footer: desktop-app Tip row in startup banner (host/startup)"}
 {"send":"/vim"}
 {"sleep_ms":300}
 {"key":"enter"}
 {"sleep_ms":500}
-{"check":"vim-normal"}
+{"check":"vim-normal","gap":"non-footer: Tip row shifts transcript items by 2 rows (host/startup)"}
 {"send":"i"}
 {"sleep_ms":300}
-{"check":"vim-insert"}
+{"check":"vim-insert","gap":"non-footer: Tip row shifts transcript items by 2 rows (host/startup)"}
 {"send":"/vim"}
 {"sleep_ms":300}
 {"key":"enter"}
 {"sleep_ms":500}
-{"check":"vim-off"}
+{"check":"vim-off","gap":"non-footer: Tip row shifts transcript items by 2 rows (host/startup)"}
+{"key":"backtab"}
+{"sleep_ms":300}
+{"check":"plan-mode","gap":"non-footer: Tip row shifts transcript items by 2 rows (host/startup)"}
+{"resize":[30,24]}
+{"sleep_ms":300}
+{"check":"plan-narrow-30","gap":"non-footer: Tip row wraps and shifts transcript items (host/startup)"}
+{"resize":[100,30]}
+{"sleep_ms":300}
+{"send":"!sleep 10"}
+{"sleep_ms":200}
+{"key":"enter"}
+{"wait":"esc to interrupt"}
+{"send":"later"}
+{"sleep_ms":300}
+{"check":"running-queue","gap":"non-footer: Tip row shifts transcript items by 2 rows (host/startup)"}
+{"resize":[24,24]}
+{"sleep_ms":300}
+{"check":"running-two-row","gap":"non-footer: Tip row wraps and shifts transcript items (host/startup)"}
+{"resize":[100,30]}
+{"sleep_ms":200}
+{"key":"ctrl-c"}
+{"sleep_ms":200}
+{"key":"esc"}
+{"sleep_ms":500}
+{"key":"backtab"}
+{"sleep_ms":300}
 {"send":"one"}
 {"sleep_ms":300}
 {"key":"enter"}
-{"check":"after-turn","until":"First answer."}
+{"check":"after-turn","until":"First answer.","gap":"non-footer: Tip row shifts transcript items (host/startup)"}
 {"key":"esc"}
 {"sleep_ms":300}
-{"check":"esc-primed"}
+{"check":"esc-primed","gap":"non-footer: Tip row shifts transcript items (host/startup)"}
 {"send":"x"}
 {"key":"ctrl-c"}
 {"sleep_ms":300}
-{"check":"esc-cleared"}
+{"check":"esc-cleared","gap":"non-footer: Tip row shifts transcript items (host/startup)"}
 {"key":"ctrl-r"}
 {"send":"one"}
 {"sleep_ms":400}
-{"check":"ctrl-r-search"}
+{"check":"ctrl-r-search","gap":"non-footer: Tip row shifts transcript items (host/startup)"}
 {"key":"esc"}
 {"sleep_ms":300}
-{"check":"ctrl-r-cancelled"}
+{"check":"ctrl-r-cancelled","gap":"non-footer: Tip row shifts transcript items (host/startup)"}
 {"resize":[40,24]}
 {"sleep_ms":300}
-{"check":"narrow-40"}
+{"check":"narrow-40","gap":"non-footer: `/feedback` line-wrap break point at 40 cols (sp-transcript)"}
 {"resize":[28,24]}
 {"sleep_ms":300}
 {"check":"narrow-28"}
 {"resize":[100,30]}
 {"sleep_ms":300}
-{"check":"wide-restored"}
+{"check":"wide-restored","gap":"non-footer: Tip row shifts transcript items (host/startup)"}
 {"key":"ctrl-c"}
 {"sleep_ms":250}
-{"wait_exit":true}
+{"wait_exit":true,"gap":"non-footer: codex-rtwk prints no token-usage / resume hint on exit (host/exit)"}

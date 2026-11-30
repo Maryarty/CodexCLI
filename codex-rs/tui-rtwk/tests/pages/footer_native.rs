@@ -2,13 +2,14 @@
 //! The footer as a composition of indicators (`sp-footer` / `rn-footer`): each indicator reads
 //! what it says, so a change reaches the one that shows it, and the row gives way by what the
 //! indicators name, not by what the footer counts. The frames of the oracle are the shards'
-//! (`pane_footer_*`, `chat_status_*`); these verify rebuild isolation, `GestureDetector` →
-//! `Actions` hint clicks, `Timed` flash expiry, and `FooterSlot` mode switching.
+//! (`pane_footer_*`, `chat_status_*`); these verify rebuild isolation, `KeyHintsBar::pressable` +
+//! `GestureDetector` hint clicks, `Lead` flash expiry, and `FooterSlot` mode switching.
 
 use crate::kit::{Owner, Screen};
 
 const IDLE: &str = include_str!("../../src/pages/session/footer/fixtures/footer_idle.jsonl");
 const RUNNING: &str = include_str!("../../src/pages/session/footer/fixtures/footer_running.jsonl");
+const PLAN_STATUS: &str = include_str!("../oracle/fixtures/pane_footer_1/plan_status.jsonl");
 const TWO_WARNINGS: &str = include_str!("../oracle/fixtures/pane_footer_1/two_warnings.jsonl");
 const FLASH: &str = r#"{"step":"screen","dir":"chat","ev":{"facts":{"flash":{"text":"Copied to clipboard","millis":1000}}}}"#;
 
@@ -175,4 +176,46 @@ fn footer_slot_switches_to_ctrl_r_search_and_back() {
     s.keys("esc");
     s.assert_absent("search:");
     s.assert_contains("? for shortcuts");
+}
+
+/// Clicking bare `⚠ 2` at narrow width (`GestureDetector` pressing `f2`) still opens warnings.
+#[test]
+fn clicking_bare_warning_count_opens_warnings() {
+    let mut s = page(TWO_WARNINGS, 24);
+    s.assert_contains("⚠ 2");
+    s.assert_absent("f2");
+    s.click_text("⚠ 2");
+    s.assert_contains("Warnings · 1 of 2");
+}
+
+/// `AdaptiveRow::needs_two` matches oracle `passive_hints.rs::desired_rows` at the exact
+/// width boundary where compact essential start (`tab to queue`, 12 cells) + 1 gap + compact
+/// essential end (`Plan mode`, 9 cells) = 22 cells (plus 3 cells indent/right-clear = 25 cols):
+/// 25 cols stays on 1 row, 24 cols opens 2 rows.
+#[test]
+fn two_row_layout_opens_at_oracle_desired_rows_boundary() {
+    let script = format!(
+        "{}\n{{\"step\":\"notify\",\"message\":{{\"method\":\"turn/started\",\"params\":{{\"threadId\":\"thread-1\",\"turn\":{{\"id\":\"turn-1\",\"rootTurnId\":null,\"items\":[],\"itemsView\":\"full\",\"status\":\"inProgress\",\"error\":null,\"startedAt\":null,\"completedAt\":null,\"durationMs\":null}}}}}}}}\n",
+        PLAN_STATUS.replace(
+            r#""items":["model-name","project-name","context-used"]"#,
+            r#""items":[]"#,
+        )
+    );
+    let one_row = hints(&script, 25, "later");
+    assert_eq!(
+        one_row.lines().count(),
+        1,
+        "25 cols should fit 1 row:\n{one_row}"
+    );
+    assert!(one_row.contains("tab to queue"));
+    assert!(one_row.contains("Plan mode"));
+
+    let two_rows = hints(&script, 24, "later");
+    assert_eq!(
+        two_rows.lines().count(),
+        2,
+        "24 cols should open 2 rows:\n{two_rows}"
+    );
+    assert!(two_rows.contains("Plan mode"));
+    assert!(two_rows.contains("tab to queue"));
 }
