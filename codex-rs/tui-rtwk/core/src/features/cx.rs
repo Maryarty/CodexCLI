@@ -15,7 +15,7 @@ use super::{
 use crate::app::effects::Ask;
 use crate::app::facts::TuiSettings;
 use crate::app::{Now, TranscriptText};
-use crate::ids::{ThreadId, Ticket};
+use crate::ids::ThreadId;
 use crate::keymap::{ActionId, Keymap};
 use crate::screens::ScreenStates;
 use crate::screens::ThreadSlots;
@@ -26,7 +26,7 @@ use crate::screens::status;
 use crate::threads::daybreak::Access;
 use crate::threads::queue::ModalKind;
 use crate::threads::structured::StructuredTurn;
-use crate::threads::{ThreadCore, ThreadFx, ThreadSet, UserMessage};
+use crate::threads::{ThreadCore, ThreadSet, UserMessage};
 
 /// The facts of the app that both kinds of step read (ADR-012, "selectors"): the moment, the
 /// `[tui]` settings, what the status screen holds of the account and the catalog, what the
@@ -299,10 +299,6 @@ pub struct ThreadView<'a> {
     /// The features' parts of the thread, read-only: none inside a feature's own thread step
     /// (it holds its part `&mut` there).
     parts: Option<&'a FeatureThreadParts>,
-    /// A turn start was said in this step and the model does not hold its ticket yet: the
-    /// thread is busy for whoever reads after it (ADR-012: "a feature after it sees the
-    /// thread already busy").
-    start_said: bool,
 }
 
 impl<'a> ThreadView<'a> {
@@ -311,7 +307,6 @@ impl<'a> ThreadView<'a> {
             core,
             slots,
             parts: None,
-            start_said: false,
         }
     }
 
@@ -330,10 +325,9 @@ impl<'a> ThreadView<'a> {
         self.core.is_running()
     }
 
-    /// A turn runs or is about to (its start is in flight, or was said earlier in this step, or
-    /// a compaction was asked for and its turn has not begun).
+    /// A turn runs or is about to (its start is in flight, or a compaction was asked for and its turn has not begun).
     pub fn busy(&self) -> bool {
-        self.start_said || self.core.busy() || self.slots.chat.is_compacting()
+        self.core.busy() || self.slots.chat.is_compacting()
     }
 
     /// This process writes the thread and the server has not refused it for its model
@@ -391,7 +385,7 @@ pub enum Out {
         thread: ThreadId,
         intent: FeatureThreadIntent,
     },
-    /// What held `thread`'s input back is over: every feature's `on_settled`.
+    /// What held `thread`'s input back is over: the queue goes on.
     Settled { thread: ThreadId },
     /// A one-shot for the surface (ADR-013 Ж): it is queued under `scope` (the directory the
     /// feature's data is for) and shown once by the surface's presenter.
@@ -501,7 +495,7 @@ impl<'a> AppCx<'a> {
     }
 
     /// Says that what held `thread`'s input back is over (a goal was set): what waits for it
-    /// (the queue) goes on, in the features' own words, `Feature::on_settled`.
+    /// (the queue) goes on.
     pub fn settled(&mut self, thread: &ThreadId) {
         self.out.push(Out::Settled {
             thread: thread.clone(),
@@ -656,75 +650,5 @@ impl<'a> AppCx<'a> {
     /// What was asked, in order.
     pub(crate) fn into_out(self) -> Vec<Out> {
         self.out
-    }
-}
-
-/// The context of a thread-scoped step of a feature: the thread as a view, and the thread's
-/// effects (its RPCs, its tickets).
-///
-/// There is one for every step, and the effects are the writer's (ADR-003): a thread this
-/// process does not write (detached, another process writes it, or the server refused it for
-/// its provider) still tells its features what happened (a reply, a turn that ended), so a
-/// part that waits for it (a spinner, a pending flag) does not stay stuck, but the effect door
-/// is shut there: `request` says `None`. A feature that must not even change its part there
-/// asks `view.has_writer()`.
-pub struct ThreadCx<'a, 'b> {
-    pub view: ThreadView<'a>,
-    /// The app's facts at this step (the moment, the account, the `[tui]` settings): read-only
-    /// handles, the same a step of the app's scope reads through `AppView::facts`.
-    pub facts: AppFacts<'a>,
-    /// Private: a feature has the effects this type names (`request`, and what a feature
-    /// that needs more adds here), never the thread's lifecycle RPCs. An effect that starts a
-    /// turn sets `view.start_said` (the next feature in the list sees the thread busy).
-    fx: &'a mut ThreadFx<'b>,
-}
-
-impl<'a, 'b> ThreadCx<'a, 'b> {
-    /// The context of a step over `view`. A turn start the thread said before this step (its
-    /// own `send_next`) already counts: the features' hooks run after the thread's own work.
-    pub(crate) fn new(mut view: ThreadView<'a>, fx: &'a mut ThreadFx<'b>) -> Self {
-        view.start_said = fx.start_said();
-        let facts = fx.facts();
-        Self { view, facts, fx }
-    }
-
-    /// An RPC of the feature on this thread: `ctx` comes back with the answer to the
-    /// feature's `thread_answered`. None where this process does not write the thread: nothing
-    /// was asked, no answer will come.
-    pub fn request(
-        &mut self,
-        ctx: impl Into<FeatureCtx>,
-        command: impl Into<FeatureCommand>,
-    ) -> Option<Ticket> {
-        if !self.view.has_writer() {
-            return None;
-        }
-        Some(self.fx.request_feature(ctx, command))
-    }
-
-    /// Starts a turn of this thread with `message` (Retry, Rewrite): the thread must be idle,
-    /// which the feature asks (`view.busy()`); the message comes back when a start was already
-    /// said in this step or this process does not write the thread. The next feature in the
-    /// list sees the thread busy.
-    pub fn start_turn(&mut self, message: UserMessage) -> Result<Ticket, UserMessage> {
-        if !self.view.has_writer() {
-            return Err(message);
-        }
-        let ticket = self.fx.start_turn(message)?;
-        self.view.start_said = true;
-        Ok(ticket)
-    }
-
-    /// Interrupts the thread's running turn (none: nothing runs, or this process does not write
-    /// the thread). True when an interrupt was said.
-    pub fn interrupt(&mut self) -> bool {
-        if !self.view.has_writer() {
-            return false;
-        }
-        let Some(turn) = self.view.core().running_turn().cloned() else {
-            return false;
-        };
-        self.fx.interrupt_turn(turn);
-        true
     }
 }

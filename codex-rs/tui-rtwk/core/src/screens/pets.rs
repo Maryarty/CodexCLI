@@ -1,24 +1,10 @@
-//! `pets` (S24, pets overlay): the core half of the screen's directory. The model
-//! part, its events and intents, its RPCs and their protocol wiring live here,
-//! with no rtwk; the view half is `src/sheets/pets/` in the UI crate. Nothing
-//! outside these two directories (bar their test files) needs an edit when it
-//! grows.
+//! The pets' vocabulary, with no rtwk: the picker's rows and preview, the ambient pet's clips, and
+//! the asks the host answers (`AssetAsk`/`AssetDone`). The state is the feature's
+//! (`features/pets`); the view is `src/sheets/pets/`. A plain module: pets has no screen model of its
+//! own, so it is no entry of `screen_list!`.
 
 use std::sync::Arc;
 use std::time::Duration;
-
-use codex_app_server_protocol::ClientRequest;
-use codex_app_server_protocol::RequestId;
-
-use crate::app::AppFx;
-use crate::ids::ThreadId;
-use crate::rpc::RpcError;
-use crate::screens::Kind;
-use crate::threads::ThreadFx;
-
-pub const NAME: &str = "pets";
-pub const ID: &str = "S24";
-pub const KIND: Kind = Kind::Sheet;
 
 /// The pet that means "no pet" (`pets::DISABLED_PET_ID`).
 pub const DISABLED: &str = "disabled";
@@ -42,7 +28,6 @@ pub struct Pet {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Preview {
     Loading,
-    Ready,
     Image(crate::app::effects::ImagePreview),
     Disabled,
     Failed(String),
@@ -234,149 +219,4 @@ impl Picker {
             current == pet.selector || pet.legacy_selector.as_deref() == Some(current)
         })
     }
-
-    /// Asks for the preview of a pet (`on_selection_changed`): its selector, if the preview
-    /// shown is another one.
-    fn load_preview(&mut self, selector: &str) -> Option<String> {
-        if self.preview.as_ref().map(|(shown, _)| shown.as_str()) == Some(selector) {
-            return None;
-        }
-        self.preview = Some((selector.to_owned(), Preview::Loading));
-        Some(selector.to_owned())
-    }
-}
-
-/// The app-scoped model state of this screen, changed only by `apply`.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Model {
-    /// The pets the host listed (the picker's data, not whether a picker is up).
-    pub catalog: Option<Picker>,
-    /// `PetPreviewRequested`, in order.
-    pub previews: Vec<String>,
-}
-
-/// The events of this screen (backend results, tickets); a variant of the
-/// root `ScreenEv`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Ev {
-    /// The host listed the pets (and the configured one).
-    Listed(Picker),
-    /// The preview of a pet finished loading.
-    PreviewReady(String),
-}
-
-/// The intents of this screen; a variant of the root `ScreenIntent`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Intent {
-    /// The picker wants the preview of the pet with this selector.
-    LoadPreview(String),
-    /// The picker was left, or a pet was picked (the pick itself is `settings::Edit::PetSelected`,
-    /// a write of `tui.pet`): the preview is not wanted any more.
-    ReleasePreview,
-}
-
-pub fn apply(model: &mut Model, ev: Ev, fx: &mut AppFx) {
-    let _ = fx;
-    match ev {
-        Ev::Listed(mut picker) => {
-            picker.preview = None;
-            model.catalog = Some(picker);
-        }
-        Ev::PreviewReady(selector) => {
-            if let Some(picker) = &mut model.catalog
-                && let Some((shown, state)) = &mut picker.preview
-                && *shown == selector
-            {
-                *state = Preview::Ready;
-            }
-        }
-    }
-}
-
-pub fn apply_intent(model: &mut Model, intent: Intent, fx: &mut AppFx) {
-    let _ = fx;
-    match intent {
-        Intent::LoadPreview(selector) => {
-            if let Some(picker) = &mut model.catalog
-                && let Some(selector) = picker.load_preview(&selector)
-            {
-                model.previews.push(selector);
-            }
-        }
-        Intent::ReleasePreview => {
-            if let Some(picker) = &mut model.catalog {
-                picker.preview = None;
-            }
-        }
-    }
-}
-
-/// Per-thread state of this screen: a part of every `ThreadModel`, changed
-/// only by `apply_thread` and `apply_reply`.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ThreadPart {}
-
-/// An event of one thread for this screen; a variant of `ThreadEv::Screen`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ThreadEv {}
-
-/// The RPCs of this screen: requested with `ThreadFx::request`, which stamps
-/// the thread and the ticket; the shell sends them through `wire`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Command {}
-
-/// The replies of those RPCs, decoded by `decode`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Reply {}
-
-/// What an outgoing RPC of this screen was for, kept with its ticket.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Ctx {}
-
-pub fn apply_thread(part: &mut ThreadPart, ev: ThreadEv, fx: &mut ThreadFx<'_>) {
-    let _ = (part, fx);
-    match ev {}
-}
-
-pub fn apply_reply(
-    part: &mut ThreadPart,
-    ctx: Ctx,
-    result: Result<Reply, RpcError>,
-    fx: &mut ThreadFx<'_>,
-) {
-    let _ = (part, result, fx);
-    match ctx {}
-}
-
-/// The wire request of `command` for `thread`.
-pub fn wire(command: &Command, thread: &ThreadId, id: RequestId) -> ClientRequest {
-    let _ = (thread, id);
-    match *command {}
-}
-
-/// The reply `result` (the JSON result of the request) is for `command`.
-pub fn decode(command: &Command, result: serde_json::Value) -> Result<Reply, RpcError> {
-    let _ = result;
-    match *command {}
-}
-
-/// The seed form of this screen's events: `{"kind":"picker","current":..,
-/// "pets":[{"selector":..,"name":..,"description":..,"legacy_selector":..}]}`
-/// (the built-in and custom pets; the disable row is the picker's own).
-#[derive(Clone, Debug, serde::Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-enum SeedEv {
-    Picker {
-        #[serde(default)]
-        current: Option<String>,
-        pets: Vec<Pet>,
-    },
-}
-
-/// A script's `screen` step for this directory.
-pub fn seed(value: serde_json::Value) -> Result<Ev, crate::screens::SeedError> {
-    let seed: SeedEv = serde_json::from_value(value)
-        .map_err(|err| crate::screens::SeedError::Bad(err.to_string()))?;
-    let SeedEv::Picker { current, pets } = seed;
-    Ok(Ev::Listed(Picker::build(current.as_deref(), pets)))
 }

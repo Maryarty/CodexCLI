@@ -45,14 +45,6 @@ fn typing_filters_the_list() {
     assert!(!screen.contains("Fireball"), "{screen}");
 }
 
-#[test]
-fn enter_picks_the_pet_and_closes() {
-    let mut h = open("picker");
-    h.press("enter");
-    h.t.pump_for(ms(800));
-    assert!(!h.t.screen().contains("Select Pet"), "{}", h.t.screen());
-}
-
 /// `/pets` through the real opener with the local host's capabilities answered by the fake.
 fn pets_command(h: &mut Harness, configured: Option<&str>) {
     let pet = |selector: &str, name: &str| Pet {

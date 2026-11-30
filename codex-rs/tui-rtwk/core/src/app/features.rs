@@ -8,8 +8,7 @@ use std::rc::Rc;
 use super::effects::{self, Done};
 use super::{AppCtx, AppFx, CodexApp, Command, Now, Wake, apply_thread, session_note};
 use crate::features::{
-    self, AppCx, AppView, FeatureCtx, FeatureFact, FeatureIntent, FeatureThreadIntent,
-    InterestStep, Scope,
+    self, AppCx, AppView, FeatureCtx, FeatureFact, FeatureIntent, InterestStep, Scope,
 };
 use crate::features::{ChatFacts, Connection, FeatureStates, Out, Refusal};
 use crate::ids::{BackendId, ThreadId};
@@ -112,31 +111,16 @@ pub(super) fn clock(app: &mut CodexApp, now: Now, fx: &mut AppFx) {
     for due in features::wakes_due(&app.features, now) {
         intent(app, due, fx);
     }
-    let woken: Vec<_> = app
-        .threads
-        .iter()
-        .map(|(id, model)| (id.clone(), model.wakes_due(now)))
-        .filter(|(_, due)| !due.is_empty())
-        .collect();
-    for (thread, due) in woken {
-        for due in due {
-            apply_thread(app, &thread, ThreadEv::FeatureIntent(due), fx);
-        }
-    }
 }
 
-/// The nearest moment anything of the app wants the clock told: a feature's `wake_at`, a thread's
-/// features' `thread_wake_at`, a screen that words ages (`agents::wake_at`) or reads on a timer
-/// (`chat::wake_at`).
+/// The nearest moment anything of the app wants the clock told: a feature's `wake_at`, a screen
+/// that words ages (`agents::wake_at`) or reads on a timer (`chat::wake_at`).
 pub(super) fn wake(app: &CodexApp) -> Option<Wake> {
     let nearest = |next: Option<Now>, at: Option<Now>| match (next, at) {
         (Some(next), Some(at)) => Some(next.min(at)),
         (next, at) => next.or(at),
     };
     let mut next = features::next_wake(&app.features);
-    for (_, model) in app.threads.iter() {
-        next = nearest(next, model.next_wake());
-    }
     next = nearest(
         next,
         crate::screens::agents::wake_at(&app.screens.agents, app.now),
@@ -242,11 +226,8 @@ fn carry(app: &mut CodexApp, out: Out, fx: &mut AppFx) {
         Out::Verb(verb) => super::verbs::carry(app, verb, fx),
         Out::End => fx.ends = true,
         Out::Settled { thread } => {
-            let intent = FeatureThreadIntent::Settled;
-            apply_thread(app, &thread, ThreadEv::FeatureIntent(intent), fx);
-            // The queue is still the thread's own (`threads.rs`), no feature's `on_settled`:
-            // what waited for the settled thing goes on (`maybe_send_next_queued_input`). It
-            // runs after the features' hooks, as its own event, so it sees a turn they started.
+            // The queue is the thread's own (`threads.rs`): what waited for the settled thing
+            // goes on (`maybe_send_next_queued_input`).
             let resume =
                 ThreadEv::ScreenIntent(ScreenThreadIntent::Chat(chat::ThreadIntent::QueueResume));
             apply_thread(app, &thread, resume, fx);
@@ -733,13 +714,6 @@ pub(super) fn fault_words(app: &CodexApp, thread: &ThreadId, message: &str) -> O
 /// The feature that asked for a structured turn still wants it (`Feature::structured_wanted`).
 pub(super) fn structured_wanted(app: &CodexApp, ctx: &FeatureCtx) -> bool {
     features::structured_wanted(&app.features, ctx, &view(app))
-}
-
-/// A user message of `thread` completed while it had no name: every feature's `on_user_message`.
-pub(super) fn on_user_message(app: &mut CodexApp, thread: &ThreadId, text: &str, fx: &mut AppFx) {
-    run(app, fx, |states, cx| {
-        features::on_user_message(states, thread, text, cx)
-    });
 }
 
 /// The thread in use is `thread`: every feature's `on_shown`, in list order.

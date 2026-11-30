@@ -3,7 +3,7 @@
 //! line of a list, never an arm of a hub's match. Each list has a registration test (its files
 //! exist and have the shape the list's generator needs, no file is left out), each hub a
 //! ratchet (no arm of a registry's kind in the hub, its line count only falls), and the
-//! `FeatureView` doors (`cell`, `slot`, `actions`) that a feature takes instead of a hub edit are
+//! `FeatureView` doors (`cell`, `actions`) that a feature takes instead of a hub edit are
 //! checked to stay.
 //!
 //! The sources are read as text and never run; the macros are parsed with the lines' own shape
@@ -531,18 +531,16 @@ fn transcript_mod_keeps_no_mode() {
 }
 
 // ---------------------------------------------------------------------------------------------
-// The doors of a feature: `FeatureView::cell`, `slot`, `actions`
+// The doors of a feature: `FeatureView::cell`, `actions`
 
 #[test]
-fn feature_view_has_the_cell_slot_and_actions_doors() {
+fn feature_view_has_the_cell_and_actions_doors() {
     let text = read("src/features/mod.rs");
     let mut fails = Vec::new();
     for needle in [
         "fn cell(_note: &Self::Note) -> Option<AnyWidget>",
-        "fn slot<S: 'static>(",
         "fn actions() -> Vec<FeatureAction>",
         "feature_list!(view_cells);",
-        "feature_list!(view_slots);",
         "feature_list!(view_actions);",
         "pub fn run_action(",
     ] {

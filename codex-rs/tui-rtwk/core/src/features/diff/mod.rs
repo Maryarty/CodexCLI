@@ -9,7 +9,7 @@
 //! an answer for a directory the session has left is dropped (oracle `AppEvent::DiffResult(cwd,
 //! text)`: a reply for another directory is dropped).
 
-use super::{AppCx, Never, Scope};
+use super::{AppCx, Never, Scope, Slash};
 use crate::app::effects::{Ask, Done};
 use crate::commands::SlashCommand;
 use crate::screens::transcript::diff::{Failure, Report};
@@ -17,17 +17,6 @@ use crate::threads::Tone;
 
 /// The marker type of the feature.
 pub struct Diff;
-
-/// What `/diff` names (`FeatureTarget`): the UI half answers it with `Intent::Run`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Sheet;
-
-/// What the user asks of `/diff`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Intent {
-    /// The diff of the session's directory is computed and shown.
-    Run,
-}
 
 /// The diffs asked for: the stamp of the newest (a record by its domain key).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -80,15 +69,14 @@ pub fn document(result: Result<Report, Failure>) -> (String, Option<PagerNote>) 
 feature! {
     impl Feature for Diff {
         const NAME: &'static str = "diff";
-        const OPENS: Option<(SlashCommand, Sheet)> = Some((SlashCommand::Diff, Sheet));
+        const RUNS: &'static [SlashCommand] = &[SlashCommand::Diff];
         type State = State;
-        type Target = Sheet;
-        type Intent = Intent;
         type Ctx = Ctx;
         type Wish = Wish;
         {
-            fn intent(state: &mut State, intent: Intent, cx: &mut AppCx<'_>) {
-                let Intent::Run = intent;
+            /// `/diff`: the diff of the session's directory is computed by the host and shown. A
+            /// verb, no sheet: the queue goes on past it, as the oracle's does.
+            fn slash(state: &mut State, _slash: Slash, cx: &mut AppCx<'_>) {
                 state.stamp += 1;
                 let view = cx.view();
                 let cwd = view.working_directory(view.active());

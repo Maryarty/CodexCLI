@@ -46,7 +46,6 @@ use std::rc::Rc;
 use codex_app_server_protocol::ErrorNotification;
 use codex_app_server_protocol::ServerNotification;
 use codex_app_server_protocol::ServerRequest;
-use codex_app_server_protocol::ThreadItemPayload;
 
 use crate::features::AppFacts;
 use crate::ids::BackendId;
@@ -560,7 +559,7 @@ pub enum Command {
         thread: ThreadId,
         command: ScreenCommand,
     },
-    /// An RPC of a feature slice (`AppCx::ask`, `ThreadCx::request`): `thread` is empty for
+    /// An RPC of a feature slice (`AppCx::ask`): `thread` is empty for
     /// an ask about the app.
     #[non_exhaustive]
     Feature {
@@ -2375,14 +2374,9 @@ fn apply_event(
                 };
                 if attached {
                     let reverted = matches!(ev, ThreadEv::Reverted);
-                    // a user message of a thread with no name (`automatic_title_user_message`)
-                    let unnamed = unnamed_request(app, &thread, &notification);
                     apply_thread(app, &thread, ev, fx);
                     if let Some(permissions) = permissions {
                         select::record_permission_settings(app, &thread, permissions, fx);
-                    }
-                    if let Some(text) = unnamed {
-                        features::on_user_message(app, &thread, &text, fx);
                     }
                     if reverted {
                         // the retained turns are the server's: read them again
@@ -3878,27 +3872,6 @@ fn reworded(app: &CodexApp, thread: &ThreadId, ev: ThreadEv) -> ThreadEv {
         turn,
         fault: threads::Fault::Message(message),
     }
-}
-
-/// What the user asked, when `notification` completes a user message of `thread` that has no
-/// name yet and says something.
-fn unnamed_request(
-    app: &CodexApp,
-    thread: &ThreadId,
-    notification: &ServerNotification,
-) -> Option<String> {
-    let ServerNotification::ItemCompleted(done) = notification else {
-        return None;
-    };
-    let ThreadItemPayload::UserMessage { content, .. } = &done.item.payload else {
-        return None;
-    };
-    let unnamed = app
-        .threads
-        .get(thread)
-        .is_some_and(|model| model.name().is_none());
-    let text = threads::request_text(content);
-    (unnamed && !text.trim().is_empty()).then_some(text)
 }
 
 fn install_rates(app: &mut CodexApp, backend: BackendId, limits: status::RateLimits) {

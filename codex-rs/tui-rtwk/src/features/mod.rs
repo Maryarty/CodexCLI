@@ -12,14 +12,12 @@
 //! The generic places call in: `Strings::note` words a `NoteKey::Feature` through `note_words`,
 //! the transcript draws it as the feature's own `cell` when words are not enough, the presenter
 //! shows a wish through `shown`, the session page opens a feature's own sheet
-//! (`Target::Feature`) through `open`, the settings dialogs through `settings::open`, binds the keys a feature owns (`actions`) and the surfaces
-//! that have room for a line of a feature's (`Slot`) ask `slot`.
+//! (`Target::Feature`) through `open`, the settings dialogs through `settings::open`, and binds the keys a feature owns (`actions`).
 
 use std::rc::Rc;
 
 use rtwk::overlay::DialogOptions;
 use rtwk::provider::read;
-use rtwk::style::Span;
 use rtwk::{AnyWidget, Cx};
 
 use codex_tui_core::app::Intent;
@@ -59,25 +57,6 @@ pub struct Shown {
     /// The sheet that opens for the wish when none is open for its scope.
     pub open: Rc<dyn Fn() -> AnyWidget>,
     pub options: DialogOptions,
-}
-
-/// A surface that has room for a line of a feature's, besides what the surface itself shows
-/// (pillar 25): a feature adds the line from its own file (`FeatureView::slot`) and the surface
-/// asks `slots`, so neither names a feature.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Slot {
-    /// A line of the chat's footer (a state of a feature the user should keep in view).
-    FooterLine,
-    /// A line of the usage notice (the rate-limit and credit hints under the composer).
-    UsageNotice,
-    /// A line of the header of a compaction (what the cell of `ContextCompacted` says first).
-    CompactionHeader,
-}
-
-/// The line a feature adds to a [`Slot`]: styled words, the surface lays them out.
-#[derive(Clone, Debug, PartialEq)]
-pub struct SlotLine {
-    pub spans: Vec<Span>,
 }
 
 /// A key a feature owns (`Ctrl+G` of the external editor): the keymap action whose keys do it and
@@ -161,11 +140,6 @@ pub trait FeatureView: Feature {
         None
     }
 
-    /// What the feature adds to a surface's slot, read from the app through `cx`. None: nothing.
-    fn slot<S: 'static>(_slot: Slot, _cx: &mut Cx<'_, S>) -> Option<SlotLine> {
-        None
-    }
-
     /// A text the feature hands the composer of `thread` (the external editor's edit): numbered,
     /// read from the app through `cx`. None: nothing waits.
     fn handed<S: 'static>(_thread: &ThreadId, _cx: &mut Cx<'_, S>) -> Option<(u64, String)> {
@@ -238,13 +212,6 @@ pub fn open_settings<S: 'static>(cx: &mut Cx<'_, S>, command: SlashCommand, args
             opens
         },
     );
-}
-
-/// Enter on a pet of the `/pets` picker: `[tui].pet` is written (the settings own the config
-/// writes, and the words of a refusal; `Edit::PetSelected`).
-pub fn pick_pet<S: 'static>(cx: &mut Cx<'_, S>, selector: String) {
-    use codex_tui_core::features::settings::{Edit, Intent};
-    verb(cx, Intent::Request(Edit::PetSelected(selector)));
 }
 
 /// "Don't remind me again" of the rate limit prompt: `notice.hide_rate_limit_model_nudge` is
@@ -536,19 +503,6 @@ macro_rules! view_cells {
     };
 }
 
-macro_rules! view_slots {
-    ($($name:ident => $variant:ident;)*) => {
-        /// The lines the features add to `slot`, in list order.
-        #[allow(unused_variables)]
-        pub fn slots<S: 'static>(slot: Slot, cx: &mut Cx<'_, S>) -> Vec<SlotLine> {
-            [$(<codex_tui_core::features::$name::$variant as FeatureView>::slot(slot, cx),)*]
-                .into_iter()
-                .flatten()
-                .collect()
-        }
-    };
-}
-
 macro_rules! view_handed {
     ($($name:ident => $variant:ident;)*) => {
         /// The text a feature hands the composer of `thread`, the first in list order.
@@ -622,7 +576,6 @@ feature_list!(view_wishes);
 feature_list!(view_debug);
 sheet_list!(view_open);
 feature_list!(view_cells);
-feature_list!(view_slots);
 feature_list!(view_handed);
 feature_list!(view_actions);
 feature_list!(view_keys);

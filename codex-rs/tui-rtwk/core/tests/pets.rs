@@ -1,30 +1,27 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-//! State tests of S24 (the `/pets` picker): `pets/picker.rs` tests. The pick is a write of the
-//! config, `settings::Edit::PetSelected`: its tests are in `settings.rs`.
+//! State tests of S24 (the `/pets` picker): `pets/picker.rs` tests. The debug menu's pickers are
+//! listed by the pets feature's `fact` step (`Visit::SEEDED`); the live flow is `mod live`.
 
 use codex_tui_core::app::{AppEv, Intent};
+use codex_tui_core::features::pets::{Intent as PetIntent, Phase, Visit};
 use codex_tui_core::fixtures::sandbox::Sandbox;
-use codex_tui_core::screens::ScreenIntent;
-use codex_tui_core::screens::pets::{DISABLED, Intent as PetsIntent, Picker, Preview};
+use codex_tui_core::screens::pets::{DISABLED, Picker, Preview};
 use pretty_assertions::assert_eq;
 
 const PLAIN: &str = include_str!("../../src/sheets/pets/fixtures/picker.jsonl");
 const CUSTOM: &str = include_str!("../../src/sheets/pets/fixtures/picker_custom.jsonl");
 const DISABLED_FIXTURE: &str = include_str!("../../src/sheets/pets/fixtures/picker_disabled.jsonl");
 
-fn send(sandbox: &mut Sandbox, intent: PetsIntent) {
-    sandbox.send(AppEv::Intent(Intent::Screen(ScreenIntent::Pets(intent))));
+fn send(sandbox: &mut Sandbox, intent: PetIntent) {
+    sandbox.send(AppEv::Intent(Intent::Feature(intent.into())));
 }
 
 fn picker(sandbox: &Sandbox) -> Picker {
-    sandbox
-        .app()
-        .screens()
-        .pets
-        .catalog
-        .clone()
-        .expect("the picker is open")
+    let Some(Phase::Ready(picker)) = sandbox.app().features().pets.phase(Visit::SEEDED) else {
+        panic!("the picker is listed");
+    };
+    picker.clone()
 }
 
 fn selectors(picker: &Picker) -> Vec<&str> {
@@ -88,54 +85,23 @@ fn a_custom_pet_is_current_through_its_legacy_selector() {
 }
 
 #[test]
-fn the_preview_of_a_row_is_requested_once_until_another_row_is_asked_for() {
+fn the_listed_picker_previews_the_row_the_sheet_asks_for_and_leaving_retires_it() {
     let mut sandbox = Sandbox::play(PLAIN).expect("plays");
     // Listing the pets asks for nothing: the sheet asks for the row it opens on.
-    assert!(sandbox.app().screens().pets.previews.is_empty());
-    send(&mut sandbox, PetsIntent::LoadPreview("codex".into()));
-    assert_eq!(sandbox.app().screens().pets.previews, vec!["codex"]);
+    assert_eq!(picker(&sandbox).preview, None);
+    send(
+        &mut sandbox,
+        PetIntent::ReadPreview {
+            visit: Visit::SEEDED,
+            selector: Some("codex".into()),
+        },
+    );
     assert_eq!(
         picker(&sandbox).preview,
         Some(("codex".to_string(), Preview::Loading))
     );
-    // The cursor is the widget's: it asks for the preview of the row it is on.
-    send(&mut sandbox, PetsIntent::LoadPreview("dewey".into()));
-    assert_eq!(
-        sandbox.app().screens().pets.previews,
-        vec!["codex", "dewey"]
-    );
-    send(&mut sandbox, PetsIntent::LoadPreview("dewey".into()));
-    assert_eq!(
-        sandbox.app().screens().pets.previews,
-        vec!["codex", "dewey"]
-    );
-    send(&mut sandbox, PetsIntent::LoadPreview("bsod".into()));
-    assert_eq!(
-        sandbox.app().screens().pets.previews,
-        vec!["codex", "dewey", "bsod"]
-    );
-}
-
-#[test]
-fn the_preview_becomes_ready_only_for_the_row_it_was_asked_for() {
-    use codex_tui_core::screens::ScreenEv;
-    use codex_tui_core::screens::pets::Ev;
-    let mut sandbox = Sandbox::play(PLAIN).expect("plays");
-    send(&mut sandbox, PetsIntent::LoadPreview("dewey".into()));
-    sandbox.send(AppEv::Screen(ScreenEv::Pets(Ev::PreviewReady(
-        "codex".into(),
-    ))));
-    assert_eq!(
-        picker(&sandbox).preview,
-        Some(("dewey".to_string(), Preview::Loading))
-    );
-    sandbox.send(AppEv::Screen(ScreenEv::Pets(Ev::PreviewReady(
-        "dewey".into(),
-    ))));
-    assert_eq!(
-        picker(&sandbox).preview,
-        Some(("dewey".to_string(), Preview::Ready))
-    );
+    send(&mut sandbox, PetIntent::RetirePreview(Visit::SEEDED));
+    assert!(sandbox.app().features().pets.phase(Visit::SEEDED).is_none());
 }
 
 mod live {
@@ -511,21 +477,6 @@ fn typing_filters_the_pets_and_the_disable_row_answers_to_its_words() {
 }
 
 #[test]
-fn leaving_the_picker_releases_its_preview_without_a_choice() {
-    // Esc clears a typed search first and closes the sheet: those are the widget's; the
-    // model hears only that the preview is not wanted.
-    let mut sandbox = Sandbox::play(PLAIN).expect("plays");
-    send(&mut sandbox, PetsIntent::LoadPreview("codex".into()));
-    send(&mut sandbox, PetsIntent::ReleasePreview);
-    assert_eq!(picker(&sandbox).preview, None);
-    send(&mut sandbox, PetsIntent::LoadPreview("codex".into()));
-    assert_eq!(
-        sandbox.app().screens().pets.previews,
-        vec!["codex", "codex"]
-    );
-}
-
-#[test]
 fn bad_seeds_are_refused() {
-    assert!(Sandbox::play(r#"{"step":"screen","dir":"pets","ev":{"kind":"nope"}}"#).is_err());
+    assert!(Sandbox::play(r#"{"step":"fact","feature":"pets","fact":{"kind":"nope"}}"#).is_err());
 }

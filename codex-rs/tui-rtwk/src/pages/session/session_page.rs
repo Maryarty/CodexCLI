@@ -8,7 +8,7 @@
 //! `session/`, a child module of this one (it sees the state's fields) that holds its code and
 //! nothing of the state's shape. A package that changes a concern edits its file, not this one:
 //!
-//! - `frame`    what one build reads (providers, thread, drawn slice) and `tell`
+//! - `frame`    what one build reads (providers, thread, drawn slice), the control's chord leaf
 //! - `input`    the composer node's key handler, the focus's bindings, the footer's hints
 //! - `reader`   the transcript's pane, the selection's and browsing's keys
 //! - `slot`     what stands where the composer is (composer, fork wait, locks) and its footer
@@ -113,16 +113,15 @@ impl PartialEq for Chat {
 /// What the page keeps beside its widgets (ids and flags only, R14): the model's one-shots reach it
 /// as [`Edge`]s from the listener in its tree (`widgets/directives.rs`).
 pub struct ChatState {
-    /// The handler the listener tells the page's edges on, made once so the listener's widget
-    /// stays equal across the page's rebuilds.
+    /// The handler the page's edges arrive on, made once so the listener's widget stays equal.
     edges: Option<Handler<Edge>>,
     /// The editor of the model's questions: open or not, and its drafts.
     asking: Rc<questions::Asking>,
     /// A queued command opened a sheet: the queue goes on when the page is in front again.
     resume: bool,
-    /// The read-only thread this page asked to fork and heard no answer of
-    /// (the oracle's `fork_in_progress`): its notice gives way to "Forking
-    /// conversation…" and the keys wait. A failed fork ends it.
+    /// The read-only thread this page asked to fork and heard no answer of (the oracle's
+    /// `fork_in_progress`): its notice gives way to "Forking conversation…", the keys wait. A failed
+    /// fork ends it.
     forking: Option<Forking>,
     /// The shortcut overlay is expanded above the composer (the oracle's
     /// `FooterMode::ShortcutOverlay`).
@@ -141,17 +140,14 @@ pub struct ChatState {
     /// The composer's focus node: the page sees `?` and `←` before the field
     /// does (`FocusNode::on_key_event`, the primary focus gets a key first).
     node: FocusNode,
-    /// The backend control is visible, so its chord (`change_host`, `Ctrl+X
-    /// b`) is live; read by the key handler.
+    /// The backend control shows: its chord (`change_host`, `Ctrl+X b`) is live (`ControlChord`).
     control: Rc<Cell<bool>>,
     /// The backend banner and the page: what it shows, and its rows' cursor.
     banner: BannerGate,
     /// A turn runs and the shortcut overlay is open: the banner's keys wait
-    /// (`handle_inline_banner_key`); written by the build, read by the key
-    /// handler.
+    /// (`handle_inline_banner_key`); written by the build, read by the key handler.
     banner_blocked: Rc<Cell<BannerBlocked>>,
-    /// The keymap the build last saw, for the key handler (it reads the keys of the actions it
-    /// serves from it); written by the build.
+    /// The keymap the key handler reads its actions' keys from; told by `did_change_dependencies`.
     keymap: Rc<RefCell<Rc<Keymap>>>,
     /// The composer of the thread the chat shows now (the page outlives a
     /// switch of thread; lifecycle updates keep the key handler current).
@@ -268,6 +264,10 @@ impl State for ChatState {
     fn init_state(&mut self, w: &Chat, cx: &mut Cx<'_, Self>) {
         self.edges = Some(cx.map(ChatMsg::Edge));
         input::install(self, w.presentation != Presentation::Solo, cx);
+    }
+
+    fn did_change_dependencies(&mut self, _: &Chat, cx: &mut Cx<'_, Self>) {
+        *self.keymap.borrow_mut() = crate::keymap::keymap(cx);
     }
 
     fn did_update_widget(&mut self, old: &Chat, w: &Chat, cx: &mut Cx<'_, Self>) {

@@ -13,8 +13,11 @@
 //! gets a dot) and puts the dots over it, so what is written there never
 //! needs to know of them. The frames are a pure function of the elapsed time
 //! (`stars`), checked by the unit tests below against the oracle's hash.
+//!
+//! `build` paints what `judge` last found; `judge` runs where Flutter's controller would be
+//! told (`init_state`, `did_change_dependencies`, `did_update_widget`, a message of the
+//! controllers it listens to, the tick), so a rebuild without news changes nothing.
 
-use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -178,8 +181,13 @@ pub enum Msg {
 
 #[derive(Default)]
 pub struct SparkleState {
-    timer: RefCell<Option<Timer>>,
+    timer: Option<Timer>,
     listening: Option<Listening>,
+    /// The terminal's foreground, the dots' colour (none: it told none and no dot shows).
+    foreground: Option<Rgb>,
+    /// How long the dots have run as the last `judge` found them, or none while they are not on show:
+    /// what `build` paints.
+    shown: Option<Duration>,
 }
 
 /// The controllers whose changes the widget asks again for.
@@ -236,19 +244,18 @@ impl SparkleState {
         }
     }
 
-    fn cancel_timer(&self) {
-        if let Some(timer) = self.timer.borrow_mut().take() {
+    fn cancel_timer(&mut self) {
+        if let Some(timer) = self.timer.take() {
             timer.cancel();
         }
     }
 
     /// The frame is due `after` from now, unless one is already asked for.
-    fn schedule(&self, after: Duration, due: Handler<()>, binding: &AppBinding) {
-        let mut timer = self.timer.borrow_mut();
-        if timer.as_ref().is_some_and(Timer::is_active) {
+    fn schedule(&mut self, after: Duration, due: Handler<()>, binding: &AppBinding) {
+        if self.timer.as_ref().is_some_and(Timer::is_active) {
             return;
         }
-        *timer = Some(binding.start_timer(after, due));
+        self.timer = Some(binding.start_timer(after, due));
     }
 }
 
@@ -269,10 +276,27 @@ impl State for SparkleState {
         self.listen(w, cx);
     }
 
+    // after `init_state` and whenever the terminal's colour changes: the dots' colour is read
+    // here, and the show is judged with it
+    fn did_change_dependencies(&mut self, w: &Sparkle, cx: &mut Cx<'_, Self>) {
+        self.foreground = Colors::of(cx).fg;
+        self.judge(w, cx);
+    }
+
     fn did_update_widget(&mut self, old: &Sparkle, w: &Sparkle, cx: &mut Cx<'_, Self>) {
         w.ui.sparkle.know(w.flags, w.tiers.clone(), w.shell);
-        if !Rc::ptr_eq(&old.ui, &w.ui) || old.focus != w.focus {
+        let elsewhere = !Rc::ptr_eq(&old.ui, &w.ui) || old.focus != w.focus;
+        if elsewhere {
             self.listen(w, cx);
+        }
+        // what the show follows of the widget moved: a rebuild of the page with the same news
+        // judges nothing and moves no dot
+        if elsewhere
+            || (old.eligible, old.hidden, old.shell) != (w.eligible, w.hidden, w.shell)
+            || old.flags != w.flags
+            || old.tiers != w.tiers
+        {
+            self.judge(w, cx);
         }
     }
 
@@ -281,35 +305,46 @@ impl State for SparkleState {
         self.cancel_timer();
     }
 
-    fn update(&mut self, msg: Msg, _w: &Sparkle, _cx: &mut Cx<'_, Self>) -> Rebuild {
+    fn update(&mut self, msg: Msg, w: &Sparkle, cx: &mut Cx<'_, Self>) -> Rebuild {
         if matches!(msg, Msg::Tick) {
             // the timer that brought it is spent
-            self.timer.borrow_mut().take();
+            self.timer = None;
         }
+        self.judge(w, cx);
         Rebuild::Yes
     }
 
     fn build(&self, w: &Sparkle, cx: &mut Cx<'_, Self>) -> AnyWidget {
         let mut paint = CustomPaint::new();
-        if let Some(star) = self.verdict(w, cx) {
-            paint = paint.foreground_painter(star);
+        if let (Some(elapsed), Some(foreground)) = (self.shown, self.foreground) {
+            paint = paint.foreground_painter(StarPaint {
+                elapsed,
+                foreground,
+                protected: i32::try_from(segmenter_of(cx).width(w.placeholder)).unwrap_or(i32::MAX),
+            });
         }
         paint.child(w.child.clone()).into()
     }
 }
 
 impl SparkleState {
-    /// What the frame shows (`render_sparkle_at`): the dots of the time since
-    /// they were first due, or nothing; the next frame is asked for while
-    /// they are due.
-    fn verdict(&self, w: &Sparkle, cx: &mut Cx<'_, Self>) -> Option<StarPaint> {
+    /// What the frame shows (`render_sparkle_at`), judged when something it follows moved (the
+    /// widget, the draft, the focus, the terminal's colour, the clock's tick): the dots of the
+    /// time since they were first due, or nothing; the next frame is asked for while they are
+    /// due. `build` only paints the verdict.
+    fn judge(&mut self, w: &Sparkle, cx: &mut Cx<'_, Self>) {
         let sparkle = &w.ui.sparkle;
-        let composer = &w.ui.composer;
         let draft = &w.ui.draft;
         sparkle.offer(w.eligible);
-        let text = composer.text();
+        let text = w.ui.composer.text();
         let empty = text.is_empty() && !draft.shell();
         sparkle.settle(&text, empty, draft.searching());
+        self.shown = self.due(w, cx, empty);
+    }
+
+    /// How long the dots have run, if they are on show now.
+    fn due(&mut self, w: &Sparkle, cx: &mut Cx<'_, Self>, empty: bool) -> Option<Duration> {
+        let sparkle = &w.ui.sparkle;
         let binding = AppBinding::maybe_of(cx)?;
         let now = binding.clock().now();
         let (since, elapsed) = match sparkle.phase() {
@@ -325,28 +360,23 @@ impl SparkleState {
             sparkle.stop_visible();
             return None;
         }
-        let colors = Colors::of(cx);
         if !w.focus.has_focus()
             || w.hidden
             || !empty
             || sparkle.draft() == Draft::Command
-            || draft.in_burst()
+            || w.ui.draft.in_burst()
         {
             self.cancel_timer();
             return None;
         }
         // a terminal that told no foreground colour shows nothing
-        let foreground = colors.fg?;
+        self.foreground?;
         if since.is_none() {
             sparkle.begin(now);
         }
         let due = cx.map(|()| Msg::Tick);
         self.schedule(FRAME_TICK.min(IDLE_TIMEOUT - elapsed), due, &binding);
-        Some(StarPaint {
-            elapsed,
-            foreground,
-            protected: i32::try_from(segmenter_of(cx).width(w.placeholder)).unwrap_or(i32::MAX),
-        })
+        Some(elapsed)
     }
 }
 

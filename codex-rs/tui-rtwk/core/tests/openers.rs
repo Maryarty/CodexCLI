@@ -3,7 +3,7 @@
 //! The openers of P3: `/presets`, `/daemon` and `/subagents` (oracle `slash_dispatch.rs`,
 //! `chatwidget/quick_dials.rs`, `app/daemon_menu.rs`, `app/session_lifecycle.rs`
 //! `open_agent_picker`). `/presets` is the select screen's gate (the menu itself is the
-//! composer's drawn state), `/daemon` is the feature slice `features::daemon` (`Target::Feature`,
+//! composer's drawn state), `/daemon` is the feature slice `features::daemon` (`Feature::RUNS`,
 //! facts from the host, verbs from the sheet, the menu pages as wishes), `/subagents` is the pure
 //! rows `select::agent_picker` derives for the UI's picker (a pick is `Intent::OpenThread`, ADR-003).
 //! The provider switch the model picker obeys (`select::Provider`) is covered by `select_live.rs`;
@@ -14,7 +14,7 @@ use std::collections::BTreeSet;
 use codex_app_server_protocol::Thread;
 use codex_tui_core::app::effects::{Ask, DaemonAsk, DaemonDone, Done};
 use codex_tui_core::app::{AppEv, AppFx, CodexApp, Command, Intent, apply_app};
-use codex_tui_core::commands::{DispatchCx, Outcome, Target, dispatch};
+use codex_tui_core::commands::{DispatchCx, Outcome, SessionIntent, Target, dispatch};
 use codex_tui_core::features::daemon::{
     Cli, Connection, Facts, Guidance, Menu, Reason, Row as DaemonRow, RowState, Source, State,
     Status, Step, Target as Server, Verb, Wish,
@@ -174,10 +174,16 @@ fn menus(app: &CodexApp) -> Vec<Menu> {
 }
 
 #[test]
-fn the_command_is_the_feature_that_opens_the_sheet() {
+fn the_command_is_a_verb_of_the_feature_and_opens_no_sheet() {
     let outcome = dispatch("/daemon", &DispatchCx::default());
     assert!(
-        matches!(&outcome, Outcome::Open(open) if matches!(open.target, Target::Feature(_))),
+        matches!(
+            &outcome,
+            Outcome::Session {
+                intent: SessionIntent::Feature { .. },
+                ..
+            }
+        ),
         "{outcome:?}"
     );
 }

@@ -1013,10 +1013,11 @@ fn usage_views_open_the_requested_summary_mode() {
 fn slash_mcp_requests_inventory_and_verbose_and_login() {
     assert_eq!(
         dispatch("/mcp", &cx()),
-        open(
-            Target::Feature(codex_tui_core::features::target_of(SlashCommand::Mcp).unwrap()),
+        session(
             SlashCommand::Mcp,
-            ""
+            SessionIntent::Feature {
+                args: String::new()
+            }
         )
     );
     assert_eq!(
@@ -1184,7 +1185,8 @@ fn every_screen_opening_command_names_its_target() {
     }
     // `Target::Pager` has no screen directory: the pager is the expanded mode of the
     // session transcript (chat-live), so the target opens nothing for now. `Target::Settings`
-    // has none either since settings became a feature slice (`features/settings`, ADR-012).
+    // has none either since settings became a feature slice (`features/settings`, ADR-012), nor
+    // `Target::Pets` since its duplicate screen went (r2-screens-dup: `features/pets` alone).
     for target in [
         Target::Resume,
         Target::Agents,
@@ -1192,7 +1194,6 @@ fn every_screen_opening_command_names_its_target() {
         Target::Usage,
         Target::Select,
         Target::Dialogs,
-        Target::Pets,
         Target::Voice,
         Target::Approvals,
         Target::Backtrack,

@@ -19,7 +19,7 @@ use std::collections::BTreeMap;
 
 use codex_app_server_protocol::{ClientRequest, RequestId};
 
-use super::{AppCx, Feature, Never, Slash};
+use super::{AppCx, Slash};
 use crate::commands::{CommandRule, DispatchCx, Notice, Outcome, SlashCommand, UsageKey, run};
 use crate::ids::ThreadId;
 use crate::rpc::RpcError;
@@ -29,23 +29,6 @@ pub use rpcs::{Command, Reply, server};
 
 /// The marker type of the feature.
 pub struct McpInventory;
-
-/// What `/mcp` names (`FeatureTarget`): the command runs the feature through its UI half's `open`,
-/// which says the verb below for the thread in use (no sheet is drawn).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Sheet;
-
-/// What the user asks of `/mcp`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Intent {
-    /// `/mcp` (`full: false`, the UI half's `open`) and `/mcp verbose` (`full: true`, `slash`),
-    /// typed in the thread `source` (none before the session has started: the app's own
-    /// servers).
-    Show {
-        source: Option<ThreadId>,
-        full: bool,
-    },
-}
 
 /// Which request an answer belongs to: the thread it was asked for and its generation (a later
 /// `/mcp` of the same thread replaces the earlier one).
@@ -196,106 +179,95 @@ fn arguments(command: SlashCommand, args: &str, cx: &DispatchCx) -> Outcome {
     Outcome::Notice(Notice::Usage(UsageKey::Mcp))
 }
 
-impl Feature for McpInventory {
-    const NAME: &'static str = "mcp_inventory";
-    const OPENS: Option<(SlashCommand, Sheet)> = Some((SlashCommand::Mcp, Sheet));
-    const RUNS: &'static [SlashCommand] = &[SlashCommand::Mcp];
-    const COMMAND_RULES: &'static [CommandRule] =
-        &[CommandRule::new(SlashCommand::Mcp).arguments(arguments)];
+feature! {
+    impl Feature for McpInventory {
+        const NAME: &'static str = "mcp_inventory";
+        const RUNS: &'static [SlashCommand] = &[SlashCommand::Mcp];
+        const COMMAND_RULES: &'static [CommandRule] =
+            &[CommandRule::new(SlashCommand::Mcp).arguments(arguments)];
+        type State = State;
+        type Command = Command;
+        type Reply = Reply;
+        type Ctx = Ctx;
+        type Note = Note;
+        {
+            /// `/mcp`: the summary; `/mcp verbose`: the inventory with the tools and resources,
+            /// typed in the thread `slash.source` (none before the session has started: the
+            /// app's own servers). Anything else is `arguments`' to answer, nothing is asked. A
+            /// verb, no sheet: the queue goes on past it, as the oracle's does. The thread is
+            /// asked about only when this process knows it (oracle
+            /// `mcp_inventory_request_thread_id`: the thread in use that is not closed).
+            fn slash(state: &mut State, slash: Slash, cx: &mut AppCx<'_>) {
+                let full = slash.args.eq_ignore_ascii_case("verbose");
+                if !full && !slash.args.is_empty() {
+                    return;
+                }
+                let thread = slash.source.filter(|id| cx.view().thread(id).is_some());
+                state.asked += 1;
+                let gen_ = state.asked;
+                state.asks.insert(
+                    key(&thread),
+                    Ask {
+                        gen_,
+                        full,
+                        servers: Vec::new(),
+                    },
+                );
+                ask(cx, &thread, gen_, full, None);
+            }
 
-    type State = State;
-    type ThreadPart = ();
-    type Target = Sheet;
-    type Intent = Intent;
-    type ThreadIntent = Never<Self>;
-    type Command = Command;
-    type Reply = Reply;
-    type Ctx = Ctx;
-    type Note = Note;
-    type Fact = Never<Self>;
-    type Wish = Never<Self>;
-    type Interest = Never<Self>;
-    type Event = Never<Self>;
+            fn answered(state: &mut State, ctx: Ctx, result: Result<Reply, RpcError>, cx: &mut AppCx<'_>) {
+                let slot = key(&ctx.thread);
+                let Some(current) = state.asks.get_mut(&slot).filter(|a| a.gen_ == ctx.gen_) else {
+                    return;
+                };
+                match result {
+                    Ok(Reply::Page {
+                        servers,
+                        next_cursor,
+                    }) => {
+                        current.servers.extend(servers);
+                        if next_cursor.is_some() {
+                            let full = current.full;
+                            return ask(cx, &ctx.thread, ctx.gen_, full, next_cursor);
+                        }
+                    }
+                    Err(error) => {
+                        state.asks.remove(&slot);
+                        return say(cx, &ctx.thread, Note::Failed(error_text(&error)));
+                    }
+                }
+                let Some(done) = state.asks.remove(&slot) else {
+                    return;
+                };
+                let note = if done.servers.is_empty() {
+                    Note::Empty
+                } else {
+                    let mut servers = done.servers;
+                    servers.sort_by(|a, b| a.name.cmp(&b.name));
+                    Note::Inventory(Inventory {
+                        servers,
+                        full: done.full,
+                    })
+                };
+                say(cx, &ctx.thread, note);
+            }
 
-    /// `/mcp verbose`: the inventory with the tools and resources.
-    fn slash(state: &mut State, slash: Slash, cx: &mut AppCx<'_>) {
-        if slash.args.eq_ignore_ascii_case("verbose") {
-            let show = Intent::Show {
-                source: slash.source,
-                full: true,
-            };
-            Self::intent(state, show, cx);
-        }
-    }
-
-    /// The thread is asked about only when this process knows it (oracle
-    /// `mcp_inventory_request_thread_id`: the thread in use that is not closed).
-    fn intent(state: &mut State, intent: Intent, cx: &mut AppCx<'_>) {
-        let Intent::Show { source, full } = intent;
-        let thread = source.filter(|id| cx.view().thread(id).is_some());
-        state.asked += 1;
-        let gen_ = state.asked;
-        state.asks.insert(
-            key(&thread),
-            Ask {
-                gen_,
-                full,
-                servers: Vec::new(),
-            },
-        );
-        ask(cx, &thread, gen_, full, None);
-    }
-
-    fn answered(state: &mut State, ctx: Ctx, result: Result<Reply, RpcError>, cx: &mut AppCx<'_>) {
-        let slot = key(&ctx.thread);
-        let Some(current) = state.asks.get_mut(&slot).filter(|a| a.gen_ == ctx.gen_) else {
-            return;
-        };
-        match result {
-            Ok(Reply::Page {
-                servers,
-                next_cursor,
-            }) => {
-                current.servers.extend(servers);
-                if next_cursor.is_some() {
-                    let full = current.full;
-                    return ask(cx, &ctx.thread, ctx.gen_, full, next_cursor);
+            fn note_tone(note: &Note) -> Tone {
+                match note {
+                    Note::Failed(_) => Tone::Error,
+                    Note::Inventory(_) | Note::Empty => Tone::Info,
                 }
             }
-            Err(error) => {
-                state.asks.remove(&slot);
-                return say(cx, &ctx.thread, Note::Failed(error_text(&error)));
+
+            fn wire(command: &Command, _thread: &ThreadId, id: RequestId) -> ClientRequest {
+                command.request(id)
+            }
+
+            fn decode(command: &Command, result: serde_json::Value) -> Result<Reply, RpcError> {
+                command.reply(result)
             }
         }
-        let Some(done) = state.asks.remove(&slot) else {
-            return;
-        };
-        let note = if done.servers.is_empty() {
-            Note::Empty
-        } else {
-            let mut servers = done.servers;
-            servers.sort_by(|a, b| a.name.cmp(&b.name));
-            Note::Inventory(Inventory {
-                servers,
-                full: done.full,
-            })
-        };
-        say(cx, &ctx.thread, note);
-    }
-
-    fn note_tone(note: &Note) -> Tone {
-        match note {
-            Note::Failed(_) => Tone::Error,
-            Note::Inventory(_) | Note::Empty => Tone::Info,
-        }
-    }
-
-    fn wire(command: &Command, _thread: &ThreadId, id: RequestId) -> ClientRequest {
-        command.request(id)
-    }
-
-    fn decode(command: &Command, result: serde_json::Value) -> Result<Reply, RpcError> {
-        command.reply(result)
     }
 }
 

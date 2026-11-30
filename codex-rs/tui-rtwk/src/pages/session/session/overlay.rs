@@ -19,7 +19,7 @@ use crate::sheets::pets::ambient;
 use crate::widgets::directives::Listener;
 
 use super::chord_guide::ChordGuide;
-use super::frame::Frame;
+use super::frame::{ControlChord, Frame};
 use super::{Chat, ChatState, bottom, chord_guide, input, reader, slot, title};
 
 /// The window height under which the chat draws nothing.
@@ -27,7 +27,6 @@ const HIDDEN_BELOW_ROWS: i32 = 4;
 
 pub(super) fn view(state: &ChatState, w: &Chat, cx: &mut Cx<'_, ChatState>) -> AnyWidget {
     let frame = Frame::read(state, w, cx);
-    state.tell(w, &frame);
     let inline_draft = super::super::transcript_header::startup_draft(&frame.session)
         && AppBinding::maybe_of(cx).is_some_and(|binding| binding.mode() == ScreenMode::Inline);
     let transcript = reader::pane(state, w, &frame, inline_draft);
@@ -51,7 +50,18 @@ pub(super) fn view(state: &ChatState, w: &Chat, cx: &mut Cx<'_, ChatState>) -> A
     );
     let focus = input::focus(state, cx, &frame, &w.ui, w.presentation, page);
     // A directive can replace the keyed focus in the same flush as its input.
-    let mut shown = Stack::new().fit(StackFit::Expand).child(focus);
+    let control = frame
+        .session
+        .cycle_label(&frame.thread, frame.drawn.offer)
+        .is_some()
+        && !w.ui.draft.searching();
+    let mut shown = Stack::new()
+        .fit(StackFit::Expand)
+        .child(focus)
+        .child(ControlChord {
+            live: control,
+            cell: state.control.clone(),
+        });
     if let Some(on_edge) = &state.edges {
         shown = shown.child(Listener {
             on_edge: on_edge.clone(),

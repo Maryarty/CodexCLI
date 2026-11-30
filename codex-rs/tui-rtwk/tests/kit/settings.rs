@@ -39,7 +39,8 @@ impl Screen {
         let fixture = include_str!("../../src/sheets/pets/fixtures/picker.jsonl");
         let row = fixture.lines().last().expect("pet catalog fixture");
         let seed: serde_json::Value = serde_json::from_str(row).expect("pet catalog seed");
-        let pets: Vec<Pet> = serde_json::from_value(seed["ev"]["pets"].clone()).expect("pet rows");
+        let pets: Vec<Pet> =
+            serde_json::from_value(seed["fact"]["pets"].clone()).expect("pet rows");
         self.pet_answer(
             |ask| matches!(ask, AssetAsk::Catalog { graphics: true }),
             AssetDone::Catalog(Ok(Picker::build(None, pets))),

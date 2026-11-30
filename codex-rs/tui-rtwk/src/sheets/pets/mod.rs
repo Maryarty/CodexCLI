@@ -1,8 +1,8 @@
 //! `pets`: the view half of S24, the `/pets` picker, as a page drawn without a
 //! frame, as the oracle draws its pane: a title, a subtitle, a search field,
 //! the list with a `›` on the cursor row and the preview status to its right,
-//! a footer. It reads the picker the model holds (`core::screens::pets`)
-//! through a provider projection and returns what the user does as intents.
+//! a footer. It reads the picker its visit holds in the pets feature (`core::features::pets`)
+//! through a provider projection and tells the feature what the user does.
 //! Oracle: `pets/picker.rs` (`build_pet_picker_params`), `pets/preview.rs`.
 
 use std::rc::Rc;
@@ -30,9 +30,8 @@ use rtwk_rich::image::Image;
 
 use codex_tui_core::features::FeatureStates;
 use codex_tui_core::keymap::fixed;
-use codex_tui_core::screens::ScreenIntent;
-use codex_tui_core::screens::ScreenStates;
-use codex_tui_core::screens::pets::{DISABLED, ID, Intent, NAME, Picker, Preview};
+use codex_tui_core::screens::Kind;
+use codex_tui_core::screens::pets::{DISABLED, Picker, Preview};
 
 use crate::app::debug::DebugEntry;
 use crate::app::debug::DebugOpen;
@@ -41,12 +40,17 @@ use crate::app::theme::Tokens;
 use crate::app::view::Hs;
 use crate::features::{
     PetIntent as LiveIntent, PetPhase as Phase, PetVisit as Visit, is_pet_disable as is_disable,
-    pick_pet, verb, verb_by,
+    verb, verb_by,
 };
 use crate::keymap::bind_fixed;
 
 pub(crate) mod ambient;
 pub mod strings;
+
+/// The slot of the picker in the debug menu.
+pub const NAME: &str = "pets";
+pub const ID: &str = "S24";
+pub const KIND: Kind = Kind::Sheet;
 
 /// Rows of the list shown at once (`max_visible_rows` of the picker).
 const WINDOW: usize = 8;
@@ -58,7 +62,7 @@ const RIGHT_MARGIN: i32 = 2;
 const PREVIEW_HEIGHT: i32 = 4;
 
 /// What the debug menu lists for this directory: the picker on three
-/// configurations, each made by a fixture script.
+/// configurations, each made by a fixture script (the pets feature's `fact` step).
 pub fn debug_entries() -> Vec<DebugEntry> {
     let entries = [
         (
@@ -145,7 +149,7 @@ fn open_visit<S: 'static>(
         cx,
         move |_| {
             Screen {
-                visit: Some(visit),
+                visit,
                 return_focus: return_focus.clone(),
             }
             .into()
@@ -154,7 +158,7 @@ fn open_visit<S: 'static>(
     )
 }
 
-/// Opens the sheet with no seeded model (debug menu): nothing to pick from.
+/// Opens the sheet with no listed pets (debug menu): nothing to pick from.
 pub fn open_empty() -> DebugOpen {
     DebugOpen::Dialog(|_| Screen::debug().into())
 }
@@ -162,14 +166,15 @@ pub fn open_empty() -> DebugOpen {
 /// The picker sheet.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Screen {
-    visit: Option<Visit>,
+    visit: Visit,
     return_focus: Option<Handler<Duration>>,
 }
 
 impl Screen {
+    /// The picker a debug entry's script listed (`Visit::SEEDED`).
     fn debug() -> Self {
         Self {
-            visit: None,
+            visit: Visit::SEEDED,
             return_focus: None,
         }
     }
@@ -235,32 +240,19 @@ impl ScreenState {
     }
 
     fn request_preview(w: &Screen, selector: &str, cx: &mut Cx<'_, Self>) {
-        if let Some(visit) = w.visit {
-            verb(
-                cx,
-                LiveIntent::ReadPreview {
-                    visit,
-                    selector: Some(selector.to_owned()),
-                },
-            );
-        } else {
-            let hs = read::<Hs, _>(cx);
-            cx.emit(
-                &hs.screen,
-                ScreenIntent::Pets(Intent::LoadPreview(selector.to_owned())),
-            );
-        }
+        verb(
+            cx,
+            LiveIntent::ReadPreview {
+                visit: w.visit,
+                selector: Some(selector.to_owned()),
+            },
+        );
     }
 
     /// Leaves the picker: its preview is not wanted any more.
     fn leave(w: &Screen, cx: &mut Cx<'_, Self>) {
         let restore = w.return_focus.clone().zip(AppBinding::maybe_of(cx));
-        if let Some(visit) = w.visit {
-            verb(cx, LiveIntent::RetirePreview(visit));
-        } else {
-            let hs = read::<Hs, _>(cx);
-            cx.emit(&hs.screen, ScreenIntent::Pets(Intent::ReleasePreview));
-        }
+        verb(cx, LiveIntent::RetirePreview(w.visit));
         close_dialog::<_, ()>(cx, None);
         // The opener's callback is still mounted after the dialog route pops.
         if let Some((focus, binding)) = restore {
@@ -269,28 +261,26 @@ impl ScreenState {
     }
 
     fn apply(w: &Screen, selector: String, cx: &mut Cx<'_, Self>) {
-        if let Some(visit) = w.visit {
-            verb(cx, LiveIntent::Apply { visit, selector });
-        } else {
-            pick_pet(cx, selector);
-            Self::leave(w, cx);
-        }
+        verb(
+            cx,
+            LiveIntent::Apply {
+                visit: w.visit,
+                selector,
+            },
+        );
     }
 }
 
 fn phase(w: &Screen, cx: &mut Cx<'_, ScreenState>) -> Option<Phase> {
-    let visit = w.visit?;
+    let visit = w.visit;
     select::<FeatureStates, Option<Phase>, _>(cx, move |states| states.pets.phase(visit).cloned())
 }
 
 fn picker(w: &Screen, cx: &mut Cx<'_, ScreenState>) -> Option<Picker> {
-    if w.visit.is_some() {
-        return match phase(w, cx) {
-            Some(Phase::Ready(picker)) => Some(picker),
-            _ => None,
-        };
+    match phase(w, cx) {
+        Some(Phase::Ready(picker)) => Some(picker),
+        _ => None,
     }
-    select::<ScreenStates, Option<Picker>, _>(cx, |states| states.pets.catalog.clone())
 }
 
 impl State for ScreenState {
@@ -304,18 +294,16 @@ impl State for ScreenState {
     }
 
     fn did_change_dependencies(&mut self, w: &Screen, cx: &mut Cx<'_, Self>) {
-        if let Some(visit) = w.visit {
-            if self.live.is_none() {
-                self.live = Some((read::<Hs, _>(cx), visit));
-            }
-            let phase = phase(w, cx);
-            if matches!(phase, Some(Phase::Finished)) {
-                cx.local_sender()(Msg::Finished);
-            } else if self.live_seen && phase.is_none() {
-                cx.local_sender()(Msg::Retired);
-            }
-            self.live_seen |= phase.is_some();
+        if self.live.is_none() {
+            self.live = Some((read::<Hs, _>(cx), w.visit));
         }
+        let phase = phase(w, cx);
+        if matches!(phase, Some(Phase::Finished)) {
+            cx.local_sender()(Msg::Finished);
+        } else if self.live_seen && phase.is_none() {
+            cx.local_sender()(Msg::Retired);
+        }
+        self.live_seen |= phase.is_some();
         let picker = picker(w, cx);
         if let (Some(picker), false) = (&picker, self.started) {
             // A configured filesystem pack can be previewed without becoming a catalog row.
@@ -324,8 +312,7 @@ impl State for ScreenState {
             self.cursor.set_cursor(Some(initial));
             self.below.set_value(picker.pets.len() > WINDOW);
             let catalog_row = picker.pets.get(initial).map(|pet| pet.selector.as_str());
-            let configured = w.visit.and(picker.current.as_deref());
-            if let Some(selector) = configured.or(catalog_row) {
+            if let Some(selector) = picker.current.as_deref().or(catalog_row) {
                 Self::request_preview(w, selector, cx);
             }
             self.started = true;
@@ -380,11 +367,11 @@ impl State for ScreenState {
                 if let Some(first) = visible.first() {
                     self.put(w, &picker, *first, cx);
                     self.list.jump_to_index(0);
-                } else if let Some(visit) = w.visit {
+                } else {
                     verb(
                         cx,
                         LiveIntent::ReadPreview {
-                            visit,
+                            visit: w.visit,
                             selector: None,
                         },
                     );
@@ -417,13 +404,7 @@ impl State for ScreenState {
         let s = strings::of(cx);
         let tokens = Tokens::of(cx);
         let Some(picker) = picker else {
-            if w.visit.is_some() {
-                return live_status(w, cx, s, &tokens);
-            }
-            // No picker seeded (the debug menu's `pets` row): the skeleton's
-            // empty-slot line, as before the slot was filled.
-            let shared = crate::l10n::strings::of(cx);
-            return Dialog::bare(Text::new(shared.empty_slot(NAME, ID).to_string())).into();
+            return live_status(w, cx, s, &tokens);
         };
         let picker = Rc::new(picker);
         let (cursor, below, list) = (self.cursor.clone(), self.below.clone(), self.list.clone());

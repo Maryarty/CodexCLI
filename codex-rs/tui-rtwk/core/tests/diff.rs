@@ -5,19 +5,19 @@
 //! session is in (`Ask::GitDiff`), the answer opens the pager on `D I F F` with the text as it came
 //! (ANSI kept) or on the note that says there is nothing to show; an answer for an older ask, or
 //! for a directory the session has left, is dropped. `/diff` is the feature slice `features::diff`
-//! (`Target::Feature`); the pager is the surface's, asked for as a wish. The words of the notes
+//! (`Feature::RUNS`); the pager is the surface's, asked for as a wish. The words of the notes
 //! are the view's: these tests read data.
 
 use codex_tui_core::app::effects::{Ask, Done, FEATURE_REQUEST_BIT};
 use codex_tui_core::app::{AppEv, AppFx, CodexApp, Command, Intent, apply_app};
-use codex_tui_core::commands::{DispatchCx, Outcome, Target, dispatch};
-use codex_tui_core::features::diff::{Intent as DiffIntent, PagerNote, Wish, document};
-use codex_tui_core::features::{FeatureIntent, FeatureWish};
+use codex_tui_core::commands::{DispatchCx, Outcome, SessionIntent, SlashCommand, dispatch};
+use codex_tui_core::features::FeatureWish;
+use codex_tui_core::features::diff::{PagerNote, Wish, document};
 use codex_tui_core::ids::{ThreadId, Ticket};
 use codex_tui_core::rpc::Reply;
-use codex_tui_core::screens::ScreenEv;
 use codex_tui_core::screens::chat::{self, StatusFacts};
 use codex_tui_core::screens::transcript::diff::{Failure, Report};
+use codex_tui_core::screens::{ScreenEv, ScreenIntent};
 use pretty_assertions::assert_eq;
 
 const T: &str = "thread-1";
@@ -58,10 +58,17 @@ fn in_directory(app: &mut CodexApp, cwd: &str) {
     );
 }
 
+/// `/diff` typed in the thread in use, as the dispatcher hands it over (`SessionIntent::Feature`).
 fn diff_verb(app: &mut CodexApp) -> AppFx {
     run(
         app,
-        AppEv::Intent(Intent::Feature(FeatureIntent::from(DiffIntent::Run))),
+        AppEv::Intent(Intent::Screen(ScreenIntent::Chat(chat::Intent::Session {
+            thread: Some(ThreadId::new(T)),
+            command: SlashCommand::Diff,
+            intent: SessionIntent::Feature {
+                args: String::new(),
+            },
+        }))),
     )
 }
 
@@ -107,10 +114,16 @@ fn changed() -> Report {
 }
 
 #[test]
-fn the_command_opens_the_feature_and_the_verb_asks_the_host_for_the_diff() {
+fn the_command_is_a_verb_and_the_verb_asks_the_host_for_the_diff() {
     let outcome = dispatch("/diff", &DispatchCx::default());
     assert!(
-        matches!(&outcome, Outcome::Open(open) if matches!(open.target, Target::Feature(_))),
+        matches!(
+            &outcome,
+            Outcome::Session {
+                intent: SessionIntent::Feature { .. },
+                ..
+            }
+        ),
         "{outcome:?}"
     );
     let mut app = ready();

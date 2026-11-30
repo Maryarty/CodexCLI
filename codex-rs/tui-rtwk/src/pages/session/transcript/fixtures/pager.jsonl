@@ -1,0 +1,2 @@
+# The session the static pager's debug entries run in; their documents are made in `pager.rs`.
+{"step":"seed","seed":"session","thread":"thread-1"}

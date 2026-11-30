@@ -532,7 +532,7 @@ const LIFECYCLE_RPCS: &[&str] = &[
 /// Thread RPCs that are a feature's, not the lifecycle's (`/compact`, `/rename`, `!cmd`,
 /// `/undo`): until their features are slices they are built in the thread catalog; a slice under
 /// `core/src/features/<f>/` builds its own in `Feature::wire` (ADR-012), and its asks go out
-/// only through `AppCx::ask` / `ThreadCx::request` (`feature_slices_ask_only_through_the_outbox`).
+/// only through `AppCx::ask` (`feature_slices_ask_only_through_the_outbox`).
 const FEATURE_RPCS: &[&str] = &[
     "ClientRequest::ThreadCompactStart",
     "ClientRequest::ThreadSetName",
@@ -876,27 +876,30 @@ fn features_are_named_only_through_the_list() {
     );
 }
 
-/// The names of `host_feed_list!` in `host/src/feeds.rs`, in list order.
+/// The names of the feeds `run` in `host/src/feeds.rs` calls, in order: one `<f>::feed(..)` each.
 fn listed_feeds() -> Vec<String> {
     let text = read("host/src/feeds.rs");
     let (_, body) = text
-        .split_once("host_feed_list! {")
-        .expect("host_feed_list! { .. } in host/src/feeds.rs");
-    let (body, _) = body.split_once("\n}\n").expect("end of host_feed_list!");
+        .split_once("pub(crate) fn run(")
+        .expect("fn run in host/src/feeds.rs");
+    let (body, _) = body.split_once("\n}\n").expect("end of fn run");
     code_lines(body)
-        .filter_map(|(_, line)| line.trim().strip_suffix(';').map(str::to_owned))
-        .filter(|name| name.chars().all(is_ident))
+        .filter_map(|(_, line)| {
+            line.trim()
+                .split_once("::feed(")
+                .map(|(name, _)| name.to_owned())
+        })
         .collect()
 }
 
-/// The host half of a slice is one file, `host/src/feeds/<f>.rs`, a line of `host_feed_list!`,
+/// The host half of a slice is one file, `host/src/feeds/<f>.rs`, a call in `feeds::run`,
 /// and it names the types of that slice and of no other (rule `features_are_named_only_through_the_list`
 /// reads every other host file as a framework file that names none): `in_process.rs` tells the
 /// feeds what happened and delivers what they tell (arch-pillars P7).
 #[test]
 fn host_half_names_one_feature() {
     let feeds = listed_feeds();
-    assert!(!feeds.is_empty(), "host_feed_list! lists the feeds");
+    assert!(!feeds.is_empty(), "feeds::run calls the feeds");
     let features = listed_features(&features_mod());
     for feed in &feeds {
         assert!(
@@ -913,7 +916,7 @@ fn host_half_names_one_feature() {
             .unwrap_or_default();
         assert!(
             feeds.iter().any(|feed| feed == stem),
-            "{name}: not a line of host_feed_list!"
+            "{name}: not called by feeds::run"
         );
     }
     for feed in &feeds {
@@ -921,7 +924,7 @@ fn host_half_names_one_feature() {
             crate_dir()
                 .join(format!("host/src/feeds/{feed}.rs"))
                 .exists(),
-            "host_feed_list! lists {feed} but host/src/feeds/{feed}.rs is not there"
+            "feeds::run calls {feed} but host/src/feeds/{feed}.rs is not there"
         );
     }
     let found = features_named_outside_the_list(&files, &features);
@@ -1263,7 +1266,7 @@ fn the_feature_app_scan_bites() {
 
 /// What a slice must not name: the effects of the app and of a thread (`AppFx`, `ThreadFx`),
 /// the thread's ask enum, the set of models, and the calls that apply an event. Its RPCs go
-/// out through `AppCx::ask` / `ThreadCx::request` and nothing else, so each one is a ticket
+/// out through `AppCx::ask` and nothing else, so each one is a ticket
 /// with a context the framework routes back (ADR-003: thread RPCs only through `ThreadFx`).
 const OUTBOX_ONLY: &[&str] = &[
     "AppFx",

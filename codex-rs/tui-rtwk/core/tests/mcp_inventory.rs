@@ -8,13 +8,12 @@
 
 use codex_app_server_protocol::RequestId;
 use codex_tui_core::app::{AppEv, AppFx, CodexApp, Command, Intent, apply_app};
-use codex_tui_core::commands::SlashCommand;
-use codex_tui_core::features::mcp_inventory::{
-    Auth, Connection, Intent as McpIntent, Note as McpNote,
-};
-use codex_tui_core::features::{self, FeatureCommand, FeatureIntent, FeatureNote, FeatureTarget};
+use codex_tui_core::commands::{SessionIntent, SlashCommand};
+use codex_tui_core::features::mcp_inventory::{Auth, Connection, Note as McpNote};
+use codex_tui_core::features::{self, FeatureCommand, FeatureNote};
 use codex_tui_core::ids::{ThreadId, Ticket};
 use codex_tui_core::rpc::Reply;
+use codex_tui_core::screens::{ScreenIntent, chat};
 use codex_tui_core::threads::{Item, Note, NoteKey};
 use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
@@ -46,26 +45,25 @@ fn ready() -> CodexApp {
     app
 }
 
-/// What the UI half's `open` says for `/mcp` (`full`: `/mcp verbose`): the verb, for the thread in
-/// use.
+/// `/mcp` (`/mcp verbose` with `args`) typed in the thread in use, as the dispatcher hands it over
+/// (`SessionIntent::Feature`).
 fn mcp(app: &mut CodexApp, args: Option<&str>) -> AppFx {
     run(
         app,
-        AppEv::Intent(Intent::Feature(FeatureIntent::McpInventory(
-            McpIntent::Show {
-                source: Some(ThreadId::new(T)),
-                full: args.is_some(),
+        AppEv::Intent(Intent::Screen(ScreenIntent::Chat(chat::Intent::Session {
+            thread: Some(ThreadId::new(T)),
+            command: SlashCommand::Mcp,
+            intent: SessionIntent::Feature {
+                args: args.unwrap_or_default().to_owned(),
             },
-        ))),
+        }))),
     )
 }
 
 #[test]
-fn the_slash_command_is_the_features_through_opens() {
-    assert!(matches!(
-        features::target_of(SlashCommand::Mcp),
-        Some(FeatureTarget::McpInventory(_))
-    ));
+fn the_slash_command_is_a_verb_of_the_feature_and_opens_no_sheet() {
+    assert!(features::runs_of(SlashCommand::Mcp));
+    assert!(features::target_of(SlashCommand::Mcp).is_none());
 }
 
 /// The feature RPCs a step said: their tickets, commands and `mcpServerStatus/list` parameters.

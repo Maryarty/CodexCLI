@@ -62,7 +62,7 @@ pub use processes::{Listed, Terminal, WaitStreak};
 pub use queue::{DueCommand, Queued, Ran};
 use queue::{enqueue, send_next};
 pub(crate) use user_prompt::without_controls;
-pub use user_prompt::{Shown, UserPrompt, request_text};
+pub use user_prompt::{Shown, UserPrompt};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::collections::{HashMap, HashSet};
@@ -77,8 +77,7 @@ use codex_app_server_protocol::TurnStatus;
 
 use crate::app::AppFx;
 use crate::app::Command;
-use crate::app::Now;
-use crate::features::{self, FeatureCtx, FeatureThreadIntent, ThreadCx, ThreadView};
+use crate::features::{self, FeatureThreadIntent, ThreadView};
 use crate::ids::ItemId;
 use crate::ids::ThreadId;
 use crate::ids::Ticket;
@@ -1036,8 +1035,6 @@ pub enum ThreadCtx {
         retried: bool,
     },
     Screen(ScreenCtx),
-    /// An RPC of a feature slice (`ThreadCx::request`).
-    Feature(FeatureCtx),
 }
 
 /// What a command of the turn streams (`item/commandExecution/outputDelta`) or is written to
@@ -1633,36 +1630,6 @@ impl ThreadModel {
         ThreadView::new(&self.core, &self.slots).with_parts(&self.features)
     }
 
-    /// A feature's `&mut` part and everything else of the thread read-only, at once.
-    fn split_features(&mut self) -> (&mut features::FeatureThreadParts, ThreadView<'_>) {
-        let Self {
-            core,
-            slots,
-            features,
-            ..
-        } = self;
-        (features, ThreadView::new(core, slots))
-    }
-
-    /// The nearest moment a feature asks this thread to be woken at (`Feature::thread_wake_at`).
-    /// None where this process does not write the thread: the intent would not be delivered
-    /// there (`apply_thread_intent`), so asking the shell for the moment would only spin it.
-    pub(crate) fn next_wake(&self) -> Option<Now> {
-        self.view()
-            .has_writer()
-            .then(|| features::next_thread_wake(&self.features))
-            .flatten()
-    }
-
-    /// The thread intents the features asked to be woken with, reached by `now`.
-    pub(crate) fn wakes_due(&self, now: Now) -> Vec<FeatureThreadIntent> {
-        if self.view().has_writer() {
-            features::thread_wakes_due(&self.features, now)
-        } else {
-            Vec::new()
-        }
-    }
-
     pub(crate) fn voice_history_supported(&self) -> bool {
         self.slots.voice.history().canonical()
     }
@@ -1915,7 +1882,7 @@ impl ThreadCore {
         self.reconciling_submissions
     }
 
-    /// The turn that runs, if one does (`ThreadCx::interrupt`).
+    /// The turn that runs, if one does.
     pub(crate) fn running_turn(&self) -> Option<&TurnId> {
         match &self.turn {
             TurnState::Running(running) => Some(&running.turn),
@@ -1954,7 +1921,7 @@ pub struct ThreadFx<'a> {
     cloud: bool,
     /// The app's facts at this moment (the clock the host told, the account, the `[tui]`
     /// settings): what a live completion falls back to when the server's turn carries no duration
-    /// or completion time, and what a feature's thread step reads through `ThreadCx::facts`.
+    /// or completion time.
     /// None where the caller stamped none (a thread's own test): the defaults.
     facts: Option<features::AppFacts<'a>>,
     image_restrictions: Option<&'a BTreeSet<String>>,
@@ -2159,11 +2126,6 @@ impl<'a> ThreadFx<'a> {
         Ok(ticket)
     }
 
-    /// `turn/interrupt` of the running turn `turn` (`ThreadCx::interrupt`).
-    pub(crate) fn interrupt_turn(&mut self, turn: TurnId) {
-        self.interrupt(turn, false);
-    }
-
     fn interrupt(&mut self, turn: TurnId, retried: bool) {
         let ticket = self.mint.next();
         self.registered.push((
@@ -2225,27 +2187,6 @@ impl<'a> ThreadFx<'a> {
 
     pub(crate) fn voice_note(&mut self, note: screens::voice::Note) {
         self.voice_note = Some(note);
-    }
-
-    /// An RPC of a feature slice: `ctx` is kept with the ticket and comes back with the
-    /// reply, to `Feature::thread_answered`.
-    #[allow(unreachable_code, unused_variables)]
-    pub fn request_feature(
-        &mut self,
-        ctx: impl Into<FeatureCtx>,
-        command: impl Into<features::FeatureCommand>,
-    ) -> Ticket {
-        let ticket = self.mint.next();
-        self.registered
-            .push((ticket, ThreadCtx::Feature(ctx.into())));
-        self.out.commands.push(Command::Feature {
-            ticket,
-            thread: self.thread.clone(),
-            command: command.into(),
-            preparation_checkpoint: None,
-            attached_history: None,
-        });
-        ticket
     }
 }
 
@@ -3274,12 +3215,6 @@ fn apply_ev(model: &mut ThreadModel, ev: ThreadEv, fx: &mut ThreadFx<'_>) {
                         finish_plan_effort_pick(model, *operation, fx);
                     }
                 }
-                (ThreadCtx::Feature(ctx), Answer::Feature(reply)) => {
-                    feature_reply(model, ctx, Ok(reply), fx);
-                }
-                (ThreadCtx::Feature(ctx), Answer::Failed(error)) => {
-                    feature_reply(model, ctx, Err(error), fx);
-                }
                 _ => {}
             }
         }
@@ -3370,9 +3305,8 @@ fn apply_ev(model: &mut ThreadModel, ev: ThreadEv, fx: &mut ThreadFx<'_>) {
         ))) => give_back(model, vec![UserMessage::text(text)], true),
         ThreadEv::QuietInterrupts(quiet) => model.quiet_interrupts = quiet,
         ThreadEv::FeatureIntent(intent) => {
-            with_features(model, fx, |parts, cx| {
-                features::apply_thread_intent(parts, intent, cx);
-            });
+            let writes = model.has_writer();
+            features::apply_thread_intent(&mut model.features, intent, writes);
         }
         // The thread's own doors take their intents first: the name, then the queue. The model
         // picker can settle a command already issued while its writer is detached; the queue
@@ -3688,47 +3622,6 @@ fn apply_ev(model: &mut ThreadModel, ev: ThreadEv, fx: &mut ThreadFx<'_>) {
     }
 }
 
-/// The answer of a feature's RPC on this thread.
-fn feature_reply(
-    model: &mut ThreadModel,
-    ctx: FeatureCtx,
-    result: Result<features::FeatureReply, RpcError>,
-    fx: &mut ThreadFx<'_>,
-) {
-    // An RPC of a feature that failed is the thread's last failure, as a turn start's is: the
-    // feature words what else it wants said (a note), and need not set the error line itself.
-    if let Err(error) = &result {
-        model.last_error = Some(Failure::from(error.clone()));
-    }
-    with_features(model, fx, |parts, cx| {
-        features::apply_thread_reply(parts, ctx, result, cx);
-    });
-}
-
-/// The lifecycle hooks of the features (ADR-012), in list order, after the thread's own
-/// turn-end work.
-fn feature_turn_ended(model: &mut ThreadModel, end: TurnEnd, fx: &mut ThreadFx<'_>) {
-    with_features(model, fx, |parts, cx| features::on_turn_end(parts, end, cx));
-}
-
-fn feature_interrupted(model: &mut ThreadModel, fx: &mut ThreadFx<'_>) {
-    with_features(model, fx, features::on_interrupted);
-}
-
-/// Runs one step of the features over this thread: their parts `&mut`, the rest read-only.
-/// A reply or a lifecycle fact reaches the features whether or not this process still writes
-/// the thread (a part that waits for it must not stay stuck when a provider refusal took the
-/// writer); the effects a step has are the writer's (ADR-003: `ThreadCx::request` is shut
-/// without it, and an ask, `Feature::thread_intent`, is not delivered).
-fn with_features(
-    model: &mut ThreadModel,
-    fx: &mut ThreadFx<'_>,
-    step: impl FnOnce(&mut features::FeatureThreadParts, &mut ThreadCx<'_, '_>),
-) {
-    let (parts, view) = model.split_features();
-    step(parts, &mut ThreadCx::new(view, fx));
-}
-
 /// A live completion the server timed only in part (oracle `FinalMessageSeparator::from_turn_once`):
 /// the elapsed time falls back to the status timer (the clock since the turn was seen to start),
 /// the completion time to the local clock.
@@ -3829,11 +3722,6 @@ fn end_turn(model: &mut ThreadModel, turn: TurnId, end: TurnEnd, fx: &mut Thread
             interrupted(model, &turn, fx);
         } else if !model.outgoing.any(is_start_turn) {
             send_next(model, fx);
-        }
-        // The features' hooks run after the thread's own work, in list order (ADR-012).
-        feature_turn_ended(model, end, fx);
-        if end == TurnEnd::Interrupted {
-            feature_interrupted(model, fx);
         }
     }
 }

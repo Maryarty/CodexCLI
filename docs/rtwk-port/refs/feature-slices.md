@@ -22,8 +22,7 @@ payloads of the feature's own types.
 `slice-codemod.py new <f> <Marker>` writes `core/src/features/<f>/mod.rs` (every component
 `Never<Self>`), `src/features/<f>/{mod,strings}.rs` and the line `<f> => <Marker>;` in
 `feature_list!` (`core/src/features/mod.rs`). It compiles as written. **The line's position is
-the hook order**: a feature whose `on_turn_end` sends the next message goes before one that
-reads whether the thread is busy. A feature without RPCs keeps `wire` / `decode` as
+the hook order** of the hooks that run over all features (`on_resumed`, `on_interrupt`). A feature without RPCs keeps `wire` / `decode` as
 `command.absurd()` (`Never::absurd`).
 
 ## 2. Move the files, then name the components
@@ -88,7 +87,7 @@ ever tightened.
 - A change of a thread's feature part from the app's side is `cx.thread(&id, intent)`: a
   queued `ThreadEv::FeatureIntent`, applied by `threads::apply` under the thread's writer.
 - **The host door.** A feature reaches the server through `wire` (an RPC about a thread or the
-  app, `cx.ask` / `ThreadCx::request`) and the host through `cx.effect(ask, ctx)` (`AppCx` only: a
+  app, `cx.ask`) and the host through `cx.effect(ask, ctx)` (`AppCx` only: a
   host effect is the app's, not a thread's). `app/features.rs` carries `Out::Effect`: the app
   mints the request number (`Effects::ask_for_feature`), keeps `ctx` against it and pushes the
   same `Command::Effect { request, ask }` a screen's `Intent::Effect` makes, so the host and
@@ -99,11 +98,10 @@ ever tightened.
   `AppEv`, `Intent::Effect` or `Command::Effect` (`feature_slices_ask_only_through_the_outbox`).
 - **A feature that reacts to another feature's end** (the goal was set, so the queue goes
   on) never names the other. `cx.settled(&thread)` says "what held this thread's input back
-  is over"; every feature's `on_settled(part, cx)` runs, in list order (the queue resumes).
-  This is the one hook step 1 added to the framework; the goal-to-queue nudge was
-  `QueueResume` before. A feature that needs to nudge by another meaning adds its own
-  `Out` and hook the same way (`cx.rs`, `framework.rs` probe and test, `app/features.rs`
-  carrying it), one decision each.
+  is over"; the app turns it into the queue's resume (`Out::Settled`, `app/features.rs`); the
+  goal-to-queue nudge was `QueueResume` before. A feature that needs to nudge by another
+  meaning adds its own `Out` the same way (`cx.rs`, `framework.rs` probe and test,
+  `app/features.rs` carrying it), one decision each.
 
 ## 6. The tests
 
@@ -135,7 +133,7 @@ FeatureCommand::Goal(_), .. }`.
 
 ## 7. What the pilot found the framework lacked
 
-1. `AppCx::settled` / `FeatureThreadIntent::Settled` / `Feature::on_settled`: the goal set
+1. `AppCx::settled` (`Out::Settled`): the goal set
    resumes the queue without goal naming queue.
 2. `Never::absurd()`: the empty match of a missing component, in one word.
 3. `Command::Feature` in the host's thread routing and in `backend_of` (listed above).
@@ -146,14 +144,13 @@ FeatureCommand::Goal(_), .. }`.
    `core/tests/goal.rs` `a_goal_set_lets_the_queue_go_on`. Move a nudge, then test the
    end-to-end behaviour the oracle has (`maybe_send_next_queued_input` after the goal is set).
 6. (F2) The tickets of a step are the model's only after the whole `apply`: `ThreadView::busy`
-   counts a turn start said before the hooks (`ThreadFx::start_said`); `ThreadView` no longer
+   counts a turn start said before the step (`ThreadFx::start_said`); `ThreadView` no longer
    exposes `core` / `slots` (the raw `core.busy()` is stale mid-step).
 7. (R1, changed by K1) `ThreadCx::new` was none unless this process writes the thread. It is now
-   always one, and only the effects are the writer's (`ThreadCx::request` is `None` without it,
-   `thread_intent` is not delivered): see item 14.
+   always one, and `thread_intent` is not delivered without the writer: see item 14.
 8. (R3) `FeatureView::prompt_words` (title, placeholder) for the prompt dialog; the codemod's
    view skeleton has it.
-9. (R4/R5) `Out`, the non-feature variants of `FeatureThreadIntent` and the `Feature` trait's
+9. (R4/R5) `Out` and the `Feature` trait's
    methods are ratchets in `hub_budget.txt`; a hook is for a thread or app lifecycle fact, never
    for one producer and one consumer (ADR-012 "What is not a slice").
 10. The queue is not a slice (option B of the early review): thread lifecycle state stays in
@@ -179,10 +176,9 @@ FeatureCommand::Goal(_), .. }`.
     (its key is the menu's depth). Test: `tests/pages/feature_menu_live.rs` (the menu of the real
     list that exists, `/goal`'s `Replace goal?`, rebuilt by a step of a feature keeps its cursor);
     the first slice whose rows come from its state adds the row-level test beside it.
-14. (K1) A reply or a lifecycle fact reaches a feature's part even when the thread lost its
-    writer (a provider refusal, a lost connection, a foreign writer); only the effects are shut.
-    A feature that waits for a reply (a spinner, a pending flag) is never stuck. Test:
-    `framework.rs` `a_thread_this_process_does_not_write_hears_the_news_and_has_no_effects`.
+14. (K1) `thread_intent` is not delivered to a thread this process does not write (a provider
+    refusal, a lost connection, a foreign writer). Test: `framework.rs`
+    `a_thread_this_process_does_not_write_is_not_asked`.
 15. (K2) `ThreadFx::start_turn` returns `Result<Ticket, UserMessage>`: a second start in one
     step is refused and the message comes back (`a_second_turn_start_in_one_step_is_refused`).
     The thread's own callers keep the message (the queue, `rejected_steers`).

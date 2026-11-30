@@ -5,7 +5,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::app::effects::{Ask, Done};
 use crate::ids::ThreadId;
-use crate::screens::pets::{Ambient, AssetAsk, AssetDone, DISABLED, Picker, Preview, Unavailable};
+use crate::screens::SeedError;
+use crate::screens::pets::{
+    Ambient, AssetAsk, AssetDone, DISABLED, Pet, Picker, Preview, Unavailable,
+};
 
 use super::AppCx;
 
@@ -15,6 +18,9 @@ pub struct PetSelection;
 pub struct Visit(u64);
 
 impl Visit {
+    /// The visit of the picker a script's `fact` step opened (`Fact::Listed`); `fresh` starts at 1.
+    pub const SEEDED: Self = Self(0);
+
     pub fn fresh() -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         Self(NEXT.fetch_add(1, Ordering::Relaxed))
@@ -72,6 +78,27 @@ pub enum Note {
     LoadFailed(String),
     SaveFailed { disabling: bool, error: String },
     SaveInProgress,
+}
+
+/// The pets the host listed, told unasked: only a script's `fact` step makes one (the debug
+/// menu's pickers), the live flow asks (`Intent::Request`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Fact {
+    Listed(Picker),
+}
+
+/// The seed form of the fact: `{"current":..,"pets":[{"selector":..,"name":..,"description":..,
+/// "legacy_selector":..}]}`: the built-in and custom pets (the disable row is the picker's own).
+fn seed(value: serde_json::Value) -> Result<Fact, SeedError> {
+    #[derive(serde::Deserialize)]
+    struct Listed {
+        #[serde(default)]
+        current: Option<String>,
+        pets: Vec<Pet>,
+    }
+    let Listed { current, pets } =
+        serde_json::from_value(value).map_err(|err| SeedError::Bad(err.to_string()))?;
+    Ok(Fact::Listed(Picker::build(current.as_deref(), pets)))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -339,10 +366,12 @@ fn saved(state: &mut State, visit: Visit, result: Result<(), String>, cx: &mut A
 feature! {
     impl Feature for PetSelection {
         const NAME: &'static str = "pets";
+        const SEED: Option<fn(serde_json::Value) -> Result<Fact, SeedError>> = Some(seed);
         type State = State;
         type Intent = Intent;
         type Ctx = Ctx;
         type Note = Note;
+        type Fact = Fact;
         {
             fn intent(state: &mut State, intent: Intent, cx: &mut AppCx<'_>) {
                 match intent {
@@ -390,6 +419,16 @@ feature! {
                     (Ctx::Save(visit), Done::Pet(AssetDone::Saved(result))) => saved(state, visit, result, cx),
                     _ => {}
                 }
+            }
+
+            fn on_fact(state: &mut State, fact: Fact, cx: &mut AppCx<'_>) {
+                let Fact::Listed(picker) = fact;
+                state.operation = Some(Operation {
+                    visit: Visit::SEEDED,
+                    thread: cx.view().active().cloned(),
+                    phase: Phase::Ready(picker),
+                    preview: 0,
+                });
             }
 
             fn on_shown(state: &mut State, thread: &ThreadId, _cx: &mut AppCx<'_>) {
