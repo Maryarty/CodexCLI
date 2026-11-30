@@ -16,10 +16,11 @@ use std::sync::Arc;
 
 use rtwk::Cx;
 use rtwk::focus::KeyPress;
-use rtwk::gestures::{SelectionPoint, SelectionTarget};
+use rtwk::gestures::SelectionPoint;
 use rtwk::layout::{CellPainter, CustomPaint};
 use rtwk::navigation::Route;
 use rtwk::provider::Provider;
+use rtwk::scroll::ListController;
 use rtwk_core::canvas::Canvas;
 use rtwk_core::style::{Attrs, Pen};
 
@@ -924,7 +925,7 @@ impl CopyMode {
 
     /// The target is shown as the selection of the area (it paints it REVERSED, as the oracle
     /// does).
-    pub fn show(&self, rows: &Rc<RowTexts>, selection: &TextSelection) {
+    pub fn show(&self, rows: &Rc<RowTexts>, selection: &TextSelection, scroll: &ListController) {
         let controller = selection.controller();
         let data = self.0.data.borrow();
         let painted = data.painted();
@@ -936,7 +937,10 @@ impl CopyMode {
         drop(data);
         match &wanted {
             Some((row, range, _)) if !filled => {
-                controller.select(SelectionTarget::of(rows), *row, range.start, range.end);
+                if !rows.select_in_row(scroll, &controller, *row, range.start, range.end) {
+                    // the list is not laid out yet: asked again by the next build
+                    return;
+                }
             }
             _ => controller.clear(),
         }

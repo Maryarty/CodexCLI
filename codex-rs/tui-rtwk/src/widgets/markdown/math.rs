@@ -92,7 +92,7 @@ pub enum Piece<'a> {
 pub fn pieces(inlines: &[MdInline]) -> Option<Vec<Piece<'_>>> {
     if !inlines
         .iter()
-        .any(|inline| matches!(inline, MdInline::Math { display: true, .. }))
+        .any(|inline| matches!(inline, MdInline::Math { delimiters, .. } if delimiters.is_display()))
     {
         return None;
     }
@@ -105,10 +105,8 @@ pub fn pieces(inlines: &[MdInline]) -> Option<Vec<Piece<'_>>> {
         }
     };
     for (at, inline) in inlines.iter().enumerate() {
-        if let MdInline::Math {
-            source,
-            display: true,
-        } = inline
+        if let MdInline::Math { source, delimiters } = inline
+            && delimiters.is_display()
         {
             text(from, at, &mut out);
             out.push(Piece::Display(source));

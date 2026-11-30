@@ -422,8 +422,8 @@ fn push(inlines: &[MdInline], stack: &mut Vec<Inline>, out: &mut Built) -> Optio
             MdInline::Reference { .. } => return None,
             // a formula is the text the view draws for it (`widgets::markdown::math`), plain: the
             // oracle copies a formula as it draws it
-            MdInline::Math { source, display } => {
-                out.add(&math::inline(source, *display), stack);
+            MdInline::Math { source, delimiters } => {
+                out.add(&math::inline(source, delimiters.is_display()), stack);
             }
             // footnote references belong to an extension the app does not turn on
             _ => return None,

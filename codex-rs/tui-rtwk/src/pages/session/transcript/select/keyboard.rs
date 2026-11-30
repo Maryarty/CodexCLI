@@ -2,6 +2,7 @@
 //! graphemes, unlike the inclusive caret of explicit Select mode.
 
 use rtwk::focus::KeyPress;
+use rtwk::scroll::ListController;
 
 use super::{Motion, Rc, RowTexts, Select, TextSelection, mouse_range, moved};
 pub(super) use crate::widgets::transcript_ui::{
@@ -64,7 +65,6 @@ impl Select {
                     offset: (from.object == to.object).then_some(from.offset),
                     motion: vec![step],
                 });
-                data.list = None;
                 data.shown = None;
             }
         }
@@ -81,12 +81,16 @@ impl Select {
     }
 
     /// Paint the keyboard range through the same selection area as the native mouse.
-    pub fn show_extension(&self, rows: &Rc<RowTexts>, selection: &TextSelection) {
+    pub fn show_extension(
+        &self,
+        rows: &Rc<RowTexts>,
+        selection: &TextSelection,
+        scroll: &ListController,
+    ) {
         let Some(held) = self.0.data.borrow_mut().keyboard.take() else {
             return;
         };
         let flat = rows.flat();
-        let first = matches!(held, Range::Starting { .. });
         let (anchor, mut end, mut column, motion) = match held {
             Range::Starting {
                 text,
@@ -133,6 +137,6 @@ impl Select {
             motion: Vec::new(),
         });
         let wanted = (anchor != end).then_some(anchor.min(end)..anchor.max(end));
-        self.show_range(rows, selection, wanted, !first);
+        self.show_range(rows, selection, scroll, wanted);
     }
 }

@@ -10,7 +10,6 @@ use std::time::Duration;
 use rtwk::app::ViewportCx;
 use rtwk::binding::{AppBinding, ScreenMode};
 use rtwk::foundation::{Listenable, VoidCallback};
-use rtwk::gestures::SelectionTarget;
 use rtwk::graphics::GraphicsScope;
 use rtwk::layout::{
     Align, Alignment, Column, CrossAxisAlignment, MainAxisSize, Positioned, SizedBox, Stack,
@@ -18,8 +17,8 @@ use rtwk::layout::{
 use rtwk::navigation::Route;
 use rtwk::provider::{read, select, watch};
 use rtwk::scroll::{
-    ItemTexts, ListView, OverscrollNotification, ScrollBehavior, ScrollConfiguration,
-    ScrollController, ScrollNotification, SelectableList,
+    ItemText, ListView, OverscrollNotification, ScrollBehavior, ScrollConfiguration,
+    ScrollController, ScrollNotification,
 };
 use rtwk::style::{Attrs, Style};
 use rtwk::text::segmenter_of;
@@ -2226,16 +2225,19 @@ impl State for ViewState {
         .controller(ui.follow.scroll())
         .reverse(true)
         .shrink_wrap(true);
-        let list = AnyWidget::from(list).with_key(&self.list_key);
-        let list: AnyWidget = match &texts {
-            Some(texts) => SelectableList::new(
-                texts.clone() as Rc<dyn ItemTexts>,
-                ui.follow.scroll().into(),
-                list,
-            )
-            .into(),
+        // sp-page T1: the rows do not paint what is selected of their text yet (ADR-029: the
+        // item's builder asks `ListView::selection_of`); the text, copy and Find read the model.
+        let list = match &texts {
+            Some(texts) => {
+                let texts = texts.clone();
+                list.item_text(move |index, sink| {
+                    let text = texts.scan_text(texts.index_of(index));
+                    sink.give(ItemText::new(&text))
+                })
+            }
             None => list,
         };
+        let list = AnyWidget::from(list).with_key(&self.list_key);
         let list: AnyWidget = if inline_region {
             list
         } else if start_at_top {
@@ -2465,30 +2467,31 @@ impl ModeSelectionSyncState {
                 if let Some(index) = plan.find_scroll_index {
                     Self::reveal_index(cx, &ui.follow, index, needs_layout);
                 }
-                ui.selection.controller().select(
-                    SelectionTarget::of(texts),
+                texts.select_in_row(
+                    &ui.follow.scroll(),
+                    &ui.selection.controller(),
                     hit.row,
                     hit.range.start,
                     hit.range.end,
                 );
             } else if plan.copy_active {
-                copier.show(texts, &ui.selection);
+                copier.show(texts, &ui.selection, &ui.follow.scroll());
                 if let Some(row) = copier.reveal() {
                     Self::reveal_index(cx, &ui.follow, texts.index_of(row), needs_layout);
                 }
             } else if plan.caret_active || plan.caret_extending {
                 if plan.caret_active {
-                    caret.show(texts, &ui.selection);
+                    caret.show(texts, &ui.selection, &ui.follow.scroll());
                 } else {
-                    caret.show_extension(texts, &ui.selection);
+                    caret.show_extension(texts, &ui.selection, &ui.follow.scroll());
                 }
                 if let Some(row) = caret.reveal() {
                     Self::reveal_index(cx, &ui.follow, texts.index_of(row), needs_layout);
                 }
             }
-            caret.decorate(Some(texts), &ui.selection);
+            caret.decorate(Some(texts), &ui.selection, &ui.follow.scroll());
         } else {
-            caret.decorate(None, &ui.selection);
+            caret.decorate(None, &ui.selection, &ui.follow.scroll());
         }
     }
 }

@@ -22,7 +22,7 @@
 use std::sync::Arc;
 
 use rtwk_rich::markdown::{
-    Block, Definitions, MdBlock, MdInline, MdList, MdListItem, MdTable, decode_entity,
+    Block, Definitions, MdBlock, MdInline, MdList, MdListItem, MdTable, MdText, decode_entity,
     resolve_references,
 };
 
@@ -133,11 +133,11 @@ fn inline(node: &MdInline, cwd: Option<&str>, flow: bool) -> MdInline {
             destination,
             children: c,
             title,
-        } if matches!(&c[..], [MdInline::Text(text)] if text == destination) => {
+        } if matches!(&c[..], [MdInline::Text(text)] if **text == **destination) => {
             let decoded: Arc<str> = decoded(destination).into();
             MdInline::Link {
                 destination: Arc::clone(&decoded),
-                children: Arc::from([MdInline::Text(decoded)]),
+                children: Arc::from([MdInline::Text(MdText::new(decoded))]),
                 title: title.clone(),
             }
         }
@@ -217,7 +217,8 @@ fn plain(nodes: &[MdInline]) -> String {
     let mut out = String::new();
     for node in nodes {
         match node {
-            MdInline::Text(text) | MdInline::Code(text) => out.push_str(text),
+            MdInline::Text(text) => out.push_str(text),
+            MdInline::Code(text) => out.push_str(text),
             MdInline::Emphasis(children)
             | MdInline::Strong(children)
             | MdInline::Strikethrough(children) => out.push_str(&plain(children)),

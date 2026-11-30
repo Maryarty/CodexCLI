@@ -28,7 +28,7 @@ use rtwk::provider::Provider;
 use rtwk::{AnyWidget, Cx, Handler, State, StatefulWidget, impl_widget};
 use rtwk_rich::markdown::{
     Block, Definitions, LinkDestinations, MarkdownLinkTap, MarkdownStream, MarkdownTheme,
-    MarkdownView, MdBlock, MdExtensions, MdInline, MdList, MdListItem,
+    MarkdownView, MdBlock, MdExtensions, MdInline, MdList, MdListItem, MdText,
 };
 
 use codex_tui_core::app::facts::{Rendering, TuiSettings};
@@ -221,7 +221,7 @@ fn marked(block: &Block) -> Block {
         MdBlock::Heading { level, children } => {
             let marker = MARKERS[usize::from(*level).clamp(1, MARKERS.len()) - 1];
             let mut content = Vec::with_capacity(children.len() + 1);
-            content.push(MdInline::Text(Arc::from(marker)));
+            content.push(MdInline::Text(MdText::new(marker)));
             content.extend(children.iter().cloned());
             Arc::new(MdBlock::Heading {
                 level: *level,

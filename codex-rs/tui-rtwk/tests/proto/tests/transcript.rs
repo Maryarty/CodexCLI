@@ -1,19 +1,18 @@
 //! One retained transcript list (Session design v2 §5, the review's item 8) on the pin, rtwk
-//! widgets only: a `ListView::selection_text` list under one `SelectionArea`, built the same way
+//! widgets only: a `ListView::item_text` list under one `SelectionArea`, built the same way
 //! in every presentation (compact / detailed) and every interaction (reading / finding /
 //! selecting). Each test names the claim it proves (P-Tn) and checks the identity of the list's
 //! element (AR8) beside what it proves; what the pin cannot do is asserted as it is and named.
 
-use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use rtwk::app::{AppView, ViewCx};
 use rtwk::focus::{Actions, AnyIntent, CallbackAction, Focus, FocusNode, Intent, Shortcuts};
-use rtwk::gestures::{SelectionArea, SelectionAreaController, SelectionTarget};
+use rtwk::gestures::{SelectionArea, SelectionAreaController};
 use rtwk::input::{Mods, MouseKind};
 use rtwk::layout::Expanded;
-use rtwk::scroll::{ItemTexts, ListController, ListView, SelectableList, find_in_items};
+use rtwk::scroll::{ItemText, ListController, ListView};
 use rtwk::widgets::Text;
 use rtwk::{AnyWidget, Eid, column};
 use rtwk_test::{Options, Tester, find};
@@ -71,22 +70,18 @@ impl Cells {
     }
 }
 
-impl ItemTexts for Cells {
+impl Cells {
     fn count(&self) -> usize {
         self.items.borrow().len()
     }
-    fn text(&self, i: usize) -> Cow<'_, str> {
+    /// What the item draws: one row compact, two detailed.
+    fn text(&self, i: usize) -> String {
         let items = self.items.borrow();
-        Cow::Owned(if self.detailed.get() { items[i].2.clone() } else { items[i].1.clone() })
+        if self.detailed.get() { items[i].2.clone() } else { items[i].1.clone() }
     }
-    fn revision(&self) -> u64 {
-        self.revision.get()
-    }
-    fn changed_from(&self, _: u64) -> usize {
-        self.changed.get()
-    }
-    fn key(&self, i: usize) -> Option<u64> {
-        Some(self.items.borrow()[i].0)
+    /// What the item selects: its first line (an item's text is one line for the selection).
+    fn selectable(&self, i: usize) -> String {
+        self.text(i).lines().next().unwrap_or("").to_owned()
     }
 }
 
@@ -109,10 +104,13 @@ struct Transcript {
 
 fn view(s: &Transcript, cx: &mut ViewCx<'_, '_, Transcript>) -> AnyWidget {
     let cells = s.cells.clone();
-    let texts: Rc<dyn ItemTexts> = s.cells.clone();
-    let list = ListView::builder(s.cells.count(), move |i| Text::new(cells.text(i).into_owned()).into())
-        .controller(s.list.as_scroll_controller().clone())
-        .selection_text(texts);
+    let texts = s.cells.clone();
+    let list = ListView::builder(s.cells.count(), move |i| Text::new(cells.text(i)).into())
+        .controller(s.list.clone())
+        .item_text(move |i, sink| {
+            let text = texts.selectable(i);
+            sink.give(ItemText::new(&text))
+        });
     let area = SelectionArea::new(list)
         .controller(s.selection.clone())
         .on_copy(cx.on_with(|s: &mut Transcript, text: String, _| s.copies.push(text)));
@@ -120,9 +118,10 @@ fn view(s: &Transcript, cx: &mut ViewCx<'_, '_, Transcript>) -> AnyWidget {
     let keys = Shortcuts::new([("v", AnyIntent::new(SelectItem))], Focus::new(area).focus_node(s.node.clone()));
     let body = Actions::new(keys).action(
         CallbackAction::new(cx.on_with(|s: &mut Transcript, _: SelectItem, _| {
-            let texts: Rc<dyn ItemTexts> = s.cells.clone();
-            let len = texts.text(s.cursor).len();
-            s.selection.select(SelectionTarget::of(&texts), s.cursor, 0, len);
+            let len = s.cells.selectable(s.cursor).len();
+            if let Some((from, to)) = s.list.selection_point(s.cursor, 0).zip(s.list.selection_point(s.cursor, len)) {
+                s.selection.select_between(from, to);
+            }
         }))
         .enabled(s.interaction == Interaction::Selecting),
     );
@@ -147,7 +146,7 @@ fn start(n: u64, stick_to_end: bool) -> Tester {
 }
 
 fn list(t: &Tester) -> Eid {
-    t.element(&find::by_type::<SelectableList>())
+    t.element(&find::by_type::<ListView>())
 }
 
 fn selected(t: &Tester) -> String {
@@ -242,14 +241,16 @@ fn p_t4_search_jumps_and_selects_on_the_same_list() {
     let e = list(&t);
     set(&mut t, |s| s.interaction = Interaction::Finding);
     let m = t.read_app(|s: &Transcript| {
-        let texts: Rc<dyn ItemTexts> = s.cells.clone();
-        let m = find_in_items(&*texts, "item 150", (0, 0), true).expect("a match");
-        s.list.jump_to_index(m.item);
-        s.selection.select(SelectionTarget::of(&texts), m.item, m.start, m.end);
-        m
+        // the search is the app's, over its own texts
+        let item = (0..s.cells.count()).find(|i| s.cells.selectable(*i).contains("item 150")).expect("a match");
+        let len = s.cells.selectable(item).len();
+        s.list.jump_to_index(item);
+        let (from, to) = (s.list.selection_point(item, 0), s.list.selection_point(item, len));
+        s.selection.select_between(from.expect("laid out"), to.expect("laid out"));
+        item
     });
     t.pump();
-    assert_eq!(m.item, 150);
+    assert_eq!(m, 150);
     assert_eq!(t.lines()[0].trim_end(), "item 150");
     assert_eq!(selected(&t), "item 150");
     assert_eq!(list(&t), e);
@@ -293,7 +294,10 @@ fn p_t6_history_loaded_before_keeps_the_selection_not_the_item_at_the_top_gap_p1
             s.cells.prepend(1000 + k);
         }
     });
-    assert_eq!(selected(&t), "item 22\nitem 23", "kept on its items");
+    // sp-page T1: on the 4388 pin a selection is bytes of the list's text (ADR-029), not items:
+    // rows put before it move the text under it, and the app selects again (it knows where its
+    // items went); the retired item-keyed selection kept "item 22\nitem 23".
+    assert_eq!(selected(&t), "\nitem 18\nitem 1", "kept on its bytes");
     assert_eq!(t.lines()[0].trim_end(), "item 17", "gap P1 closed? {:?}", t.lines());
     set(&mut t, |s| s.list.jump_to_index(23));
     assert_eq!(t.lines()[0].trim_end(), "item 20");

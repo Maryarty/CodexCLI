@@ -15,8 +15,7 @@ use rtwk::Str;
 use rtwk::editing::TextBuffer;
 use rtwk::foundation::{Listenable, ValueNotifier};
 use rtwk::gestures::{SelectionAreaController, SelectionPoint};
-use rtwk::render::RenderId;
-use rtwk::scroll::ItemTexts;
+use rtwk::scroll::ListController;
 
 use codex_tui_core::app::effects::CopyFormat;
 use codex_tui_core::ids::TurnId;
@@ -183,7 +182,7 @@ impl RowText {
     }
 }
 
-/// The rows of a transcript as the list shows them (`ItemTexts` + Find `Rows`).
+/// The rows of a transcript as the list shows them (the list's `item_text` + Find `Rows`).
 pub struct RowTexts {
     rows: Vec<Rc<RowText>>,
     keys: Vec<Option<ItemKey>>,
@@ -337,11 +336,36 @@ impl RowTexts {
         self.revision
     }
 
-    /// The place in the list's text of the byte `offset` of row `row`.
-    pub fn point(&self, list: RenderId, row: usize, offset: usize) -> SelectionPoint {
-        SelectionPoint {
-            object: list,
-            offset: self.flat_offset(row, offset),
+    /// The place in the list's text of the byte `offset` of row `row`: the list's own point
+    /// (`ListController::selection_point`), none while the list is not laid out.
+    pub fn point(
+        &self,
+        scroll: &ListController,
+        row: usize,
+        offset: usize,
+    ) -> Option<SelectionPoint> {
+        scroll.selection_point(self.index_of(row), offset)
+    }
+
+    /// Selects bytes `start` to `end` of row `row`'s text in the area (what a search shows its
+    /// match by); false while the list is not laid out.
+    pub fn select_in_row(
+        &self,
+        scroll: &ListController,
+        controller: &SelectionAreaController,
+        row: usize,
+        start: usize,
+        end: usize,
+    ) -> bool {
+        match self
+            .point(scroll, row, start)
+            .zip(self.point(scroll, row, end))
+        {
+            Some((from, to)) => {
+                controller.select_between(from, to);
+                true
+            }
+            None => false,
         }
     }
 
@@ -372,20 +396,6 @@ impl Rows for RowTexts {
 
     fn text(&self, row: usize) -> Cow<'_, str> {
         self.scan_text(row)
-    }
-}
-
-impl ItemTexts for RowTexts {
-    fn count(&self) -> usize {
-        self.rows.len()
-    }
-
-    fn text(&self, index: usize) -> Cow<'_, str> {
-        self.scan_text(index)
-    }
-
-    fn revision(&self) -> u64 {
-        self.revision
     }
 }
 
@@ -608,7 +618,6 @@ pub(crate) struct SelectData {
     pub(crate) rows: Option<Rc<RowTexts>>,
     pub(crate) shown: Option<(Range<usize>, u64)>,
     pub(crate) decorated: Option<(Range<usize>, u64)>,
-    pub(crate) list: Option<RenderId>,
     pub(crate) reveal: bool,
     pub(crate) watched: bool,
     pub(crate) refused: bool,

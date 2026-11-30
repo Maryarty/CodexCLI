@@ -608,8 +608,8 @@ impl Directives<'_> {
                 }
                 // a directive splits the text the oracle reads math in: a formula with a marker
                 // in it is not one, its delimiters are the text they were typed as
-                MdInline::Math { source, display } if source.contains(OPEN) => {
-                    text.push_str(&self.unmath(source, *display));
+                MdInline::Math { source, delimiters } if source.contains(OPEN) => {
+                    text.push_str(&self.unmath(source, delimiters.is_display()));
                     continue;
                 }
                 _ => {}

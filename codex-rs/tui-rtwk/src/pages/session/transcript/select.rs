@@ -31,8 +31,9 @@ use std::rc::Rc;
 
 use rtwk::focus::KeyPress;
 use rtwk::foundation::ValueNotifier;
-use rtwk::gestures::{SelectionDecoration, SelectionPoint, SelectionTarget};
+use rtwk::gestures::SelectionDecoration;
 use rtwk::render::Pen;
+use rtwk::scroll::ListController;
 use rtwk::style::{Attrs, Style};
 
 use codex_tui_core::keymap::Keymap;
@@ -555,7 +556,12 @@ impl Select {
     /// mode being off, the decoration is let go. Asked only when the cell or the rows changed.
     ///
     /// Flutter: a `TextSpan` of the caret's grapheme in `SelectableRegion`'s second highlight.
-    pub fn decorate(&self, rows: Option<&Rc<RowTexts>>, selection: &TextSelection) {
+    pub fn decorate(
+        &self,
+        rows: Option<&Rc<RowTexts>>,
+        selection: &TextSelection,
+        scroll: &ListController,
+    ) {
         let rows = rows.filter(|_| self.active());
         let cell = rows.and_then(|rows| {
             let flat = rows.flat();
@@ -575,10 +581,17 @@ impl Select {
             (Some((cell, _)), Some(rows)) => {
                 let (row, start) = rows.row_at(cell.start);
                 let end = start + cell.len();
-                vec![
-                    SelectionDecoration::new(SelectionTarget::of(rows), start..end, caret_pen())
-                        .item(row),
-                ]
+                match rows
+                    .point(scroll, row, start)
+                    .zip(rows.point(scroll, row, end))
+                {
+                    Some((from, to)) => vec![SelectionDecoration::new(
+                        from.object,
+                        from.offset..to.offset,
+                        caret_pen(),
+                    )],
+                    None => Vec::new(),
+                }
             }
             _ => Vec::new(),
         };
@@ -586,9 +599,9 @@ impl Select {
     }
 
     /// Shows what the mode holds in the selection area: the caret's grapheme or the marked range
-    /// (a range across rows is a selection of the list as a whole: its object is learned from the
-    /// first selection of it, so a range across rows shows from the second frame on).
-    pub fn show(&self, rows: &Rc<RowTexts>, selection: &TextSelection) {
+    /// (a range across rows is a selection of the list as a whole: both ends are the list's own
+    /// points, `ListController::selection_point`).
+    pub fn show(&self, rows: &Rc<RowTexts>, selection: &TextSelection, scroll: &ListController) {
         let controller = selection.controller();
         if !self.0.attached.replace(true) {
             // a selection that is let go from outside (a delivered copy, a click) is asked for
@@ -624,22 +637,17 @@ impl Select {
             data.reveal = false;
         }
         let wanted = self.range(rows.flat());
-        self.show_range(rows, selection, wanted, !entering);
+        self.show_range(rows, selection, scroll, wanted);
     }
 
     fn show_range(
         &self,
         rows: &Rc<RowTexts>,
         selection: &TextSelection,
+        scroll: &ListController,
         wanted: Option<Range<usize>>,
-        learn_list: bool,
     ) {
         let controller = selection.controller();
-        if learn_list && self.0.data.borrow().list.is_none() {
-            // Once the mode's selectable list has applied a range, its render object can be
-            // used for ranges extending across rows.
-            self.0.data.borrow_mut().list = controller.start().map(|point| point.object);
-        }
         let key = wanted.map(|range| (range, rows.revision_of()));
         if key.is_some() && self.0.data.borrow().shown == key {
             return;
@@ -650,19 +658,15 @@ impl Select {
             return;
         };
         let ((first, from), (last, to)) = (rows.row_at(range.start), rows.row_at(range.end));
-        let list = self.0.data.borrow().list;
-        if first == last {
-            controller.select(SelectionTarget::of(rows), first, from, to);
-        } else if let Some(object) = list {
-            let point = |offset| SelectionPoint { object, offset };
-            controller.select_between(point(range.start), point(range.end));
-        } else {
-            // Seed the selectable list's render object by selecting a nonempty part of it.
-            let row = if to == 0 { first } else { last };
-            controller.select(SelectionTarget::of(rows), row, 0, rows.row_text(row).len());
+        let ends = rows
+            .point(scroll, first, from)
+            .zip(rows.point(scroll, last, to));
+        let Some((start, end)) = ends else {
+            // the list is not laid out yet: asked again by the next build
             self.notify();
             return;
-        }
+        };
+        controller.select_between(start, end);
         self.0.data.borrow_mut().shown = key;
     }
 
