@@ -178,6 +178,22 @@ pub fn bindings<H: Clone>(keymap: &Keymap, id: ActionId, handler: &H) -> Vec<(St
         .collect()
 }
 
+/// What a door before a text field reads from the table `KeyBindings` binds (`EditingKeys`, a
+/// node's key callback: the field would take the key itself, so a layer above it never hears it):
+/// the value of the first single key of `table` that accepts the press, by rtwk's own matching.
+pub fn taken<T: Clone + 'static>(table: &[(String, T)]) -> impl Fn(&KeyPress) -> Option<T> + 'static {
+    let combos: Vec<(KeyCombo, T)> = table
+        .iter()
+        .filter_map(|(name, value)| Some((KeyCombo::parse(name).ok()?, value.clone())))
+        .collect();
+    move |key| {
+        combos
+            .iter()
+            .find(|(combo, _)| combo.accepts_press(key))
+            .map(|(_, value)| value.clone())
+    }
+}
+
 /// Whether a key press is one of the action's single keys (the chords of an
 /// action are `KeyBindings`' to match). A hardwired action (`keymap::fixed` of
 /// core: the keys Codex has no setting for) is read the same way, by its fixed

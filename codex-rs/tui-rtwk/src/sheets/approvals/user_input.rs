@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use rtwk::binding::{AppBinding, Timer};
 use rtwk::editing::{EditingKeys, TextEditingController, TextField};
-use rtwk::focus::{Focus, FocusNode, KeyEventResult, KeyPress};
+use rtwk::focus::{Focus, FocusNode, KeyBindings, KeyEventResult, KeyPress};
 use rtwk::layout::{
     BoxConstraints, BoxWidget, Column, ConstrainedBox, CrossAxisAlignment, EdgeInsets, Expanded,
     Flexible, MainAxisAlignment, MainAxisSize, Padding, Row, UNBOUNDED,
@@ -31,7 +31,7 @@ use codex_tui_core::screens::ScreenIntent;
 use codex_tui_core::screens::approvals::input::{self, AutoResolution, Draft};
 use codex_tui_core::screens::approvals::{Intent, Prompt, Question};
 
-use super::keys::{Press, is_backspace, is_escape, press_of, types_text};
+use super::keys::{self, Press};
 use super::strings::{self, Strings};
 use super::tips;
 use crate::app::theme::Tokens;
@@ -181,42 +181,54 @@ impl StatefulWidget for UserInputView {
 
 impl_widget!(stateful eq UserInputView);
 
-/// The keys of the dialog, whatever the question: what the oracle's `handle_key_event` reads
-/// (a key a mode does not take is ignored by `update`).
-fn msg_of(keymap: &Keymap, key: &KeyPress) -> Option<Msg> {
-    Some(match press_of(keymap, key)? {
-        Press::Cancel if is_escape(key) => Msg::Cancel,
-        Press::Cancel => Msg::Stop,
-        Press::Interrupt => Msg::CtrlC,
+/// What a key of the dialog asks for (a key a mode does not take is ignored by `update`).
+fn msg_of(press: Press) -> Msg {
+    match press {
+        Press::Escape => Msg::Cancel,
+        Press::Stop => Msg::Stop,
+        Press::CtrlC => Msg::CtrlC,
         Press::Question(next) => Msg::Question(next),
         Press::Side(next) => Msg::Side(next),
         Press::Cursor(delta) => Msg::Cursor(delta),
-        Press::Clear => Msg::Clear,
+        Press::Backspace | Press::Delete => Msg::Clear,
         Press::Pick => Msg::Pick,
         Press::Tab => Msg::Tab,
         Press::Accept => Msg::Accept,
         Press::Digit(digit) => Msg::Digit(digit),
-    })
+    }
+}
+
+/// The keys of the dialog, whatever the question: what the oracle's `handle_key_event` reads.
+fn dialog_keys(keymap: &Keymap) -> Vec<(String, Msg)> {
+    keys::table(keymap)
+        .into_iter()
+        .map(|(name, press)| (name, msg_of(press)))
+        .collect()
 }
 
 /// The keys the dialog reads on the notes before the text area does (the oracle reads them
 /// before the composer): cancel, the move between questions, and on an option question the
-/// tab, the arrows (they move the options) and Backspace on empty notes.
-fn notes_msg(keymap: &Keymap, key: &KeyPress, options: bool, empty: bool) -> Option<Msg> {
-    let msg = msg_of(keymap, key)?;
-    // The composer's submit key is read before the moves between questions (the oracle's
-    // `handle_key_event`): it is the notes' own, whatever else it is bound to.
-    if matches!(msg, Msg::Question(_) | Msg::Tab | Msg::Cursor(_))
-        && crate::keymap::pressed(keymap, COMPOSER_SUBMIT, key)
-    {
-        return None;
-    }
-    match msg {
-        Msg::Cancel | Msg::Stop | Msg::CtrlC | Msg::Question(_) => Some(msg),
-        Msg::Tab | Msg::Cursor(_) if options && !types_text(key) => Some(msg),
-        Msg::Clear if options && empty && is_backspace(key) => Some(Msg::HideNotes),
-        _ => None,
-    }
+/// tab, the arrows (they move the options) and Backspace on empty notes. The composer's submit
+/// key is read before the moves between questions (the oracle's `handle_key_event`): it is the
+/// notes' own, whatever else it is bound to.
+fn notes_keys(keymap: &Keymap, options: bool) -> Vec<(String, Msg)> {
+    let submit = crate::keymap::names(keymap, COMPOSER_SUBMIT);
+    keys::table(keymap)
+        .into_iter()
+        .filter_map(|(name, press)| {
+            let msg = match press {
+                Press::Escape | Press::Stop | Press::CtrlC => msg_of(press),
+                Press::Question(_) | Press::Tab | Press::Cursor(_) if submit.contains(&name) => {
+                    return None;
+                }
+                Press::Question(_) => msg_of(press),
+                Press::Tab | Press::Cursor(_) if options => msg_of(press),
+                Press::Backspace if options => Msg::HideNotes,
+                _ => return None,
+            };
+            Some((name, msg))
+        })
+        .collect()
 }
 
 impl UserInputViewState {
@@ -403,19 +415,12 @@ impl State for UserInputViewState {
 
     fn init_state(&mut self, w: &UserInputView, cx: &mut Cx<'_, Self>) {
         let send = cx.local_sender();
-        let keymap = read::<Keymap, _>(cx);
-        self.node
-            .set_on_key_event(Some(Rc::new(move |_, key: KeyPress| {
-                // Any key of the dialog ends the countdown, whether the dialog takes it or not.
-                send(Msg::Snooze);
-                match msg_of(&keymap, &key) {
-                    Some(msg) => {
-                        send(msg);
-                        KeyEventResult::Handled
-                    }
-                    None => KeyEventResult::Ignored,
-                }
-            })));
+        // Any key of the dialog ends the countdown, whether the dialog takes it or not (the
+        // keys it takes are the layer above the node, `build`).
+        self.node.set_on_key_event(Some(Rc::new(move |_, _: KeyPress| {
+            send(Msg::Snooze);
+            KeyEventResult::Ignored
+        })));
         if w.can_auto_resolve()
             && let Some(binding) = AppBinding::maybe_of(cx)
         {
@@ -590,11 +595,15 @@ impl State for UserInputViewState {
         .focus_node(self.node.clone());
         // The keys bubble up from a text area (it holds the focus of a freeform question), so
         // only a list takes the focus at the dialog.
-        if self.notes_focus {
-            focus.into()
+        let focus = if self.notes_focus {
+            focus
         } else {
-            focus.autofocus().into()
-        }
+            focus.autofocus()
+        };
+        let keys = dialog_keys(&crate::keymap::keymap(cx))
+            .into_iter()
+            .map(|(name, msg)| (name, cx.send(msg)));
+        KeyBindings::new(keys, focus).into()
     }
 }
 
@@ -682,16 +691,16 @@ impl UserInputViewState {
             // The text area takes Backspace, the arrows and Ctrl+C for its own text; the dialog
             // reads them first (the oracle's `handle_key_event` reads them before the composer).
             let send = cx.local_sender();
-            let keymap = crate::keymap::keymap(cx);
-            let take = move |notes: &TextEditingController, key: &KeyPress| {
-                let empty = notes.text().trim().is_empty();
-                match notes_msg(&keymap, key, has_options, empty) {
-                    Some(msg) => {
-                        send(msg);
-                        true
-                    }
-                    None => false,
+            let door = crate::keymap::taken(&notes_keys(&crate::keymap::keymap(cx), has_options));
+            let take = move |notes: &TextEditingController, key: &KeyPress| match door(key) {
+                // a key that types text is the field's: `k` and `j` move no option here
+                Some(Msg::Tab | Msg::Cursor(_)) if key.text().is_some() => false,
+                Some(Msg::HideNotes) if !notes.text().trim().is_empty() => false,
+                Some(msg) => {
+                    send(msg);
+                    true
                 }
+                None => false,
             };
             let input: AnyWidget = if question.is_secret {
                 // The oracle masks a secret answer with `*` (`render_with_mask`): Flutter's
@@ -707,10 +716,7 @@ impl UserInputViewState {
                     .autofocus(self.notes_focus)
                     .on_submitted(cx.map(Msg::Submitted))
                     .on_changed(cx.map(|_: Rc<str>| Msg::Edited));
-                let field = EditingKeys::new(
-                    crate::keymap::press::yielding(move |notes, key, _| take(notes, key)),
-                    field,
-                )
+                let field = EditingKeys::new(move |notes, key, _| take(notes, key), field)
                 .controller(state.notes.clone());
                 Row::new()
                     .child(Padding::new(

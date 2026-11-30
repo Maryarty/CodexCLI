@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use rtwk::binding::AppBinding;
 use rtwk::editing::TextEditingController;
-use rtwk::focus::{Focus, FocusNode, KeyEventResult, KeyPress};
+use rtwk::focus::{Focus, FocusNode, KeyBindings};
 use rtwk::layout::{
     BoxConstraints, BoxWidget, Column, ConstrainedBox, CrossAxisAlignment, EdgeInsets, Flexible,
     MainAxisAlignment, MainAxisSize, Padding, UNBOUNDED,
@@ -33,7 +33,8 @@ use codex_tui_core::screens::approvals::form::{Action, Field, FieldInput, Form};
 use codex_tui_core::screens::approvals::{ElicitationPrompt, Entered, Intent, Prompt};
 use codex_tui_core::screens::composer::{MAX_INPUT_CHARS, too_large};
 
-use super::keys::{Press, press_of};
+use super::keys::{self, Press};
+use crate::keymap::{bindings, first_of_each};
 use super::strings::{self, Strings};
 use crate::app::theme::Tokens;
 use crate::app::view::Hs;
@@ -147,35 +148,45 @@ impl StatefulWidget for FormView {
 
 impl_widget!(stateful eq FormView);
 
-/// The form-level keys, whichever field is current: what the oracle's
-/// `handle_key_event` does before and in the select branch. A key a list
-/// does not take is ignored by `update` on a text field.
-fn msg_of(keymap: &Keymap, key: &KeyPress) -> Option<Msg> {
-    if crate::keymap::pressed(keymap, LIST_CANCEL, key) {
-        return Some(Msg::ListCancel);
-    }
-    match press_of(keymap, key)? {
-        Press::Cancel => Some(Msg::Cancel),
-        Press::Interrupt => Some(Msg::CtrlC),
-        Press::Question(next) | Press::Side(next) => Some(Msg::Field(next)),
-        Press::Cursor(delta) => Some(Msg::Cursor(delta)),
-        Press::Clear => Some(Msg::Uncommit),
-        Press::Pick => Some(Msg::Pick),
-        Press::Accept => Some(Msg::Accept),
-        Press::Digit(digit) => Some(Msg::Digit(digit)),
-        Press::Tab => None,
-    }
+/// The form-level keys, whichever field is current: what the oracle's `handle_key_event`
+/// does before and in the select branch. A key a list does not take is ignored by `update` on
+/// a text field.
+fn form_keys(keymap: &Keymap) -> Vec<(String, Msg)> {
+    let mut table = bindings(keymap, LIST_CANCEL, &Msg::ListCancel);
+    table.extend(keys::table(keymap).into_iter().filter_map(|(name, press)| {
+        let msg = match press {
+            Press::Escape | Press::Stop => Msg::Cancel,
+            Press::CtrlC => Msg::CtrlC,
+            Press::Question(next) | Press::Side(next) => Msg::Field(next),
+            Press::Cursor(delta) => Msg::Cursor(delta),
+            Press::Backspace | Press::Delete => Msg::Uncommit,
+            Press::Pick => Msg::Pick,
+            Press::Accept => Msg::Accept,
+            Press::Digit(digit) => Msg::Digit(digit),
+            Press::Tab => return None,
+        };
+        Some((name, msg))
+    }));
+    first_of_each(table)
 }
 
 /// The keys the form reads on a text field before the text area does: cancel, and the move
-/// between fields (the other keys of `msg_of` belong to the list fields).
-fn text_field_msg(keymap: &Keymap, key: &KeyPress) -> Option<Msg> {
-    match press_of(keymap, key)? {
-        Press::Cancel => Some(Msg::Cancel),
-        Press::Interrupt => Some(Msg::CtrlC),
-        Press::Question(next) => Some(Msg::Field(next)),
-        _ => None,
-    }
+/// between fields (the other keys of `form_keys` belong to the list fields). The text area
+/// takes PageUp, PageDown, ctrl+p and ctrl+n for its rows; the form changes field with them
+/// (the oracle's `handle_key_event` reads them before the composer).
+fn text_field_keys(keymap: &Keymap) -> Vec<(String, Msg)> {
+    keys::table(keymap)
+        .into_iter()
+        .filter_map(|(name, press)| {
+            let msg = match press {
+                Press::Escape | Press::Stop => Msg::Cancel,
+                Press::CtrlC => Msg::CtrlC,
+                Press::Question(next) => Msg::Field(next),
+                _ => return None,
+            };
+            Some((name, msg))
+        })
+        .collect()
 }
 
 impl FormViewState {
@@ -251,41 +262,8 @@ impl State for FormViewState {
     type Widget = FormView;
     type Msg = Msg;
 
-    fn init_state(&mut self, _: &FormView, cx: &mut Cx<'_, Self>) {
-        let send = cx.local_sender();
-        let keymap = read::<Keymap, _>(cx);
-        // The text area takes PageUp, PageDown, ctrl+p and ctrl+n for its rows;
-        // the form changes field with them (the oracle's `handle_key_event`
-        // reads them before the composer), so each field's node meets them first.
-        for state in &self.fields {
-            let send = send.clone();
-            let keymap = keymap.clone();
-            state
-                .node
-                .set_on_key_event(Some(Rc::new(move |_, key: KeyPress| {
-                    match text_field_msg(&keymap, &key) {
-                        Some(msg) => send(msg),
-                        None => return KeyEventResult::Ignored,
-                    }
-                    KeyEventResult::Handled
-                })));
-        }
-        self.node
-            .set_on_key_event(Some(Rc::new(move |_, key: KeyPress| {
-                match msg_of(&keymap, &key) {
-                    Some(msg) => {
-                        send(msg);
-                        KeyEventResult::Handled
-                    }
-                    None => KeyEventResult::Ignored,
-                }
-            })));
-    }
-
     fn dispose(&mut self) {
-        self.node.set_on_key_event(None);
         for state in &self.fields {
-            state.node.set_on_key_event(None);
             state.options.dispose();
             state.text.dispose();
         }
@@ -414,9 +392,12 @@ impl State for FormViewState {
                 };
                 // The oracle's composer (`ChatComposerConfig::plain_text`): a blank
                 // row, the `›` prompt and the answer, a blank row.
+                let send = cx.local_sender();
+                let door = crate::keymap::taken(&text_field_keys(&crate::keymap::keymap(cx)));
                 let composer = Composer::plain(state.ui.clone(), state.node.clone())
                     .placeholder(placeholder)
                     .prompt_style(tokens.dim().attrs(Attrs::BOLD))
+                    .on_keys(move |_, key, _| door(key).map(|msg| send(msg)).is_some())
                     .on_submitted(cx.map(Msg::Submitted))
                     .on_changed(cx.map(|_: Rc<str>| Msg::Edited));
                 Column::new()
@@ -477,11 +458,15 @@ impl State for FormViewState {
         .focus_node(self.node.clone());
         // The keys of the form bubble up from a text area (it holds the focus
         // of a text field), so only a list takes the focus at the form.
-        if form.fields.first().is_some_and(|f| text_input(&f.input)) {
-            focus.into()
+        let focus = if form.fields.first().is_some_and(|f| text_input(&f.input)) {
+            focus
         } else {
-            focus.autofocus().into()
-        }
+            focus.autofocus()
+        };
+        let keys = form_keys(&crate::keymap::keymap(cx))
+            .into_iter()
+            .map(|(name, msg)| (name, cx.send(msg)));
+        KeyBindings::new(keys, focus).into()
     }
 }
 
