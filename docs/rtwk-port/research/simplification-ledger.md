@@ -12,7 +12,8 @@
 |---|---|---|---|---|---|---|
 | 1. пилот /rename | eaf25ecc7 (ff) | +186 / −170 = **+16** | 3 port-теста удалены, 1 oracle-тест исправлен под эталон | двери /rename 9 → 8 | удержаний очереди 4 → 3 (M3 `naming.prompts` удалён) | ADR-003 |
 | 2. очередь | d60822eb6 | +331 / −932 = **−601** | +166 / −252 = −86 | сильный диалог 19 → 14 мест (`modal.rs` 10 → 5); слабый 0 | удержаний 3 → 2 (M0 фазы model picker удалены; `ModalReceipt` удалён) | ADR-003, ADR-002 |
-| **итого** | | **−585** | | | удержаний 4 → 2 (M1 сильное, M2 слабое — как В1) | |
+| 3. раунд 1 | e71813034 (octopus) | typed /model +1/−3 = **−2**; /status +345/−457 = **−112**; build/effort +390/−398 = **−8** (агент заявил −12; по метрике отчёта −8) | +276 / −3 (новый oracle-тест typed /model, chat_status, правило build_purity + ratchet 39 вызовов) | — | записей состояния в effort.rs 17 → 3, все вне build; `bar.rs` удалён (один план карточки /status) | ADR-002, ADR-003 |
+| **итого** | | **−707** | | | удержаний 4 → 2 (M1 сильное, M2 слабое — как В1) | |
 
 ## Шаг 2: решения и покрытие
 
@@ -33,3 +34,10 @@
   - `a_rename_dialog_left_open_by_a_thread_switch_still_releases_its_queue` — `pages::rename_queue`.
 - Остаётся: `parity-typed-model-hold` — набранный `/model` должен держать очередь (эталон
   `slash_dispatch.rs:377`).
+
+## Раунд 1: проверка merge HEAD e71813034 (архитектор, 2026-11-30)
+
+rules 194/194, core 2209/2209, port 2353/2353, полный oracle 2347/2748 против базы 27add5efb 2346/2747:
+набор красных совпадает (401), новый тест `typed_model_picker_holds_the_queue_until_cancel_or_the_settings_acknowledgement` зелёный.
+Сканер `build_purity` — диагностика, не гарантия (решение человека 2026-11-30): не видит `Chat::tell`,
+`Sparkle::verdict`; поведенческие тесты повторного build — задача `r2-build-purity`.
