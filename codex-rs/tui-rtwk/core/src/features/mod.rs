@@ -12,13 +12,13 @@
 //! outbox of `AppCx` and the effects of `ThreadCx`; it never names `CodexApp` or
 //! `ThreadModel` (rule `features_hold_no_app`). The hub carries one generic variant per
 //! component (`Intent::Feature`,
-//! `NoteKey::Feature`, `ThreadEv::FeatureIntent`, `ThreadCtx::Feature`, `Command::Feature`)
+//! `NoteKey::Feature`, `ThreadEv::FeatureIntent`, `Command::Feature`)
 //! and never a variant per feature (rule `hub_enums_stay_decomposed`). A flow that needs none of
 //! this machinery is not a slice: a directory here with no `impl Feature` is a plain module, and
 //! an ordinary typed action through the reducers is the first choice (ADR-012 note, `/rename`).
 //!
 //! The order of the list (by name) is the order of every hook that runs over all features
-//! (`on_resumed`, `on_turn_end`, `on_interrupted`, `on_settled`).
+//! (`on_resumed`, `on_interrupt`).
 //!
 //! A feature reaches the server through `wire` (an RPC) and the host through `AppCx::effect`
 //! (an `effects::Ask`: write a file, suggest a title, copy; the host's list of capabilities,
@@ -40,7 +40,7 @@ use crate::rpc::{RpcError, ServerError};
 use crate::screens::SeedError;
 use crate::screens::status::RateRead;
 use crate::threads::queue::CopyChoice;
-use crate::threads::{LiveThreadEvent, Tone, TurnEnd};
+use crate::threads::{LiveThreadEvent, Tone};
 
 mod cx;
 mod lifecycle;
@@ -303,9 +303,7 @@ pub trait Feature: 'static {
     /// `intent`, `answered`, `effect_done`, `on_fact`, `on_interest` and `on_resumed`.
     type State: Clone + std::fmt::Debug + Default + PartialEq + Eq;
     /// The feature's per-thread state: a field of `ThreadModel`, changed by `thread_intent`
-    /// only under the thread's writer, and by what happened to the thread (`thread_answered`,
-    /// the hooks) always: a part that waits for a reply never stays stuck because the thread
-    /// lost its writer. The effects of `ThreadCx` are the writer's (`ThreadCx::request`).
+    /// only under the thread's writer, and by `thread_fact` and `on_live_thread_event` always.
     type ThreadPart: Clone + std::fmt::Debug + Default + PartialEq + Eq;
     /// What a slash command that opens the feature's sheet names (`FeatureTarget`): a unit type
     /// of the feature's own (the UI half knows how to open it), or `Never<Self>`.
@@ -400,17 +398,6 @@ pub trait Feature: 'static {
         let _ = (part, intent, cx);
     }
 
-    /// The answer of an RPC the feature asked through `ThreadCx::request`: delivered whether or
-    /// not this process still writes the thread (the effects are shut then, not the news).
-    fn thread_answered(
-        part: &mut Self::ThreadPart,
-        ctx: Self::Ctx,
-        result: Result<Self::Reply, RpcError>,
-        cx: &mut ThreadCx<'_, '_>,
-    ) {
-        let _ = (part, ctx, result, cx);
-    }
-
     /// Reconcile a thread-local fact with the feature part even without a writer. An intent
     /// returned here continues through the writer-gated, effectful `thread_intent`.
     fn thread_fact(
@@ -419,12 +406,6 @@ pub trait Feature: 'static {
     ) -> Option<Self::ThreadIntent> {
         let _ = part;
         Some(intent)
-    }
-
-    /// A turn of the thread ended (completed, failed or interrupted): what waited for it
-    /// goes on.
-    fn on_turn_end(part: &mut Self::ThreadPart, end: TurnEnd, cx: &mut ThreadCx<'_, '_>) {
-        let _ = (part, end, cx);
     }
 
     /// The owner applied a live item or terminal event, including notifications held while
@@ -486,16 +467,6 @@ pub trait Feature: 'static {
         true
     }
 
-    /// The server completed a user message of `thread` while the thread had no name (the
-    /// oracle's `automatic_title_user_message`): asked after the thread took the message in,
-    /// for every such message until a name is saved, so a feature that names the thread by its
-    /// first message keeps its own record of what it asked. `text` is what the user asked: the
-    /// text inputs joined by a space, each without the prompt-request context prefix; a message
-    /// with no text is not told.
-    fn on_user_message(state: &mut Self::State, thread: &ThreadId, text: &str, cx: &mut AppCx<'_>) {
-        let _ = (state, thread, text, cx);
-    }
-
     /// The account's limits of `backend` were read (`account/rateLimits/read`: the startup read, a
     /// refresh, a `/status` card's), after the app took the answer in. The rolling
     /// `account/rateLimits/updated` notifications are `project`'s; the answer of a read is on no
@@ -535,18 +506,6 @@ pub trait Feature: 'static {
         let _ = (state, connection, cx);
     }
 
-    /// The thread's running turn was interrupted (right after its `on_turn_end`).
-    fn on_interrupted(part: &mut Self::ThreadPart, cx: &mut ThreadCx<'_, '_>) {
-        let _ = (part, cx);
-    }
-
-    /// What held the thread's input back is over (a goal was set: `AppCx::settled`): what
-    /// waits goes on. Runs over all features in list order, like the turn hooks, so a feature
-    /// that waits for it does not name the one that said it.
-    fn on_settled(part: &mut Self::ThreadPart, cx: &mut ThreadCx<'_, '_>) {
-        let _ = (part, cx);
-    }
-
     /// The first surface became interested in `interest` (`open`), or the last one lost interest
     /// (`!open`); also called with `open` for every interest still held after a reconnect.
     fn on_interest(
@@ -566,14 +525,6 @@ pub trait Feature: 'static {
     /// timer of its own. None: nothing to wait for.
     fn wake_at(state: &Self::State) -> Option<(Now, Self::Intent)> {
         let _ = state;
-        None
-    }
-
-    /// The same for one thread's part: the intent is delivered to that thread under
-    /// `thread_intent`, as any thread intent is: only where this process writes the thread (a
-    /// thread it does not write asks for no moment).
-    fn thread_wake_at(part: &Self::ThreadPart) -> Option<(Now, Self::ThreadIntent)> {
-        let _ = part;
         None
     }
 
@@ -607,13 +558,10 @@ macro_rules! feature_dirs {
             $($variant(<$name::$variant as Feature>::Intent),)*
         }
 
-        /// The thread intents of every feature: `ThreadEv::FeatureIntent`, and the one that is
-        /// no feature's: what held a thread's input back is over (`AppCx::settled`).
+        /// The thread intents of every feature: `ThreadEv::FeatureIntent`.
         #[derive(Clone, Debug, PartialEq, Eq)]
         pub enum FeatureThreadIntent {
             $($variant(<$name::$variant as Feature>::ThreadIntent),)*
-            /// Every feature's `on_settled`, in list order.
-            Settled,
         }
 
         /// The RPCs of every feature: `Command::Feature`.
@@ -628,7 +576,7 @@ macro_rules! feature_dirs {
             $($variant(<$name::$variant as Feature>::Reply),)*
         }
 
-        /// What every feature's RPCs are for: `ThreadCtx::Feature`, `AppCtx::Feature`.
+        /// What every feature's RPCs are for: `AppCtx::Feature`.
         #[derive(Clone, Debug, PartialEq, Eq)]
         pub enum FeatureCtx {
             $($variant(<$name::$variant as Feature>::Ctx),)*
@@ -949,18 +897,6 @@ macro_rules! feature_dirs {
             }
         }
 
-        /// A user message of the unnamed thread `thread` was completed: every feature's hook, in
-        /// list order.
-        #[allow(unused_variables)]
-        pub fn on_user_message(
-            states: &mut FeatureStates,
-            thread: &ThreadId,
-            text: &str,
-            cx: &mut AppCx<'_>,
-        ) {
-            $(<$name::$variant as Feature>::on_user_message(&mut states.$name, thread, text, cx);)*
-        }
-
         /// The words a feature says for a failed turn's error instead of the server's: the first
         /// in list order that has any.
         #[allow(unused_variables)]
@@ -1036,31 +972,6 @@ macro_rules! feature_dirs {
             due
         }
 
-        /// The nearest moment any feature's `thread_wake_at` asks for, in one thread's parts.
-        pub fn next_thread_wake(parts: &FeatureThreadParts) -> Option<$crate::app::Now> {
-            let mut next: Option<$crate::app::Now> = None;
-            $(
-                if let Some((at, _)) = <$name::$variant as Feature>::thread_wake_at(&parts.$name) {
-                    next = Some(next.map_or(at, |nearest| nearest.min(at)));
-                }
-            )*
-            next
-        }
-
-        /// The thread intents the features of one thread asked to be woken with, reached by
-        /// `now`, in list order.
-        pub fn thread_wakes_due(parts: &FeatureThreadParts, now: $crate::app::Now) -> Vec<FeatureThreadIntent> {
-            let mut due = Vec::new();
-            $(
-                if let Some((at, intent)) = <$name::$variant as Feature>::thread_wake_at(&parts.$name)
-                    && now.reached(at)
-                {
-                    due.push(FeatureThreadIntent::$variant(intent));
-                }
-            )*
-            due
-        }
-
         /// An intent for a thread's part of its feature.
         #[allow(unused_variables)]
         pub fn apply_thread_intent(
@@ -1077,37 +988,7 @@ macro_rules! feature_dirs {
                         <$name::$variant as Feature>::thread_intent(part, intent, cx)
                     }
                 })*
-                // a fact: what waited for it goes on, as far as its effects are open
-                FeatureThreadIntent::Settled => {
-                    $(<$name::$variant as Feature>::on_settled(&mut parts.$name, cx);)*
-                }
             }
-        }
-
-        /// The answer of a feature's RPC made on a thread (`ThreadCx::request`).
-        #[allow(unused_variables)]
-        pub fn apply_thread_reply(
-            parts: &mut FeatureThreadParts,
-            ctx: FeatureCtx,
-            result: Result<FeatureReply, RpcError>,
-            cx: &mut ThreadCx<'_, '_>,
-        ) {
-            match ctx {
-                $(FeatureCtx::$variant(ctx) => {
-                    let result = result.and_then(|reply| match reply {
-                        FeatureReply::$variant(reply) => Ok(reply),
-                        #[allow(unreachable_patterns)]
-                        _ => Err(RpcError::Mismatch),
-                    });
-                    <$name::$variant as Feature>::thread_answered(&mut parts.$name, ctx, result, cx)
-                })*
-            }
-        }
-
-        /// A turn of the thread ended: every feature's hook, in list order.
-        #[allow(unused_variables)]
-        pub fn on_turn_end(parts: &mut FeatureThreadParts, end: TurnEnd, cx: &mut ThreadCx<'_, '_>) {
-            $(<$name::$variant as Feature>::on_turn_end(&mut parts.$name, end, cx);)*
         }
 
         /// Deliver a live fact to thread features, with no effect door.
@@ -1117,12 +998,6 @@ macro_rules! feature_dirs {
             event: $crate::threads::LiveThreadEvent<'_>,
         ) {
             $(<$name::$variant as Feature>::on_live_thread_event(&mut parts.$name, event);)*
-        }
-
-        /// The thread's turn was interrupted: every feature's hook, in list order.
-        #[allow(unused_variables)]
-        pub fn on_interrupted(parts: &mut FeatureThreadParts, cx: &mut ThreadCx<'_, '_>) {
-            $(<$name::$variant as Feature>::on_interrupted(&mut parts.$name, cx);)*
         }
 
         /// The wire request of a feature's RPC.

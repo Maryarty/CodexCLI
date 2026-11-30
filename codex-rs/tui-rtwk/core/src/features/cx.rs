@@ -391,7 +391,7 @@ pub enum Out {
         thread: ThreadId,
         intent: FeatureThreadIntent,
     },
-    /// What held `thread`'s input back is over: every feature's `on_settled`.
+    /// What held `thread`'s input back is over: the queue goes on.
     Settled { thread: ThreadId },
     /// A one-shot for the surface (ADR-013 Ж): it is queued under `scope` (the directory the
     /// feature's data is for) and shown once by the surface's presenter.
@@ -501,7 +501,7 @@ impl<'a> AppCx<'a> {
     }
 
     /// Says that what held `thread`'s input back is over (a goal was set): what waits for it
-    /// (the queue) goes on, in the features' own words, `Feature::on_settled`.
+    /// (the queue) goes on.
     pub fn settled(&mut self, thread: &ThreadId) {
         self.out.push(Out::Settled {
             thread: thread.clone(),
@@ -686,20 +686,6 @@ impl<'a, 'b> ThreadCx<'a, 'b> {
         view.start_said = fx.start_said();
         let facts = fx.facts();
         Self { view, facts, fx }
-    }
-
-    /// An RPC of the feature on this thread: `ctx` comes back with the answer to the
-    /// feature's `thread_answered`. None where this process does not write the thread: nothing
-    /// was asked, no answer will come.
-    pub fn request(
-        &mut self,
-        ctx: impl Into<FeatureCtx>,
-        command: impl Into<FeatureCommand>,
-    ) -> Option<Ticket> {
-        if !self.view.has_writer() {
-            return None;
-        }
-        Some(self.fx.request_feature(ctx, command))
     }
 
     /// Starts a turn of this thread with `message` (Retry, Rewrite): the thread must be idle,

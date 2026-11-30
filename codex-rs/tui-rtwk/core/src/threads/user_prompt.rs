@@ -22,9 +22,6 @@ pub struct Shown<'a> {
     pub elements: Cow<'a, [Range<usize>]>,
 }
 
-/// The marker the prompt of a request with context carries before the user's own words
-/// (`PROMPT_REQUEST_BEGIN`).
-const PROMPT_REQUEST_BEGIN: &str = "## My request for Codex:";
 const IDE_CONTEXT_BEGIN: &str = "# Context from my IDE setup:\n";
 const IDE_CONTEXT_LENGTH: &str = "<!-- Codex IDE context bytes: ";
 const IDE_REQUEST: &str = "\n## My request for Codex:\n";
@@ -60,29 +57,6 @@ pub(super) fn prepend_ide_context(input: &mut Vec<UserInput>, context: &str) {
             },
         );
     }
-}
-
-/// What the user asked in a message: its text inputs joined by a space, each without the context
-/// before the request marker (`extract_prompt_request_with_offset`); what a title is made from.
-pub fn request_text(content: &[UserInput]) -> String {
-    content
-        .iter()
-        .filter_map(|input| match input {
-            UserInput::Text { text, .. } => {
-                let (request, prefix) = UserPrompt::request_part(text);
-                if prefix > 0 && !request.starts_with("## Referenced chats with Codex:\n") {
-                    return Some(request.trim());
-                }
-                Some(
-                    request
-                        .rsplit_once(PROMPT_REQUEST_BEGIN)
-                        .map_or(request, |(_, request)| request.trim()),
-                )
-            }
-            _ => None,
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
 }
 
 impl UserPrompt {
@@ -287,7 +261,6 @@ mod tests {
             Some(&(image..image + "[Image #1]".len()))
         );
         assert!(shown.images.is_empty());
-        assert_eq!(request_text(&input), request);
     }
 
     #[test]

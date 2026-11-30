@@ -532,7 +532,7 @@ const LIFECYCLE_RPCS: &[&str] = &[
 /// Thread RPCs that are a feature's, not the lifecycle's (`/compact`, `/rename`, `!cmd`,
 /// `/undo`): until their features are slices they are built in the thread catalog; a slice under
 /// `core/src/features/<f>/` builds its own in `Feature::wire` (ADR-012), and its asks go out
-/// only through `AppCx::ask` / `ThreadCx::request` (`feature_slices_ask_only_through_the_outbox`).
+/// only through `AppCx::ask` (`feature_slices_ask_only_through_the_outbox`).
 const FEATURE_RPCS: &[&str] = &[
     "ClientRequest::ThreadCompactStart",
     "ClientRequest::ThreadSetName",
@@ -1263,7 +1263,7 @@ fn the_feature_app_scan_bites() {
 
 /// What a slice must not name: the effects of the app and of a thread (`AppFx`, `ThreadFx`),
 /// the thread's ask enum, the set of models, and the calls that apply an event. Its RPCs go
-/// out through `AppCx::ask` / `ThreadCx::request` and nothing else, so each one is a ticket
+/// out through `AppCx::ask` and nothing else, so each one is a ticket
 /// with a context the framework routes back (ADR-003: thread RPCs only through `ThreadFx`).
 const OUTBOX_ONLY: &[&str] = &[
     "AppFx",

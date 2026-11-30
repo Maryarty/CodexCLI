@@ -1,8 +1,8 @@
 //! Time as a fact the app is told (ADR-012, "time as a declared wake"): the shell reads the
 //! wall clock and says it (`AppEv::Clock`); the app keeps it (`CodexApp::now`) and a feature
 //! reads it (`AppView::now`, `AppFacts::now`). Nothing in the core reads a clock, and nothing
-//! ticks on a schedule of its own: what wants to be woken says when (`Feature::wake_at`,
-//! `Feature::thread_wake_at`), the app hands the nearest moment to the shell (`AppFx::wake`)
+//! ticks on a schedule of its own: what wants to be woken says when (`Feature::wake_at`),
+//! the app hands the nearest moment to the shell (`AppFx::wake`)
 //! and the shell keeps one timer for it. A test says the time itself (the script's `clock`
 //! step, an `AppEv::Clock` of a fake moment), so no test waits for a real second.
 

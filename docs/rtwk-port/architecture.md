@@ -848,8 +848,7 @@ intents, RPCs, notes, app state and per-thread part, and the hooks it needs) and
 changes it only through the outbox of `AppCx` (and the effects of `ThreadCx`). A slice never
 names `CodexApp` or `ThreadModel`. Its per-thread part is a field of `ThreadModel`
 (`ThreadModel { core, slots, features }`), written only by `threads::apply` under the
-thread's writer (ADR-003 unchanged). Its RPCs go out through `AppCx::ask` and
-`ThreadCx::request` (the one door `ThreadFx::request_feature`). The thread lifecycle RPCs
+thread's writer (ADR-003 unchanged). Its RPCs go out through `AppCx::ask`. The thread lifecycle RPCs
 (resume, fork, start, read, turns, subscribe, the turn calls, `review/start`) stay in `ThreadAsk`, built in
 `threads.rs` and `protocol/mod.rs` only. The generic menu, prompt and notes carry
 `FeatureMenu` / `FeaturePrompt` / `FeatureNote`, never a per-feature variant of their own.
@@ -865,7 +864,7 @@ hook on every feature per interlock (`hold_submit`, `on_start_refused`, ...) and
 `threads::queue::apply` (the views' door stays `chat::ThreadIntent`; `apply` gives back, as
 `Err`, an intent that is not the queue's, so none is dropped there); `AppCx::settled`
 is the generic "input released" event, and the app turns it into the queue's resume
-(`app/features.rs`, `Out::Settled`) beside every feature's `on_settled`. A feature that must
+(`app/features.rs`, `Out::Settled`). A feature that must
 start a turn or give a message back asks through a `ThreadCx` effect, each one a decision.
 **A hook is added to `Feature` only for a thread or app lifecycle fact** (a turn ended, a
 thread resumed, the input released), never for one producer and one consumer; the count of the
@@ -899,20 +898,20 @@ subscriptions` with default no-ops.
   `ThreadIntent`, `Command`, `Reply`, `Ctx`, `Menu`, `Pick`, `Prompt`, `Note`, `Fact`; steps
   `intent`, `answered`, `effect_done`, `choose`, `picked`, `prompt_submitted`, `note_tone`,
   `on_fact`, `on_resumed`,
-  `thread_intent`, `thread_answered`, `on_turn_end`, `on_interrupted`, `on_settled`, `wire`,
+  `thread_intent`, `wire`,
   `decode`; every step has a default that does nothing but `wire` / `decode`. A component a feature does not have is
   `Never<Self>`; the feature's own types are its own (no two features share a type, so the
   root enums' `From` impls are unique).
 - The hub carries one generic variant per component: `Intent::Feature`,
-  `ThreadEv::FeatureIntent`, `Command::Feature`, `AppCtx::Feature`, `ThreadCtx::Feature`,
+  `ThreadEv::FeatureIntent`, `Command::Feature`, `AppCtx::Feature`,
   `Answer::Feature`, `Menu::Feature`, `Picked::Feature`, `PromptKind::Feature`,
   `NoteKey::Feature`, `AppEv::Feature` (a fact the host sends unasked). The UI routes `FeatureNote` to `src/features/<f>/strings.rs` and
   `FeatureMenu` to the feature's `FeatureView::menu_list`: the opener owns the continuation,
   as Flutter's `showDialog<T>` does.
 - **Hook order is the order of `feature_list!`, which is by directory name.** Every hook that runs
-  over all features (`on_resumed`, `on_turn_end`, `on_interrupted`) runs them in that order; a
-  feature must not depend on it (a feature that needs another to go on says the event, `cx.settled`). What a hook sees is the thread as the step left it:
-  the turn start the thread's own `send_next` said before the hooks counts
+  over all features (`on_resumed`, `on_interrupt`) runs them in that order; a
+  feature must not depend on it. What a thread step sees is the thread as the step left it:
+  the turn start the thread's own `send_next` said before the step counts
   (`ThreadView::busy`), the ticket being the model's only after the whole `apply`.
   `core/src/features/framework.rs` tests it with two probe features registered in a list of
   their own.
@@ -944,12 +943,8 @@ subscriptions` with default no-ops.
   reply, a pick) rebuilds the rows under the same picker: the picker's key is the menu's depth,
   so the cursor, tab and query stay. A feature never reopens a menu to refresh it (that
   replaces the stack and loses the cursor).
-- **A thread step has a context for every thread, and its effects are the writer's**
-  (ADR-003, framework-2 K1): `ThreadCx::new` always gives one, so a reply and a lifecycle fact
-  (`thread_answered`, `on_turn_end`, `on_interrupted`, `on_settled`) reach the feature's part
-  whether or not this process still writes the thread (a spinner or a pending flag does not stay
-  stuck because a provider refusal took the writer); `ThreadCx::request` is `None` without the
-  writer, and a feature's ask (`thread_intent`) is not delivered there.
+- **A thread step is the writer's** (ADR-003): a feature's ask (`thread_intent`) is not delivered
+  to a thread this process does not write; `thread_fact` and `on_live_thread_event` below are.
 - **Live thread facts and acknowledgement.** The thread delivers live item completions through
   `on_live_thread_event`, including items buffered while the owner was attaching. A terminal
   fact reaches the same hook after the thread applies its lifecycle and returns queued input.
@@ -998,21 +993,18 @@ subscriptions` with default no-ops.
   (`CodexApp::now`, `AppView::now`, `AppFacts::now`) and mirrors it into the screens that word an
   age (`ScreenStates::set_now`), so `Agents::Clock`, `Status::Clock`, `Resume::Clock` and the chat's
   clock event are gone. What wants to be woken says when: `Feature::wake_at(&state) -> Option<(Now,
-  Intent)>` and `thread_wake_at(&part)` (the part only where this process writes the thread), and the
-  screens' own: `agents::wake_at` (the next minute while the center lists tasks) and `chat::wake_at`
+  Intent)>`, and the screens' own: `agents::wake_at` (the next minute while the center lists tasks) and `chat::wake_at`
   (the workspace headline's next read). After every step the app
   gives the nearest moment as `AppFx::wake` (a `Wake`, never less than a second ahead, so a wake
   the intent did not clear cannot spin the shell); the shell keeps ONE timer for it
   (`services/shell.rs`: armed when the moment changes, so a stream of keys does not push it back; no
   wake, no timer), tells the clock when it fires, and the app delivers the intents that are due as
-  the feature's own, through `intent` / `thread_intent` (Elm's subscription: the time is a message).
+  the feature's own, through `intent` (Elm's subscription: the time is a message).
   The shell reads the time from a `Clock` (`WallClock`; `FixedClock` for a test, `UiApp::with_clock`),
   a script says it with the `clock` step (`{"step":"clock","secs":N}`, `millis`, `utc_offset`; the
   old per-screen `{"clock":N}` is read as it), and the harness's ingress barrier is a clock event.
   `no_clock_loops` counts what still ticks (a `Clock` variant in a screen's or a slice's enum,
   `AppEv::Clock` named outside the app's arm, the script and the timer, a periodic timer): 0.
-  The thread-usage state machine of fw1-c7 (`screens/usage/thread.rs`: `State::next_due` is the
-  moment, `tick` the intent) waits for its slice: it declares `thread_wake_at` over `next_due`.
 
 **Enforced** (`tests/rules/layers.rs`, each with a test that bites on a synthetic source):
 `hub_enums_stay_decomposed` (the hub enums' variants against `tests/rules/hub_budget.txt`, growth only with a `grew <k> by <deleted path>` entry, no unlisted enum of more than 30 variants in core),
@@ -1124,12 +1116,10 @@ interlock follows the oracle's `thread_stream_disconnected` (`chatwidget/input_f
 stands `Submit` queues instead of sending or steering and `send_next` does not send;
 `StreamRestored` clears it and the queue goes on if no turn runs.
 
-**Doors of the second round (doors-r2).** Four hooks of `Feature`, each with a default that does
+**Doors of the second round (doors-r2).** Three hooks of `Feature`, each with a default that does
 nothing: `structured_wanted(state, &ctx, view)` asks the feature that asked for a structured run
 whether its answer is still wanted just before `turn/start` (a recap of a thread that moved on says
-no, and the run ends without a turn); `on_user_message(state, thread, text, cx)` tells every
-feature each user message of a thread as the thread takes it (the automatic title waits for the
-first); `on_rate_limits_read(state, backend, &RateRead, cx)` tells every feature an account read of
+no, and the run ends without a turn); `on_rate_limits_read(state, backend, &RateRead, cx)` tells every feature an account read of
 the limits, after the model took it (`AppFacts::rate_limits()` and `AppFacts::backend_banner()` read
 what the app holds); `fault_words(state, thread, message, view)` lets the first feature, in list
 order, word the error of a turn of its own thread. `PublicVerb::NotifyOwner(Nudge)` is the one
@@ -1163,10 +1153,10 @@ The app captures the shown thread, cwd and physical address when it registers th
 accepts the reply only for that pending workspace. The connection runs bounded probes through its workspace
 executor. The hub budget allows 10 `Command` variants and 30 entries in the capability catalog.
 
-**The host's feeds: `host_feed_list!` (fw-hubs-c, P7).** What the host tells a slice unasked (the
+**The host's feeds: `feeds::run` (fw-hubs-c, P7).** What the host tells a slice unasked (the
 config's facts at start and after a write, the account's, the notices the server holds) is the slice's
-own host half: `host/src/feeds/<f>.rs` has one function, `feed(event, cx, out)`, and a line in
-`host_feed_list!` (`host/src/feeds.rs`). `in_process.rs` names no slice: it says what happened
+own host half: `host/src/feeds/<f>.rs` has one function, `feed(event, cx, out)`; a slice with a host
+half is a `mod` and a call in `feeds::run` (`host/src/feeds.rs`). `in_process.rs` names no slice: it says what happened
 (`feeds::Event::{Startup, Reconnected, ConfigWritten, Notification}`) and delivers what comes back
 (a `Feed::Fact` now, a `Feed::Job`, a read of the server, when its answer is there). The rule
 `host_half_names_one_feature` makes a feed name its own slice and no other, and
@@ -1256,10 +1246,8 @@ unasked, `AppEv::Feature`).
   read-only: `active()`, `thread(id)`, `active_thread()`, `tui()`, `screens()`, `modes()`;
   a `ThreadView` has `core` and `slots` (read-only), `id()`, `is_running()`, `busy()`,
   `has_writer()`.
-- On a thread (`ThreadCx`, in `thread_intent`, `thread_answered`, `on_turn_end`,
-  `on_interrupted`): `cx.view` is the thread read-only, `&mut` is your `ThreadPart` only,
-  `cx.request(ctx, command)` is the RPC (`None` where this process does not write the thread;
-  replies and lifecycle facts reach you there too, an ask does not). More effects (start a turn, give a message back) are methods you add to `ThreadCx`
+- On a thread (`ThreadCx`, in `thread_intent`): `cx.view` is the thread read-only, `&mut` is your
+  `ThreadPart` only; an ask is not delivered where this process does not write the thread. More effects (start a turn, give a message back) are methods you add to `ThreadCx`
   in `cx.rs`, each one a decision (a start must refuse while `cx.view.busy()`: the thread
   arbitrates starts, so no hook order can double-start).
 - A menu: `choose(menu, row) -> Choice::{Stay, Dismiss, Pick(p), Replace(m)}` says what a row
@@ -1270,16 +1258,10 @@ unasked, `AppEv::Feature`).
   `features::<f>::Intent`) turns it into `Intent::Feature(<f>::Intent::..)`.
 
 **Hooks.** `on_fact(state, fact, cx)` (the host sent a fact unasked: keep it, the open menu reads
-it), `on_resumed(state, thread, cx)` (a resumed thread is applied and in use),
-`on_turn_end(part, end, cx)` (completed, failed or interrupted; `busy()` is as the hub left
-it), `on_interrupted(part, cx)` (right after the `on_turn_end` of an interrupt),
-`on_settled(part, cx)` (what held the thread's input back is over: another feature said
-`cx.settled(&thread)`, the goal was set; the queue, the thread's own, resumes beside them). They run over
-all features in the order of `feature_list!` (by directory name; a feature does not depend on it). A feature that
-needs another to go on never names it: it says the event (`cx.settled`), the hooks of every
-feature answer in their own words (`on_settled` was the one hook the `/goal` move added,
-because the goal-to-queue nudge was a `QueueResume` that named both). A new hook is for a
-lifecycle fact only (see "What is not a slice").
+it), `on_resumed(state, thread, cx)` (a resumed thread is applied and in use). They run over
+all features in the order of `feature_list!` (by directory name; a feature does not depend on it).
+`cx.settled(&thread)` says that what held the thread's input back is over (the goal was set): the
+queue, the thread's own, resumes. A new hook is for a lifecycle fact only (see "What is not a slice").
 
 **The view half.** `impl FeatureView for Goal { fn note_words(note, &SessionStrings) -> String;
 fn menu_list(menu, &State, &SelectStrings) -> List; fn prompt_words(prompt, &DialogStrings) ->

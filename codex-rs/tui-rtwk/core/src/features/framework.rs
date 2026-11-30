@@ -20,7 +20,7 @@ use codex_app_server_protocol::ThreadGoalGetParams;
 
 use super::{
     AppCx, AppView, Connection, Feature, Never, Out, Refusal, SeedFn, Slash, StructuredFailure,
-    ThreadCx, Tone, TurnEnd,
+    ThreadCx, Tone,
 };
 use crate::app::effects::{Ask, Done};
 use crate::app::facts::TuiSettings;
@@ -36,14 +36,10 @@ use crate::threads::{Origin, ThreadEv, ThreadFx, ThreadSet, UserMessage};
 #[derive(Debug, PartialEq, Eq)]
 enum Hook {
     Resumed(ThreadId),
-    TurnEnd(TurnEnd, bool),
-    Interrupted,
-    Settled,
     Shown(ThreadId),
     Connection(Connection),
     Opened(&'static str, Result<ThreadId, Refusal>),
     Structured(&'static str, Result<String, StructuredFailure>),
-    Message(ThreadId, String),
     Rates(BackendId),
 }
 
@@ -130,14 +126,10 @@ macro_rules! probe {
                         };
                 }
 
-                // A state (or part) of a thousand or more is a timer: that many seconds after
+                // A state of a thousand or more is a timer: that many seconds after
                 // the epoch. Its intent adds nothing, so it stays asked for.
                 fn wake_at(state: &u32) -> Option<(Now, Intent)> {
                     (*state >= 1000).then(|| (Now::at_secs(i64::from(*state)), Intent(0)))
-                }
-
-                fn thread_wake_at(part: &u32) -> Option<(Now, ThreadIntent)> {
-                    (*part >= 1000).then(|| (Now::at_secs(i64::from(*part)), ThreadIntent(0)))
                 }
 
                 fn on_resumed(_state: &mut u32, thread: &ThreadId, _cx: &mut AppCx<'_>) {
@@ -160,15 +152,6 @@ macro_rules! probe {
                     _cx: &mut AppCx<'_>,
                 ) {
                     log($name, Hook::Structured(ctx.0, result));
-                }
-
-                fn on_user_message(
-                    _state: &mut u32,
-                    thread: &ThreadId,
-                    text: &str,
-                    _cx: &mut AppCx<'_>,
-                ) {
-                    log($name, Hook::Message(thread.clone(), text.to_owned()));
                 }
 
                 fn on_rate_limits_read(
@@ -203,28 +186,6 @@ macro_rules! probe {
 
                 fn thread_intent(part: &mut u32, intent: ThreadIntent, _cx: &mut ThreadCx<'_, '_>) {
                     *part += intent.0;
-                }
-
-                fn thread_answered(
-                    part: &mut u32,
-                    _ctx: Ctx,
-                    result: Result<Reply, RpcError>,
-                    _cx: &mut ThreadCx<'_, '_>,
-                ) {
-                    *part += result.map_or(1000, |reply| reply.0);
-                }
-
-                fn on_turn_end(part: &mut u32, end: TurnEnd, cx: &mut ThreadCx<'_, '_>) {
-                    *part += 1;
-                    log($name, Hook::TurnEnd(end, cx.view.busy()));
-                }
-
-                fn on_interrupted(_part: &mut u32, _cx: &mut ThreadCx<'_, '_>) {
-                    log($name, Hook::Interrupted);
-                }
-
-                fn on_settled(_part: &mut u32, _cx: &mut ThreadCx<'_, '_>) {
-                    log($name, Hook::Settled);
                 }
 
                 fn wire(command: &Command, thread: &ThreadId, id: RequestId) -> ClientRequest {
@@ -330,11 +291,10 @@ mod probe_list {
 use probe_list::{
     FeatureCommand, FeatureCtx, FeatureEvent, FeatureFact, FeatureIntent, FeatureInterest,
     FeatureNote, FeatureReply, FeatureStates, FeatureThreadIntent, FeatureThreadParts, alpha,
-    answered, apply_intent, apply_slash, apply_thread_intent, apply_thread_reply, beta, decode,
-    effect_done, fault_words, names, next_thread_wake, next_wake, note_tone, on_connection,
-    on_event, on_fact, on_interest, on_interrupted, on_rate_limits_read, on_resumed, on_shown,
-    on_turn_end, on_user_message, project, project_request, runs_of, seed_note, structured_done,
-    structured_wanted, thread_opened, thread_wakes_due, wakes_due, wire,
+    answered, apply_intent, apply_slash, apply_thread_intent, beta, decode, effect_done,
+    fault_words, names, next_wake, note_tone, on_connection, on_event, on_fact, on_interest,
+    on_rate_limits_read, on_resumed, on_shown, project, project_request, runs_of, seed_note,
+    structured_done, structured_wanted, thread_opened, wakes_due, wire,
 };
 
 /// Runs `step` with an `AppCx` over empty facts; what it asked for is nothing here.
@@ -430,19 +390,6 @@ fn a_feature_declares_its_wake_and_it_is_due_only_when_the_clock_reaches_it() {
             FeatureIntent::from(beta::Intent(0))
         ],
         "both, in list order"
-    );
-}
-
-#[test]
-fn a_thread_part_declares_its_wake_the_same_way() {
-    let mut parts = FeatureThreadParts::default();
-    assert_eq!(next_thread_wake(&parts), None);
-    parts.beta = 3_000;
-    assert_eq!(next_thread_wake(&parts), Some(Now::at_secs(3_000)));
-    assert!(thread_wakes_due(&parts, Now::at_secs(2_999)).is_empty());
-    assert_eq!(
-        thread_wakes_due(&parts, Now::at_secs(3_000)),
-        [FeatureThreadIntent::from(beta::ThreadIntent(0))]
     );
 }
 
@@ -844,81 +791,28 @@ fn the_backend_banner_of_the_thread_in_use_is_a_fact_a_feature_reads() {
     assert!(view(None).facts().backend_banner().is_none());
 }
 
-/// A user message of an unnamed thread reaches every feature, in list order.
-#[test]
-fn a_user_message_reaches_every_feature_in_list_order() {
-    let mut states = FeatureStates::default();
-    logged();
-    let thread = ThreadId::new("t1");
-    app_step(|cx| on_user_message(&mut states, &thread, "build", cx));
-    assert_eq!(
-        logged(),
-        [
-            ("alpha", Hook::Message(thread.clone(), "build".into())),
-            ("beta", Hook::Message(thread, "build".into())),
-        ]
-    );
-}
-
-#[test]
-fn thread_hooks_run_in_list_order_with_the_thread_read_only() {
-    let mut parts = FeatureThreadParts::default();
-    logged();
-    with_thread(|cx| {
-        on_turn_end(&mut parts, TurnEnd::Interrupted, cx);
-        on_interrupted(&mut parts, cx);
-    });
-    assert_eq!(
-        logged(),
-        [
-            ("alpha", Hook::TurnEnd(TurnEnd::Interrupted, false)),
-            ("beta", Hook::TurnEnd(TurnEnd::Interrupted, false)),
-            ("alpha", Hook::Interrupted),
-            ("beta", Hook::Interrupted),
-        ]
-    );
-    assert_eq!((parts.alpha, parts.beta), (1, 1));
-}
-
 /// ADR-012: "a feature after it sees the thread already busy". The thread's own `send_next`
-/// says a start before the hooks run, and its ticket is the model's only after the whole
-/// `apply`: the view of the step still has to know.
+/// says a start before a feature's step runs, and its ticket is the model's only after the
+/// whole `apply`: the view of the step still has to know.
 #[test]
-fn every_hook_sees_a_turn_start_that_was_said_before_it() {
-    let mut parts = FeatureThreadParts::default();
-    logged();
-    with_thread(|cx| on_turn_end(&mut parts, TurnEnd::Completed, cx));
-    assert_eq!(
-        logged(),
-        [
-            ("alpha", Hook::TurnEnd(TurnEnd::Completed, false)),
-            ("beta", Hook::TurnEnd(TurnEnd::Completed, false)),
-        ],
-        "an idle thread is not busy"
-    );
+fn a_thread_step_sees_a_turn_start_that_was_said_before_it() {
+    let mut busy = Vec::new();
+    with_thread(|cx| busy.push(cx.view.busy()));
     with_thread_after(
         |fx| {
             fx.start_turn(UserMessage::text("next"))
                 .expect("the first start");
         },
-        |cx| on_turn_end(&mut parts, TurnEnd::Completed, cx),
+        |cx| busy.push(cx.view.busy()),
     );
-    assert_eq!(
-        logged(),
-        [
-            ("alpha", Hook::TurnEnd(TurnEnd::Completed, true)),
-            ("beta", Hook::TurnEnd(TurnEnd::Completed, true)),
-        ]
-    );
+    assert_eq!(busy, [false, true], "an idle thread is not busy");
 }
 
-/// ADR-003: the effects of a feature's step are the writer's; the news is everyone's. A thread
-/// this process does not write (another process writes it, the connection was lost, the server
-/// refused it for its provider) still tells its features what happened, so a part that waits
-/// for a reply or a turn's end does not stay stuck, but it opens no RPC there and a feature's
-/// ask (`thread_intent`) is not delivered.
+/// ADR-003: the effects of a feature's step are the writer's. A thread this process does not
+/// write (another process writes it, the connection was lost, the server refused it for its
+/// provider) is not asked: a feature's ask (`thread_intent`) is not delivered there.
 #[test]
-fn a_thread_this_process_does_not_write_hears_the_news_and_has_no_effects() {
+fn a_thread_this_process_does_not_write_is_not_asked() {
     let id = ThreadId::new("t1");
     let refused = ThreadEv::Screen(crate::screens::ScreenThreadEv::Chat(
         crate::screens::chat::ThreadEv::ProviderError(
@@ -956,43 +850,8 @@ fn a_thread_this_process_does_not_write_hears_the_news_and_has_no_effects() {
             crate::threads::apply(model, ev, &mut fx);
         }
         let mut parts = FeatureThreadParts::default();
-        logged();
         let mut cx = ThreadCx::new(model.view(), &mut fx);
         assert_eq!(cx.view.has_writer(), writes, "{what}");
-        // the effect door is the writer's (typed with the real list's roots: a goal ask)
-        let ticket = cx.request(
-            crate::features::goal::Ctx {
-                thread: id.clone(),
-                flow: crate::features::goal::Flow::Show,
-            },
-            crate::features::goal::Ask::Get,
-        );
-        assert_eq!(ticket.is_some(), writes, "{what}: request");
-        // the news is everyone's: a reply, a turn's end, what held the input back
-        apply_thread_reply(
-            &mut parts,
-            FeatureCtx::from(alpha::Ctx("x")),
-            Ok(FeatureReply::from(alpha::Reply(4))),
-            &mut cx,
-        );
-        on_turn_end(&mut parts, TurnEnd::Completed, &mut cx);
-        apply_thread_intent(&mut parts, FeatureThreadIntent::Settled, &mut cx);
-        assert_eq!(
-            logged(),
-            [
-                ("alpha", Hook::TurnEnd(TurnEnd::Completed, false)),
-                ("beta", Hook::TurnEnd(TurnEnd::Completed, false)),
-                ("alpha", Hook::Settled),
-                ("beta", Hook::Settled),
-            ],
-            "{what}: the hooks run"
-        );
-        assert_eq!(
-            (parts.alpha, parts.beta),
-            (4 + 1, 1),
-            "{what}: the reply reached the part, and both turn-end hooks counted"
-        );
-        // an ask is the writer's
         apply_thread_intent(
             &mut parts,
             FeatureThreadIntent::from(beta::ThreadIntent(10)),
@@ -1000,7 +859,7 @@ fn a_thread_this_process_does_not_write_hears_the_news_and_has_no_effects() {
         );
         assert_eq!(
             parts.beta,
-            if writes { 11 } else { 1 },
+            if writes { 10 } else { 0 },
             "{what}: a feature's ask"
         );
     }
@@ -1034,18 +893,7 @@ fn a_second_turn_start_in_one_step_is_refused() {
 }
 
 #[test]
-fn a_settled_thread_runs_every_features_hook_in_list_order() {
-    let mut parts = FeatureThreadParts::default();
-    logged();
-    with_thread(|cx| apply_thread_intent(&mut parts, FeatureThreadIntent::Settled, cx));
-    assert_eq!(
-        logged(),
-        [("alpha", Hook::Settled), ("beta", Hook::Settled)]
-    );
-}
-
-#[test]
-fn a_thread_intent_and_a_thread_answer_reach_their_features_part() {
+fn a_thread_intent_reaches_its_features_part() {
     let mut parts = FeatureThreadParts::default();
     with_thread(|cx| {
         apply_thread_intent(
@@ -1053,20 +901,8 @@ fn a_thread_intent_and_a_thread_answer_reach_their_features_part() {
             FeatureThreadIntent::from(beta::ThreadIntent(3)),
             cx,
         );
-        apply_thread_reply(
-            &mut parts,
-            FeatureCtx::from(alpha::Ctx("x")),
-            Ok(FeatureReply::from(alpha::Reply(4))),
-            cx,
-        );
-        apply_thread_reply(
-            &mut parts,
-            FeatureCtx::from(alpha::Ctx("x")),
-            Ok(FeatureReply::from(beta::Reply(4))),
-            cx,
-        );
     });
-    assert_eq!((parts.alpha, parts.beta), (1004, 3));
+    assert_eq!((parts.alpha, parts.beta), (0, 3));
 }
 
 #[test]
