@@ -7,10 +7,10 @@
 //! `StatusCell` draws the card it holds. The debug entries open the same cell on
 //! the card a fixture script put into the thread.
 
-mod bar;
 mod cell;
 mod facts;
 mod limits;
+mod plan;
 mod usage;
 
 pub use cell::StatusCell;

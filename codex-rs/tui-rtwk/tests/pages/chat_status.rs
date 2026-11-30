@@ -8,7 +8,7 @@
 use codex_tui_core::app::Command;
 use codex_tui_core::app::effects::{Ask, CopyStatus, Done};
 
-use crate::kit::{Owner, Screen};
+use crate::kit::{ColorDepth, Owner, Screen};
 
 const IDLE: &str = include_str!("../../src/pages/session/footer/fixtures/footer_idle.jsonl");
 const RUNNING: &str = include_str!("../../src/pages/session/footer/fixtures/footer_running.jsonl");
@@ -515,6 +515,45 @@ fn the_composer_keeps_its_draft_through_the_ignition() {
         s.assert_contains("» keep this draft");
     }
     s.assert_text_style("»", "bold");
+}
+
+/// The prompt glyph is plain text whose colour is chosen by the colours the terminal shows (the
+/// accent on true colour and 256 colours, the tier's own yellow or magenta on 16, none without
+/// colour), and the status line plays its transition in the same run: one owner starts both.
+#[test]
+fn the_prompt_glyph_takes_its_accent_in_each_color_mode() {
+    for (depth, max, ultra) in [
+        (ColorDepth::None, "Reset", "Reset"),
+        (ColorDepth::Ansi16, "Yellow", "Magenta"),
+        (ColorDepth::Ansi256, "Indexed(215)", "Indexed(141)"),
+        (
+            ColorDepth::TrueColor,
+            "Rgb(252, 186, 90)",
+            "Rgb(193, 145, 252)",
+        ),
+    ] {
+        for (effort, letters, glyph, accent) in [
+            ("max", "M A X", "›", max),
+            ("ultra", "U L T R A", "»", ultra),
+        ] {
+            let mut s = Screen::build(Owner::UiPane)
+                .size(40, 8)
+                .live()
+                .dark()
+                .color_depth(depth)
+                .open();
+            s.feed(&effort_facts("high", ""));
+            s.feed(&effort_facts(effort, ""));
+            // the status line's transition and the glyph are one run of the one clock
+            s.wait(1_300);
+            s.assert_contains(letters);
+            s.wait(3_000);
+            let (x, y) = s.find(glyph);
+            let cell = s.grid().style(usize::from(x), usize::from(y));
+            assert_eq!(cell.fg, accent, "{depth:?} {effort}");
+            assert_eq!(cell.modifier, "BOLD", "{depth:?} {effort}");
+        }
+    }
 }
 
 /// A turn that polls a background terminal with empty stdin (the oracle's

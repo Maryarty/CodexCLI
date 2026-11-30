@@ -261,6 +261,7 @@ pub(super) fn body(
             // the `@`/`$` popup stands right above the draft and takes the
             // rows the draft leaves, 17 at most (`ActivePopup::MentionV2`
             // above the composer: the draft first, then what remains)
+            let (flags, tiers) = frame.commands();
             body.child(mention::slot(w.ui.clone()))
                 .child(crate::sheets::voice::strip::Strip)
                 .child(
@@ -271,6 +272,9 @@ pub(super) fn body(
                     AnyWidget::from(Sparkle {
                         ui: w.ui.clone(),
                         focus: state.node.clone(),
+                        flags,
+                        tiers,
+                        shell: state.draft_shell,
                         eligible: thread.screen_slots().chat.sparkle_eligible(facts),
                         // the footer's overlay and search row, and a turn that runs,
                         // take the stage (`render_sparkle_at`)

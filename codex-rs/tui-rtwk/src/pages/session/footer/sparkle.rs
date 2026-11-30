@@ -28,6 +28,8 @@ use rtwk_core::canvas::Canvas;
 use rtwk_core::style::{Attrs, ColorMode};
 use rtwk_core::surface::BLANK;
 
+use codex_tui_core::commands::{CommandFlags, ServiceTierCommand};
+
 use crate::app::theme::Rgb;
 use crate::app::theme::effort::{Colors, blend, channels, dot_style};
 use crate::widgets::composer_sparkle::{Draft, FRAME_TICK, IDLE_FADE, IDLE_TIMEOUT, Phase};
@@ -151,6 +153,12 @@ pub struct Sparkle {
     pub focus: FocusNode,
     /// The thread is offered the sparkle (`ThreadPart::sparkle_eligible`).
     pub eligible: bool,
+    /// What tells a command being typed from a message: the gates of the slash commands, the
+    /// tiers the model adds, and whether the draft is in shell mode. The controller is told
+    /// when they arrive (`init_state`) and when they change (`did_update_widget`).
+    pub flags: CommandFlags,
+    pub tiers: Vec<ServiceTierCommand>,
+    pub shell: bool,
     /// Something the page shows hides the dots: the shortcut overlay, a
     /// running turn, the history search.
     pub hidden: bool,
@@ -257,10 +265,12 @@ impl State for SparkleState {
     type Msg = Msg;
 
     fn init_state(&mut self, w: &Sparkle, cx: &mut Cx<'_, Self>) {
+        w.ui.sparkle.know(w.flags, w.tiers.clone(), w.shell);
         self.listen(w, cx);
     }
 
     fn did_update_widget(&mut self, old: &Sparkle, w: &Sparkle, cx: &mut Cx<'_, Self>) {
+        w.ui.sparkle.know(w.flags, w.tiers.clone(), w.shell);
         if !Rc::ptr_eq(&old.ui, &w.ui) || old.focus != w.focus {
             self.listen(w, cx);
         }

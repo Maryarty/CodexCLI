@@ -2,40 +2,27 @@
 //! `StatusHistoryCell::content_lines`, under the `/status` the user typed):
 //! the codex title, the usage link, then labelled rows.
 //!
-//! Flutter: a stateless widget over a `LayoutBuilder`; the rows are a `Grid`
-//! of a label track sized to its content and a value track, two cells apart,
-//! under a two-cell `Padding`. The width decides only which spelling a value
-//! gets (the bar and the reset time of a limit; the rows as paragraphs when
-//! no room is left for a value), measured with the tree's segmenter, as
-//! `widgets/dots.rs` does for its cut.
+//! Flutter: a stateless widget over a `LayoutBuilder`: the width gives a
+//! `Plan` (`plan.rs`), which draws the widgets, and gives the texts for the
+//! selection and the copy picker.
 
 use std::rc::Rc;
 
-use rtwk::layout::{
-    Column, CrossAxisAlignment, EdgeInsets, Grid, GridPlacement, GridTrack, MainAxisSize, Padding,
-    Row, SizedBox,
-};
 use rtwk::provider::{read, select};
 use rtwk::style::{Attrs, Span, Style};
 use rtwk::text::segmenter_of;
-use rtwk::widgets::Text;
 use rtwk::{AnyWidget, Cx, LayoutBuilder, StatelessWidget, impl_widget};
 
 use codex_tui_core::features::FeatureStates;
-use codex_tui_core::format::{TextLine, format_tokens_compact, text_table};
+use codex_tui_core::format::format_tokens_compact;
 use codex_tui_core::screens::status::{Account, Figure, StatusSnapshot, UsageInterest};
 
 use super::super::text::{Part, Room};
-use super::bar::{self, BAR_CELLS, bar};
+use super::plan::{Facts, plan};
 use super::strings::{self, Strings};
 use super::{facts, limits, usage};
 use crate::app::theme::Tokens;
 use crate::widgets::interest::Interest;
-use crate::widgets::measure::{self, Measure};
-
-/// The cells before a card's text, and between a label and its value.
-const INDENT: i32 = 2;
-const GAP: i32 = 2;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct StatusCell {
@@ -64,14 +51,14 @@ impl StatelessWidget for StatusCell {
         });
         let sheet = LayoutBuilder::new(move |cx, constraints| -> AnyWidget {
             let width = i32::max(constraints.max_width, 0);
-            sheet(
-                &snapshot,
+            let facts = Facts {
+                snapshot: &snapshot,
                 refreshing,
-                held.as_ref().map(Option::as_ref),
-                &look,
-                segmenter_of(cx),
-                width,
-            )
+                held: held.as_ref().map(Option::as_ref),
+                look: &look,
+                seg: segmenter_of(cx),
+            };
+            plan(width, &facts).widget()
         });
         // the card shows the usage of its thread: the feature asks for it for as long as it is drawn
         Interest::new(UsageInterest::Card(number), sheet).into()
@@ -85,8 +72,8 @@ pub(super) struct Look {
     /// Oracle `.dim()`.
     pub(super) faint: Style,
     /// The oracle's accent colour and the magenta of the typed command.
-    accent: Style,
-    bold: Style,
+    pub(super) accent: Style,
+    pub(super) bold: Style,
 }
 
 /// What a row's value is: spans of text, or a usage window.
@@ -110,89 +97,16 @@ pub(super) enum Entry {
     Reserve(String),
 }
 
-fn blank() -> AnyWidget {
-    SizedBox::new(None, Some(1), None).into()
-}
-
-fn indented(indent: i32, child: impl Into<AnyWidget>) -> AnyWidget {
-    Padding::new(EdgeInsets::only(indent, 0, 0, 0), child).into()
-}
-
-fn sheet(
-    snapshot: &StatusSnapshot,
-    refreshing: bool,
-    held: Option<Option<&Figure>>,
-    look: &Look,
-    seg: Measure,
-    width: i32,
-) -> AnyWidget {
-    let s = look.s;
-    let entries = entries(snapshot, refreshing, held, look);
-    let (indent, room) = tracks(&entries, seg, width);
-    let mut column = Column::new()
-        .main_axis_size(MainAxisSize::Min)
-        .cross_axis_alignment(CrossAxisAlignment::Stretch)
-        .child(Text::rich(vec![Span::styled(
-            s.command,
-            look.accent.clone(),
-        )]))
-        .child(blank())
-        .child(indented(
-            indent,
-            Text::rich(vec![
-                Span::styled(s.title_mark, look.accent.clone()),
-                Span::styled(s.title_name, look.bold.clone()),
-                Span::styled(
-                    s.title_version(&snapshot.version).to_string(),
-                    look.faint.clone(),
-                ),
-            ]),
-        ))
-        .child(blank());
-    if snapshot.usage_link {
-        let accent = look.accent.clone();
-        column = column
-            .child(indented(
-                indent,
-                Text::rich(vec![
-                    Span::styled(s.usage_visit, accent.clone()),
-                    Span::styled(s.usage_url, accent.clone().attrs(Attrs::UNDERLINE))
-                        .link(s.usage_url),
-                    Span::styled(s.usage_for, accent.clone()),
-                ]),
-            ))
-            .child(indented(
-                indent,
-                Text::rich(vec![Span::styled(s.usage_info, accent)]),
-            ))
-            .child(blank());
+impl Look {
+    /// The words with no styles: what a plan is read as text with.
+    fn plain(s: &'static Strings) -> Look {
+        Look {
+            s,
+            faint: Style::default(),
+            accent: Style::default(),
+            bold: Style::default(),
+        }
     }
-    column
-        .child(if room <= 0 {
-            flowing(entries, look, indent)
-        } else {
-            labelled(entries, look, indent, seg, room)
-        })
-        .into()
-}
-
-fn tracks(entries: &[Entry], seg: Measure, width: i32) -> (i32, i32) {
-    // Room for the two-cell title mark even in a tiny terminal.
-    let indent = if width >= INDENT + 2 { INDENT } else { 0 };
-    let label_width = entries
-        .iter()
-        .filter_map(|entry| match entry {
-            Entry::Row { label, .. } | Entry::Reserve(label) => {
-                Some(i32::try_from(seg.width(label)).unwrap_or(i32::MAX))
-            }
-            Entry::Blank => None,
-        })
-        .max()
-        .unwrap_or(0);
-    // No room left for a value beside its label: each row flows as one
-    // paragraph under the indent.
-    let room = width - indent - label_width - GAP;
-    (indent, room)
 }
 
 impl StatusCell {
@@ -202,79 +116,21 @@ impl StatusCell {
         refreshing: bool,
         cx: &mut Cx<'_, S>,
     ) -> String {
-        let s = strings::of(cx);
-        let look = Look {
-            s,
-            faint: Style::default(),
-            accent: Style::default(),
-            bold: Style::default(),
-        };
         let figure = read::<FeatureStates, _>(cx)
             .thread_usage
             .card_figure(snapshot.number);
         let seg = segmenter_of(cx);
-        let mut lines = vec![
-            TextLine::Heading(format!(
-                "{}{}{}",
-                s.title_mark,
-                s.title_name,
-                s.title_version(&snapshot.version)
-            )),
-            TextLine::Blank,
-        ];
-        if snapshot.usage_link {
-            lines.extend([
-                TextLine::Paragraph(format!("{}{}{}", s.usage_visit, s.usage_url, s.usage_for)),
-                TextLine::Paragraph(s.usage_info.to_owned()),
-                TextLine::Blank,
-            ]);
-        }
-        lines.extend(
-            entries(
-                snapshot,
-                refreshing,
-                figure.as_ref().map(Option::as_ref),
-                &look,
-            )
-            .into_iter()
-            .map(|entry| match entry {
-                Entry::Blank => TextLine::Blank,
-                Entry::Reserve(label) => TextLine::Reserve(label),
-                Entry::Row { label, value } => {
-                    let values = match value {
-                        Value::Spans(spans) => vec![span_text(&spans)],
-                        Value::Window {
-                            percent_left,
-                            reset,
-                            details,
-                        } => {
-                            let (with_bar, spans) = window_spans(
-                                percent_left,
-                                reset.as_deref(),
-                                details.as_deref(),
-                                &look,
-                                seg,
-                                i32::MAX,
-                            );
-                            let mut values: Vec<_> =
-                                spans.iter().map(|spans| span_text(spans)).collect();
-                            if with_bar && let Some(first) = values.first_mut() {
-                                first.insert_str(0, &bar::text(i64::from(percent_left)));
-                            }
-                            values
-                        }
-                    };
-                    TextLine::Row { label, values }
-                }
-            }),
-        );
-        text_table(lines, INDENT as usize, GAP as usize, |label| {
-            seg.width(label)
-        })
+        let facts = Facts {
+            snapshot,
+            refreshing,
+            held: figure.as_ref().map(Option::as_ref),
+            look: &Look::plain(strings::of(cx)),
+            seg,
+        };
+        plan(i32::MAX, &facts).copy_text(seg)
     }
 
-    /// The status card's text nodes at the mounted width. The usage bar paints
-    /// cells directly and contributes no selectable text.
+    /// The status card's text nodes at the mounted width.
     pub(crate) fn texts(
         snapshot: &StatusSnapshot,
         refreshing: bool,
@@ -282,234 +138,15 @@ impl StatusCell {
         strings: &'static Strings,
         room: Room,
     ) -> Vec<Part> {
-        let look = Look {
-            s: strings,
-            faint: Style::default(),
-            accent: Style::default(),
-            bold: Style::default(),
+        let facts = Facts {
+            snapshot,
+            refreshing,
+            held,
+            look: &Look::plain(strings),
+            seg: room.segmenter,
         };
-        let entries = entries(snapshot, refreshing, held, &look);
-        let (_, value_room) = tracks(&entries, room.segmenter, room.width);
-        let mut parts = vec![
-            Part::text(strings.command),
-            Part::text(format!(
-                "{}{}{}",
-                strings.title_mark,
-                strings.title_name,
-                strings.title_version(&snapshot.version)
-            )),
-        ];
-        if snapshot.usage_link {
-            parts.push(Part::text(format!(
-                "{}{}{}",
-                strings.usage_visit, strings.usage_url, strings.usage_for
-            )));
-            parts.push(Part::text(strings.usage_info));
-        }
-        for entry in entries {
-            let Entry::Row { label, value } = entry else {
-                continue;
-            };
-            if value_room <= 0 || overflows(&value, room.segmenter, value_room) {
-                parts.push(Part::text(span_text(&paragraph_spans(label, value, &look))));
-                continue;
-            }
-            parts.push(Part::text(label));
-            match value {
-                Value::Spans(spans) => parts.push(Part::text(span_text(&spans))),
-                Value::Window {
-                    percent_left,
-                    reset,
-                    details,
-                } => {
-                    let (_, lines) = window_spans(
-                        percent_left,
-                        reset.as_deref(),
-                        details.as_deref(),
-                        &look,
-                        room.segmenter,
-                        value_room,
-                    );
-                    parts.extend(lines.into_iter().map(|line| Part::text(span_text(&line))));
-                }
-            }
-        }
-        parts
+        plan(room.width, &facts).texts()
     }
-}
-
-fn span_text(spans: &[Span]) -> String {
-    spans.iter().map(|span| span.text.as_ref()).collect()
-}
-
-/// The rows as a `Grid`: labels, two cells, values of `room` cells. A value
-/// with a glyph wider than its track flows under its label instead, over both
-/// columns (oracle `content_lines`: a wrapped line wider than the terminal
-/// is wrapped again without the label column).
-fn labelled(entries: Vec<Entry>, look: &Look, indent: i32, seg: Measure, room: i32) -> AnyWidget {
-    let mut grid = Grid::new()
-        .columns([GridTrack::content(), GridTrack::fr(1)])
-        .column_gap(GAP);
-    for entry in entries {
-        match entry {
-            Entry::Reserve(_) => {}
-            Entry::Blank => {
-                grid = grid
-                    .child(SizedBox::fixed(0, 1))
-                    .child(SizedBox::fixed(0, 1));
-            }
-            Entry::Row { label, value } if overflows(&value, seg, room) => {
-                grid = grid.child(GridPlacement::new(paragraph(label, value, look)).span(1, 2));
-            }
-            Entry::Row { label, value } => {
-                grid = grid
-                    .child(Text::rich(vec![Span::styled(label, look.faint.clone())]))
-                    .child(value_cell(value, look, seg, room));
-            }
-        }
-    }
-    indented(indent, grid)
-}
-
-/// Whether `Text` lays the value out wider than `room` cells: a glyph of two
-/// cells in a track of one.
-fn overflows(value: &Value, seg: Measure, room: i32) -> bool {
-    let Value::Spans(spans) = value else {
-        return false;
-    };
-    let text: String = spans.iter().map(|span| span.text.as_ref()).collect();
-    let room = usize::try_from(room).unwrap_or(0);
-    measure::rows(seg, &text, room)
-        .iter()
-        .any(|row| seg.width(row) > room)
-}
-
-/// The rows as paragraphs (the label, a gap, the value), for a width with no
-/// room for the value track.
-fn flowing(entries: Vec<Entry>, look: &Look, indent: i32) -> AnyWidget {
-    let mut column = Column::new()
-        .main_axis_size(MainAxisSize::Min)
-        .cross_axis_alignment(CrossAxisAlignment::Stretch);
-    for entry in entries {
-        match entry {
-            Entry::Reserve(_) => {}
-            Entry::Blank => column = column.child(blank()),
-            Entry::Row { label, value } => column = column.child(paragraph(label, value, look)),
-        }
-    }
-    indented(indent, column)
-}
-
-/// One row as a paragraph: the label, a gap, the value.
-fn paragraph(label: String, value: Value, look: &Look) -> AnyWidget {
-    Text::rich(paragraph_spans(label, value, look)).into()
-}
-
-fn paragraph_spans(label: String, value: Value, look: &Look) -> Vec<Span> {
-    let mut spans = vec![
-        Span::styled(label, look.faint.clone()),
-        Span::new(look.s.gap),
-    ];
-    match value {
-        Value::Spans(value) => spans.extend(value),
-        Value::Window {
-            percent_left,
-            reset,
-            details,
-        } => {
-            spans.push(Span::new(look.s.percent_left(percent_left).to_string()));
-            for text in reset.into_iter().chain(details) {
-                spans.push(Span::new(look.s.gap));
-                spans.push(Span::styled(text, look.faint.clone()));
-            }
-        }
-    }
-    spans
-}
-
-fn value_cell(value: Value, look: &Look, seg: Measure, room: i32) -> AnyWidget {
-    match value {
-        Value::Spans(spans) => Text::rich(spans).into(),
-        Value::Window {
-            percent_left,
-            reset,
-            details,
-        } => window(
-            percent_left,
-            reset.as_deref(),
-            details.as_deref(),
-            look,
-            seg,
-            room,
-        ),
-    }
-}
-
-/// A usage window: the bar and the share left on one line, the reset after
-/// them when it fits and under them when it does not, then the details. On
-/// a narrow value track the bar gives way to the percentage (oracle
-/// `rate_limit_row_lines`).
-fn window(
-    percent_left: i32,
-    reset: Option<&str>,
-    details: Option<&str>,
-    look: &Look,
-    seg: Measure,
-    room: i32,
-) -> AnyWidget {
-    let (with_bar, lines) = window_spans(percent_left, reset, details, look, seg, room);
-    let mut lines = lines.into_iter();
-    let first = Text::rich(lines.next().unwrap_or_default());
-    let head: AnyWidget = if with_bar {
-        Row::new()
-            .child(bar(i64::from(percent_left)))
-            .child(first)
-            .into()
-    } else {
-        first.into()
-    };
-    Column::new()
-        .main_axis_size(MainAxisSize::Min)
-        .cross_axis_alignment(CrossAxisAlignment::Stretch)
-        .child(head)
-        .children(lines.map(Text::rich).map(AnyWidget::from))
-        .into()
-}
-
-fn window_spans(
-    percent_left: i32,
-    reset: Option<&str>,
-    details: Option<&str>,
-    look: &Look,
-    seg: Measure,
-    room: i32,
-) -> (bool, Vec<Vec<Span>>) {
-    let width = |text: &str| i32::try_from(seg.width(text)).unwrap_or(i32::MAX);
-    let summary = look.s.percent_left(percent_left).to_string();
-    let with_bar = BAR_CELLS + 2 + 1 + width(&summary) <= room;
-    let first = if with_bar {
-        BAR_CELLS + 2 + 1 + width(&summary)
-    } else {
-        width(&summary)
-    };
-    let inline = reset.filter(|reset| first + 1 + width(reset) <= room);
-    let mut line = vec![Span::new(if with_bar {
-        [look.s.space, &summary].concat()
-    } else {
-        summary
-    })];
-    if let Some(reset) = inline {
-        line.push(Span::styled(look.s.space, look.faint.clone()));
-        line.push(Span::styled(reset.to_owned(), look.faint.clone()));
-    }
-    let mut lines = vec![line];
-    if let Some(reset) = reset.filter(|_| inline.is_none()) {
-        lines.push(vec![Span::styled(reset.to_owned(), look.faint.clone())]);
-    }
-    if let Some(details) = details {
-        lines.push(vec![Span::styled(details.to_owned(), look.faint.clone())]);
-    }
-    (with_bar, lines)
 }
 
 fn plain(text: impl Into<String>) -> Value {
@@ -517,7 +154,7 @@ fn plain(text: impl Into<String>) -> Value {
 }
 
 /// The rows of the card in the oracle's order.
-fn entries(
+pub(super) fn entries(
     snapshot: &StatusSnapshot,
     refreshing: bool,
     held: Option<Option<&Figure>>,

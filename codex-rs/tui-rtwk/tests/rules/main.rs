@@ -5,6 +5,7 @@
 
 mod adr013;
 mod asks;
+mod build_purity;
 mod carried;
 mod connection;
 mod dead_state;

@@ -14,6 +14,7 @@ use rtwk::{AnyWidget, Cx, LayoutBuilder, StatelessWidget, impl_widget};
 use codex_tui_core::screens::pets::Motion;
 
 use crate::pages::session::composer::images;
+use crate::pages::session::footer::Effort;
 use crate::sheets::pets::ambient;
 use crate::widgets::directives::Listener;
 
@@ -37,9 +38,17 @@ pub(super) fn view(state: &ChatState, w: &Chat, cx: &mut Cx<'_, ChatState>) -> A
     } else {
         Vec::new()
     };
-    let body = bottom::with_titles(&frame, body, titles);
+    // the one owner of the effort ignition: the status line, the composer's aura and its prompt
+    // are played by its clock
+    let body = Effort::over(cx, bottom::with_titles(&frame, body, titles).into());
     let guide = chord_guide::guide(w.ui.draft.clone(), frame.keymap.clone());
-    let page = page(transcript, body, inline_draft, guide, pet(state, w, &frame));
+    let page = page(
+        transcript,
+        body.into(),
+        inline_draft,
+        guide,
+        pet(state, w, &frame),
+    );
     let focus = input::focus(state, cx, &frame, &w.ui, w.presentation, page);
     // A directive can replace the keyed focus in the same flush as its input.
     let mut shown = Stack::new().fit(StackFit::Expand).child(focus);
@@ -55,14 +64,14 @@ pub(super) fn view(state: &ChatState, w: &Chat, cx: &mut Cx<'_, ChatState>) -> A
 /// blank sheet over all. The live inline region fits its rows after settled output leaves it.
 pub(super) fn page(
     transcript: Stack,
-    body: Column,
+    body: AnyWidget,
     inline_draft: bool,
     guide: ChordGuide,
     pet: ambient::Pet,
 ) -> Stack {
     let page = ChatColumn {
         transcript: ambient::reserve(transcript),
-        body: Bottom { child: body.into() },
+        body: Bottom { child: body },
         inline_draft,
     };
     let blank = LayoutBuilder::new(|_, constraints| {

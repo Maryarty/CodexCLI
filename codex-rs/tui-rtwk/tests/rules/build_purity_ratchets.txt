@@ -1,0 +1,47 @@
+# Ratchets of the rule in tests/rules/build_purity.rs (core-session-simplification §5.1): the
+# writers `build` and `view` still call, per file. The format is holes_ratchets.txt's:
+#   ratchet <rule> <key> <count>      today's count of the key
+#   exempt  <rule> <key> <why...>     a named exception, not counted
+# A count that rises is a new violation; one that falls is written down here (a line at 0 is
+# deleted): the numbers only go down. The scan is by the method's name, so two kinds stand here,
+# each file says which:
+#   handler  a closure written in `build` that runs later, on an event (a key, a scroll, a
+#            focus change, a paste): not a write of the build, the name is all it shares with one.
+#            It stays until the closure is a method of the `State`.
+#   layout   the same in the closure a `LayoutBuilder` or a `ListenableBuilder` runs at layout.
+#   memo     a real write while building (a cell the key handler or a later part reads, or a
+#            cache): to go to `init_state`, `did_update_widget` or a computed value (R7); the
+#            slice that owns the file does it, none is in the effort/sparkle slice.
+# The writes of a method called from `build` (`ChatState::tell`: the keymap and the control's cell)
+# are beyond what a scan by name sees: session-build-effort.md lists them.
+
+# handler: the focus event of the terminal
+ratchet build_purity src/app/terminal_effects.rs 1
+# layout: the page and the scroll extent of the disclosure, set in its LayoutBuilder; handler: the paste
+ratchet build_purity src/features/feedback/note.rs 3
+# memo: the editing mode the hints read (`shown`)
+ratchet build_purity src/features/prompt.rs 1
+# handler: the scroll notification of the setup list
+ratchet build_purity src/features/settings/setup.rs 1
+# memo: the keys the gate reads (`gate.keys`) are cleared and filled while the banners are built
+ratchet build_purity src/pages/session/banners.rs 1
+# memo: the live markdown's cache of a streaming citation
+ratchet build_purity src/pages/session/cells/citation.rs 1
+# memo: the keymap cell and the mirror of mode and running that the key handler reads
+ratchet build_purity src/pages/session/composer/alone.rs 3
+# handler: the scroll notification cancels a link press
+ratchet build_purity src/pages/session/transcript/selection.rs 1
+# handler: the key handler of the transcript sheet keeps the focus it gives back
+ratchet build_purity src/pages/session/transcript/sheet.rs 1
+# memo: the pane's row-text, layout and search caches, the rows the sheet reads, the bookmark's pane id
+ratchet build_purity src/pages/session/transcript_pane.rs 17
+# layout: the marked row, set in the sign-in form's builder
+ratchet build_purity src/pages/startup/onboarding/signin/provider/bedrock.rs 1
+# layout: "more below" follows the search in a ListenableBuilder; handler: the scroll notification
+ratchet build_purity src/sheets/pets/mod.rs 2
+# memo: the binding and navigator cells the delay and the place read
+ratchet build_purity src/sheets/presenter.rs 2
+# memo: the keys, the hot keys and the flags the picker's handler reads
+ratchet build_purity src/widgets/picker/mod.rs 3
+# handler: the scroll notification of the session list
+ratchet build_purity src/widgets/session_list.rs 1
