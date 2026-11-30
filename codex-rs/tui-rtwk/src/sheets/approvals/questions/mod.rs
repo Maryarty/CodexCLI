@@ -10,6 +10,7 @@
 //! and what the user decides leaves as an [`Outcome`].
 
 mod entries;
+mod keys;
 mod layout;
 mod measure;
 
@@ -35,7 +36,7 @@ use codex_tui_core::keymap::Keymap;
 use codex_tui_core::keymap::actions::{
     CHAT_EDIT_QUEUED_MESSAGE, CHAT_INTERRUPT_TURN, CHAT_PROMPT_STACK_BACK, CHAT_SKIP_QUESTION,
     COMPOSER_SUBMIT, LIST_ACCEPT, LIST_CANCEL, LIST_JUMP_BOTTOM, LIST_JUMP_TOP, LIST_MOVE_DOWN,
-    LIST_MOVE_LEFT, LIST_MOVE_RIGHT, LIST_MOVE_UP, LIST_PAGE_DOWN, LIST_PAGE_UP,
+    LIST_MOVE_UP, LIST_PAGE_DOWN, LIST_PAGE_UP,
 };
 use codex_tui_core::question_reply as reply;
 
@@ -43,8 +44,8 @@ pub use entries::debug_entries;
 
 use super::strings::{self, Strings};
 use crate::app::theme::Tokens;
-use crate::keymap::press::is_escape;
-use crate::keymap::{only_shift, pressed, primary_label as label, unmodified};
+use crate::keymap::{primary_label as label, taken};
+use keys::{Ask, typed};
 use crate::pages::session::composer::{
     Composer, burst, plain, search, strings as composer_strings,
 };
@@ -223,7 +224,10 @@ pub struct AsyncState {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Msg {
-    Press(KeyPress),
+    /// A key the table of [`keys`] names.
+    Ask(Ask),
+    /// A key that types text, no key of the table.
+    Typed(Rc<str>),
     /// Enter in the input.
     Submitted(Rc<str>),
     /// The answer changed (text, mode, search).
@@ -328,54 +332,6 @@ impl StatefulWidget for AsyncQuestions {
 }
 
 impl_widget!(stateful eq AsyncQuestions);
-
-/// Whether `key` types text a plain list does not read (a letter, a digit, a symbol).
-fn printable(key: &KeyPress) -> bool {
-    key.text().is_some() && (unmodified(key) || only_shift(key))
-}
-
-/// The list action `key` is bound to, if the keymap's list has one.
-fn list_action(keymap: &Keymap, key: &KeyPress) -> Option<ActionId> {
-    [
-        LIST_MOVE_UP,
-        LIST_MOVE_DOWN,
-        LIST_PAGE_UP,
-        LIST_PAGE_DOWN,
-        LIST_JUMP_TOP,
-        LIST_JUMP_BOTTOM,
-        LIST_ACCEPT,
-        LIST_CANCEL,
-        LIST_MOVE_LEFT,
-        LIST_MOVE_RIGHT,
-    ]
-    .into_iter()
-    .find(|id| pressed(keymap, *id, key))
-}
-
-/// Whether the user bound the list action `id` to something else than its default (a printable
-/// key keeps its meaning of typing, unless the user remapped it).
-fn remapped(keymap: &Keymap, id: ActionId) -> bool {
-    keymap.specs(id) != Keymap::defaults().specs(id)
-}
-
-/// The keys the input hands up before the text area reads them: the moves between questions,
-/// the skip and, while Other holds the input, the arrows that move the choices.
-fn input_takes(keymap: &Keymap, key: &KeyPress, other: bool) -> bool {
-    pressed(keymap, CHAT_SKIP_QUESTION, key)
-        || pressed(keymap, CHAT_EDIT_QUEUED_MESSAGE, key)
-        || pressed(keymap, CHAT_PROMPT_STACK_BACK, key)
-        || (other
-            && (pressed(keymap, LIST_MOVE_UP, key) || pressed(keymap, LIST_MOVE_DOWN, key))
-            && !printable(key))
-}
-
-/// The keys the editor reads on its own node: those the choices and the chat use.
-fn root_takes(keymap: &Keymap, key: &KeyPress) -> bool {
-    input_takes(keymap, key, true)
-        || pressed(keymap, CHAT_INTERRUPT_TURN, key)
-        || list_action(keymap, key).is_some()
-        || printable(key)
-}
 
 impl AsyncState {
     fn question<'a>(&self, w: &'a AsyncQuestions) -> Option<&'a AQuestion> {
@@ -500,119 +456,94 @@ impl AsyncState {
         self.emit(w, Outcome::Submit { id, reply, queue }, cx);
     }
 
-    /// A key the list reads: the cursor moves, the page moves, the jumps.
-    fn list_key(&mut self, w: &AsyncQuestions, key: &KeyPress, cx: &mut Cx<'_, Self>) -> bool {
+    /// A key of the list keymap: the cursor moves, the page moves, the jumps.
+    fn list_key(&mut self, w: &AsyncQuestions, action: ActionId, cx: &mut Cx<'_, Self>) {
         let count = self.options(w).len() + 1;
         let visible = self.visible.get().1.max(1);
-        let Some(action) = list_action(&self.keymap, key) else {
-            return false;
-        };
         let current = self.selected();
         let clamp = |at: usize| at.min(count - 1);
         let next = match action {
-            a if a == LIST_MOVE_UP => Some(match current {
+            a if a == LIST_MOVE_UP => match current {
                 Some(at) if at > 0 => at - 1,
                 Some(_) => count - 1,
                 None => 0,
-            }),
-            a if a == LIST_MOVE_DOWN => Some(match current {
+            },
+            a if a == LIST_MOVE_DOWN => match current {
                 Some(at) if at + 1 < count => at + 1,
                 _ => 0,
-            }),
-            a if a == LIST_PAGE_UP => Some(clamp(current.unwrap_or(0)).saturating_sub(visible)),
-            a if a == LIST_PAGE_DOWN => Some(clamp(clamp(current.unwrap_or(0)) + visible)),
-            a if a == LIST_JUMP_TOP => Some(0),
-            a if a == LIST_JUMP_BOTTOM => Some(count - 1),
+            },
+            a if a == LIST_PAGE_UP => clamp(current.unwrap_or(0)).saturating_sub(visible),
+            a if a == LIST_PAGE_DOWN => clamp(clamp(current.unwrap_or(0)) + visible),
+            a if a == LIST_JUMP_TOP => 0,
+            a if a == LIST_JUMP_BOTTOM => count - 1,
             a if a == LIST_CANCEL => {
                 // The oracle collapses the editor; the chat page owns that.
                 self.emit(w, Outcome::Edge { forward: false }, cx);
-                return true;
+                return;
             }
-            a if a == LIST_MOVE_LEFT || a == LIST_MOVE_RIGHT => return true,
-            _ => None,
+            _ => return,
         };
-        match next {
-            Some(row) => {
-                self.select(w, row);
-                true
+        self.select(w, next);
+    }
+
+    fn ask(&mut self, ask: Ask, w: &AsyncQuestions, cx: &mut Cx<'_, Self>) {
+        let input = self.focus_is_input(w);
+        match ask {
+            // A focused search or Vim edit has already had its chance to take Esc.
+            // On the chat page it closes the question editor before interrupt actions.
+            Ask::Leave => {
+                self.leave_field(cx);
+                self.emit(w, Outcome::Edge { forward: false }, cx);
             }
-            None => false,
+            Ask::Interrupt => self.emit(w, Outcome::Interrupt, cx),
+            Ask::Skip => {
+                if let Some(question) = self.question(w) {
+                    let id = question.id.clone();
+                    self.emit(w, Outcome::Skip { id }, cx);
+                }
+            }
+            Ask::Next => self.navigate(w, true, cx),
+            Ask::Back => self.navigate(w, false, cx),
+            Ask::List(id) if id == LIST_ACCEPT => {
+                if !input {
+                    self.submit(w, false, cx);
+                }
+            }
+            // The text input reads every list key but the cursor's up and down.
+            Ask::List(id) => {
+                let moves = id == LIST_MOVE_UP || id == LIST_MOVE_DOWN;
+                if !self.options(w).is_empty() && (!input || moves) {
+                    self.list_key(w, id, cx);
+                }
+            }
         }
     }
 
-    fn press(&mut self, key: &KeyPress, w: &AsyncQuestions, cx: &mut Cx<'_, Self>) {
-        // A focused search or Vim edit has already had its chance to take Esc.
-        // On the chat page it closes the question editor before interrupt actions.
-        if w.host.is_some() && is_escape(key) {
-            self.leave_field(cx);
-            self.emit(w, Outcome::Edge { forward: false }, cx);
+    /// Text typed on the choices: a digit picks that choice, any other character starts Other.
+    fn typed(&mut self, text: &str, w: &AsyncQuestions, cx: &mut Cx<'_, Self>) {
+        if self.focus_is_input(w) {
             return;
         }
-        let keymap = Rc::clone(&self.keymap);
-        let input = self.focus_is_input(w);
-        let options = !self.options(w).is_empty();
-        if pressed(&keymap, CHAT_INTERRUPT_TURN, key) && !(input && printable(key)) {
-            self.emit(w, Outcome::Interrupt, cx);
-            return;
-        }
-        if pressed(&keymap, CHAT_SKIP_QUESTION, key) {
-            if let Some(question) = self.question(w) {
-                let id = question.id.clone();
-                self.emit(w, Outcome::Skip { id }, cx);
-            }
-            return;
-        }
-        if pressed(&keymap, CHAT_EDIT_QUEUED_MESSAGE, key) {
-            self.navigate(w, true, cx);
-            return;
-        }
-        if pressed(&keymap, CHAT_PROMPT_STACK_BACK, key) {
-            self.navigate(w, false, cx);
-            return;
-        }
-        if options {
-            // Plain letters start Other; a list key the user remapped to a letter keeps its
-            // meaning.
-            let action = list_action(&keymap, key);
-            let is_remapped = action.is_some_and(|id| remapped(&keymap, id));
-            let up_down =
-                pressed(&keymap, LIST_MOVE_UP, key) || pressed(&keymap, LIST_MOVE_DOWN, key);
-            if (!printable(key) || is_remapped)
-                && (!input || up_down)
-                && action.is_some_and(|id| id != LIST_ACCEPT)
-                && self.list_key(w, key, cx)
-            {
-                return;
-            }
-        }
-        if input {
-            return;
-        }
-        if pressed(&keymap, LIST_ACCEPT, key) {
-            self.submit(w, false, cx);
-        } else if printable(key) && unmodified(key) | only_shift(key) {
-            let text = key.text().unwrap_or_default().to_string();
-            let digit = text
-                .chars()
-                .next()
-                .and_then(|c| c.to_digit(10))
-                .and_then(|d| usize::try_from(d).ok())
-                .and_then(|d| d.checked_sub(1))
-                .filter(|at| *at <= self.options(w).len());
-            match digit {
-                Some(row) => {
-                    self.select(w, row);
-                    if !self.other_selected(w) {
-                        self.submit(w, false, cx);
-                    }
+        let digit = text
+            .chars()
+            .next()
+            .and_then(|c| c.to_digit(10))
+            .and_then(|d| usize::try_from(d).ok())
+            .and_then(|d| d.checked_sub(1))
+            .filter(|at| *at <= self.options(w).len());
+        match digit {
+            Some(row) => {
+                self.select(w, row);
+                if !self.other_selected(w) {
+                    self.submit(w, false, cx);
                 }
-                None => {
-                    let other = self.options(w).len();
-                    self.select(w, other);
-                    if let Some(state) = self.questions.get(self.current) {
-                        state.ui.composer.insert(&text);
-                        state.ui.draft.sync(&state.ui.composer);
-                    }
+            }
+            None => {
+                let other = self.options(w).len();
+                self.select(w, other);
+                if let Some(state) = self.questions.get(self.current) {
+                    state.ui.composer.insert(text);
+                    state.ui.draft.sync(&state.ui.composer);
                 }
             }
         }
@@ -651,16 +582,18 @@ impl State for AsyncState {
         self.keep_answers();
         let send = cx.local_sender();
         self.keymap = read::<Keymap, _>(cx);
-        let keymap = Rc::clone(&self.keymap);
-        let hosted = w.host.is_some();
+        // the editor's node reads the keys the text input leaves: the table, else typed text
+        let table = taken(&keys::table(&self.keymap, w.host.is_some()));
         self.node
             .set_on_key_event(Some(Rc::new(move |_, key: KeyPress| {
-                if (hosted && is_escape(&key)) || root_takes(&keymap, &key) {
-                    send(Msg::Press(key));
-                    KeyEventResult::Handled
+                if let Some(ask) = table(&key) {
+                    send(Msg::Ask(ask));
+                } else if let Some(text) = typed(&key) {
+                    send(Msg::Typed(text.into()));
                 } else {
-                    KeyEventResult::Ignored
+                    return KeyEventResult::Ignored;
                 }
+                KeyEventResult::Handled
             })));
         if self.focus_is_input(w) {
             self.after_select(w);
@@ -734,7 +667,8 @@ impl State for AsyncState {
 
     fn update(&mut self, msg: Msg, w: &AsyncQuestions, cx: &mut Cx<'_, Self>) -> Rebuild {
         match msg {
-            Msg::Press(key) => self.press(&key, w, cx),
+            Msg::Ask(ask) => self.ask(ask, w, cx),
+            Msg::Typed(text) => self.typed(&text, w, cx),
             Msg::Submitted(text) => {
                 if text.trim().is_empty() {
                     return Rebuild::No;
@@ -819,21 +753,22 @@ impl State for AsyncState {
             on_submit: cx.map(Msg::Submitted),
             on_edit: cx.map(|_: Rc<str>| Msg::Edited),
             take: {
-                let keymap = Rc::clone(&keymap);
+                let keys = taken(&keys::before_input(&keymap, w.host.is_some(), other));
                 let (ui, learned, host) = (state.ui.clone(), state.learned.clone(), w.host.clone());
                 Rc::new(move |key: &KeyPress| {
                     // the chat may have sent a message since: a recall starting now has it
                     follow(&ui, &learned, host.as_ref());
-                    // a search, a pending Vim command or a query owns the keys
-                    // The focused editor also gets first chance at hosted Esc.
-                    if (host.is_some() && is_escape(key)) || modal_keys(&ui.draft) {
+                    // a search, a pending Vim command or a query owns the keys; so does the
+                    // focused editor on Esc of the chat page (it closes before the interrupt)
+                    if modal_keys(&ui.draft) {
                         return false;
                     }
-                    if input_takes(&keymap, key, other) {
-                        send(Msg::Press(key.clone()));
-                        true
-                    } else {
-                        false
+                    match keys(key) {
+                        Some(Ask::Leave) | None => false,
+                        Some(ask) => {
+                            send(Msg::Ask(ask));
+                            true
+                        }
                     }
                 })
             },
