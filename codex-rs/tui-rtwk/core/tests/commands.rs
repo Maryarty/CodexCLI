@@ -1013,10 +1013,11 @@ fn usage_views_open_the_requested_summary_mode() {
 fn slash_mcp_requests_inventory_and_verbose_and_login() {
     assert_eq!(
         dispatch("/mcp", &cx()),
-        open(
-            Target::Feature(codex_tui_core::features::target_of(SlashCommand::Mcp).unwrap()),
+        session(
             SlashCommand::Mcp,
-            ""
+            SessionIntent::Feature {
+                args: String::new()
+            }
         )
     );
     assert_eq!(

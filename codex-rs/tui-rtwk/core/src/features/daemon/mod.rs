@@ -13,17 +13,13 @@ pub use self::model::{
     Cli, Connection, Facts, Guidance, Menu, Page, Reason, Row, RowState, Source, State, Status,
     Step, Target, Verb,
 };
-use super::{AppCx, Scope};
+use super::{AppCx, Scope, Slash};
 use crate::app::effects::{Ask, DaemonAsk, DaemonDone, Done};
 use crate::commands::SlashCommand;
 use crate::threads::Tone;
 
 /// The marker type of the feature.
 pub struct Daemon;
-
-/// What `/daemon` names (`FeatureTarget`): the feature's own sheet, opened by its UI half.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Sheet;
 
 /// What an ask of the host was for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,15 +48,20 @@ pub enum Note {
 feature! {
     impl Feature for Daemon {
         const NAME: &'static str = "daemon";
-        const OPENS: Option<(SlashCommand, Sheet)> = Some((SlashCommand::Daemon, Sheet));
+        const RUNS: &'static [SlashCommand] = &[SlashCommand::Daemon];
         type State = State;
-        type Target = Sheet;
         type Intent = Verb;
         type Ctx = Ctx;
         type Note = Note;
         type Fact = Facts;
         type Wish = Wish;
         {
+            /// `/daemon`: the probe, then the menu as a wish. A verb, no sheet of its own to wait
+            /// for: the queue goes on past it, as the oracle's does.
+            fn slash(state: &mut State, _slash: Slash, cx: &mut AppCx<'_>) {
+                Self::intent(state, Verb::Open, cx);
+            }
+
             fn intent(state: &mut State, verb: Verb, cx: &mut AppCx<'_>) {
                 match state.verb(verb) {
                     Some(Step::Show(menu)) => show(cx, menu),

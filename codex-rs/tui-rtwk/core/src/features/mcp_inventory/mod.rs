@@ -30,15 +30,10 @@ pub use rpcs::{Command, Reply, server};
 /// The marker type of the feature.
 pub struct McpInventory;
 
-/// What `/mcp` names (`FeatureTarget`): the command runs the feature through its UI half's `open`,
-/// which says the verb below for the thread in use (no sheet is drawn).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Sheet;
-
 /// What the user asks of `/mcp`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Intent {
-    /// `/mcp` (`full: false`, the UI half's `open`) and `/mcp verbose` (`full: true`, `slash`),
+    /// `/mcp` (`full: false`) and `/mcp verbose` (`full: true`), both said by `slash`,
     /// typed in the thread `source` (none before the session has started: the app's own
     /// servers).
     Show {
@@ -198,14 +193,13 @@ fn arguments(command: SlashCommand, args: &str, cx: &DispatchCx) -> Outcome {
 
 impl Feature for McpInventory {
     const NAME: &'static str = "mcp_inventory";
-    const OPENS: Option<(SlashCommand, Sheet)> = Some((SlashCommand::Mcp, Sheet));
     const RUNS: &'static [SlashCommand] = &[SlashCommand::Mcp];
     const COMMAND_RULES: &'static [CommandRule] =
         &[CommandRule::new(SlashCommand::Mcp).arguments(arguments)];
 
     type State = State;
     type ThreadPart = ();
-    type Target = Sheet;
+    type Target = Never<Self>;
     type Intent = Intent;
     type ThreadIntent = Never<Self>;
     type Command = Command;
@@ -217,14 +211,14 @@ impl Feature for McpInventory {
     type Interest = Never<Self>;
     type Event = Never<Self>;
 
-    /// `/mcp verbose`: the inventory with the tools and resources.
+    /// `/mcp`: the summary; `/mcp verbose`: the inventory with the tools and resources. Anything
+    /// else is `arguments`' to answer, nothing is asked. A verb, no sheet: the queue goes on past
+    /// it, as the oracle's does.
     fn slash(state: &mut State, slash: Slash, cx: &mut AppCx<'_>) {
-        if slash.args.eq_ignore_ascii_case("verbose") {
-            let show = Intent::Show {
-                source: slash.source,
-                full: true,
-            };
-            Self::intent(state, show, cx);
+        let full = slash.args.eq_ignore_ascii_case("verbose");
+        if full || slash.args.is_empty() {
+            let source = slash.source;
+            Self::intent(state, Intent::Show { source, full }, cx);
         }
     }
 

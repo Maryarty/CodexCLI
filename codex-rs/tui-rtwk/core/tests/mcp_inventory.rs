@@ -12,7 +12,7 @@ use codex_tui_core::commands::SlashCommand;
 use codex_tui_core::features::mcp_inventory::{
     Auth, Connection, Intent as McpIntent, Note as McpNote,
 };
-use codex_tui_core::features::{self, FeatureCommand, FeatureIntent, FeatureNote, FeatureTarget};
+use codex_tui_core::features::{self, FeatureCommand, FeatureIntent, FeatureNote};
 use codex_tui_core::ids::{ThreadId, Ticket};
 use codex_tui_core::rpc::Reply;
 use codex_tui_core::threads::{Item, Note, NoteKey};
@@ -61,11 +61,9 @@ fn mcp(app: &mut CodexApp, args: Option<&str>) -> AppFx {
 }
 
 #[test]
-fn the_slash_command_is_the_features_through_opens() {
-    assert!(matches!(
-        features::target_of(SlashCommand::Mcp),
-        Some(FeatureTarget::McpInventory(_))
-    ));
+fn the_slash_command_is_a_verb_of_the_feature_and_opens_no_sheet() {
+    assert!(features::runs_of(SlashCommand::Mcp));
+    assert!(features::target_of(SlashCommand::Mcp).is_none());
 }
 
 /// The feature RPCs a step said: their tickets, commands and `mcpServerStatus/list` parameters.
