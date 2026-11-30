@@ -1077,3 +1077,24 @@ Edges it needs: none.
 - **R8** `QuestionsHold.answered` is read by the Composer Submitted edge (`answer_sent`). It cannot move to editor State without moving that edge.
 - **R9** Forking has no core record. §8.3 "re-derive from core" needs a core field, or accept local State + `Edge::ForkFailed`.
 - **R10** Code outside the page (`actions.rs` at its HUB budget 471, `composer/queue.rs`, `rename.rs`, `external_writer.rs`, `live/provider_error.rs`, `footer/safety.rs`, `activity.rs:381`, `side_pane.rs`) is typed on `Cx<ChatState>` / `&Chat` / `ChatMsg`. It all has to be re-typed in the same slice.
+
+---
+
+## §13 Composer review r1 (REDO for shape) and person's decisions, 2026-11-30
+
+Full review: `~/.cache/codexcli/reviews/sp-composer-r1.md`. The writer does the redo in run (b), right after run (a); there is no second writer.
+
+1. EffortScope stays at the common ancestor of ComposerBox and StatusLine, because they share the animation clock. This overrides tree §1b, where EffortScope sits inside ComposerBox.
+2. Slash suggestions go the rtwk way:
+   - build derives the suggestions from the text;
+   - the highlight and the dismissed text live in ComposerBox `State`, never in ThreadUi or ComposerDraft;
+   - the rows come from `widgets/options.rs`;
+   - if rtwk `Autocomplete` cannot hand its highlight and keys to a list drawn elsewhere, write a minimal example and a gap row G68 in rtwk-gaps.md, and keep today's behaviour.
+3. Findings for run (a). These live in hub files being deleted. Rebuild them in the composer node; do not carry them over:
+   - F3: startup-confirm (send.rs, session_page.rs);
+   - F4: DraftAction→ChatMsg and the BannerGate Cell;
+   - F5: LeaderTarget and LeaderGates.
+4. Other findings:
+   - D1: ChordGuide reads only the keys of its own focus scope, or the Dock draws the guide in both panes.
+   - F2: remove DismissScope and MouseTracker; the oracle has no such behaviour.
+   - F6: build sends and writes nothing. Extend build_purity to cover messages sent from build.
