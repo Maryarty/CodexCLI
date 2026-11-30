@@ -1,0 +1,298 @@
+//! What a draft becomes when it leaves the field: the message a submit sends, the entry the
+//! history keeps, and the draft rebuilt from an entry (`DraftController`'s `impl`, in its own
+//! file by responsibility; the state is the parent's).
+
+use std::ops::Range;
+use std::rc::Rc;
+
+use rtwk::editing::TextSelection;
+
+use codex_tui_core::data::mention::Mention;
+use codex_tui_core::data::task::valid_thread_path;
+use codex_tui_core::ids::ThreadId;
+use codex_tui_core::kit::history::{HistoryEntry, MentionBinding, TextElement};
+use codex_tui_core::kit::mentions::session::ComposerBinding;
+use codex_tui_core::kit::mentions::{rebind::find_next_mention_token_range, tool_mentions};
+use codex_tui_core::threads::{LocalImage, TaskRef, UserMessage};
+
+use super::{DraftController, Element, What};
+
+impl DraftController {
+    // ------------------------------------------------------------------------ sending --
+
+    /// The text with every element's label replaced by its payload and where each stands in it
+    /// (`expand_pending_pastes`); a shell draft has its `!` in front.
+    fn expand(&self) -> (String, Vec<(Range<usize>, Element)>) {
+        let text = self.0.text.text();
+        let mut out = String::with_capacity(text.len() + 1);
+        if self.shell() {
+            out.push('!');
+        }
+        let (mut placed, mut at) = (Vec::new(), 0);
+        for e in self.all() {
+            out.push_str(&text[at..e.range.start]);
+            let start = out.len();
+            out.push_str(e.payload());
+            placed.push((start..out.len(), e.clone()));
+            at = e.range.end;
+        }
+        out.push_str(&text[at..]);
+        (out, placed)
+    }
+
+    /// What a submit sends as text.
+    pub fn sent_text(&self) -> String {
+        self.expand().0
+    }
+
+    /// What a submit sends: the expanded text, the remote images above, the images the
+    /// placeholders stand for in the order attached (each with its placeholder's range), and the
+    /// tools the bound mentions name that the `catalog` lists (`prepare_submission_text`).
+    pub fn message(&self, catalog: &[Mention]) -> UserMessage {
+        let (text, placed) = self.expand();
+        let bindings: Vec<ComposerBinding> = placed
+            .iter()
+            .filter_map(|(_, e)| match &e.what {
+                What::Mention(binding) => binding.clone(),
+                _ => None,
+            })
+            .collect();
+        // an `@title` bound to a `thread://` path names a task
+        let tasks: Vec<TaskRef> = placed
+            .iter()
+            .filter_map(|(range, e)| {
+                let What::Mention(Some(binding)) = &e.what else {
+                    return None;
+                };
+                let thread = binding.path.strip_prefix("thread://")?;
+                Some(TaskRef {
+                    range: range.clone(),
+                    title: binding.mention.clone(),
+                    thread: ThreadId::new(thread),
+                })
+            })
+            .collect();
+        let mut images: Vec<(u64, LocalImage)> = placed
+            .iter()
+            .filter_map(|(range, e)| match &e.what {
+                What::Image(path) => Some((
+                    e.born,
+                    LocalImage {
+                        path: (**path).clone(),
+                        range: range.clone(),
+                    },
+                )),
+                _ => None,
+            })
+            .collect();
+        images.sort_by_key(|(seq, _)| *seq);
+        UserMessage {
+            text,
+            images: images.into_iter().map(|(_, image)| image).collect(),
+            remote_images: self.0.remote.urls(),
+            mentions: tool_mentions(&bindings, catalog),
+            tasks: tasks.into(),
+        }
+    }
+
+    /// The draft as it was sent, as the history keeps it: the pastes expanded, the image
+    /// placeholders kept. A paste that reads as `!cmd` only once expanded stays a paste, or Up
+    /// would turn it into a shell command (`preserve_literal_paste`).
+    pub fn sent_entry(&self) -> HistoryEntry {
+        let (text, placed) = self.expand();
+        let literal = !self.0.plain
+            && text.trim().starts_with('!')
+            && !(self.shell() || self.0.text.text().trim_start().starts_with('!'));
+        if literal {
+            return self.entry();
+        }
+        let mut entry = HistoryEntry::new(text);
+        for (range, e) in placed {
+            match &e.what {
+                What::Image(path) => {
+                    entry.text_elements.push(TextElement {
+                        start: range.start,
+                        end: range.end,
+                        placeholder: Some(e.label.to_string()),
+                    });
+                    entry.local_image_paths.push((**path).clone());
+                }
+                What::Mention(Some(b)) => entry.mention_bindings.push(binding_of(b)),
+                _ => {}
+            }
+        }
+        entry.remote_image_urls = self.0.remote.urls();
+        entry
+    }
+
+    /// The draft cleared after a submit (or a command that took it): no text, no element, no
+    /// shell mode, no confirmation, and nothing left to undo.
+    pub fn clear(&self) {
+        let i = &self.0;
+        i.busy.set(true);
+        i.text.reset("");
+        i.busy.set(false);
+        {
+            let mut st = i.st.borrow_mut();
+            st.elements.clear();
+            st.memo.clear();
+            st.shell = false;
+            st.confirmed = None;
+            st.skill_space = None;
+            st.seen = i.text.buffer();
+        }
+        i.changed.notify_listeners();
+    }
+
+    /// The draft of a stopped conversation, with the rows above it, forgotten.
+    pub fn discard(&self) {
+        self.0.remote.set(Vec::new());
+        self.clear();
+    }
+
+    // ------------------------------------------------------------------------ recall --
+
+    pub(super) fn put_entry(&self, entry: &HistoryEntry, caret: Option<usize>) {
+        let i = &self.0;
+        let shell = !i.plain && entry.text.starts_with('!');
+        let skip = usize::from(shell);
+        let text = entry.text[skip..].to_owned();
+        let mut elements = entry_elements(entry, &text, skip);
+        i.busy.set(true);
+        i.remote.set(entry.remote_image_urls.clone());
+        // a recalled entry is put in, not typed: no step to undo
+        i.text.reset(&text);
+        i.busy.set(false);
+        {
+            let mut st = i.st.borrow_mut();
+            for e in &mut elements {
+                st.next_seq += 1;
+                e.born = st.next_seq;
+            }
+            elements.sort_by_key(|e| e.range.start);
+            st.elements = elements;
+            st.memo.clear();
+            st.shell = shell;
+            st.seen = i.text.buffer();
+            let text = i.text.text();
+            Self::remember(&mut st, text);
+        }
+        let end = text.len();
+        let at = caret.map_or(end, |c| c.saturating_sub(skip).min(end));
+        i.text.set_selection(TextSelection::collapsed(at));
+        i.changed.notify_listeners();
+    }
+
+    /// The draft as an entry (`clear_for_ctrl_c`): the text as it shows, `!` in front in shell
+    /// mode, with its placeholders, the images and pastes they stand for, and the rows above.
+    pub fn entry(&self) -> HistoryEntry {
+        let skip = usize::from(self.shell());
+        let text = self.0.text.text();
+        let mut entry = HistoryEntry::new(if skip == 1 {
+            format!("!{text}")
+        } else {
+            text.to_string()
+        });
+        for e in self.all() {
+            entry.text_elements.push(TextElement {
+                start: e.range.start + skip,
+                end: e.range.end + skip,
+                placeholder: Some(e.label.to_string()),
+            });
+            match &e.what {
+                What::Image(path) => entry.local_image_paths.push((**path).clone()),
+                What::Mention(Some(b)) => entry.mention_bindings.push(binding_of(b)),
+                What::Mention(None) => {}
+                What::Paste(payload) => entry
+                    .pending_pastes
+                    .push((e.label.to_string(), payload.to_string())),
+            }
+        }
+        entry.remote_image_urls = self.0.remote.urls();
+        entry
+    }
+}
+
+fn binding_of(b: &ComposerBinding) -> MentionBinding {
+    MentionBinding {
+        sigil: b.sigil,
+        mention: b.mention.clone(),
+        path: b.path.clone(),
+    }
+}
+
+/// The edge of `e` nearer to `offset` (the start on a tie).
+fn entry_elements(entry: &HistoryEntry, text: &str, skip: usize) -> Vec<Element> {
+    let mut images = entry.local_image_paths.iter();
+    let mut elements = Vec::new();
+    for e in &entry.text_elements {
+        let (Some(start), Some(end)) = (e.start.checked_sub(skip), e.end.checked_sub(skip)) else {
+            continue;
+        };
+        let Some(label) = text.get(start..end) else {
+            continue;
+        };
+        // a task's `@title` is bound below, with the other mentions
+        let task = label.starts_with('@')
+            && entry.mention_bindings.iter().any(|b| {
+                b.sigil == '@'
+                    && valid_thread_path(&b.path).is_some()
+                    && label.strip_prefix('@') == Some(b.mention.as_str())
+            });
+        if task {
+            continue;
+        }
+        let paste = entry.pending_pastes.iter().find(|(p, _)| p == label);
+        let what = if let Some((_, payload)) = paste {
+            What::Paste(Rc::from(payload.as_str()))
+        } else if let Some(path) = images.next() {
+            What::Image(Rc::new(path.clone()))
+        } else {
+            continue;
+        };
+        elements.push(Element {
+            range: start..end,
+            label: Rc::from(label),
+            what,
+            born: 0,
+        });
+    }
+    bind_mentions(text, entry, skip, &mut elements);
+    elements
+}
+
+/// The mentions of an entry as elements (`bind_mentions_from_snapshot`): a task's where the
+/// entry's elements hold its token, any other at the next place its token stands as a word of
+/// its own; each after the one before.
+fn bind_mentions(text: &str, entry: &HistoryEntry, skip: usize, elements: &mut Vec<Element>) {
+    let mut from = 0;
+    for b in &entry.mention_bindings {
+        let token = format!("{}{}", b.sigil, b.mention);
+        let range = if valid_thread_path(&b.path).is_some() {
+            entry
+                .text_elements
+                .iter()
+                .filter_map(|e| Some(e.start.checked_sub(skip)?..e.end.checked_sub(skip)?))
+                .find(|r| r.start >= from && text.get(r.clone()) == Some(token.as_str()))
+        } else {
+            find_next_mention_token_range(text, &token, from)
+        };
+        let Some(range) = range else { continue };
+        let taken = elements
+            .iter()
+            .any(|e| e.range.start < range.end && range.start < e.range.end);
+        if !taken {
+            elements.push(Element {
+                range: range.clone(),
+                label: Rc::from(token.as_str()),
+                what: What::Mention(Some(ComposerBinding {
+                    sigil: b.sigil,
+                    mention: b.mention.clone(),
+                    path: b.path.clone(),
+                })),
+                born: 0,
+            });
+        }
+        from = range.end;
+    }
+}

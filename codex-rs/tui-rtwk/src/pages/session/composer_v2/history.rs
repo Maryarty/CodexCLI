@@ -83,11 +83,7 @@ impl Listenable for HistoryController {
 
 impl HistoryController {
     /// The walk over `draft`, whose field edits `text` and has `node`.
-    pub fn new(
-        text: TextEditingController,
-        node: FocusNode,
-        draft: impl Recall + 'static,
-    ) -> HistoryController {
+    pub fn new(text: TextEditingController, node: FocusNode, draft: impl Recall + 'static) -> Self {
         let inner = Rc::new(Inner {
             text,
             node,

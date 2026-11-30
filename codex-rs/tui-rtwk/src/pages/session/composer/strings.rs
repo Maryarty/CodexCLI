@@ -121,6 +121,11 @@ pub fn of(cx: &mut impl DependCx) -> &'static Strings {
     TABLES.pick(lang(cx))
 }
 
+/// The table of `lang`, for a controller that holds no tree (the draft's placeholders).
+pub fn table(lang: Lang) -> &'static Strings {
+    TABLES.pick(lang)
+}
+
 /// The placeholder of image `n` in `lang`, for code with no tree (the command line's prompt).
 pub fn image_label(lang: Lang, n: usize) -> String {
     TABLES.pick(lang).image(n)

@@ -1,0 +1,819 @@
+//! composer_v2 popups: what the text before the caret asks for (`/` commands, `$` skills, `@`
+//! mentions) and the keys of the popup while it is up. Flutter's `RawAutocomplete`, split the way
+//! its parts are: two controllers that listen to the `text` controller and keep what is shown
+//! (`ValueNotifier`s), the options views ABOVE the field ([`options`], composed in the page's
+//! layout: the oracle's rows come out of the transcript, not a floating overlay), and
+//! [`PopupKeys`], one `EditingKeys` layer whose keys are a table of keymap actions
+//! ([`KEYS`]) meaning a [`PopupKey`], done by the controllers.
+//!
+//! The domain is core's: `kit::mentions::session::MentionSession` (which popup, its rows, what a
+//! pick puts in the draft, what a dismissed token stays hidden for) and `commands::CommandPopup`
+//! (the commands and their filter). These controllers only feed them the text and the model's
+//! data, and apply what they answer. What a pick does to the draft's atomic elements is the
+//! draft's, behind [`MentionHost`].
+
+pub mod options;
+
+use std::ops::Range;
+use std::rc::{Rc, Weak};
+
+use rtwk::controls::SelectionController;
+use rtwk::editing::{EditingKeys, KeyCx, TextEditingController};
+use rtwk::focus::{AnyIntent, KeyPress};
+use rtwk::foundation::{Listenable, ValueNotifier};
+use rtwk::scroll::ListController;
+use rtwk::{AnyWidget, widgets::SizedBox};
+
+use codex_tui_core::commands::{
+    CommandFlags, CommandItem, CommandPopup, CommandPopupFlags, PopupRow, ServiceTierCommand,
+    has_slash_command_prefix,
+};
+use codex_tui_core::data::files::{FileMatches, FileSearchAsk};
+use codex_tui_core::data::mention::Mention;
+use codex_tui_core::data::task::TaskMention;
+use codex_tui_core::data::usage::MentionUsage;
+use codex_tui_core::keymap::ActionId;
+use codex_tui_core::keymap::fixed::{
+    DISMISS, POPUP_ACCEPT, POPUP_COMPLETE, POPUP_NEXT, POPUP_PREVIOUS, POPUP_TAB_NEXT,
+    POPUP_TAB_PREVIOUS, SLASH_COMPLETE,
+};
+use codex_tui_core::kit::mentions::session::{
+    Active, ComposerBinding, MentionPick, MentionSession, PickAction, Separator, Sources,
+    completion_separator, starts_after_element,
+};
+use codex_tui_core::kit::mentions::target::Doc;
+
+use crate::keymap::{pressed_fixed, unmodified};
+use crate::pages::session::intents::PickIntent;
+
+// ---- the highlight ---------------------------------------------------------------------
+
+/// The highlighted row of an open popup and the window over its rows: rtwk's two controllers,
+/// which the options view reads (`ListenableBuilder` per row) and the keys move.
+#[derive(Clone, Default)]
+pub struct Highlight {
+    pub cursor: SelectionController<usize>,
+    pub list: ListController,
+}
+
+impl Highlight {
+    pub fn at(&self) -> Option<usize> {
+        self.cursor.cursor()
+    }
+
+    /// The highlight on `row` (none: no row), its row in view.
+    pub fn put(&self, row: Option<usize>) {
+        self.cursor.set_cursor(row);
+        match row {
+            Some(row) => self.list.ensure_index_visible(row),
+            None => self.list.jump_to_index(0),
+        }
+    }
+
+    /// One row on, wrapping at the ends (`move_up`, `move_down`).
+    fn next(&self, rows: usize, down: bool) -> Option<usize> {
+        let at = self.at().filter(|at| *at < rows);
+        (rows > 0).then(|| match (at, down) {
+            (None, true) => 0,
+            (None, false) | (Some(0), false) => rows - 1,
+            (Some(at), true) => (at + 1) % rows,
+            (Some(at), false) => at - 1,
+        })
+    }
+
+    pub fn step(&self, rows: usize, down: bool) {
+        if let Some(at) = self.next(rows, down) {
+            self.put(Some(at));
+        }
+    }
+}
+
+/// A controller that listens to `text` for as long as it lives (the closure holds it weakly: the
+/// controller holds the text controller, so a strong hold would be a cycle).
+fn on_text<T: 'static>(text: &TextEditingController, owner: &Rc<T>, sync: fn(&T)) {
+    let weak: Weak<T> = Rc::downgrade(owner);
+    text.listenable().add_listener(Rc::new(move || {
+        if let Some(owner) = weak.upgrade() {
+            sync(&owner);
+        }
+    }));
+}
+
+// ---- `/` commands ----------------------------------------------------------------------
+
+/// What the page tells the slash popup of the session: the commands that exist now.
+#[derive(Clone, Debug, Default)]
+pub struct SlashSetup {
+    pub flags: CommandPopupFlags,
+    pub tiers: Vec<ServiceTierCommand>,
+}
+
+/// The popup that is up: the command token it filters by and the rows that leaves.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Shown {
+    pub token: String,
+    pub rows: Vec<PopupRow>,
+}
+
+/// What an Enter or a Tab on the popup asks of the page.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Slash {
+    /// The line to run (`/status`, or the whole draft when the command takes its arguments).
+    Run(Rc<str>),
+    /// The key is done (a completion, or a row that cannot be taken).
+    Taken,
+    /// The popup has nothing to do with the key: the layers below get it.
+    Pass,
+}
+
+/// The `/` popup of one composer: listens to `text`, keeps [`Shown`] and the highlight.
+#[derive(Clone)]
+pub struct SlashController(Rc<SlashInner>);
+
+struct SlashInner {
+    text: TextEditingController,
+    mentions: MentionController,
+    setup: ValueNotifier<SlashSetup>,
+    /// The popup is allowed (not in a shell line, a search or Vim's Normal mode).
+    on: ValueNotifier<bool>,
+    shown: Rc<ValueNotifier<Option<Shown>>>,
+    /// Esc closed the popup for this command token.
+    dismissed: ValueNotifier<Option<String>>,
+    highlight: Highlight,
+}
+
+impl SlashController {
+    pub fn new(text: TextEditingController, mentions: MentionController) -> SlashController {
+        let inner = Rc::new(SlashInner {
+            text: text.clone(),
+            mentions,
+            setup: ValueNotifier::new(SlashSetup::default()),
+            on: ValueNotifier::new(true),
+            shown: Rc::new(ValueNotifier::new(None)),
+            dismissed: ValueNotifier::new(None),
+            highlight: Highlight::default(),
+        });
+        on_text(&text, &inner, SlashInner::sync);
+        SlashController(inner)
+    }
+
+    pub fn configure(&self, setup: SlashSetup) {
+        self.0.setup.update(|held| *held = setup);
+        self.0.sync();
+    }
+
+    pub fn set_on(&self, on: bool) {
+        self.0.on.set_value(on);
+        self.0.sync();
+    }
+
+    /// What is shown, for the options view and the layer that mounts the keys.
+    pub fn shown(&self) -> &Rc<ValueNotifier<Option<Shown>>> {
+        &self.0.shown
+    }
+
+    pub fn highlight(&self) -> &Highlight {
+        &self.0.highlight
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.0.shown.with(Option::is_some)
+    }
+
+    /// The row the highlight is on, when it can be taken (a side conversation lists commands it
+    /// cannot run).
+    pub fn selected(&self) -> Option<CommandItem> {
+        self.row(self.0.highlight.at()?)
+    }
+
+    fn row(&self, at: usize) -> Option<CommandItem> {
+        self.0.shown.with(|shown| {
+            let row = shown.as_ref()?.rows.get(at)?;
+            (!row.unavailable).then(|| row.item.clone())
+        })
+    }
+
+    /// One row on, over the rows that cannot be taken (the oracle's `move_up`/`move_down` look
+    /// for a row that `selected_item` answers).
+    pub fn step(&self, down: bool) {
+        let rows = self
+            .0
+            .shown
+            .with(|s| s.as_ref().map_or(0, |s| s.rows.len()));
+        let hl = &self.0.highlight;
+        for _ in 0..rows {
+            let Some(at) = hl.next(rows, down) else {
+                return;
+            };
+            hl.put(Some(at));
+            if self.selected().is_some() {
+                return;
+            }
+        }
+    }
+
+    /// Esc: the popup closes for this token, the draft stays.
+    pub fn dismiss(&self) {
+        let token = self.0.token();
+        self.0.dismissed.set_value(token);
+        self.0.sync();
+    }
+
+    /// Enter (or a tap on row `at`): the command runs; one that takes arguments keeps what was
+    /// typed after it.
+    pub fn accept(&self, at: Option<usize>) -> Slash {
+        let Some(item) = at.or(self.0.highlight.at()).and_then(|at| self.row(at)) else {
+            return Slash::Pass;
+        };
+        if self.0.complete_keeping_tail(&item) {
+            return Slash::Run(Rc::from(&*self.0.text.text()));
+        }
+        Slash::Run(Rc::from(format!("/{}", item.command())))
+    }
+
+    /// Tab: the command as text, nothing runs (`/skills` runs: its picker is the completion).
+    pub fn complete(&self) -> Slash {
+        let Some(item) = self.selected() else {
+            // rows but none to take: the key is done; no rows: the field's
+            return if self.is_open() {
+                Slash::Taken
+            } else {
+                Slash::Pass
+            };
+        };
+        if matches!(&item, CommandItem::Builtin(cmd) if *cmd == codex_tui_core::commands::SlashCommand::Skills)
+        {
+            return Slash::Run(Rc::from("/skills"));
+        }
+        self.complete_as_text(&item, true)
+    }
+
+    /// `/`: the highlighted command is accepted as text.
+    pub fn slash(&self) -> Slash {
+        match self.selected() {
+            Some(item) => self.complete_as_text(&item, false),
+            None => Slash::Pass,
+        }
+    }
+
+    fn complete_as_text(&self, item: &CommandItem, tab: bool) -> Slash {
+        if self.0.complete_keeping_tail(item) {
+            return Slash::Taken;
+        }
+        let text = self.0.text.text();
+        let first = text.lines().next().unwrap_or("");
+        let named = format!("/{}", item.command());
+        // a name already typed in full is not completed again (the argument popup of `/raw
+        // on|off` is not ported)
+        if !first.trim_start().starts_with(&named) {
+            let completed = format!("{named} ");
+            self.0.text.set_text(&completed);
+            self.0.text.move_caret(completed.len(), false);
+            return Slash::Taken;
+        }
+        if tab { Slash::Pass } else { Slash::Taken }
+    }
+}
+
+impl SlashInner {
+    /// The `/name` of the draft's first line (the popup's filter and what Esc dismisses).
+    fn token(&self) -> Option<String> {
+        let text = self.text.text();
+        let first = text.lines().next().unwrap_or("");
+        name_under(first, 0).map(|(name, _)| format!("/{name}"))
+    }
+
+    fn sync(&self) {
+        let text = self.text.text();
+        let cursor = self.text.selection().extent_offset;
+        let first_end = text.find('\n').unwrap_or(text.len());
+        let first = &text[..first_end];
+        let token = name_under(first, 0).map(|(name, _)| format!("/{name}"));
+        if token.is_some() && self.dismissed.value() == token {
+            self.close();
+            return;
+        }
+        self.dismissed.set_value(None);
+        let setup = self.setup.value();
+        let flags: CommandFlags = setup.flags.into();
+        // an `@token` at the caret has the `@` popup (a path as the command's argument)
+        let allowed = self.on.value() && !self.mentions.claims_caret();
+        let open = allowed
+            && cursor <= first_end
+            && name_under(first, cursor).is_some_and(|(name, rest)| {
+                if name.is_empty() {
+                    rest.is_empty()
+                } else {
+                    has_slash_command_prefix(name, flags, &setup.tiers)
+                }
+            });
+        let shown = open
+            .then(|| {
+                let (name, _) = name_under(first, cursor)?;
+                let token = format!("/{name}");
+                let mut popup = CommandPopup::new(setup.flags, setup.tiers);
+                popup.on_composer_text_change(token.clone());
+                Some(Shown {
+                    token,
+                    rows: popup.rows(),
+                })
+            })
+            .flatten();
+        let before = self.shown.value();
+        self.shown.set_value(shown.clone());
+        // a row that cannot be taken is never the highlight (the oracle draws it unselected)
+        let first = shown
+            .as_ref()
+            .and_then(|now| now.rows.iter().position(|row| !row.unavailable));
+        self.highlight.put(match (&before, &shown) {
+            (_, None) => None,
+            // the same filter: the highlight stays; a new one: the first row, the window at the
+            // top (`state.reset()`)
+            (Some(was), Some(now)) if was.token == now.token => self
+                .highlight
+                .at()
+                .filter(|at| now.rows.get(*at).is_some_and(|row| !row.unavailable))
+                .or(first),
+            (_, Some(_)) => first,
+        });
+    }
+
+    fn close(&self) {
+        self.shown.set_value(None);
+        self.highlight.put(None);
+    }
+
+    /// A command that takes arguments, picked while the draft already holds a tail after its
+    /// name: the name is put in place and the tail stays as the arguments.
+    fn complete_keeping_tail(&self, item: &CommandItem) -> bool {
+        let CommandItem::Builtin(cmd) = item else {
+            return false;
+        };
+        if !cmd.supports_inline_args() {
+            return false;
+        }
+        let text = self.text.text();
+        let first_end = text.find('\n').unwrap_or(text.len());
+        let cursor = self.text.selection().extent_offset;
+        if cursor > first_end || !text.starts_with('/') || !text.is_char_boundary(cursor) {
+            return false;
+        }
+        let name_end = text[1..first_end]
+            .find(char::is_whitespace)
+            .map_or(first_end, |at| 1 + at);
+        let typed = &text[1..name_end];
+        let tail_is_empty = text[name_end..].trim().is_empty();
+        if tail_is_empty && (cursor <= 1 || cursor >= name_end) {
+            return false;
+        }
+        let end = if cursor <= 1 || (typed == cmd.command() && tail_is_empty) {
+            name_end
+        } else {
+            cursor
+        };
+        let blank_follows = text[end..].chars().next().is_some_and(char::is_whitespace);
+        let name = format!("/{}", cmd.command());
+        let replacement = if blank_follows {
+            name
+        } else {
+            format!("{name} ")
+        };
+        self.text.replace(0, end, &replacement);
+        let len = self.text.text().len();
+        self.text.move_caret(len, false);
+        true
+    }
+}
+
+/// The command name under the caret on the first line and what follows it up to the line's end:
+/// the whole name for a caret at the `/`, the part before it else, none for a caret past it.
+fn name_under(first: &str, cursor: usize) -> Option<(&str, &str)> {
+    let rest = first.strip_prefix('/')?;
+    let name_end = 1 + rest.find(char::is_whitespace).unwrap_or(rest.len());
+    let at = if cursor <= 1 { name_end } else { cursor };
+    (at <= name_end && first.is_char_boundary(at)).then(|| (&first[1..at], &first[at..]))
+}
+
+// ---- `$` and `@` mentions ----------------------------------------------------------------
+
+/// What the mention popups are fed from, the model's data (owned: the page replaces it as the
+/// catalog, the tasks, the usage or the file search answers).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MentionSources {
+    pub mentions: Vec<Mention>,
+    pub tasks: Vec<TaskMention>,
+    pub usage: MentionUsage,
+    pub file_matches: FileMatches,
+}
+
+impl MentionSources {
+    fn borrowed(&self) -> Sources<'_> {
+        Sources {
+            mentions: &self.mentions,
+            tasks: &self.tasks,
+            usage: &self.usage,
+            file_matches: &self.file_matches,
+        }
+    }
+}
+
+/// What a pick needs of the draft, which owns its atomic elements (draft.rs implements it).
+pub trait MentionHost {
+    /// The ranges of the atomic elements, ordered by start.
+    fn elements(&self) -> Vec<Range<usize>>;
+    /// `range` becomes the element `text` (bound to `binding`), the caret after it; its range.
+    fn insert_element(
+        &self,
+        range: Range<usize>,
+        text: &str,
+        binding: Option<ComposerBinding>,
+    ) -> Range<usize>;
+    /// `range` (an image's path) becomes the image attachment when the file reads as one; the
+    /// caret is at `range.start`. `false`: nothing changed, the path goes in as text.
+    fn attach_image(&self, range: Range<usize>, path: &str) -> bool;
+    /// The pick is in: its usage is recorded, a picked task spends the task list, a space the
+    /// completion added after a skill may give way to punctuation.
+    fn picked(&self, pick: &MentionPick, space: Option<usize>);
+    /// The popup wants the file search to run `ask`.
+    fn ask(&self, ask: FileSearchAsk);
+}
+
+/// The `$` and `@` popups of one composer: core's session, fed with the text and the model's data.
+#[derive(Clone)]
+pub struct MentionController(Rc<MentionInner>);
+
+struct MentionInner {
+    text: TextEditingController,
+    host: Rc<dyn MentionHost>,
+    session: Rc<ValueNotifier<MentionSession>>,
+    sources: ValueNotifier<MentionSources>,
+    on: ValueNotifier<bool>,
+    highlight: Highlight,
+}
+
+impl MentionController {
+    pub fn new(text: TextEditingController, host: Rc<dyn MentionHost>) -> MentionController {
+        let inner = Rc::new(MentionInner {
+            text: text.clone(),
+            host,
+            session: Rc::new(ValueNotifier::new(MentionSession::default())),
+            sources: ValueNotifier::new(MentionSources::default()),
+            on: ValueNotifier::new(true),
+            highlight: Highlight::default(),
+        });
+        on_text(&text, &inner, MentionInner::sync);
+        MentionController(inner)
+    }
+
+    /// The model's data changed: the open popup follows (a file search answered).
+    pub fn set_sources(&self, sources: MentionSources) {
+        self.0.sources.set_value(sources);
+        self.0.sync();
+    }
+
+    pub fn set_on(&self, on: bool) {
+        self.0.on.set_value(on);
+        self.0.sync();
+    }
+
+    /// The session, for the options view and the layer that mounts the keys.
+    pub fn session(&self) -> &Rc<ValueNotifier<MentionSession>> {
+        &self.0.session
+    }
+
+    pub fn highlight(&self) -> &Highlight {
+        &self.0.highlight
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.0.session.with(MentionSession::is_open)
+    }
+
+    /// Whether `@` or `$` calls for a popup at the caret (the slash popup then stays down).
+    pub fn claims_caret(&self) -> bool {
+        self.0.with_doc(|doc, src| {
+            self.0.on.value() && self.0.session.with(|s| s.claims_caret(doc, src))
+        })
+    }
+
+    pub fn rows(&self) -> usize {
+        self.0.session.with(|s| match s.active() {
+            Active::None => 0,
+            Active::At(popup) => popup.rows().len(),
+            Active::Dollar(popup) => popup.rows().len(),
+        })
+    }
+
+    pub fn step(&self, down: bool) {
+        self.0.highlight.step(self.rows(), down);
+    }
+
+    /// Left and Right switch the `@` popup's tab while the caret is on the token; `false`: they
+    /// move the caret.
+    pub fn switch_tab(&self, next: bool) -> bool {
+        let can = self
+            .0
+            .with_doc(|doc, _| self.0.session.with(|s| s.can_switch_search_mode(doc)));
+        if can {
+            self.0.session.update(|s| {
+                if next {
+                    s.next_search_mode();
+                } else {
+                    s.previous_search_mode();
+                }
+            });
+            self.0.rekeep(None);
+        }
+        can
+    }
+
+    pub fn set_search_mode(&self, mode: codex_tui_core::kit::mentions::search_mode::SearchMode) {
+        self.0.session.update(|s| s.set_search_mode(mode));
+        self.0.rekeep(None);
+    }
+
+    /// Esc: the popup closes and stays closed for this token.
+    pub fn dismiss(&self) {
+        self.0.with_doc(|doc, src| {
+            self.0.session.update(|s| s.dismiss(doc, src));
+        });
+        self.0.highlight.put(None);
+        self.0.stop_search();
+    }
+
+    /// Enter and Tab (or a tap on row `at`): the row goes into the draft. `false`: there was no
+    /// row to take (the caret left the token, or none listed).
+    pub fn accept(&self, at: Option<usize>) -> bool {
+        let Some(row) = at.or(self.0.highlight.at()) else {
+            self.0.close();
+            return false;
+        };
+        let pick = self
+            .0
+            .with_doc(|doc, src| self.0.session.with(|s| s.pick(row, doc, src)));
+        let Some(pick) = pick else {
+            self.0.close();
+            return false;
+        };
+        self.0.apply(&pick);
+        true
+    }
+}
+
+impl MentionInner {
+    /// Runs `f` on the draft as core reads it and on the model's data.
+    fn with_doc<R>(&self, f: impl FnOnce(&Doc, &Sources) -> R) -> R {
+        let text = self.text.text();
+        let elements = self.host.elements();
+        let doc = Doc {
+            text: &text,
+            cursor: self.text.selection().extent_offset,
+            elements: &elements,
+        };
+        self.sources.with(|sources| f(&doc, &sources.borrowed()))
+    }
+
+    fn sync(&self) {
+        let selection = self.picked_row();
+        let mut session = self.session.value();
+        let asks = if self.on.value() {
+            self.with_doc(|doc, src| session.sync(doc, src))
+        } else {
+            session.close()
+        };
+        self.session.set_value(session);
+        self.rekeep(selection);
+        for ask in asks {
+            self.host.ask(ask);
+        }
+    }
+
+    /// The row the highlight is on, by what it picks (the `@` rows change as the search answers).
+    fn picked_row(&self) -> Option<codex_tui_core::data::mention::Selection> {
+        let at = self.highlight.at()?;
+        self.session.with(|s| {
+            s.at_popup()
+                .and_then(|popup| popup.rows().get(at))
+                .map(|row| row.selection.clone())
+        })
+    }
+
+    /// The highlight after the rows changed: on the same pick when it is still listed, else the
+    /// first row; none for a closed popup.
+    fn rekeep(&self, keep: Option<codex_tui_core::data::mention::Selection>) {
+        let (rows, found) = self.session.with(|s| match s.active() {
+            Active::None => (0, None),
+            Active::Dollar(popup) => (popup.rows().len(), None),
+            Active::At(popup) => (
+                popup.rows().len(),
+                keep.as_ref().and_then(|keep| popup.position_of(keep)),
+            ),
+        });
+        let current = self.highlight.at().filter(|at| *at < rows);
+        self.highlight.put(match (rows, found) {
+            (0, _) => None,
+            (_, Some(at)) => Some(at),
+            (_, None) => current.or(Some(0)),
+        });
+    }
+
+    fn close(&self) {
+        let mut session = self.session.value();
+        let asks = session.close();
+        self.session.set_value(session);
+        self.highlight.put(None);
+        for ask in asks {
+            self.host.ask(ask);
+        }
+    }
+
+    fn stop_search(&self) {
+        let mut session = self.session.value();
+        for ask in session.close() {
+            self.host.ask(ask);
+        }
+    }
+
+    /// A pick into the draft: the token's range becomes the path or the element, a blank stands
+    /// between it and a neighbouring element, and the caret rests after one separator.
+    fn apply(&self, pick: &MentionPick) {
+        let mut range = pick.range.clone();
+        // a completion that starts right after an element is set apart by a blank
+        let after_element = self.with_doc(|doc, _| starts_after_element(doc, &range));
+        if after_element {
+            self.text.replace(range.start, range.start, " ");
+            range = range.start + 1..range.end + 1;
+        }
+        let inserted = match &pick.action {
+            PickAction::Element { text, binding } => {
+                self.host.insert_element(range, text, binding.clone())
+            }
+            PickAction::Image { path, .. } if self.host.attach_image(range.clone(), path) => {
+                range.start..range.start
+            }
+            PickAction::Path(text) | PickAction::Image { text, .. } => {
+                self.text.replace(range.start, range.end, text);
+                range.start..range.start + text.len()
+            }
+        };
+        let space = self.separate();
+        let mut session = self.session.value();
+        let text = self.text.text();
+        let doc = Doc {
+            text: &text,
+            cursor: self.text.selection().extent_offset,
+            elements: &self.host.elements(),
+        };
+        session.finish_pick(pick, inserted, &doc);
+        self.session.set_value(session);
+        self.highlight.put(None);
+        self.host.picked(pick, space);
+    }
+
+    /// The caret after one horizontal separator after the completion; a blank goes in where none
+    /// does (`advance_past_completion_separator`). The blank's offset, when one went in.
+    fn separate(&self) -> Option<usize> {
+        let text = self.text.text();
+        let cursor = self.text.selection().extent_offset;
+        match completion_separator(&text, cursor) {
+            Separator::MoveCaretTo(to) => {
+                self.text.move_caret(to, false);
+                None
+            }
+            Separator::InsertSpaceAt(at) => {
+                self.text.replace(at, at, " ");
+                Some(at)
+            }
+        }
+    }
+}
+
+// ---- the keys ----------------------------------------------------------------------------
+
+/// What a key means to an open popup.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PopupKey {
+    Previous,
+    Next,
+    TabPrevious,
+    TabNext,
+    /// Enter: the row is picked (a command runs, a mention goes in).
+    Accept,
+    /// Tab: the row as text.
+    Complete,
+    /// `/`: the highlighted command as text.
+    SlashComplete,
+    Dismiss,
+}
+
+/// The popup's keys as the keymap's fixed composer actions, one row each.
+pub const KEYS: &[(ActionId, PopupKey)] = &[
+    (POPUP_PREVIOUS, PopupKey::Previous),
+    (POPUP_NEXT, PopupKey::Next),
+    (POPUP_TAB_PREVIOUS, PopupKey::TabPrevious),
+    (POPUP_TAB_NEXT, PopupKey::TabNext),
+    (POPUP_ACCEPT, PopupKey::Accept),
+    (POPUP_COMPLETE, PopupKey::Complete),
+    (SLASH_COMPLETE, PopupKey::SlashComplete),
+    (DISMISS, PopupKey::Dismiss),
+];
+
+/// What `key` means to a popup. Enter picks only unmodified (Shift+Enter is the field's newline).
+pub fn key_of(key: &KeyPress) -> Option<PopupKey> {
+    KEYS.iter()
+        .find(|(id, meaning)| {
+            pressed_fixed(*id, key) && (*meaning != PopupKey::Accept || unmodified(key))
+        })
+        .map(|(_, meaning)| *meaning)
+}
+
+/// The popup's keys for the field below: while a popup is up they are the popup's, else the layer
+/// takes nothing (it stays mounted: the field under it keeps its identity). `tell` raises the
+/// page's intent (`PickIntent`, a command to run).
+#[derive(Clone)]
+pub struct PopupKeys {
+    pub text: TextEditingController,
+    pub slash: SlashController,
+    pub mentions: MentionController,
+    pub tell: Rc<dyn Fn(AnyIntent)>,
+}
+
+impl PopupKeys {
+    pub fn over(self, child: impl Into<AnyWidget>) -> AnyWidget {
+        let text = self.text.clone();
+        EditingKeys::new(move |_, key, cx| self.take(key, cx), child)
+            .controller(text)
+            .into()
+    }
+
+    fn take(&self, key: &KeyPress, cx: KeyCx) -> bool {
+        if cx.read_only {
+            return false;
+        }
+        let Some(meaning) = key_of(key) else {
+            return false;
+        };
+        if self.slash.is_open() {
+            self.slash_key(meaning)
+        } else if self.mentions.is_open() {
+            self.mention_key(meaning)
+        } else {
+            false
+        }
+    }
+
+    fn slash_key(&self, meaning: PopupKey) -> bool {
+        let done = match meaning {
+            PopupKey::Previous => {
+                self.slash.step(false);
+                Slash::Taken
+            }
+            PopupKey::Next => {
+                self.slash.step(true);
+                Slash::Taken
+            }
+            PopupKey::Dismiss => {
+                self.slash.dismiss();
+                Slash::Taken
+            }
+            PopupKey::Accept => self.slash.accept(None),
+            PopupKey::Complete => self.slash.complete(),
+            PopupKey::SlashComplete => self.slash.slash(),
+            PopupKey::TabPrevious | PopupKey::TabNext => Slash::Pass,
+        };
+        match done {
+            Slash::Run(line) => {
+                (self.tell)(AnyIntent::new(PickIntent(line)));
+                true
+            }
+            Slash::Taken => true,
+            Slash::Pass => false,
+        }
+    }
+
+    fn mention_key(&self, meaning: PopupKey) -> bool {
+        match meaning {
+            PopupKey::Previous => self.mentions.step(false),
+            PopupKey::Next => self.mentions.step(true),
+            PopupKey::TabPrevious => return self.mentions.switch_tab(false),
+            PopupKey::TabNext => return self.mentions.switch_tab(true),
+            PopupKey::Dismiss => self.mentions.dismiss(),
+            // an empty `@` popup lets Enter submit; the `$` popup takes it either way
+            PopupKey::Accept => {
+                let at_popup = self.mentions.0.session.with(|s| s.at_popup().is_some());
+                let picked = self.mentions.accept(None);
+                return picked || !at_popup;
+            }
+            PopupKey::Complete => {
+                self.mentions.accept(None);
+            }
+            PopupKey::SlashComplete => return false,
+        }
+        true
+    }
+}
+
+/// A popup's place in the column above the composer while it is closed: nothing.
+pub(crate) fn closed() -> AnyWidget {
+    SizedBox::shrink().into()
+}

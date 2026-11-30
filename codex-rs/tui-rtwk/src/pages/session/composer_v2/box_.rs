@@ -1,8 +1,10 @@
 //! The composer's tree (mod.rs): the key layers over one `TextArea`, the prompt row, the rows of
 //! the remote images and the thumbnails, and the box the page mounts in its bottom pane.
 //!
-//! - [`Keys`] is the stack of layers around the field, nearest first: global keys, remote rows,
-//!   the page's draft keys, history, popups, burst, Vim, the edit keys, the editor's chords. A
+//! - [`Keys`] is the stack of layers around the field, nearest (asked first) outwards: the owner's
+//!   keys, global keys, the page's draft keys, the burst (it settles what it holds before any
+//!   key below sees it, Ctrl+R's too), remote rows, history, popups, Vim, the edit keys, the
+//!   editor's chords, and around them `ComposerEffects` (answers from outside). A
 //!   layer is there while its concern is: the flags are the variant's (variants.rs), the Vim
 //!   mode picks the chords' and the history's layers, and the field keeps its state through
 //!   them by its `GlobalKey` (`ComposerControllers::field`). Nothing here writes in a build.
@@ -45,6 +47,7 @@ use super::chords::EditorChords;
 use super::controllers::ComposerControllers;
 use super::draft::What;
 use super::edit_keys::{DraftKeys, EditKeys, Gate, GlobalKeys};
+use super::effects::ComposerEffects;
 use super::history::HistoryKeys;
 use super::images::{AttachmentThumbnails, RemoteImageKeys, RemoteImagesBar, Thumb};
 use super::paste::{BurstHost, BurstKeys};
@@ -286,19 +289,28 @@ impl Keys {
             }
             .into();
         }
-        if l.remote {
-            w = RemoteImageKeys {
-                text: c.text.clone(),
-                remote: c.remote.clone(),
-                child: w,
-            }
-            .into();
-        }
         if let Some(gate) = &self.gate {
             w = DraftKeys {
                 c: c.clone(),
                 gate: gate.clone(),
                 tell: self.tell.clone(),
+                child: w,
+            }
+            .into();
+        }
+        if l.burst {
+            w = BurstKeys {
+                text: c.text.clone(),
+                burst: c.burst.clone(),
+                host: Rc::new(Typing { c: c.clone() }),
+                child: w,
+            }
+            .into();
+        }
+        if l.remote {
+            w = RemoteImageKeys {
+                text: c.text.clone(),
+                remote: c.remote.clone(),
                 child: w,
             }
             .into();
@@ -328,15 +340,6 @@ impl Keys {
             }
             .over(w);
         }
-        if l.burst {
-            w = BurstKeys {
-                text: c.text.clone(),
-                burst: c.burst.clone(),
-                host: Rc::new(Typing { c: c.clone() }),
-                child: w,
-            }
-            .into();
-        }
         if l.vim {
             w = VimKeys {
                 vim: c.vim.clone(),
@@ -359,7 +362,19 @@ impl Keys {
             }
             .into();
         }
-        w
+        // what comes from outside (the clipboard's picture, the editor's text, the history file)
+        match &self.thread {
+            Some(thread) => ComposerEffects {
+                thread: thread.clone(),
+                text: c.text.clone(),
+                draft: Rc::new(c.draft.clone()),
+                clipboard: c.clipboard.clone(),
+                history: c.history.clone(),
+                child: w,
+            }
+            .into(),
+            None => w,
+        }
     }
 }
 
