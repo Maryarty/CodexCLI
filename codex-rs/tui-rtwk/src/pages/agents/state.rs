@@ -225,10 +225,11 @@ impl State for ScreenState {
         let send = cx.local_sender();
         // Cancel can be a text key or a TextField editing command. The edit
         // node sees it first. Paste and other edits still go to the field.
+        let cancel = crate::keymap::taken(&crate::keymap::bindings(&keymap, LIST_CANCEL, &()));
         self.edit_focus
             .set_on_key_event(Some(Rc::new(move |_, key| {
                 if key.text().is_none_or(|text| text.chars().nth(1).is_none())
-                    && crate::keymap::pressed(&keymap, LIST_CANCEL, &key)
+                    && cancel(&key).is_some()
                 {
                     send(Msg::Act(Act::Escape));
                     KeyEventResult::Handled
