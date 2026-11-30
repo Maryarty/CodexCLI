@@ -1,13 +1,16 @@
 // test root: pages
-//! The footer as a composition of indicators (rn-footer): each indicator reads what it says,
-//! so a change reaches the one that shows it, and the row gives way by what the indicators
-//! name, not by what the footer counts. The frames of the oracle are the shards'
-//! (`pane_footer_*`, `chat_status_*`); these are what a shard cannot say: who is built.
+//! The footer as a composition of indicators (`sp-footer` / `rn-footer`): each indicator reads
+//! what it says, so a change reaches the one that shows it, and the row gives way by what the
+//! indicators name, not by what the footer counts. The frames of the oracle are the shards'
+//! (`pane_footer_*`, `chat_status_*`); these verify rebuild isolation, `GestureDetector` →
+//! `Actions` hint clicks, `Timed` flash expiry, and `FooterSlot` mode switching.
 
 use crate::kit::{Owner, Screen};
 
 const IDLE: &str = include_str!("../../src/pages/session/footer/fixtures/footer_idle.jsonl");
 const RUNNING: &str = include_str!("../../src/pages/session/footer/fixtures/footer_running.jsonl");
+const TWO_WARNINGS: &str = include_str!("../oracle/fixtures/pane_footer_1/two_warnings.jsonl");
+const FLASH: &str = r#"{"step":"screen","dir":"chat","ev":{"facts":{"flash":{"text":"Copied to clipboard","millis":1000}}}}"#;
 
 /// The footer with the status line off: the context meter is the footer's.
 fn page(script: &str, width: u16) -> Screen {
@@ -93,8 +96,8 @@ fn the_row_gives_way_by_what_the_indicators_name() {
     }
 }
 
-/// A tap reaches the form that is shown: the short queue hint queues the draft, the cells where
-/// the long one would stand are nobody's.
+/// A tap reaches the form that is shown (`GestureDetector` → `QueueDraftIntent`): the short queue
+/// hint queues the draft, the cells where the long one would stand are nobody's.
 #[test]
 fn a_tap_reaches_the_shown_form_only() {
     let mut s = page(RUNNING, 28);
@@ -107,4 +110,69 @@ fn a_tap_reaches_the_shown_form_only() {
     s.assert_absent("Queued follow-up inputs");
     s.click_text("tab to queue");
     s.assert_contains("Queued follow-up inputs");
+}
+
+/// Clicking the warnings badge (`GestureDetector` → `OpenWarningsIntent`) opens the warnings sheet.
+#[test]
+fn clicking_warnings_opens_warnings_via_gesture_detector() {
+    let mut s = page(TWO_WARNINGS, 80);
+    s.assert_contains("2 warnings");
+    s.click_text("2 warnings");
+    s.assert_contains("Warnings · 1 of 2");
+    s.assert_contains("First warning");
+}
+
+/// Clicking the shortcut overlay's close hint (`GestureDetector` → `CloseShortcutsIntent`) closes
+/// the shortcut overlay.
+#[test]
+fn clicking_close_hint_closes_shortcut_overlay_via_gesture_detector() {
+    let mut s = Screen::build(Owner::UiPane)
+        .size(80, 24)
+        .script(IDLE)
+        .open();
+    s.type_text("?");
+    s.assert_contains("esc close");
+    s.click_text("esc close");
+    s.assert_absent("esc close");
+    s.assert_contains("? for shortcuts");
+}
+
+/// `LiveFlash` + `TimedRow` shows a flash from `ScreenStates` and expires it after its duration,
+/// restoring the passive hints.
+#[test]
+fn flash_shows_and_expires_in_timed_state() {
+    let mut s = page(IDLE, 60);
+    s.assert_contains("? for shortcuts");
+    s.feed(FLASH);
+    s.assert_contains("Copied to clipboard");
+    s.assert_absent("? for shortcuts");
+    s.wait(1200);
+    s.assert_absent("Copied to clipboard");
+    s.assert_contains("? for shortcuts");
+}
+
+/// `FooterSlot` swaps `Footer` for `FindBar` on F3 and restores `Footer` on Esc.
+#[test]
+fn footer_slot_switches_between_find_bar_and_footer() {
+    let mut s = page(IDLE, 60);
+    s.assert_contains("? for shortcuts");
+    s.keys("f3");
+    s.assert_contains("Find:");
+    s.assert_absent("? for shortcuts");
+    s.keys("esc");
+    s.assert_absent("Find:");
+    s.assert_contains("? for shortcuts");
+}
+
+/// `FooterSlot` swaps `Footer` for the Ctrl+R reverse history search row and restores `Footer` on Esc.
+#[test]
+fn footer_slot_switches_to_ctrl_r_search_and_back() {
+    let mut s = page(IDLE, 60);
+    s.assert_contains("? for shortcuts");
+    s.keys("ctrl+r");
+    s.assert_contains("search:");
+    s.assert_absent("? for shortcuts");
+    s.keys("esc");
+    s.assert_absent("search:");
+    s.assert_contains("? for shortcuts");
 }

@@ -1,9 +1,13 @@
 //! The indicators of the footer row (oracle `chat_composer/passive_hints.rs`,
-//! `bottom_pane/footer.rs`): each is a widget of its own that takes the few props the page owns
-//! (the draft, a tap), `select`s the rest of what it says, names its forms widest first, and
-//! how it gives way (`steps`: the collapse order of the oracle, `keep`: the refill order) to the
-//! row it stands in. None knows its neighbours: a usage change rebuilds `Context` alone, and
-//! the row is laid out again.
+//! `bottom_pane/footer.rs`): each is a widget of its own that selects what it says (`select`
+//! with `eq`), listens to the composer directly for draft emptiness, names its forms widest
+//! first, and names how it gives way (`steps`: the collapse order of the oracle, `keep`: the
+//! refill order) to the row it stands in. None knows its neighbours: a usage change rebuilds
+//! `Context` alone, and the row is laid out again.
+//!
+//! Clickable indicators (`Queue`, `Warnings`, and the shortcut overlay's `Close` hint) wrap
+//! their shown form in a `GestureDetector` that invokes the page's intent through
+//! `Actions::maybe_invoke` (`QueueDraftIntent`, `OpenWarningsIntent`, `CloseShortcutsIntent`).
 //!
 //! The collapse order: 1 `? for shortcuts` leaves, 2 Plan short, 3 warnings compact, 4 IDE
 //! short, 5 voice short, 6 queue short, 7 warnings count, 8 `← for agents` leaves. The refill
@@ -11,13 +15,18 @@
 //! context, side navigation, agent name, agents, shortcuts. `essential` ones (the actions and
 //! the input modes) open the second line; `lower` ones go to it, the rest stay above.
 
+use rtwk::editing::TextEditingController;
+use rtwk::focus::{Actions, AnyIntent};
+use rtwk::foundation::ListenableBuilder;
+use rtwk::gestures::{GestureDetector, PointerEvent};
 use rtwk::layout::SizedBox;
 use rtwk::provider::{Provider, select};
 use rtwk::style::{Attrs, Span, Style};
 use rtwk::widgets::Text;
-use rtwk::{AnyWidget, Cx, Handler, StatelessWidget, impl_widget};
+use rtwk::{AnyWidget, Cx, Handler, Rebuild, State, StatefulWidget, StatelessWidget, impl_widget};
 
 use codex_protocol::config_types::ModeKind;
+use codex_tui_core::app::{Session, SessionSlice};
 use codex_tui_core::features::FeatureStates;
 use codex_tui_core::format::format_tokens_compact;
 use codex_tui_core::keymap::actions::VOICE_TOGGLE_VOICE_MUTE;
@@ -29,31 +38,132 @@ use codex_tui_core::threads::ThreadModel;
 use crate::app::theme::Tokens;
 use crate::l10n::strings as l10n;
 use crate::pages::session::composer::strings as composer_strings;
+use crate::pages::session::composer::vim as composer_vim;
 use crate::widgets::adaptive_row::Adaptive;
+use crate::widgets::composer_draft::ComposerDraft;
 use crate::widgets::page_keys;
 use crate::widgets::status_line::SEPARATOR;
 
-use super::strings;
+use super::{CloseShortcutsIntent, OpenWarningsIntent, QueueDraftIntent, strings};
 
 fn none() -> AnyWidget {
     SizedBox::shrink().into()
 }
 
-/// One line of spans; a tap on any of them goes to `tap` (`TextSpan.recognizer`).
-pub(super) fn line(spans: Vec<Span>, tap: &Option<Handler<()>>) -> AnyWidget {
-    let spans = match tap {
-        Some(tap) => spans
-            .into_iter()
-            .map(|span| span.tap(tap.clone()))
-            .collect(),
-        None => spans,
-    };
+/// How an indicator observes whether the draft is empty (shell mode's `!` counts as content).
+#[derive(Clone, PartialEq)]
+pub(super) enum DraftEmpty {
+    /// Reads the live composer controller directly (`ListenableBuilder` over `composer`).
+    Live {
+        composer: TextEditingController,
+        shell: bool,
+    },
+    /// Fixed flag for standalone composer harnesses and debug snapshot entries.
+    Fixed(bool),
+}
+
+/// How `Agents` checks whether the host permits `← for agents`.
+#[derive(Clone, PartialEq)]
+pub(super) enum AgentsHost {
+    /// SessionPage: selects `!startup_draft` from `SessionSlice`, checks `keymap(cx)` and
+    /// `draft` Vim state directly, and listens to `composer` for draft emptiness.
+    Session {
+        composer: TextEditingController,
+        draft: ComposerDraft,
+        shell: bool,
+        /// Fingerprint of Vim state affecting `agents_key_available` (normal / operator pending).
+        vim_agents_key: (bool, bool),
+    },
+    /// Fixed flag for standalone harnesses (`composer/alone.rs`, `plain.rs`, `entries.rs`).
+    Fixed(bool),
+}
+
+/// Which page intent a footer indicator's `GestureDetector` invokes on tap.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum FooterTap {
+    Queue,
+    Warnings,
+    Close,
+}
+
+impl FooterTap {
+    fn intent(self) -> AnyIntent {
+        match self {
+            FooterTap::Queue => AnyIntent::new(QueueDraftIntent),
+            FooterTap::Warnings => AnyIntent::new(OpenWarningsIntent),
+            FooterTap::Close => AnyIntent::new(CloseShortcutsIntent),
+        }
+    }
+}
+
+/// Wraps an indicator form in a `GestureDetector` that invokes `tap`'s intent via
+/// `Actions::maybe_invoke` (or `fallback` in standalone harnesses without an `Actions` layer).
+#[derive(Clone, PartialEq)]
+struct TapIndicator {
+    tap: FooterTap,
+    fallback: Option<Handler<()>>,
+    child: AnyWidget,
+}
+
+struct TapIndicatorState;
+
+impl StatefulWidget for TapIndicator {
+    type State = TapIndicatorState;
+
+    fn create_state(&self) -> TapIndicatorState {
+        TapIndicatorState
+    }
+}
+
+impl_widget!(stateful eq TapIndicator);
+
+impl State for TapIndicatorState {
+    type Widget = TapIndicator;
+    type Msg = ();
+
+    fn update(&mut self, _: (), w: &TapIndicator, cx: &mut Cx<'_, Self>) -> Rebuild {
+        if !Actions::maybe_invoke(cx, &w.tap.intent())
+            && let Some(handler) = &w.fallback
+        {
+            cx.emit(handler, ());
+        }
+        Rebuild::No
+    }
+
+    fn build(&self, w: &TapIndicator, cx: &mut Cx<'_, Self>) -> AnyWidget {
+        if w.fallback.is_some() || Actions::maybe_find(cx, &w.tap.intent()).is_some() {
+            GestureDetector::new()
+                .on_tap(cx.map(|_: PointerEvent| ()))
+                .child(w.child.clone())
+                .into()
+        } else {
+            w.child.clone()
+        }
+    }
+}
+
+/// One line of rich spans without tap handling.
+pub(super) fn line(spans: Vec<Span>) -> AnyWidget {
     Text::rich_line(spans).into()
+}
+
+/// One line of rich spans wrapped in a `GestureDetector` for `tap` (invoking the matching intent).
+pub(super) fn tappable(
+    spans: Vec<Span>,
+    tap: FooterTap,
+    fallback: Option<Handler<()>>,
+) -> AnyWidget {
+    TapIndicator {
+        tap,
+        fallback,
+        child: line(spans),
+    }
+    .into()
 }
 
 /// `text` in `style`, one spelling.
 fn plain(text: impl Into<String>, style: Style) -> AnyWidget {
-    line(vec![Span::styled(text.into(), style)], &None)
+    line(vec![Span::styled(text.into(), style)])
 }
 
 /// A key and what it does, a click on it presses the key (ADR-011).
@@ -92,10 +202,76 @@ fn plan_mode(cx: &mut Cx<'_>) -> bool {
 
 /// `← for agents` while the draft is empty and the agents page is reachable.
 #[derive(Clone, PartialEq)]
-pub(super) struct Agents(pub bool);
+pub(super) struct Agents(pub AgentsHost);
 impl_widget!(stateless eq Agents);
 
 impl StatelessWidget for Agents {
+    fn build(&self, _: &mut Cx<'_>) -> AnyWidget {
+        match &self.0 {
+            AgentsHost::Session {
+                composer,
+                draft,
+                shell,
+                ..
+            } => {
+                if *shell {
+                    return none();
+                }
+                let composer = composer.clone();
+                let draft = draft.clone();
+                let listened = composer.listenable();
+                ListenableBuilder::new(listened, move |_, _| {
+                    if !composer.text().is_empty() {
+                        return none();
+                    }
+                    AgentsSession {
+                        draft: draft.clone(),
+                    }
+                    .into()
+                })
+                .into()
+            }
+            AgentsHost::Fixed(on) => AgentsFixed(*on).into(),
+        }
+    }
+}
+
+#[derive(Clone, PartialEq)]
+struct AgentsSession {
+    draft: ComposerDraft,
+}
+impl_widget!(stateless eq AgentsSession);
+
+impl StatelessWidget for AgentsSession {
+    fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
+        let startup = Provider::<SessionSlice>::maybe_of(cx, false).is_some()
+            && select::<SessionSlice, bool, _>(cx, |session| session.status == Session::Starting);
+        if startup {
+            return none();
+        }
+        let navigable =
+            select::<ScreenStates, bool, _>(cx, |states| states.chat.facts.agents_navigation);
+        if !navigable {
+            return none();
+        }
+        let keymap = crate::keymap::keymap(cx);
+        if !composer_vim::agents_key_available(&self.draft, &keymap) {
+            return none();
+        }
+        let pages = l10n::of(cx).pages;
+        let hint = (pages.key_agents, pages.hint_agents);
+        Adaptive::new([key_hint(hint, &Tokens::of(cx))])
+            .keep(20)
+            .steps([8])
+            .into()
+    }
+}
+
+#[derive(Clone, PartialEq)]
+struct AgentsFixed(bool);
+impl_widget!(stateless eq AgentsFixed);
+
+impl StatelessWidget for AgentsFixed {
     fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
         let navigable = self.0
             && select::<ScreenStates, bool, _>(cx, |states| states.chat.facts.agents_navigation);
@@ -113,10 +289,33 @@ impl StatelessWidget for Agents {
 
 /// `? for shortcuts` while the draft is empty.
 #[derive(Clone, PartialEq)]
-pub(super) struct Shortcuts(pub bool);
+pub(super) struct Shortcuts(pub DraftEmpty);
 impl_widget!(stateless eq Shortcuts);
 
 impl StatelessWidget for Shortcuts {
+    fn build(&self, _: &mut Cx<'_>) -> AnyWidget {
+        match &self.0 {
+            DraftEmpty::Live { composer, shell } => {
+                if *shell {
+                    return none();
+                }
+                let composer = composer.clone();
+                let listened = composer.listenable();
+                ListenableBuilder::new(listened, move |_, _| {
+                    ShortcutsBody(composer.text().is_empty()).into()
+                })
+                .into()
+            }
+            DraftEmpty::Fixed(empty) => ShortcutsBody(*empty).into(),
+        }
+    }
+}
+
+#[derive(Clone, PartialEq)]
+struct ShortcutsBody(bool);
+impl_widget!(stateless eq ShortcutsBody);
+
+impl StatelessWidget for ShortcutsBody {
     fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
         if !self.0 {
             return none();
@@ -130,17 +329,53 @@ impl StatelessWidget for Shortcuts {
     }
 }
 
-/// `tab to queue message` while a turn runs and the draft holds something.
+/// `tab to queue message` while a turn runs and the draft holds something (not shell mode).
 #[derive(Clone, PartialEq)]
 pub(super) struct Queue {
-    pub draft: bool,
+    pub draft: DraftEmpty,
+    pub shell: bool,
     pub on_tap: Option<Handler<()>>,
 }
 impl_widget!(stateless eq Queue);
 
 impl StatelessWidget for Queue {
+    fn build(&self, _: &mut Cx<'_>) -> AnyWidget {
+        if self.shell {
+            return none();
+        }
+        match &self.draft {
+            DraftEmpty::Live { composer, .. } => {
+                let composer = composer.clone();
+                let on_tap = self.on_tap.clone();
+                let listened = composer.listenable();
+                ListenableBuilder::new(listened, move |_, _| {
+                    QueueBody {
+                        has_draft: !composer.text().is_empty(),
+                        on_tap: on_tap.clone(),
+                    }
+                    .into()
+                })
+                .into()
+            }
+            DraftEmpty::Fixed(empty) => QueueBody {
+                has_draft: !*empty,
+                on_tap: self.on_tap.clone(),
+            }
+            .into(),
+        }
+    }
+}
+
+#[derive(Clone, PartialEq)]
+struct QueueBody {
+    has_draft: bool,
+    on_tap: Option<Handler<()>>,
+}
+impl_widget!(stateless eq QueueBody);
+
+impl StatelessWidget for QueueBody {
     fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
-        if !self.draft || !is_running(cx) {
+        if !self.has_draft || !is_running(cx) {
             return none();
         }
         let (tokens, own) = (Tokens::of(cx), strings::of(cx));
@@ -149,7 +384,7 @@ impl StatelessWidget for Queue {
                 Span::styled(own.queue_key, tokens.bold()),
                 Span::styled(rest, tokens.dim()),
             ];
-            line(spans, &self.on_tap)
+            tappable(spans, FooterTap::Queue, self.on_tap.clone())
         };
         Adaptive::new([spelling(own.queue_long), spelling(own.queue_short)])
             .keep(130)
@@ -204,7 +439,7 @@ impl StatelessWidget for Side {
                 None => spans.push(Span::styled(part.to_owned(), tokens.accent())),
             }
         }
-        let side = Adaptive::new([line(spans, &None)]);
+        let side = Adaptive::new([line(spans)]);
         if active {
             side.keep(120).lower().essential()
         } else {
@@ -297,7 +532,7 @@ impl StatelessWidget for Plan {
                 Span::styled(own.plan_cycle_close, tokens.dim()),
             ]);
         }
-        Adaptive::new([line(full, &None), line(bare(), &None)])
+        Adaptive::new([line(full), line(bare())])
             .end()
             .keep(90)
             .steps([2])
@@ -371,7 +606,7 @@ impl StatelessWidget for Voice {
         };
         let (own, tokens) = (crate::sheets::voice::strings::of(cx), Tokens::of(cx));
         let status = crate::sheets::voice::strip::status_spans(display, own, &tokens);
-        let mut forms = vec![line(status.clone(), &None)];
+        let mut forms = vec![line(status.clone())];
         if !display.connecting {
             let mut controls = status;
             controls.push(Span::styled(own.control_gap, tokens.dim()));
@@ -384,7 +619,7 @@ impl StatelessWidget for Voice {
                 }
                 None => controls.push(Span::styled(own.mute_command, tokens.dim())),
             }
-            forms.insert(0, line(controls, &None));
+            forms.insert(0, line(controls));
         }
         Adaptive::new(forms)
             .end()
@@ -450,12 +685,45 @@ impl StatelessWidget for Context {
 /// gives the row to the queue hint (`shows_passive_line`).
 #[derive(Clone, PartialEq)]
 pub(super) struct Warnings {
-    pub draft_empty: bool,
+    pub draft: DraftEmpty,
     pub on_tap: Option<Handler<()>>,
 }
 impl_widget!(stateless eq Warnings);
 
 impl StatelessWidget for Warnings {
+    fn build(&self, _: &mut Cx<'_>) -> AnyWidget {
+        match &self.draft {
+            DraftEmpty::Live { composer, shell } => {
+                let composer = composer.clone();
+                let shell = *shell;
+                let on_tap = self.on_tap.clone();
+                let listened = composer.listenable();
+                ListenableBuilder::new(listened, move |_, _| {
+                    WarningsBody {
+                        draft_empty: !shell && composer.text().is_empty(),
+                        on_tap: on_tap.clone(),
+                    }
+                    .into()
+                })
+                .into()
+            }
+            DraftEmpty::Fixed(empty) => WarningsBody {
+                draft_empty: *empty,
+                on_tap: self.on_tap.clone(),
+            }
+            .into(),
+        }
+    }
+}
+
+#[derive(Clone, PartialEq)]
+struct WarningsBody {
+    draft_empty: bool,
+    on_tap: Option<Handler<()>>,
+}
+impl_widget!(stateless eq WarningsBody);
+
+impl StatelessWidget for WarningsBody {
     fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
         let count = select::<ScreenStates, usize, _>(cx, |states| states.dialogs.retained.len());
         if count == 0 || !(self.draft_empty || !is_running(cx)) {
@@ -478,7 +746,7 @@ impl StatelessWidget for Warnings {
             vec![badge(), number(), join(), key()],
             vec![badge(), number()],
         ];
-        Adaptive::new(forms.map(|spans| line(spans, &self.on_tap)))
+        Adaptive::new(forms.map(|spans| tappable(spans, FooterTap::Warnings, self.on_tap.clone())))
             .end()
             .keep(60)
             .steps([3, 7])

@@ -81,7 +81,6 @@ pub(super) fn body(
     let Slot {
         composer,
         footer,
-        hints,
         placeholder,
         editing,
     } = slot;
@@ -293,13 +292,11 @@ pub(super) fn body(
     // a status line that names the credits or the cost wants them, whether or not it shows them
     // yet (`thread_usage_selected`): without a figure the line is empty
     let wanted = line_interests(facts);
-    // Find owns the footer slot while its query is open.
-    let footer = transcript::find_footer::slot(cx, &w.ui.find, &w.ui.selection, footer);
     let pane = if !startup && !thread.read_only() && frame.provider.is_none() && !editing {
         AnyWidget::from(StatusRows {
             spans: line,
             composer: w.ui.composer.clone(),
-            hints,
+            hints: None,
             footer: Some(footer),
         })
     } else {
