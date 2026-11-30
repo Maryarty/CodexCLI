@@ -19,26 +19,27 @@ use std::rc::Rc;
 
 use rtwk::controls::{SelectionController, TabController};
 use rtwk::editing::{TextEditingController, TextField};
-use rtwk::focus::{Focus, FocusNode, KeyCombo, KeyEventResult, KeyPress};
+use rtwk::focus::{Focus, FocusNode, KeyEventResult, KeyPress};
 use rtwk::foundation::{Listenable, ListenableBuilder};
 use rtwk::gestures::PointerEvent;
 use rtwk::layout::{BoxWidget, Expanded, Row, SizedBox};
 use rtwk::overlay::Dialog;
-use rtwk::prelude::{KeyCode, Mods};
 use rtwk::scroll::ListController;
 use rtwk::style::{Attrs, Style};
 use rtwk::text::Text;
 use rtwk::{AnyWidget, Cx, Handler, Rebuild, State, StatefulWidget, impl_widget};
 
 use crate::app::theme;
-use crate::keymap::{combo_of, keymap, label, pressed};
+use crate::keymap::{
+    first_of_each, keymap, label, name_of_binding, names, shortcut_names, taken, with_c0_ctrl_h,
+};
 use crate::widgets::session_list::page_rows;
 use crate::widgets::tab_strip::Tabs;
 use codex_tui_core::keymap::actions::{
     LIST_ACCEPT, LIST_CANCEL, LIST_JUMP_BOTTOM, LIST_JUMP_TOP, LIST_MOVE_DOWN, LIST_MOVE_LEFT,
     LIST_MOVE_RIGHT, LIST_MOVE_UP, LIST_PAGE_DOWN, LIST_PAGE_UP,
 };
-use codex_tui_core::keymap::{ActionId, Keymap, Stroke};
+use codex_tui_core::keymap::{ActionId, Binding, Key, Keymap, Mods, Stroke};
 
 pub mod layout;
 pub mod list;
@@ -335,84 +336,75 @@ fn note_runs(list: &List, tokens: &theme::Tokens) -> Vec<(String, Style)> {
         .collect()
 }
 
-fn act_of(key: &KeyPress, flags: Flags, keys: &Keymap) -> Option<Act> {
-    // A terminal sends ctrl+h as Backspace (the C0 character): it is the
-    // keymap's `ctrl-h`, as the oracle reads control characters.
-    let c0;
-    let key = if key.code == KeyCode::Backspace && key.mods == Mods::CTRL {
-        c0 = KeyCombo::parse("ctrl+h").map_or_else(|_| key.clone(), KeyCombo::press);
-        &c0
-    } else {
-        key
+/// The keys the list answers under the user's list keymap
+/// (`ListSelectionView::handle_key_event`), as one table of key names in the order the oracle asks
+/// them (the first to name a key has it): the opener's hot keys and toggle key, the moves, accept
+/// and cancel, Space, the row's secondary key. A search line keeps the printable keys for its
+/// query, except those the keymap binds to accept or cancel, and the text field's own chords.
+/// `taken` reads it by rtwk's key matching.
+fn table(keys: &Keymap, flags: Flags, hots: &Hots) -> Vec<(String, Msg)> {
+    let own = |names: Vec<String>, msg: Msg| names.into_iter().map(move |name| (name, msg.clone()));
+    let name = |stroke: &Stroke| name_of_binding(&Binding::Single(*stroke));
+    let mut table: Vec<(String, Msg)> = Vec::new();
+    for (stroke, hot) in &hots.keys {
+        table.extend(name(stroke).map(|name| (name, Msg::Hot(hot))));
+    }
+    // A key of the list is not free for a row's toggle; the answer is the row's, or nothing.
+    if let Some(stroke) = hots.toggle.as_ref().filter(|s| list_key_free(keys, s)) {
+        let act = if flags.toggle { Act::Toggle } else { Act::Nothing };
+        table.extend(name(stroke).map(|name| (name, Msg::Act(act))));
+    }
+    // A key that types goes to the search line, which keeps the keys of a query.
+    let moves = |id| {
+        if flags.searchable {
+            shortcut_names(keys, id)
+        } else {
+            names(keys, id)
+        }
     };
-    let ctrl = key.mods.contains(Mods::CTRL);
-    let alt = key.mods.contains(Mods::ALT);
-    let letter = key.text().and_then(|text| {
-        let mut chars = text.chars();
-        let first = chars.next()?;
-        chars.next().is_none().then_some(first)
-    });
-    let plain_text = key.code == KeyCode::Char && !ctrl && !alt;
-    // An active search reserves printable keys for the query.
-    let navigates = !flags.searchable || !plain_text;
-    if navigates {
-        if let Some((_, act)) = MOVES.iter().find(|(id, _)| pressed(keys, *id, key)) {
-            return Some(*act);
-        }
-        if flags.tabs || flags.ordering {
-            if pressed(keys, LIST_MOVE_LEFT, key) {
-                return Some(Act::Left);
+    for (id, act) in MOVES {
+        table.extend(own(moves(id), Msg::Act(act)));
+    }
+    if flags.tabs || flags.ordering {
+        table.extend(own(moves(LIST_MOVE_LEFT), Msg::Act(Act::Left)));
+        table.extend(own(moves(LIST_MOVE_RIGHT), Msg::Act(Act::Right)));
+    }
+    // Space on a row without a toggle (the placeholder) or with one is not the start of a query.
+    let space_free = !LIST_ACTIONS.iter().any(|id| names(keys, *id).contains(&"space".into()));
+    if space_free && flags.marked && !flags.toggle && flags.searchable && flags.query_empty {
+        table.push(("space".into(), Msg::Act(Act::Nothing)));
+    }
+    if space_free && flags.toggle && (!flags.searchable || flags.query_empty) {
+        table.push(("space".into(), Msg::Act(Act::Toggle)));
+    }
+    // Backspace is the query's, even when the keymap binds it.
+    for (id, act) in [(LIST_CANCEL, Act::Cancel), (LIST_ACCEPT, Act::Accept)] {
+        let keys = names(keys, id).into_iter().filter(|name| name != "backspace");
+        table.extend(own(keys.collect(), Msg::Act(act)));
+    }
+    if !flags.searchable {
+        let secondary = flags.secondary;
+        table.extend(
+            secondary
+                .and_then(|c| name(&Stroke::new(Key::Char(c), Mods::NONE)))
+                .map(|name| (name, Msg::Act(Act::Secondary))),
+        );
+    } else {
+        for chord in FIELD_CHORDS.chars() {
+            for prefix in ["ctrl", "alt"] {
+                table.push((format!("{prefix}+{chord}"), Msg::Act(Act::Nothing)));
             }
-            if pressed(keys, LIST_MOVE_RIGHT, key) {
-                return Some(Act::Right);
-            }
         }
     }
-    if key.code == KeyCode::Backspace {
-        return None;
-    }
-    if key.code == KeyCode::Char
-        && letter == Some(' ')
-        && key.mods.is_empty()
-        && flags.marked
-        && !flags.toggle
-        && flags.searchable
-        && flags.query_empty
-        && !LIST_ACTIONS.iter().any(|id| pressed(keys, *id, key))
-    {
-        return Some(Act::Nothing);
-    }
-    if key.code == KeyCode::Char
-        && letter == Some(' ')
-        && key.mods.is_empty()
-        && flags.toggle
-        && !LIST_ACTIONS.iter().any(|id| pressed(keys, *id, key))
-        && (!flags.searchable || flags.query_empty)
-    {
-        return Some(Act::Toggle);
-    }
-    if pressed(keys, LIST_CANCEL, key) {
-        return Some(Act::Cancel);
-    }
-    if pressed(keys, LIST_ACCEPT, key) {
-        return Some(Act::Accept);
-    }
-    if navigates && plain_text && letter.is_some() && letter == flags.secondary {
-        return Some(Act::Secondary);
-    }
-    // The oracle's query takes plain characters and Backspace only: the text
-    // field's own chords (Ctrl+U to the start, Ctrl+K, Ctrl+W, Ctrl+A, Alt+B ...)
-    // leave the search line as it is.
-    if flags.searchable
-        && (ctrl || alt)
-        && letter.is_some_and(|c| FIELD_CHORDS.contains(c.to_ascii_lowercase()))
-    {
-        return Some(Act::Nothing);
-    }
-    if flags.searchable || !plain_text {
-        return None;
-    }
-    letter.map(Act::Shortcut)
+    first_of_each(with_c0_ctrl_h(table))
+}
+
+/// A key the list takes when no entry of the table names it: a plain character is a row's
+/// shortcut (a search line takes it for its query).
+fn shortcut_of(key: &KeyPress, flags: Flags) -> Option<Act> {
+    let mut chars = key.as_text()?.chars();
+    let letter = chars.next()?;
+    (chars.next().is_none() && !flags.searchable).then_some(Act::Shortcut(letter))
 }
 
 /// The letters a text field edits or moves its caret with under Ctrl or Alt
@@ -460,29 +452,12 @@ impl State for PickerState {
         let hots = self.hots.clone();
         self.node.set_on_key_event(Some(Rc::new(move |_, key| {
             let keys = keys.borrow().clone();
-            let matches = |stroke: &Stroke| combo_of(stroke).is_some_and(|c| c.accepts_press(&key));
-            // The opener's keys come first, ahead of the search line.
-            let hot = hots
-                .borrow()
-                .keys
-                .iter()
-                .find(|(stroke, _)| matches(stroke))
-                .map(|(_, name)| *name);
-            if let Some(name) = hot {
-                send(Msg::Hot(name));
-                return KeyEventResult::Handled;
-            }
-            let toggle = hots.borrow().toggle.as_ref().is_some_and(matches);
-            if toggle && !LIST_ACTIONS.iter().any(|id| pressed(&keys, *id, &key)) {
-                // The key is the toggle's: a row without one leaves it unanswered.
-                if flags.get().toggle {
-                    send(Msg::Act(Act::Toggle));
-                }
-                return KeyEventResult::Handled;
-            }
-            match act_of(&key, flags.get(), &keys) {
-                Some(act) => {
-                    send(Msg::Act(act));
+            let flags = flags.get();
+            let msg = taken(&table(&keys, flags, &hots.borrow()))(&key)
+                .or_else(|| shortcut_of(&key, flags).map(Msg::Act));
+            match msg {
+                Some(msg) => {
+                    send(msg);
                     KeyEventResult::Handled
                 }
                 None => KeyEventResult::Ignored,
