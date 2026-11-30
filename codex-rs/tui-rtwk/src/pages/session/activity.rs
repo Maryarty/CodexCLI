@@ -1,13 +1,15 @@
 //! The status row between the transcript and the composer: what the thread's
-//! run shows (`StatusSlot`), and the running turn's native spinner and elapsed
+//! run shows (`StatusRow`, a `StatefulWidget` whose `State` owns the 300 ms
+//! hook-reveal `Timer`), and the running turn's native spinner and elapsed
 //! time (`Activity`, mounted only while the turn runs).
 
+use std::collections::HashMap;
 use std::time::Duration;
 
 use rtwk::animation::{AnimatedBuilder, AnimationController};
-use rtwk::binding::AppBinding;
+use rtwk::binding::{AppBinding, Timer};
 use rtwk::layout::{Column, CrossAxisAlignment, Expanded, MainAxisSize, Row, SizedBox};
-use rtwk::provider::{select, watch};
+use rtwk::provider::{read, select, watch};
 use rtwk::style::{Attrs, Span};
 use rtwk::text::{Text, TextOverflow, TextWrap, segmenter_of};
 use rtwk::{
@@ -21,6 +23,7 @@ use codex_tui_core::keymap::actions::CHAT_INTERRUPT_TURN;
 use codex_tui_core::screens::approvals::guardian::Reviewing;
 use codex_tui_core::screens::{ScreenStates, chat};
 use codex_tui_core::threads::compaction::Running as ActiveCompaction;
+use codex_tui_core::threads::hooks::{self, RunningHook};
 use codex_tui_core::threads::{
     Failure, Item, MessagePhase, Notice, ThreadModel, TurnState, WaitStreak,
 };
@@ -34,6 +37,9 @@ use crate::widgets::measure::{self, Measure};
 use super::actions::failure_text;
 use super::cells::notice::NoticeCell;
 use super::status::{self, Pending, PendingInput, TerminalsLine};
+
+#[path = "status_area/mod.rs"]
+pub(super) mod status_area;
 
 /// What a thread's run looks like to the status row and to the status line:
 /// the part of the thread model they read (`select` keeps the widget off every
@@ -64,7 +70,7 @@ pub(super) struct Run {
     /// it owns the row's header and details while it lasts.
     wait: Option<WaitStreak>,
     safety_wait: bool,
-    /// What the running hooks say once the reveal delay passed (`hook_reveal::Reveal`).
+    /// What the running hooks say once the 300 ms reveal delay passed (`StatusRowState`).
     pub(super) hook: Option<String>,
     /// The user's input that waits: steers, refused steers, the queue, the model's questions.
     pending: bool,
@@ -207,22 +213,166 @@ impl Run {
     }
 }
 
+/// How long a hook run runs before the status row names it (oracle
+/// `history_cell/hook_cell.rs` `HOOK_RUN_REVEAL_DELAY`, `HookRunState::PendingReveal`): a hook
+/// that is quiet and over sooner never draws, so activity does not flash for work that was
+/// effectively instant.
+const HOOK_REVEAL_DELAY: Duration = Duration::from_millis(300);
+
 /// The status area above the composer (the oracle's bottom pane flex): the
 /// connection lost, the session's or the thread's failure, the session
 /// starting, or the running turn's `Activity`; else the hook line and the
 /// background terminals' line; a blank row, then the pending preview;
-/// nothing when none of them is there (and a one-row gap above the status
-/// row once the transcript has rows).
+/// nothing when none of them is there.
+///
+/// `StatefulWidget`: its `State` owns the 300 ms hook-reveal `Timer` and the
+/// map from running hook run numbers to the app clock moment each was first
+/// observed. `build` writes nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct StatusRow;
+
+/// Compat wrapper for `session/bottom.rs` while `sp-transcript` holds a claim on it:
+/// delegates directly to [`StatusRow`] (ignoring the deprecated `hook` prop).
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct StatusSlot {
-    /// What the running hooks say once the reveal delay passed (the page times it).
     pub hook: Option<String>,
 }
 
 impl_widget!(stateless eq StatusSlot);
 
 impl StatelessWidget for StatusSlot {
-    fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
+    fn build(&self, _: &mut Cx<'_>) -> AnyWidget {
+        StatusRow.into()
+    }
+}
+
+impl_widget!(stateful eq StatusRow);
+
+impl StatefulWidget for StatusRow {
+    type State = StatusRowState;
+
+    fn create_state(&self) -> StatusRowState {
+        StatusRowState::default()
+    }
+}
+
+#[derive(Default)]
+pub(super) struct StatusRowState {
+    thread: Option<ThreadId>,
+    seen: HashMap<u32, Duration>,
+    /// The moment the next reveal timer is due on the app clock, and its timer.
+    timer: Option<(Duration, Timer)>,
+    /// What the running hooks say once their 300 ms reveal delay has passed.
+    revealed: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum StatusRowMsg {
+    HookRevealed,
+}
+
+impl StatusRowState {
+    fn sync_hooks(
+        &mut self,
+        thread: ThreadId,
+        runs: &[RunningHook],
+        cx: &mut Cx<'_, Self>,
+    ) -> bool {
+        if self.thread.as_ref() != Some(&thread) {
+            self.thread = Some(thread);
+            self.seen.clear();
+            if let Some((_, old)) = self.timer.take() {
+                old.cancel();
+            }
+        }
+        let Some(binding) = AppBinding::maybe_of(cx) else {
+            if let Some((_, old)) = self.timer.take() {
+                old.cancel();
+            }
+            self.seen.clear();
+            let summary = hooks::summary(runs);
+            let changed = self.revealed != summary;
+            self.revealed = summary;
+            return changed;
+        };
+        let now = binding.clock().now();
+        self.seen
+            .retain(|number, _| runs.iter().any(|run| run.run == *number));
+        for run in runs {
+            self.seen.entry(run.run).or_insert(now);
+        }
+        let shown: Vec<&RunningHook> = runs
+            .iter()
+            .filter(|run| now.saturating_sub(self.seen[&run.run]) >= HOOK_REVEAL_DELAY)
+            .collect();
+        let next = runs
+            .iter()
+            .map(|run| self.seen[&run.run] + HOOK_REVEAL_DELAY)
+            .filter(|at| *at > now)
+            .min();
+        self.arm(next, now, &binding, cx.send(StatusRowMsg::HookRevealed));
+        let summary = hooks::summary(shown);
+        let changed = self.revealed != summary;
+        self.revealed = summary;
+        changed
+    }
+
+    /// One timer for the moment `next` on the app clock, none when no run waits.
+    fn arm(
+        &mut self,
+        next: Option<Duration>,
+        now: Duration,
+        binding: &AppBinding,
+        wake: rtwk::Handler<()>,
+    ) {
+        if self.timer.as_ref().map(|(at, _)| *at) == next && next.is_some() {
+            return;
+        }
+        if let Some((_, old)) = self.timer.take() {
+            old.cancel();
+        }
+        if let Some(at) = next {
+            self.timer = Some((at, binding.start_timer(at.saturating_sub(now), wake)));
+        }
+    }
+}
+
+impl State for StatusRowState {
+    type Widget = StatusRow;
+    type Msg = StatusRowMsg;
+
+    fn did_change_dependencies(&mut self, _: &StatusRow, cx: &mut Cx<'_, Self>) {
+        let (thread, runs) = select::<ThreadModel, (ThreadId, Vec<RunningHook>), _>(cx, |thread| {
+            (thread.id().clone(), thread.running_hooks().to_vec())
+        });
+        self.sync_hooks(thread, &runs, cx);
+    }
+
+    fn update(&mut self, msg: StatusRowMsg, _: &StatusRow, cx: &mut Cx<'_, Self>) -> Rebuild {
+        let StatusRowMsg::HookRevealed = msg;
+        let (thread, runs) = {
+            let thread = read::<ThreadModel, _>(cx);
+            (thread.id().clone(), thread.running_hooks().to_vec())
+        };
+        if self.sync_hooks(thread, &runs, cx) {
+            Rebuild::Yes
+        } else {
+            Rebuild::No
+        }
+    }
+
+    fn dispose(&mut self) {
+        if let Some((_, timer)) = self.timer.take() {
+            timer.cancel();
+        }
+    }
+
+    fn build(&self, _: &StatusRow, cx: &mut Cx<'_, Self>) -> AnyWidget {
+        // Keep the running-hooks selection registered across rebuilds so `did_change_dependencies`
+        // fires whenever hooks start, restart, or finish.
+        select::<ThreadModel, (ThreadId, Vec<RunningHook>), _>(cx, |thread| {
+            (thread.id().clone(), thread.running_hooks().to_vec())
+        });
         let tokens = theme::Tokens::of(cx);
         let strings = l10n::of(cx);
         let session_strings = super::strings::of(cx);
@@ -236,7 +386,7 @@ impl StatelessWidget for StatusSlot {
                 features.async_questions.of(&thread).len()
             })
         };
-        let run = run.asking(asking).hooked(self.hook.clone());
+        let run = run.asking(asking).hooked(self.revealed.clone());
         let setting_up =
             select::<FeatureStates, bool, _>(cx, |features| features.windows_sandbox.setting_up());
         if run.read_only {

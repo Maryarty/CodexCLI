@@ -1,0 +1,19 @@
+{"scenario":"status_area","mock":"interrupted","size":[100,30],"oracle_args":["-c","analytics.enabled=false","-c","tui.disable_paste_burst=true"],"rtwk_args":["--no-daemon"],"timeout_ms":15000}
+{"check":"startup","until":"← for agents"}
+{"send":"Write something long."}
+{"sleep_ms":300}
+{"key":"enter"}
+{"check":"working-row","until":"esc to interrupt"}
+{"send":"Queued follow-up note"}
+{"sleep_ms":300}
+{"key":"tab"}
+{"check":"queued-preview","until":"Queued follow-up inputs"}
+{"key":"esc"}
+{"sleep_ms":500}
+{"check":"after-interrupt","until":"Conversation interrupted"}
+{"key":"ctrl-c"}
+{"sleep_ms":200}
+{"send":"/quit"}
+{"sleep_ms":300}
+{"key":"enter"}
+{"wait_exit":true}
