@@ -1184,7 +1184,8 @@ fn every_screen_opening_command_names_its_target() {
     }
     // `Target::Pager` has no screen directory: the pager is the expanded mode of the
     // session transcript (chat-live), so the target opens nothing for now. `Target::Settings`
-    // has none either since settings became a feature slice (`features/settings`, ADR-012).
+    // has none either since settings became a feature slice (`features/settings`, ADR-012), nor
+    // `Target::Pets` since its duplicate screen went (r2-screens-dup: `features/pets` alone).
     for target in [
         Target::Resume,
         Target::Agents,
@@ -1192,7 +1193,6 @@ fn every_screen_opening_command_names_its_target() {
         Target::Usage,
         Target::Select,
         Target::Dialogs,
-        Target::Pets,
         Target::Voice,
         Target::Approvals,
         Target::Backtrack,
