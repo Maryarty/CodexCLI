@@ -2,13 +2,15 @@
 //! (`TranscriptModes::open`) is the truth; the tile's own controller follows it, and a tap on the
 //! header writes it. The pair cannot be one-way: `ExpansionTile` flips its controller itself on a
 //! tap, so the tile tells the set (`on_expansion_changed`) and the set tells the controller; the
-//! second telling is a no-op (`set_expanded` of the same value), so there is no loop.
+//! second telling is a no-op (`set_expanded` of the same value), so there is no loop. A tap also
+//! puts F4's focus on the fold (`ActivityController::tap`), and the header is drawn in focus.
 
 use std::rc::Rc;
 
 use rtwk::foundation::Listening;
 use rtwk::layout::{Column, CrossAxisAlignment, ExpansionController, ExpansionTile, MainAxisSize};
-use rtwk::provider::select;
+use rtwk::provider::{read, select};
+use rtwk::style::Attrs;
 use rtwk::text::Text;
 use rtwk::{AnyWidget, Cx, Handler, Rebuild, State, StatefulWidget, impl_widget};
 
@@ -16,10 +18,12 @@ use codex_tui_core::screens::ScreenStates;
 use codex_tui_core::screens::cells::ViewerClock;
 use codex_tui_core::threads::{ItemKey, ThreadModel};
 
+use super::activity::ActivityController;
 use super::calls;
-use super::modes::{OpenSet, Opened, toggle};
+use super::modes::{OpenSet, Opened, TranscriptModes};
 use super::plan::{FoldKind, Row};
 use super::rows::RowView;
+use crate::app::theme::Tokens;
 use crate::pages::session::cells::strings::Strings;
 use crate::pages::session::cells::{self, separator};
 
@@ -45,6 +49,11 @@ impl PartialEq for FoldTile {
 pub struct FoldState {
     controller: ExpansionController,
     listening: Option<Listening>,
+    /// The walk's focus moved (`ActivityController::focused`).
+    walking: Option<Listening>,
+    activity: ActivityController,
+    /// Whether the fold is the one in focus as it was last drawn.
+    focused: bool,
 }
 
 impl FoldTile {
@@ -60,6 +69,9 @@ impl StatefulWidget for FoldTile {
         FoldState {
             controller: ExpansionController::new(self.open.value().contains(&self.opened())),
             listening: None,
+            walking: None,
+            activity: ActivityController::default(),
+            focused: false,
         }
     }
 }
@@ -71,24 +83,34 @@ impl State for FoldState {
     type Msg = ();
 
     fn init_state(&mut self, w: &FoldTile, cx: &mut Cx<'_, Self>) {
+        self.activity = read::<TranscriptModes, _>(cx).activity.clone();
         self.listening = Some(Listening::new(cx, w.open.clone(), ()));
+        self.walking = Some(Listening::new(cx, self.activity.focused.clone(), ()));
+        self.focused = self.activity.focused.value() == Some(w.opened());
     }
 
     fn dispose(&mut self) {
-        if let Some(listening) = self.listening.take() {
+        for listening in [self.listening.take(), self.walking.take()]
+            .into_iter()
+            .flatten()
+        {
             listening.cancel();
         }
         self.controller.dispose();
     }
 
-    /// The set changed: the tile follows it.
+    /// The set or the walk's focus changed: the tile follows them.
     fn update(&mut self, _: (), w: &FoldTile, _: &mut Cx<'_, Self>) -> Rebuild {
-        if let Some(listening) = &self.listening {
+        for listening in [&self.listening, &self.walking].into_iter().flatten() {
             listening.handled();
         }
         self.controller
             .set_expanded(w.open.value().contains(&w.opened()));
-        Rebuild::No
+        let focused = self.activity.focused.value() == Some(w.opened());
+        if std::mem::replace(&mut self.focused, focused) == focused {
+            return Rebuild::No;
+        }
+        Rebuild::Yes
     }
 
     fn build(&self, w: &FoldTile, cx: &mut Cx<'_, Self>) -> AnyWidget {
@@ -110,13 +132,19 @@ impl State for FoldState {
                 })
             },
         );
-        let (open, what) = (w.open.clone(), w.opened());
+        let (open, what, activity) = (w.open.clone(), w.opened(), self.activity.clone());
         let changed: Handler<bool> = cx.callback(move |_, on: bool| {
             if open.value().contains(&what) != on {
-                toggle(&open, what.clone());
+                activity.tap(&open, what.clone());
             }
         });
-        ExpansionTile::new(Text::new(title), body)
+        // in focus the header is the accent in bold (oracle `render_disclosure`)
+        let header = if self.focused {
+            Text::new(title).style(Tokens::of(cx).accent().attrs(Attrs::BOLD))
+        } else {
+            Text::new(title)
+        };
+        ExpansionTile::new(header, body)
             .controller(self.controller.clone())
             .on_expansion_changed(changed)
             .into()

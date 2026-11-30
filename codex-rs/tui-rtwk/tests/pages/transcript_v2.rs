@@ -286,3 +286,1282 @@ fn the_reasoning_summary_shows_only_in_the_detailed_transcript() {
         assert_eq!(screen.contains("weighing the options"), shown, "{screen}");
     }
 }
+
+/// Select mode (`leader [`): the caret and the mark of `SelectController` over the rows' text,
+/// given to the list's `SelectionArea` as a selection and a caret decoration. The keys are the
+/// controller's own (the composer's mode layer will hand them over), so the proof is the
+/// painted result: the reversed cells and the text the area would copy.
+mod select {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use rtwk::focus::KeyPress;
+    use rtwk::prelude::Mods;
+    use rtwk::provider::{select as chosen, watch};
+    use rtwk::scroll::ListController;
+    use rtwk::{Cx, StatelessWidget, impl_widget};
+
+    use codex_tui_core::screens::ScreenStates;
+    use codex_tui_core::threads::ThreadModel;
+    use codex_tui_rtwk::pages::session::cells;
+    use codex_tui_rtwk::pages::session::strings as chat_strings;
+    use codex_tui_rtwk::pages::session::transcript_v2::plan::{Opts, Plan};
+    use codex_tui_rtwk::pages::session::transcript_v2::rows::{Reading, text_of};
+    use codex_tui_rtwk::pages::session::transcript_v2::select::{Caret, Doc, Keyed};
+    use codex_tui_rtwk::widgets::thread_ui::ThreadUi;
+
+    use super::*;
+
+    type Texts = Rc<dyn Fn() -> Vec<String>>;
+
+    thread_local! {
+        static LIST: RefCell<Option<ListController>> = const { RefCell::new(None) };
+        static TEXTS: RefCell<Option<Texts>> = const { RefCell::new(None) };
+    }
+
+    /// Hands the test what a page would give the mode: the thread's list and the rows' text.
+    #[derive(Clone)]
+    struct Probe {
+        ui: Rc<ThreadUi>,
+    }
+
+    impl PartialEq for Probe {
+        fn eq(&self, other: &Self) -> bool {
+            Rc::ptr_eq(&self.ui, &other.ui)
+        }
+    }
+
+    impl_widget!(stateless eq Probe);
+
+    impl StatelessWidget for Probe {
+        fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
+            // the probe follows the thread, as the list does: a closure over what is now
+            let thread = watch::<ThreadModel, _>(cx);
+            let reading = Reading {
+                cells: cells::strings::of(cx),
+                chat: chat_strings::of(cx),
+                detailed: false,
+                clock: chosen::<ScreenStates, _, _>(cx, |s| s.cells.clock),
+                cwd: None,
+                open: MODES.with(|m| m.open.clone()),
+            };
+            LIST.with(|l| *l.borrow_mut() = Some(self.ui.follow.scroll()));
+            TEXTS.with(|t| {
+                *t.borrow_mut() = Some(Rc::new(move || {
+                    let plan = Plan::of(thread.transcript(), Opts::of(&thread, false, false));
+                    let row = |r| text_of(&thread, r, &reading);
+                    plan.rows.iter().map(row).collect()
+                }));
+            });
+            Transcript {
+                ui: self.ui.clone(),
+                inline_draft: false,
+                blossom: false,
+                detailed: false,
+            }
+            .into()
+        }
+    }
+
+    fn view(app: &UiApp, _: &mut ViewCx<'_, '_, UiApp>) -> AnyWidget {
+        let ui = app.ui.thread_ui.get(app.core.session().active.as_ref());
+        MultiProvider::new()
+            .with(Provider::value_shared(app.core.session().clone()))
+            .with(Provider::value_shared(app.core.active_thread()))
+            .with(Provider::value_shared(app.core.screens().clone()))
+            .with(Provider::value_shared(app.core.features().clone()))
+            .with(Provider::value(app.core.tui()).update_should_notify(|old, new| old != new))
+            .with(Provider::value(MODES.with(Clone::clone)).update_should_notify(|_, _| false))
+            .child(AnyWidget::from(Probe { ui }))
+            .into()
+    }
+
+    /// A chat whose prompt is a line and whose two answers are a line each.
+    fn chat(width: u16) -> Harness {
+        let mut h = start_driven(false, width, 16);
+        h.wait_idle();
+        let (server, _) = FakeServer::new();
+        let spare = UiApp::new(Backend::Fake(server));
+        h.t.pump_widget(localized(root(AppView::new(spare, view)), Lang::En));
+        h.t.pump_for(ms(20));
+        MODES.with(|m| m.select.end(&m.area));
+        turn(&mut h, "one", "the prompt", &["alpha beta", "gamma"]);
+        h
+    }
+
+    /// `f` over the document of the page as it is now.
+    fn doc<R>(f: impl FnOnce(&Doc) -> R) -> R {
+        let texts = TEXTS.with(|t| t.borrow().clone()).expect("a mounted list")();
+        let list = LIST.with(|l| l.borrow().clone()).expect("a mounted list");
+        let text = |row: usize| texts[row].clone();
+        MODES.with(|m| {
+            f(&Doc {
+                list: &list,
+                area: &m.area,
+                rows: texts.len(),
+                page: 10,
+                text: &text,
+            })
+        })
+    }
+
+    fn begin(h: &mut Harness) -> bool {
+        let began = doc(|d| MODES.with(|m| m.select.begin(d)));
+        h.advance(60);
+        began
+    }
+
+    fn press(h: &mut Harness, key: KeyPress) -> Keyed {
+        let keyed = doc(|d| MODES.with(|m| m.select.key(d, &key)));
+        h.advance(60);
+        keyed
+    }
+
+    fn keys(h: &mut Harness, keys: &str) {
+        for ch in keys.chars() {
+            assert_eq!(press(h, KeyPress::char(ch)), Keyed::Taken, "key `{ch}`");
+        }
+    }
+
+    fn marked() -> String {
+        MODES.with(|m| m.area.text())
+    }
+
+    /// Where the caret is, as the row and the text of its line from the caret on.
+    fn caret() -> (usize, String) {
+        let at = MODES.with(|m| m.select.caret.value());
+        let text = doc(|d| (d.text)(at.row));
+        (
+            at.row,
+            text[at.byte..].lines().next().unwrap_or("").to_owned(),
+        )
+    }
+
+    /// Whether the caret stands at `byte` of the text of `row`.
+    fn caret_at(row: usize, byte: usize) -> bool {
+        MODES.with(|m| m.select.caret.value()) == Caret { row, byte }
+    }
+
+    // rows of the chat: 0 the heading (no text), 1 `the prompt`, 2 `alpha beta`, 3 `gamma`
+    // (an item of rtwk's list is one line: a row's text has no line break)
+
+    #[test]
+    fn the_caret_begins_on_the_last_line_and_a_line_mark_selects_it() {
+        let mut h = chat(40);
+        assert!(begin(&mut h));
+        assert!(caret_at(3, 0), "{:?}", caret());
+        assert_eq!(marked(), "");
+        keys(&mut h, "V");
+        assert_eq!(marked(), "gamma");
+        keys(&mut h, "k");
+        assert!(caret_at(2, 0), "{:?}", caret());
+        assert_eq!(marked(), "alpha beta\ngamma");
+        keys(&mut h, "j");
+        assert_eq!(marked(), "gamma");
+    }
+
+    #[test]
+    fn a_character_mark_runs_from_the_mark_through_the_caret_and_swaps_its_ends() {
+        let mut h = chat(40);
+        assert!(begin(&mut h));
+        keys(&mut h, "kv");
+        assert_eq!(marked(), "a");
+        keys(&mut h, "ll");
+        assert_eq!(marked(), "alp");
+        keys(&mut h, "o");
+        assert_eq!(marked(), "alp");
+        assert!(caret_at(2, 0), "{:?}", caret());
+        keys(&mut h, "l");
+        assert_eq!(marked(), "lp");
+        // the same key again ends the mark, the other kind changes it to lines
+        keys(&mut h, "v");
+        assert_eq!(marked(), "");
+        keys(&mut h, "v");
+        keys(&mut h, "V");
+        assert_eq!(marked(), "alpha beta");
+    }
+
+    #[test]
+    fn words_lines_and_the_ends_of_the_text() {
+        let mut h = chat(40);
+        assert!(begin(&mut h));
+        keys(&mut h, "k0w");
+        assert!(caret_at(2, 6), "{:?}", caret());
+        keys(&mut h, "e");
+        assert!(caret_at(2, 9), "{:?}", caret());
+        keys(&mut h, "b");
+        assert!(caret_at(2, 6), "{:?}", caret());
+        keys(&mut h, "$");
+        assert!(caret_at(2, 9), "{:?}", caret());
+        // w past the last word of a line goes to the next line
+        keys(&mut h, "w");
+        assert!(caret_at(3, 0), "{:?}", caret());
+        // left from the start of a line is the end of the line before
+        keys(&mut h, "h");
+        assert!(caret_at(2, 9), "{:?}", caret());
+        // rows without text (the heading above the prompt) are not stops
+        keys(&mut h, "g");
+        assert!(caret_at(1, 0), "{:?}", caret());
+        keys(&mut h, "G");
+        assert!(caret_at(3, 4), "{:?}", caret());
+    }
+
+    #[test]
+    fn up_and_down_keep_the_column_over_a_shorter_line() {
+        let mut h = chat(40);
+        assert!(begin(&mut h));
+        keys(&mut h, "k$");
+        assert!(caret_at(2, 9), "{:?}", caret());
+        keys(&mut h, "j");
+        assert!(caret_at(3, 4), "{:?}", caret());
+        keys(&mut h, "k");
+        assert!(caret_at(2, 9), "{:?}", caret());
+        // the prompt is the line above, its column the nearest it has
+        keys(&mut h, "k");
+        assert!(caret_at(1, 9), "{:?}", caret());
+        // nothing above the first row with text
+        keys(&mut h, "k");
+        assert!(caret_at(1, 9), "{:?}", caret());
+        keys(&mut h, "V");
+        keys(&mut h, "G");
+        assert_eq!(marked(), "the prompt\nalpha beta\ngamma");
+    }
+    #[test]
+    fn shifted_arrows_start_a_mark_and_the_pages_move_by_lines() {
+        let mut h = chat(40);
+        assert!(begin(&mut h));
+        keys(&mut h, "k");
+        assert_eq!(
+            press(&mut h, KeyPress::RIGHT.with_mods(Mods::SHIFT)),
+            Keyed::Taken
+        );
+        assert_eq!(marked(), "al");
+        assert_eq!(
+            press(&mut h, KeyPress::LEFT.with_mods(Mods::SHIFT)),
+            Keyed::Taken
+        );
+        assert_eq!(marked(), "a");
+        keys(&mut h, "v");
+        keys(&mut h, "g");
+        let ctrl = |c: char| KeyPress::char(c).with_mods(Mods::CTRL);
+        assert_eq!(press(&mut h, ctrl('d')), Keyed::Taken);
+        assert!(caret_at(3, 0), "{:?}", caret());
+        assert_eq!(press(&mut h, ctrl('u')), Keyed::Taken);
+        assert!(caret_at(1, 0), "{:?}", caret());
+        assert_eq!(press(&mut h, KeyPress::END), Keyed::Taken);
+        assert!(caret_at(1, 9), "{:?}", caret());
+    }
+
+    #[test]
+    fn the_keys_that_leave_copy_and_find() {
+        let mut h = chat(40);
+        assert!(begin(&mut h));
+        // no mark: nothing to copy, Enter leaves
+        assert_eq!(press(&mut h, KeyPress::char('y')), Keyed::Taken);
+        keys(&mut h, "V");
+        let copy = |text: &str, latest| Keyed::Copy {
+            text: text.to_owned(),
+            latest,
+        };
+        assert_eq!(press(&mut h, KeyPress::char('y')), copy("gamma", false));
+        assert_eq!(press(&mut h, KeyPress::ENTER), copy("gamma", true));
+        assert_eq!(press(&mut h, KeyPress::char('/')), Keyed::Find);
+        assert_eq!(press(&mut h, KeyPress::char('n')), Keyed::Pass);
+        // Esc clears the mark, then leaves: the mode is clean
+        assert_eq!(press(&mut h, KeyPress::ESC), Keyed::Taken);
+        assert_eq!(marked(), "");
+        assert_eq!(press(&mut h, KeyPress::ESC), Keyed::Leave);
+        assert!(begin(&mut h));
+        assert_eq!(press(&mut h, KeyPress::ENTER), Keyed::Leave);
+    }
+
+    #[test]
+    fn the_caret_scrolls_the_list_to_where_it_goes() {
+        let mut h = chat(40);
+        for n in 1..12 {
+            turn(
+                &mut h,
+                &format!("t{n}"),
+                &format!("prompt {n:02}"),
+                &[&format!("answer {n:02}")],
+            );
+        }
+        assert!(begin(&mut h));
+        assert!(h.t.screen().contains("answer 11"), "{}", h.t.screen());
+        keys(&mut h, "g");
+        let top = h.t.screen();
+        assert!(top.contains("the prompt"), "{top}");
+        assert!(!top.contains("answer 11"), "{top}");
+        keys(&mut h, "G");
+        assert!(h.t.screen().contains("answer 11"), "{}", h.t.screen());
+    }
+}
+
+/// F4 (`activity::ActivityController`): the focus walks the folds, Enter and the arrows write the
+/// open set as a tap does. The keys are the controller's own (the page's mode layer will hand
+/// them over), so the proof is the painted result: the focused fold's bold title, the footer and
+/// the rows the open set shows.
+mod activity {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use rtwk::focus::KeyPress;
+    use rtwk::layout::{Column, CrossAxisAlignment, Expanded, MainAxisSize};
+    use rtwk::prelude::KeyCode;
+    use rtwk::style::Attrs;
+    use rtwk::{Cx, StatelessWidget, impl_widget};
+
+    use codex_tui_rtwk::pages::session::transcript_v2::activity::{ActivityFooter, Walk};
+    use codex_tui_rtwk::widgets::thread_ui::ThreadUi;
+
+    use super::*;
+
+    thread_local! {
+        static WALK: RefCell<Option<Walk>> = const { RefCell::new(None) };
+    }
+
+    const HINTS: &str = "↑ previous · ↓ next · enter expand · esc back";
+
+    /// What a page would give the mode layer: the walk over the thread as it is now, and the
+    /// footer under the list.
+    #[derive(Clone)]
+    struct Probe {
+        ui: Rc<ThreadUi>,
+    }
+
+    impl PartialEq for Probe {
+        fn eq(&self, other: &Self) -> bool {
+            Rc::ptr_eq(&self.ui, &other.ui)
+        }
+    }
+
+    impl_widget!(stateless eq Probe);
+
+    impl StatelessWidget for Probe {
+        fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
+            let _ = rtwk::provider::watch::<codex_tui_core::threads::ThreadModel, _>(cx);
+            let modes = MODES.with(Clone::clone);
+            let walk = Walk::of(cx, &modes.open, &self.ui.follow.scroll());
+            WALK.with(|w| *w.borrow_mut() = Some(walk));
+            Column::new()
+                .main_axis_size(MainAxisSize::Max)
+                .cross_axis_alignment(CrossAxisAlignment::Stretch)
+                .child(Expanded::new(
+                    1,
+                    Transcript {
+                        ui: self.ui.clone(),
+                        inline_draft: false,
+                        blossom: false,
+                        detailed: false,
+                    },
+                ))
+                .child(ActivityFooter {
+                    activity: modes.activity.clone(),
+                    open: modes.open.clone(),
+                })
+                .into()
+        }
+    }
+
+    fn view(app: &UiApp, _: &mut ViewCx<'_, '_, UiApp>) -> AnyWidget {
+        let ui = app.ui.thread_ui.get(app.core.session().active.as_ref());
+        let mut tui = app.core.tui();
+        tui.collapse_turn_details = true;
+        MultiProvider::new()
+            .with(Provider::value_shared(app.core.session().clone()))
+            .with(Provider::value_shared(app.core.active_thread()))
+            .with(Provider::value_shared(app.core.screens().clone()))
+            .with(Provider::value_shared(app.core.features().clone()))
+            .with(Provider::value_shared(app.core.keymap().clone()))
+            .with(Provider::value(tui).update_should_notify(|old, new| old != new))
+            .with(Provider::value(MODES.with(Clone::clone)).update_should_notify(|_, _| false))
+            .child(AnyWidget::from(Probe { ui }))
+            .into()
+    }
+
+    /// Two completed turns, each folded behind its prompt.
+    fn chat(width: u16) -> Harness {
+        let mut h = start_driven(false, width, 30);
+        h.wait_idle();
+        let (server, _) = FakeServer::new();
+        let spare = UiApp::new(Backend::Fake(server));
+        h.t.pump_widget(localized(root(AppView::new(spare, view)), Lang::En));
+        h.t.pump_for(ms(20));
+        MODES.with(|m| {
+            m.activity.leave();
+            m.open.set_value(Default::default());
+        });
+        turn(
+            &mut h,
+            "one",
+            "first prompt",
+            &["working one", "answer one"],
+        );
+        turn(
+            &mut h,
+            "two",
+            "second prompt",
+            &["working two", "answer two"],
+        );
+        h
+    }
+
+    /// F4, as the page's `FocusActivityIntent` would do it.
+    fn f4(h: &mut Harness) {
+        WALK.with(|w| {
+            let walk = w.borrow();
+            MODES.with(|m| m.activity.toggle(walk.as_ref().expect("a mounted list")));
+        });
+        h.advance(60);
+    }
+
+    /// A key while the walk is on; whether the walk took it.
+    fn press(h: &mut Harness, key: KeyPress) -> bool {
+        let taken = WALK.with(|w| {
+            let walk = w.borrow();
+            MODES.with(|m| m.activity.key(&key, walk.as_ref().expect("a mounted list")))
+        });
+        h.advance(200);
+        taken
+    }
+
+    /// The `Worked for` titles on the screen, the oldest first: where each starts and whether it
+    /// is drawn bold (the fold in focus).
+    fn folds(h: &Harness) -> Vec<bool> {
+        let screen = h.t.screen();
+        screen
+            .lines()
+            .enumerate()
+            .filter_map(|(row, line)| Some((row, line, line.find("Worked for")?)))
+            .map(|(row, line, byte)| {
+                let column = line[..byte].chars().count();
+                let cell = h.t.cell(column, row);
+                cell.attrs.intersects(Attrs::BOLD)
+            })
+            .collect()
+    }
+
+    fn key(code: KeyCode) -> KeyPress {
+        KeyPress::code(code)
+    }
+
+    #[test]
+    fn f4_focuses_the_last_fold_and_the_footer_says_its_keys() {
+        let mut h = chat(80);
+        assert_eq!(folds(&h), [false, false], "{}", h.t.screen());
+        assert!(!h.t.screen().contains(HINTS), "{}", h.t.screen());
+        f4(&mut h);
+        assert_eq!(folds(&h), [false, true], "{}", h.t.screen());
+        assert!(h.t.screen().contains(HINTS), "{}", h.t.screen());
+        // the same key again lets go
+        f4(&mut h);
+        assert_eq!(folds(&h), [false, false]);
+        assert!(!h.t.screen().contains(HINTS), "{}", h.t.screen());
+    }
+
+    #[test]
+    fn the_footer_drops_the_walking_keys_where_the_width_asks() {
+        let mut h = chat(34);
+        f4(&mut h);
+        let screen = h.t.screen();
+        assert!(screen.contains("enter expand · esc back"), "{screen}");
+        assert!(!screen.contains("↑ previous"), "{screen}");
+    }
+
+    #[test]
+    fn up_and_down_walk_the_folds_and_the_ends_stop() {
+        let mut h = chat(80);
+        f4(&mut h);
+        for (code, focus) in [
+            (KeyCode::Up, [true, false]),
+            (KeyCode::Up, [true, false]),
+            (KeyCode::Down, [false, true]),
+            (KeyCode::Down, [false, true]),
+            (KeyCode::Home, [true, false]),
+            (KeyCode::End, [false, true]),
+            (KeyCode::PageUp, [true, false]),
+            (KeyCode::PageDown, [false, true]),
+        ] {
+            assert!(press(&mut h, key(code)), "{code:?}");
+            assert_eq!(folds(&h), focus, "{code:?}\n{}", h.t.screen());
+        }
+    }
+
+    #[test]
+    fn enter_opens_the_fold_in_focus_and_the_footer_offers_to_close_it() {
+        let mut h = chat(80);
+        f4(&mut h);
+        press(&mut h, key(KeyCode::Up));
+        assert!(!h.t.screen().contains("working one"), "{}", h.t.screen());
+        press(&mut h, key(KeyCode::Enter));
+        let open = h.t.screen();
+        assert!(open.contains("▾ Worked for"), "{open}");
+        assert!(open.contains("working one"), "{open}");
+        assert!(!open.contains("working two"), "{open}");
+        assert!(open.contains("enter collapse"), "{open}");
+        assert!(!open.contains("enter expand"), "{open}");
+        press(&mut h, key(KeyCode::Enter));
+        let shut = h.t.screen();
+        assert!(!shut.contains("working one"), "{shut}");
+        assert!(shut.contains("enter expand"), "{shut}");
+    }
+
+    #[test]
+    fn right_opens_and_left_closes_and_neither_toggles_twice() {
+        let mut h = chat(80);
+        f4(&mut h);
+        press(&mut h, key(KeyCode::Left));
+        assert!(!h.t.screen().contains("working two"), "{}", h.t.screen());
+        press(&mut h, key(KeyCode::Right));
+        assert!(h.t.screen().contains("working two"), "{}", h.t.screen());
+        press(&mut h, key(KeyCode::Right));
+        assert!(h.t.screen().contains("working two"), "{}", h.t.screen());
+        press(&mut h, key(KeyCode::Left));
+        assert!(!h.t.screen().contains("working two"), "{}", h.t.screen());
+    }
+
+    #[test]
+    fn escape_lets_go_and_any_other_key_lets_go_and_goes_on() {
+        let mut h = chat(80);
+        f4(&mut h);
+        assert!(press(&mut h, key(KeyCode::Escape)));
+        assert_eq!(folds(&h), [false, false]);
+        assert!(!h.t.screen().contains(HINTS), "{}", h.t.screen());
+        f4(&mut h);
+        assert!(!press(&mut h, KeyPress::char('x')));
+        assert_eq!(folds(&h), [false, false]);
+        assert!(!h.t.screen().contains(HINTS), "{}", h.t.screen());
+        // not walking: no key is the walk's
+        assert!(!press(&mut h, key(KeyCode::Up)));
+    }
+
+    #[test]
+    fn a_tap_opens_the_fold_and_the_focus_is_on_it() {
+        let mut h = chat(80);
+        let screen = h.t.screen();
+        let row = row_of(&screen, "Worked for");
+        let column = screen.lines().nth(row).unwrap().find("Worked").unwrap();
+        h.t.click(u16::try_from(column).unwrap(), u16::try_from(row).unwrap());
+        h.advance(200);
+        let open = h.t.screen();
+        assert!(open.contains("working one"), "{open}");
+        assert_eq!(folds(&h), [true, false], "{open}");
+        assert!(
+            open.contains(HINTS.replace("expand", "collapse").as_str()),
+            "{open}"
+        );
+    }
+}
+
+mod find {
+    use std::cell::{Cell, RefCell};
+    use std::rc::Rc;
+
+    use rtwk::focus::KeyPress;
+    use rtwk::layout::{Column, CrossAxisAlignment, Expanded, MainAxisSize};
+    use rtwk::provider::{select as chosen, watch};
+    use rtwk::scroll::ListController;
+    use rtwk::{Cx, StatelessWidget, impl_widget};
+
+    use codex_tui_core::screens::ScreenStates;
+    use codex_tui_core::threads::{HistoryState, ThreadModel};
+    use codex_tui_rtwk::pages::session::cells;
+    use codex_tui_rtwk::pages::session::strings as chat_strings;
+    use codex_tui_rtwk::pages::session::transcript_v2::find::{Host, Keyed, Phase, Progress};
+    use codex_tui_rtwk::pages::session::transcript_v2::footers::FindFooter;
+    use codex_tui_rtwk::pages::session::transcript_v2::plan::{Opts, Plan};
+    use codex_tui_rtwk::pages::session::transcript_v2::rows::{Reading, text_of};
+    use codex_tui_rtwk::pages::session::transcript_v2::select::Doc;
+    use codex_tui_rtwk::widgets::thread_ui::ThreadUi;
+
+    use super::*;
+
+    type Texts = Rc<dyn Fn() -> Vec<String>>;
+
+    thread_local! {
+        static LIST: RefCell<Option<ListController>> = const { RefCell::new(None) };
+        static TEXTS: RefCell<Option<Texts>> = const { RefCell::new(None) };
+        static ASKED: Cell<usize> = const { Cell::new(0) };
+    }
+
+    /// The transcript over Find's rows, as the page puts them; the probe hands the test the
+    /// thread's list and the rows' text, what the page's mode layer holds.
+    #[derive(Clone)]
+    struct Probe {
+        ui: Rc<ThreadUi>,
+    }
+
+    impl PartialEq for Probe {
+        fn eq(&self, other: &Self) -> bool {
+            Rc::ptr_eq(&self.ui, &other.ui)
+        }
+    }
+
+    impl_widget!(stateless eq Probe);
+
+    impl StatelessWidget for Probe {
+        fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
+            let thread = watch::<ThreadModel, _>(cx);
+            let reading = Reading {
+                cells: cells::strings::of(cx),
+                chat: chat_strings::of(cx),
+                detailed: false,
+                clock: chosen::<ScreenStates, _, _>(cx, |s| s.cells.clock),
+                cwd: None,
+                open: MODES.with(|m| m.open.clone()),
+            };
+            LIST.with(|l| *l.borrow_mut() = Some(self.ui.follow.scroll()));
+            TEXTS.with(|t| {
+                *t.borrow_mut() = Some(Rc::new(move || {
+                    let plan = Plan::of(thread.transcript(), Opts::of(&thread, false, false));
+                    plan.rows.iter().map(|r| text_of(&thread, r, &reading)).collect()
+                }));
+            });
+            Column::new()
+                .main_axis_size(MainAxisSize::Max)
+                .cross_axis_alignment(CrossAxisAlignment::Stretch)
+                .child(Expanded::new(
+                    1,
+                    Transcript {
+                        ui: self.ui.clone(),
+                        inline_draft: false,
+                        blossom: false,
+                        detailed: false,
+                    },
+                ))
+                .child(FindFooter)
+                .into()
+        }
+    }
+
+    fn view(app: &UiApp, _: &mut ViewCx<'_, '_, UiApp>) -> AnyWidget {
+        let ui = app.ui.thread_ui.get(app.core.session().active.as_ref());
+        MultiProvider::new()
+            .with(Provider::value_shared(app.core.session().clone()))
+            .with(Provider::value_shared(app.core.active_thread()))
+            .with(Provider::value_shared(app.core.screens().clone()))
+            .with(Provider::value_shared(app.core.features().clone()))
+            .with(Provider::value(app.core.tui()).update_should_notify(|old, new| old != new))
+            .with(Provider::value(MODES.with(Clone::clone)).update_should_notify(|_, _| false))
+            .child(AnyWidget::from(Probe { ui }))
+            .into()
+    }
+
+    /// Two turns, the answers of each saying `needle` once (`NEEDLE` in the second).
+    fn chat(width: u16, height: u16) -> Harness {
+        let mut h = start_driven(false, width, height);
+        h.wait_idle();
+        let (server, _) = FakeServer::new();
+        let spare = UiApp::new(Backend::Fake(server));
+        h.t.pump_widget(localized(root(AppView::new(spare, view)), Lang::En));
+        h.t.pump_for(ms(20));
+        doc_of(|d| MODES.with(|m| m.find.end(d, false)));
+        turn(&mut h, "one", "first prompt", &["an old needle here"]);
+        turn(&mut h, "two", "second prompt", &["the NEEDLE and another needle"]);
+        h
+    }
+
+    fn doc_of<R>(f: impl FnOnce(&Doc) -> R) -> R {
+        let texts = TEXTS.with(|t| t.borrow().clone()).expect("a mounted list")();
+        let list = LIST.with(|l| l.borrow().clone()).expect("a mounted list");
+        let text = |row: usize| texts[row].clone();
+        MODES.with(|m| {
+            f(&Doc {
+                list: &list,
+                area: &m.area,
+                rows: texts.len(),
+                page: 10,
+                text: &text,
+            })
+        })
+    }
+
+    /// `f` with the host the page would give Find, the thread's history being `history`.
+    fn hosted<R>(history: HistoryState, f: impl FnOnce(&Host) -> R) -> R {
+        let older = || ASKED.with(|a| a.set(a.get() + 1));
+        doc_of(|doc| {
+            f(&Host {
+                doc,
+                history,
+                older: &older,
+                reveal: &|_| {},
+            })
+        })
+    }
+
+    fn begin(h: &mut Harness) {
+        hosted(HistoryState::Complete, |host| MODES.with(|m| m.find.begin(host)));
+        h.advance(60);
+    }
+
+    fn query(h: &mut Harness, text: &str, history: HistoryState) {
+        MODES.with(|m| m.find.query.set_text(text));
+        hosted(history, |host| MODES.with(|m| m.find.refresh(host)));
+        h.advance(60);
+    }
+
+    fn press(h: &mut Harness, key: KeyPress, history: HistoryState) -> Keyed {
+        let keyed = hosted(history, |host| MODES.with(|m| m.find.key(host, &key)));
+        h.advance(60);
+        keyed
+    }
+
+    fn ctrl(c: char) -> KeyPress {
+        KeyPress::char(c).with_mods(rtwk::prelude::Mods::CTRL)
+    }
+
+    fn shown() -> String {
+        MODES.with(|m| m.area.text())
+    }
+
+    fn current() -> Option<usize> {
+        MODES.with(|m| m.find.current.value())
+    }
+
+    fn progress() -> Progress {
+        MODES.with(|m| m.find.progress.value())
+    }
+
+    // rows of the chat: 0 the heading, 1 `first prompt`, 2 `an old needle here`, 3 the
+    // `Worked for` row of turn one's fold or none, then turn two's prompt and answer
+
+    #[test]
+    fn a_query_matches_case_folded_and_shows_the_newest_match_first() {
+        let mut h = chat(100, 16);
+        begin(&mut h);
+        query(&mut h, "NeEdLe", HistoryState::Complete);
+        let found = MODES.with(|m| m.find.matches.value());
+        assert_eq!(found.len(), 3, "{found:?}");
+        assert!(found.windows(2).all(|w| (w[0].row, w[0].range.start) < (w[1].row, w[1].range.start)));
+        assert_eq!(current(), Some(2));
+        assert_eq!(progress(), Progress::Found);
+        // the match is the area's selection, in the text's own case
+        assert_eq!(shown(), "needle");
+        let screen = h.t.screen();
+        assert!(screen.contains("Find: NeEdLe"), "{screen}");
+        assert!(
+            screen.contains("enter accept · ⌃p older · ⌃n newer · full transcript · esc cancel"),
+            "{screen}"
+        );
+    }
+
+    #[test]
+    fn ctrl_p_and_ctrl_n_walk_the_matches_and_stop_at_the_ends() {
+        let mut h = chat(100, 16);
+        begin(&mut h);
+        query(&mut h, "needle", HistoryState::Complete);
+        let done = HistoryState::Complete;
+        assert_eq!(press(&mut h, ctrl('p'), done), Keyed::Taken);
+        assert_eq!(current(), Some(1));
+        assert_eq!(shown(), "NEEDLE");
+        press(&mut h, ctrl('p'), done);
+        assert_eq!(current(), Some(0));
+        let first = MODES.with(|m| m.find.matches.value())[0].row;
+        let old = doc_of(|d| (d.text)(first));
+        assert_eq!(old, "an old needle here");
+        // nothing older: the match stays, the footer says so
+        press(&mut h, ctrl('p'), done);
+        assert_eq!((current(), progress()), (Some(0), Progress::Exhausted));
+        assert!(h.t.screen().contains("No more matches"), "{}", h.t.screen());
+        press(&mut h, ctrl('n'), done);
+        assert_eq!((current(), progress()), (Some(1), Progress::Found));
+    }
+
+    #[test]
+    fn enter_reads_the_match_and_escape_leaves_cleaned() {
+        let mut h = chat(100, 16);
+        begin(&mut h);
+        let done = HistoryState::Complete;
+        query(&mut h, "needle", done);
+        assert_eq!(press(&mut h, KeyPress::ENTER, done), Keyed::Taken);
+        assert_eq!(MODES.with(|m| m.find.phase.value()), Phase::Reading);
+        let screen = h.t.screen();
+        assert!(
+            screen.contains("Find · ctrl+p older · ctrl+n newer · esc latest"),
+            "{screen}"
+        );
+        assert!(!screen.contains("Find: needle"), "{screen}");
+        assert_eq!(press(&mut h, KeyPress::char('x'), done), Keyed::Pass);
+        assert_eq!(
+            press(&mut h, KeyPress::ESC, done),
+            Keyed::Leave { latest: true }
+        );
+        assert_eq!(MODES.with(|m| m.find.phase.value()), Phase::Closed);
+        assert_eq!(MODES.with(|m| m.find.query.text().to_string()), "");
+        assert_eq!(shown(), "");
+        assert!(!h.t.screen().contains("esc latest"), "{}", h.t.screen());
+    }
+
+    #[test]
+    fn a_selection_of_the_readers_pauses_find_and_escape_gives_the_match_back() {
+        let mut h = chat(100, 16);
+        begin(&mut h);
+        let done = HistoryState::Complete;
+        query(&mut h, "needle", done);
+        MODES.with(|m| m.area.select_all());
+        h.advance(60);
+        assert!(shown().len() > "needle".len());
+        // a scan while the reader's selection stands leaves it alone
+        hosted(done, |host| MODES.with(|m| m.find.refresh(host)));
+        h.advance(60);
+        assert!(shown().len() > "needle".len());
+        // Escape lets it go and Find goes on, the query kept
+        assert_eq!(press(&mut h, KeyPress::ESC, done), Keyed::Taken);
+        assert_eq!(shown(), "needle");
+        assert_eq!(MODES.with(|m| m.find.query.text().to_string()), "needle");
+        assert_eq!(MODES.with(|m| m.find.phase.value()), Phase::Editing);
+        // Ctrl+C ends Find and clears the query
+        assert_eq!(
+            press(&mut h, ctrl('c'), done),
+            Keyed::Leave { latest: false }
+        );
+        assert_eq!(MODES.with(|m| m.find.query.text().to_string()), "");
+    }
+
+    #[test]
+    fn a_match_streams_in_and_older_history_is_asked_for() {
+        let mut h = chat(100, 16);
+        begin(&mut h);
+        let asked = ASKED.with(Cell::get);
+        // nothing matches and older pages exist: the thread is asked, the footer says it waits
+        query(&mut h, "zebra", HistoryState::Partial);
+        assert_eq!((current(), progress()), (None, Progress::Awaiting));
+        assert_eq!(ASKED.with(Cell::get), asked + 1);
+        // while a page loads nothing is asked again
+        hosted(HistoryState::Loading, |host| MODES.with(|m| m.find.refresh(host)));
+        assert_eq!(ASKED.with(Cell::get), asked + 1);
+        let screen = h.t.screen();
+        assert!(
+            screen.contains("Searching earlier history… · full transcript · esc cancel"),
+            "{screen}"
+        );
+        // the answer that streams in now has it
+        h.inject([
+            AppEv::Backend(turn_started(FAKE_THREAD, "live")),
+            AppEv::Backend(user_item(FAKE_THREAD, "live", "prompt", "go")),
+            AppEv::Backend(agent_delta(FAKE_THREAD, "live", "answer", "a zebra")),
+        ]);
+        h.advance(100);
+        hosted(HistoryState::Loading, |host| MODES.with(|m| m.find.refresh(host)));
+        h.advance(60);
+        assert_eq!(progress(), Progress::Found);
+        assert_eq!(shown(), "zebra");
+        // the oldest page has been read and nothing else matches: the walk ends
+        query(&mut h, "unicorn", HistoryState::Complete);
+        assert_eq!((current(), progress()), (None, Progress::Exhausted));
+        assert!(
+            h.t.screen().contains("No matches · full transcript · esc cancel"),
+            "{}",
+            h.t.screen()
+        );
+    }
+
+    #[test]
+    fn a_step_past_the_oldest_match_walks_into_history_and_a_failed_ask_retries() {
+        let mut h = chat(100, 16);
+        begin(&mut h);
+        query(&mut h, "needle", HistoryState::Partial);
+        press(&mut h, ctrl('p'), HistoryState::Partial);
+        press(&mut h, ctrl('p'), HistoryState::Partial);
+        let asked = ASKED.with(Cell::get);
+        press(&mut h, ctrl('p'), HistoryState::Partial);
+        assert_eq!((current(), progress()), (Some(0), Progress::Awaiting));
+        assert_eq!(ASKED.with(Cell::get), asked + 1);
+        // the ask failed: Ctrl+P asks again
+        press(&mut h, ctrl('p'), HistoryState::Failed);
+        assert_eq!(ASKED.with(Cell::get), asked + 2);
+        // the history ends without an older match: the match on the screen stays
+        hosted(HistoryState::Complete, |host| MODES.with(|m| m.find.refresh(host)));
+        assert_eq!((current(), progress()), (Some(0), Progress::Exhausted));
+    }
+
+    #[test]
+    fn the_status_row_gives_way_to_the_room_there_is() {
+        for (width, want) in [(32, "Loading… · esc cancel"), (12, "esc cancel")] {
+            let mut h = chat(width, 16);
+            begin(&mut h);
+            query(&mut h, "zebra", HistoryState::Loading);
+            let screen = h.t.screen();
+            let last = screen
+                .lines()
+                .rev()
+                .find(|l| !l.trim().is_empty())
+                .expect("a row");
+            assert_eq!(last.trim(), want, "{screen}");
+        }
+    }
+
+    #[test]
+    fn typing_in_the_field_edits_the_query_and_enter_accepts_it() {
+        let mut h = chat(100, 16);
+        begin(&mut h);
+        // the field is mounted by the frame `begin` asked for: the page gives it the focus then
+        MODES.with(|m| m.find.field.request_focus());
+        h.advance(60);
+        h.t.type_text("needle");
+        h.advance(60);
+        let screen = h.t.screen();
+        assert_eq!(
+            MODES.with(|m| m.find.query.text().to_string()),
+            "needle",
+            "{screen}"
+        );
+        assert!(screen.contains("Find: needle"), "{screen}");
+        hosted(HistoryState::Complete, |host| MODES.with(|m| m.find.refresh(host)));
+        h.advance(60);
+        assert_eq!(shown(), "needle");
+        assert_eq!(
+            press(&mut h, KeyPress::ENTER, HistoryState::Complete),
+            Keyed::Taken
+        );
+        assert_eq!(MODES.with(|m| m.find.phase.value()), Phase::Reading);
+    }
+}
+
+/// Copy mode (`/copy`): the walk `CopyController` cuts from the rows' source when it begins, its
+/// keys, the freezing of what it cut, the mark each row asks for, and the painter that fills a
+/// target. The keys are the controller's own (the composer's mode layer will hand them over), so
+/// the proof is the controller's answers and the painted cells of the filler.
+mod copy {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use rtwk::focus::KeyPress;
+    use rtwk::layout::{Column, MainAxisSize, SizedBox};
+    use rtwk::prelude::KeyCode;
+    use rtwk::provider::watch;
+    use rtwk::scroll::ListController;
+    use rtwk::style::Attrs;
+    use rtwk::text::Text;
+    use rtwk::{Cx, StatelessWidget, impl_widget};
+
+    use codex_tui_core::features::copy::copy_markdown;
+    use codex_tui_core::threads::ThreadModel;
+    use codex_tui_rtwk::features::copy::targets;
+    use codex_tui_rtwk::pages::session::transcript_v2::copy::{
+        Cutter, Doc, Fill, Keyed, Label, Piece, reversed,
+    };
+    use codex_tui_rtwk::pages::session::transcript_v2::plan::{Opts, Plan};
+    use codex_tui_rtwk::widgets::thread_ui::ThreadUi;
+
+    use super::*;
+
+    thread_local! {
+        static LIST: RefCell<Option<ListController>> = const { RefCell::new(None) };
+        static THREAD: RefCell<Option<Rc<ThreadModel>>> = const { RefCell::new(None) };
+    }
+
+    /// What the feature that begins the mode hands it (`features::copy::pieces`).
+    fn pieces(source: &str) -> Vec<Piece> {
+        targets::extract(source)
+            .into_iter()
+            .map(|target| match target {
+                targets::Target::Code { content, .. } => Piece::Code(content),
+                targets::Target::Quote(source) => Piece::Quote {
+                    copied: source.clone(),
+                    source,
+                },
+            })
+            .collect()
+    }
+
+    /// Hands the test what a page would give the mode: the thread now and its list.
+    #[derive(Clone)]
+    struct Probe {
+        ui: Rc<ThreadUi>,
+    }
+
+    impl PartialEq for Probe {
+        fn eq(&self, other: &Self) -> bool {
+            Rc::ptr_eq(&self.ui, &other.ui)
+        }
+    }
+
+    impl_widget!(stateless eq Probe);
+
+    impl StatelessWidget for Probe {
+        fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
+            let thread = watch::<ThreadModel, _>(cx);
+            THREAD.with(|t| *t.borrow_mut() = Some(thread));
+            LIST.with(|l| *l.borrow_mut() = Some(self.ui.follow.scroll()));
+            Transcript {
+                ui: self.ui.clone(),
+                inline_draft: false,
+                blossom: false,
+                detailed: false,
+            }
+            .into()
+        }
+    }
+
+    fn view(app: &UiApp, _: &mut ViewCx<'_, '_, UiApp>) -> AnyWidget {
+        let ui = app.ui.thread_ui.get(app.core.session().active.as_ref());
+        MultiProvider::new()
+            .with(Provider::value_shared(app.core.session().clone()))
+            .with(Provider::value_shared(app.core.active_thread()))
+            .with(Provider::value_shared(app.core.screens().clone()))
+            .with(Provider::value_shared(app.core.features().clone()))
+            .with(Provider::value(app.core.tui()).update_should_notify(|old, new| old != new))
+            .with(Provider::value(MODES.with(Clone::clone)).update_should_notify(|_, _| false))
+            .child(AnyWidget::from(Probe { ui }))
+            .into()
+    }
+
+    fn mount(width: u16, height: u16) -> Harness {
+        let mut h = start_driven(false, width, height);
+        h.wait_idle();
+        let (server, _) = FakeServer::new();
+        let spare = UiApp::new(Backend::Fake(server));
+        h.t.pump_widget(localized(root(AppView::new(spare, view)), Lang::En));
+        h.t.pump_for(ms(20));
+        MODES.with(|m| m.copy.end());
+        h
+    }
+
+    const OLD: &str = "Old answer\n\n```\nold code\n```";
+    const LATEST: &str = "Latest **plan**\n\n> assistant quote\n\n```rust\nassistant code\n```";
+
+    /// The oracle's navigation chat: an answer with code, a prompt with a quote and code, an
+    /// answer with a quote and code.
+    fn chat() -> Harness {
+        let mut h = mount(60, 30);
+        turn(&mut h, "one", "first prompt", &[OLD]);
+        turn(
+            &mut h,
+            "two",
+            "User text\n\n> user quote\n\n```\nuser code\n```",
+            &[LATEST],
+        );
+        h
+    }
+
+    fn with_doc<R>(f: impl FnOnce(&Doc) -> R) -> R {
+        let thread = THREAD.with(|t| t.borrow().clone()).expect("a mounted list");
+        let list = LIST.with(|l| l.borrow().clone()).expect("a mounted list");
+        let plan = Plan::of(thread.transcript(), Opts::of(&thread, false, false));
+        f(&Doc {
+            transcript: thread.transcript(),
+            plan: &plan,
+            list: &list,
+            cutter: Cutter {
+                pieces,
+                whole: |source, cwd| copy_markdown(source, cwd),
+            },
+            cwd: "/",
+        })
+    }
+
+    fn begin(h: &mut Harness) -> bool {
+        let began = with_doc(|d| MODES.with(|m| m.copy.begin(d)));
+        h.advance(60);
+        began
+    }
+
+    fn press(h: &mut Harness, key: KeyPress) -> Keyed {
+        let keyed = with_doc(|d| MODES.with(|m| m.copy.key(d, &key)));
+        h.advance(60);
+        keyed
+    }
+
+    /// Plain letter keys, each taken.
+    fn keys(h: &mut Harness, keys: &str) {
+        for ch in keys.chars() {
+            assert_eq!(press(h, KeyPress::char(ch)), Keyed::Taken, "key `{ch}`");
+        }
+    }
+
+    fn at() -> (Label, String) {
+        let target = MODES.with(|m| m.copy.current()).expect("a target");
+        (target.label, target.payload)
+    }
+
+    #[test]
+    fn the_walk_is_the_prompts_and_blocks_oldest_first_and_the_whole_latest_response_last() {
+        let mut h = chat();
+        assert!(begin(&mut h));
+        // the cursor begins on the whole latest response
+        assert_eq!(at(), (Label::Whole, LATEST.to_owned()));
+        keys(&mut h, "g");
+        let mut walk = vec![at()];
+        for _ in 0..8 {
+            keys(&mut h, "j");
+            if walk.last() == Some(&at()) {
+                break;
+            }
+            walk.push(at());
+        }
+        let labels: Vec<Label> = walk.iter().map(|(label, _)| *label).collect();
+        assert_eq!(
+            labels,
+            [
+                Label::User,
+                Label::Code,
+                Label::User,
+                Label::Quote,
+                Label::Code,
+                Label::Quote,
+                Label::Code,
+                Label::Whole,
+            ],
+            "{walk:?}"
+        );
+        assert_eq!(walk[0].1, "first prompt");
+        assert_eq!(walk[1].1, "old code\n");
+        assert!(walk[3].1.contains("user quote"), "{walk:?}");
+        assert_eq!(walk[4].1, "user code\n");
+        assert_eq!(walk[6].1, "assistant code\n");
+    }
+
+    #[test]
+    fn the_keys_move_clamp_copy_and_leave() {
+        let mut h = chat();
+        assert!(begin(&mut h));
+        // up to the oldest stop and one more: it stays
+        for _ in 0..12 {
+            assert_eq!(press(&mut h, KeyPress::code(KeyCode::Up)), Keyed::Taken);
+        }
+        assert_eq!(at(), (Label::User, "first prompt".to_owned()));
+        keys(&mut h, "j");
+        assert_eq!(at(), (Label::Code, "old code\n".to_owned()));
+        keys(&mut h, "k");
+        assert_eq!(at().0, Label::User);
+        // G is the whole latest response, a key that is nothing of the mode is taken, paging is
+        // the list's
+        assert_eq!(press(&mut h, KeyPress::char('G')), Keyed::Taken);
+        assert_eq!(at().0, Label::Whole);
+        assert_eq!(press(&mut h, KeyPress::char('x')), Keyed::Taken);
+        assert_eq!(press(&mut h, KeyPress::code(KeyCode::PageUp)), Keyed::Pass);
+        keys(&mut h, "k");
+        assert_eq!(
+            press(&mut h, KeyPress::code(KeyCode::Enter)),
+            Keyed::Copy {
+                payload: "assistant code\n".to_owned()
+            }
+        );
+        // Enter leaves the mode to its owner: it is still on
+        assert!(MODES.with(|m| m.copy.current()).is_some());
+        assert_eq!(press(&mut h, KeyPress::code(KeyCode::Escape)), Keyed::Leave);
+        assert!(MODES.with(|m| m.copy.current()).is_none());
+        assert_eq!(press(&mut h, KeyPress::char('k')), Keyed::Pass);
+    }
+
+    #[test]
+    fn a_row_is_asked_for_its_mark_by_its_item() {
+        let mut h = chat();
+        assert!(begin(&mut h));
+        let items = with_doc(|d| {
+            d.plan
+                .rows
+                .iter()
+                .filter_map(|row| match row {
+                    codex_tui_rtwk::pages::session::transcript_v2::plan::Row::Cell {
+                        at, ..
+                    } => Some(at[0].key.clone()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        });
+        let fill = |item| MODES.with(|m| m.copy.fill_of(item));
+        let marks = || items.iter().map(fill).collect::<Vec<_>>();
+        // on the whole latest response: its row, no other
+        let only_latest: Vec<_> = marks().into_iter().flatten().collect();
+        assert_eq!(only_latest, [Fill::Row]);
+        // on the assistant's code block: the third top-level block of its message (the paragraph,
+        // the quote, the code); on its quote: the second
+        keys(&mut h, "k");
+        let block: Vec<_> = marks().into_iter().flatten().collect();
+        assert_eq!(block, [Fill::Block(2)]);
+        keys(&mut h, "k");
+        let block: Vec<_> = marks().into_iter().flatten().collect();
+        assert_eq!(block, [Fill::Block(1)]);
+        MODES.with(|m| m.copy.end());
+        assert!(marks().iter().all(Option::is_none));
+    }
+
+    #[test]
+    fn what_the_walk_was_cut_from_stays_while_the_thread_goes_on() {
+        let mut h = chat();
+        assert!(begin(&mut h));
+        keys(&mut h, "k");
+        assert_eq!(at(), (Label::Code, "assistant code\n".to_owned()));
+        // another turn arrives while the cursor is on a block: the walk is the one that began
+        turn(
+            &mut h,
+            "three",
+            "later prompt",
+            &["Later answer\n\n```\nlater\n```"],
+        );
+        assert_eq!(at(), (Label::Code, "assistant code\n".to_owned()));
+        keys(&mut h, "G");
+        assert_eq!(at(), (Label::Whole, LATEST.to_owned()));
+    }
+
+    #[test]
+    fn a_thread_with_nothing_to_copy_does_not_begin() {
+        let mut h = mount(60, 12);
+        assert!(!begin(&mut h));
+        assert!(MODES.with(|m| m.copy.current()).is_none());
+    }
+
+    #[test]
+    fn the_cursor_scrolls_its_item_into_view() {
+        let mut h = mount(60, 10);
+        for n in 0..12 {
+            turn(
+                &mut h,
+                &format!("t{n}"),
+                &format!("prompt {n:02}"),
+                &[&format!("answer {n:02}")],
+            );
+        }
+        assert!(begin(&mut h));
+        assert!(h.t.screen().contains("answer 11"), "{}", h.t.screen());
+        keys(&mut h, "g");
+        h.advance(100);
+        assert!(h.t.screen().contains("prompt 00"), "{}", h.t.screen());
+        keys(&mut h, "G");
+        h.advance(100);
+        assert!(h.t.screen().contains("answer 11"), "{}", h.t.screen());
+    }
+
+    /// `reversed` is the filler a cell gives its target: every cell of the box, blank and padded
+    /// ones too, the glyphs too; the cells around it are not.
+    #[test]
+    fn the_filler_reverses_every_cell_of_its_box_once() {
+        fn view(_: &UiApp, _: &mut ViewCx<'_, '_, UiApp>) -> AnyWidget {
+            let body = Column::new()
+                .main_axis_size(MainAxisSize::Min)
+                .child(Text::new("one"))
+                .child(SizedBox::new(None, Some(1), None))
+                .child(Text::new("three"));
+            Column::new()
+                .main_axis_size(MainAxisSize::Min)
+                .child(Text::new("above"))
+                .child(reversed(body))
+                .child(Text::new("below"))
+                .into()
+        }
+        let mut h = start_driven(false, 20, 8);
+        h.wait_idle();
+        let (server, _) = FakeServer::new();
+        let spare = UiApp::new(Backend::Fake(server));
+        h.t.pump_widget(localized(root(AppView::new(spare, view)), Lang::En));
+        h.t.pump_for(ms(20));
+        let screen = h.t.screen();
+        let top = row_of(&screen, "one");
+        // the box is as wide as `three`, the other rows are centered in it
+        let left = screen
+            .lines()
+            .nth(top + 2)
+            .and_then(|l| l.find("three"))
+            .unwrap_or(0);
+        let reverse = |x, y| h.t.cell(x, y).attrs.intersects(Attrs::REVERSE);
+        for y in top..top + 3 {
+            assert!((left..left + 5).all(|x| reverse(x, y)), "row {y}\n{screen}");
+        }
+        assert!(
+            !reverse(left, top - 1) && !reverse(left, top + 3),
+            "{screen}"
+        );
+    }
+}

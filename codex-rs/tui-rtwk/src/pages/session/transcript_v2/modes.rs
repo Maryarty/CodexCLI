@@ -8,6 +8,7 @@ use rtwk::foundation::ValueNotifier;
 use rtwk::gestures::SelectionAreaController;
 
 use super::activity::ActivityController;
+use super::address::Address;
 use super::copy::CopyController;
 use super::find::FindController;
 use super::select::SelectController;
@@ -57,6 +58,8 @@ pub struct TranscriptModes {
     pub activity: ActivityController,
     /// What is open in the list.
     pub open: OpenSet,
+    /// The list's item addressing (rtwk lazy-window-index seam).
+    pub address: Address,
 }
 
 impl PartialEq for TranscriptModes {
@@ -75,6 +78,7 @@ impl TranscriptModes {
             copy: CopyController::default(),
             activity: ActivityController::default(),
             open: Rc::new(ValueNotifier::new(HashSet::new())),
+            address: Address::default(),
         }
     }
 

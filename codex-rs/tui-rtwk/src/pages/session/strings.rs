@@ -302,6 +302,13 @@ pub struct Strings {
     pub note_apps_disabled: &'static str,
     pub note_apps_hint: &'static str,
     pub note_no_apps: &'static str,
+    /// The words of the footer while F4 walks the folds (`transcript_view/disclosure.rs`
+    /// `disclosure_footer`): the keys the keymap names go before them.
+    pub activity_previous: &'static str,
+    pub activity_next: &'static str,
+    pub activity_expand: &'static str,
+    pub activity_collapse: &'static str,
+    pub activity_back: &'static str,
     /// The hint of the `/` popup is the framework's; this is the empty one.
     pub num: NumSyms,
 }
@@ -541,6 +548,11 @@ pub const EN: Strings = Strings {
     note_apps_disabled: "Apps are disabled.",
     note_apps_hint: "Enable the apps feature to use $ or /apps.",
     note_no_apps: "No apps available.",
+    activity_previous: "previous",
+    activity_next: "next",
+    activity_expand: "expand",
+    activity_collapse: "collapse",
+    activity_back: "back",
     num: NumSyms::ENGLISH,
 };
 

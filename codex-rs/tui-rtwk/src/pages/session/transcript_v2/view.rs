@@ -83,7 +83,7 @@ impl StatelessWidget for Transcript {
             .into();
         }
         let rows = Rows {
-            plan,
+            plan: plan.clone(),
             ui: self.ui.clone(),
             shrink: self.inline_draft,
             detailed: self.detailed,
@@ -91,7 +91,11 @@ impl StatelessWidget for Transcript {
         let mut stack = Stack::new()
             .fit(StackFit::Passthrough)
             .child(SelectionArea::new(rows).controller(modes.area.clone()))
-            .child(PromptHeader);
+            .child(PromptHeader {
+                plan,
+                ui: self.ui.clone(),
+                detailed: self.detailed,
+            });
         if self.blossom && blossom::startup_only(thread.transcript()) {
             stack = stack.child(blossom::welcome());
         }

@@ -5,7 +5,7 @@
 
 use std::rc::Rc;
 
-use rtwk::foundation::ListenableBuilder;
+use rtwk::foundation::{Listenable, ListenableBuilder};
 use rtwk::layout::{Column, CrossAxisAlignment, MainAxisSize};
 use rtwk::provider::{read, select};
 use rtwk::{AnyWidget, Cx, StatelessWidget, impl_widget};
@@ -17,7 +17,7 @@ use codex_tui_core::screens::chat::SessionHeader;
 use codex_tui_core::threads::{Item, ItemKey, ThreadModel, ToolActivity, TurnTiming};
 
 use super::fold_tile::{self, FoldTile};
-use super::modes::{OpenSet, Opened, toggle};
+use super::modes::{OpenSet, Opened, TranscriptModes};
 use super::plan::{At, Row};
 use crate::app::theme::Tokens;
 use crate::pages::session::cells::strings::Strings;
@@ -169,7 +169,7 @@ impl RowView {
                 .collect(),
             ..Place::default()
         };
-        let cell = self.disclosing((*key).clone(), cells::cell(first, &env, &place));
+        let cell = self.disclosing(cx, (*key).clone(), cells::cell(first, &env, &place));
         let facts = separator::Facts {
             today: None,
             clock,
@@ -186,16 +186,23 @@ impl RowView {
         }
     }
 
-    /// `cell` as the disclosing cell of the item `key`: open while the open set holds it, and
-    /// its control writes the set. Only the tile reads the set, so a tap rebuilds this cell.
-    fn disclosing(&self, key: ItemKey, cell: AnyWidget) -> AnyWidget {
-        let open = self.open.clone();
-        ListenableBuilder::new(self.open.clone(), move |_, _| {
+    /// `cell` as the disclosing cell of the item `key`: open while the open set holds it, in
+    /// focus while F4's walk is on it, and its control (a tap) writes the set and takes the focus.
+    /// Only the tile reads them, so a change rebuilds this cell and not the list.
+    fn disclosing(&self, cx: &mut Cx<'_>, key: ItemKey, cell: AnyWidget) -> AnyWidget {
+        let activity = read::<TranscriptModes, _>(cx).activity.clone();
+        let (open, walk) = (self.open.clone(), activity.clone());
+        let changes = <dyn Listenable>::merge([
+            Some(self.open.clone() as Rc<dyn Listenable>),
+            Some(activity.focused as Rc<dyn Listenable>),
+        ]);
+        ListenableBuilder::new(Rc::new(changes), move |_, _| {
             let what = Opened::Cell(key.clone());
             let is_open = open.value().contains(&what);
-            let set = open.clone();
-            let toggle_it = Rc::new(move || toggle(&set, what.clone()));
-            disclosure::tile_with(key.clone(), is_open, false, toggle_it, cell.clone())
+            let focused = walk.focused.value().as_ref() == Some(&what);
+            let (set, walk) = (open.clone(), walk.clone());
+            let tap = Rc::new(move || walk.tap(&set, what.clone()));
+            disclosure::tile_with(key.clone(), is_open, focused, tap, cell.clone())
         })
         .into()
     }
