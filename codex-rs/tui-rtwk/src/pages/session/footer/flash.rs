@@ -1,16 +1,16 @@
-//! One timed lead widget for the footer (`Lead`): selects live flashes
-//! (`ScreenStates.chat.facts.flash`) and cloud-switch hints (`SessionSlice.cloud_switch`),
-//! combines them with an optional page override (flash > override > cloud), runs one
-//! `Timer` (`AppBinding::start_timer`) in `State`, and draws either the lead row (start child
-//! with `.cut()` + right modes in one `AdaptiveRow`) or its `child`.
+//! Live timed lead for the passive footer row (`Lead`): selects `ScreenStates.chat.facts.flash`
+//! and `SessionSlice.cloud_switch`, combines with any page hint override (flash > override >
+//! cloud), runs one `Timer` (`AppBinding::start_timer`) in `State`, and draws either the lead
+//! row (start child with `cut: true` + right `modes` in one `AdaptiveRow`) or `passive_row`.
 
+use std::rc::Rc;
 use std::time::Duration;
 
 use rtwk::binding::{AppBinding, Timer};
 use rtwk::provider::{Provider, select};
 use rtwk::style::Span;
 use rtwk::widgets::Text;
-use rtwk::{AnyWidget, Cx, Rebuild, State, StatefulWidget, StatelessWidget, impl_widget};
+use rtwk::{AnyWidget, Cx, Rebuild, State, StatefulWidget, impl_widget};
 
 use codex_tui_core::app::{CloudSwitch, SessionSlice};
 use codex_tui_core::screens::ScreenStates;
@@ -18,15 +18,16 @@ use codex_tui_core::screens::chat::facts::{FlashTone, Flashed};
 
 use crate::app::theme::Tokens;
 use crate::pages::session::strings as chat_strings;
-use crate::widgets::adaptive_row::{Adaptive, AdaptiveRow};
+use crate::widgets::adaptive_row::{Adaptive, AdaptiveRow, Give};
 use crate::widgets::status_line::SEPARATOR;
+use crate::widgets::thread_ui::ThreadUi;
 
-use super::{Footer, Line, indented, strings};
+use super::{compat, indented, live_modes, passive_row, strings};
 
 /// How long a cloud-switch refusal's hint stays (`cloud_switch_wait.rs`: one failure frame).
 const CLOUD_BRIEF: Duration = Duration::from_millis(50);
 
-/// The style the flash line is drawn in.
+/// The style a flash line is drawn in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tone {
     Plain,
@@ -56,15 +57,31 @@ impl Flash {
     }
 }
 
-/// Selects live flash + cloud switch, combines with `hint_override`, runs one `Timer` in `State`,
-/// and returns either the lead row (start child `.cut()` + end `modes`) or `child`.
-#[derive(Clone, PartialEq)]
-pub(super) struct Lead {
-    pub hint_override: Option<Vec<(String, String)>>,
-    pub explicit_flash: Option<Flash>,
-    pub live: bool,
-    pub modes: Vec<AnyWidget>,
-    pub child: AnyWidget,
+pub(super) fn override_spans<S>(cx: &mut Cx<'_, S>, items: &[(String, String)]) -> Vec<Span> {
+    let (tokens, own) = (Tokens::of(cx), strings::of(cx));
+    items
+        .iter()
+        .enumerate()
+        .flat_map(|(index, (key, label))| {
+            let between = (index > 0).then(|| Span::styled(SEPARATOR, tokens.dim()));
+            let what = [own.key_gap, label.as_str()].concat();
+            between.into_iter().chain([
+                Span::styled(key.clone(), tokens.bold()),
+                Span::styled(what, tokens.dim()),
+            ])
+        })
+        .collect()
+}
+
+/// Live passive-row wrapper: draws active flash / override / cloud switch with right modes,
+/// or falls through to `passive_row`.
+#[derive(Clone)]
+pub(super) struct Lead(pub Rc<ThreadUi>);
+
+impl PartialEq for Lead {
+    fn eq(&self, other: &Lead) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
 }
 
 impl_widget!(stateful eq Lead);
@@ -100,17 +117,17 @@ impl StatefulWidget for Lead {
 }
 
 impl LeadState {
-    fn sync(&mut self, w: &Lead, cx: &mut Cx<'_, Self>) {
-        self.flash = w.explicit_flash.clone().or_else(|| {
-            (w.live && Provider::<ScreenStates>::maybe_of(cx, false).is_some())
-                .then(|| {
-                    select::<ScreenStates, Option<Flash>, _>(cx, |s| {
-                        s.chat.facts.flash().map(Flash::of)
-                    })
+    fn sync(&mut self, cx: &mut Cx<'_, Self>) {
+        self.flash = Provider::<ScreenStates>::maybe_of(cx, false)
+            .is_some()
+            .then(|| {
+                select::<ScreenStates, Option<Flash>, _>(cx, |s| {
+                    s.chat.facts.flash().map(Flash::of)
                 })
-                .flatten()
-        });
-        self.cloud = (w.live && Provider::<SessionSlice>::maybe_of(cx, false).is_some())
+            })
+            .flatten();
+        self.cloud = Provider::<SessionSlice>::maybe_of(cx, false)
+            .is_some()
             .then(|| select::<SessionSlice, Option<CloudSwitch>, _>(cx, |s| s.cloud_switch))
             .flatten();
         if let Some(flash) = &self.flash {
@@ -152,12 +169,12 @@ impl State for LeadState {
     type Widget = Lead;
     type Msg = Msg;
 
-    fn did_change_dependencies(&mut self, w: &Lead, cx: &mut Cx<'_, Self>) {
-        self.sync(w, cx);
+    fn did_change_dependencies(&mut self, _: &Lead, cx: &mut Cx<'_, Self>) {
+        self.sync(cx);
     }
 
-    fn did_update_widget(&mut self, _: &Lead, w: &Lead, cx: &mut Cx<'_, Self>) {
-        self.sync(w, cx);
+    fn did_update_widget(&mut self, _: &Lead, _: &Lead, cx: &mut Cx<'_, Self>) {
+        self.sync(cx);
     }
 
     fn dispose(&mut self) {
@@ -184,12 +201,12 @@ impl State for LeadState {
 
     fn build(&self, w: &Lead, cx: &mut Cx<'_, Self>) -> AnyWidget {
         let tokens = Tokens::of(cx);
-        let own = strings::of(cx);
+        let hint_override = compat::hint_override(cx);
         let active_flash = self
             .flash
             .as_ref()
             .filter(|f| Some(f.epoch) == self.live_flash);
-        let cloud_items = (w.hint_override.is_none() && !self.cloud_spent)
+        let cloud_items = (hint_override.is_none() && !self.cloud_spent)
             .then_some(self.cloud)
             .flatten()
             .map(|switch| {
@@ -202,66 +219,30 @@ impl State for LeadState {
             });
         let spans = match (
             active_flash,
-            w.hint_override.as_ref().or(cloud_items.as_ref()),
+            hint_override.as_ref().or(cloud_items.as_ref()),
         ) {
             (Some(flash), _) => vec![match flash.tone {
                 Tone::Plain => Span::new(flash.text.clone()),
                 Tone::Error => Span::styled(flash.text.clone(), tokens.error()),
             }],
-            (None, Some(items)) => items
-                .iter()
-                .enumerate()
-                .flat_map(|(index, (key, label))| {
-                    let between = (index > 0).then(|| Span::styled(SEPARATOR, tokens.dim()));
-                    let what = [own.key_gap, label.as_str()].concat();
-                    between.into_iter().chain([
-                        Span::styled(key.clone(), tokens.bold()),
-                        Span::styled(what, tokens.dim()),
-                    ])
-                })
-                .collect(),
-            (None, None) => return w.child.clone(),
+            (None, Some(items)) => override_spans(cx, items),
+            (None, None) => return passive_row(cx, &w.0),
         };
         let lead = (!spans.is_empty()).then(|| {
-            Adaptive::new([Text::rich_line(spans).into()])
-                .keep(200)
-                .cut()
-                .into()
+            Adaptive::new(
+                [Text::rich_line(spans).into()],
+                Give {
+                    keep: 200,
+                    cut: true,
+                    ..Give::default()
+                },
+            )
+            .into()
         });
         let row = AdaptiveRow::new(
             Text::line(SEPARATOR).style(tokens.dim()),
-            lead.into_iter().chain(w.modes.clone()),
+            lead.into_iter().chain(live_modes(&w.0)),
         );
         indented(cx, row.into())
-    }
-}
-
-/// Compatibility wrapper for `composer/alone.rs` (owned by `sp-composer`); migrates once
-/// `sp-composer` lands.
-#[derive(Clone, PartialEq)]
-pub struct Timed {
-    pub footer: Footer,
-}
-
-impl_widget!(stateless eq Timed);
-
-impl StatelessWidget for Timed {
-    fn build(&self, _: &mut Cx<'_>) -> AnyWidget {
-        let mut plain = self.footer.clone();
-        let explicit_flash = plain.flash.take();
-        let hint_override = plain.hint_override.take();
-        let modes = if plain.line == Line::Passive {
-            plain.compat_modes()
-        } else {
-            Vec::new()
-        };
-        Lead {
-            hint_override,
-            explicit_flash,
-            live: false,
-            modes,
-            child: plain.into(),
-        }
-        .into()
     }
 }

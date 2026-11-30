@@ -2,8 +2,8 @@
 //! The footer as a composition of indicators (`sp-footer` / `rn-footer`): each indicator reads
 //! what it says, so a change reaches the one that shows it, and the row gives way by what the
 //! indicators name, not by what the footer counts. The frames of the oracle are the shards'
-//! (`pane_footer_*`, `chat_status_*`); these verify rebuild isolation, `KeyHintsBar::pressable` +
-//! `GestureDetector` hint clicks, `Lead` flash expiry, and `FooterSlot` mode switching.
+//! (`pane_footer_*`, `chat_status_*`); these verify rebuild isolation, `KeyHintsBar::pressable`
+//! hint clicks, `Lead` flash expiry, and `FooterSlot` mode switching.
 
 use crate::kit::{Owner, Screen};
 
@@ -97,7 +97,7 @@ fn the_row_gives_way_by_what_the_indicators_name() {
     }
 }
 
-/// A tap reaches the form that is shown (`GestureDetector` → `QueueDraftIntent`): the short queue
+/// A tap reaches the form that is shown (`KeyHintsBar::pressable` pressing `tab`): the short queue
 /// hint queues the draft, the cells where the long one would stand are nobody's.
 #[test]
 fn a_tap_reaches_the_shown_form_only() {
@@ -113,7 +113,7 @@ fn a_tap_reaches_the_shown_form_only() {
     s.assert_contains("Queued follow-up inputs");
 }
 
-/// Clicking the warnings badge (`GestureDetector` → `OpenWarningsIntent`) opens the warnings sheet.
+/// Clicking the warnings badge (`KeyHintsBar::pressable` pressing `f2`) opens the warnings sheet.
 #[test]
 fn clicking_warnings_opens_warnings_via_gesture_detector() {
     let mut s = page(TWO_WARNINGS, 80);
@@ -123,7 +123,7 @@ fn clicking_warnings_opens_warnings_via_gesture_detector() {
     s.assert_contains("First warning");
 }
 
-/// Clicking the shortcut overlay's close hint (`GestureDetector` → `CloseShortcutsIntent`) closes
+/// Clicking the shortcut overlay's close hint (`KeyHintsBar::pressable` pressing `escape`) closes
 /// the shortcut overlay.
 #[test]
 fn clicking_close_hint_closes_shortcut_overlay_via_gesture_detector() {
@@ -138,8 +138,8 @@ fn clicking_close_hint_closes_shortcut_overlay_via_gesture_detector() {
     s.assert_contains("? for shortcuts");
 }
 
-/// `LiveFlash` + `TimedRow` shows a flash from `ScreenStates` and expires it after its duration,
-/// restoring the passive hints.
+/// `Lead` shows a flash from `ScreenStates` and expires it after its duration, restoring the
+/// passive hints.
 #[test]
 fn flash_shows_and_expires_in_timed_state() {
     let mut s = page(IDLE, 60);
@@ -178,7 +178,7 @@ fn footer_slot_switches_to_ctrl_r_search_and_back() {
     s.assert_contains("? for shortcuts");
 }
 
-/// Clicking bare `⚠ 2` at narrow width (`GestureDetector` pressing `f2`) still opens warnings.
+/// Clicking bare `⚠ 2` at narrow width (`KeyHintsBar::pressable` pressing `f2`) opens warnings.
 #[test]
 fn clicking_bare_warning_count_opens_warnings() {
     let mut s = page(TWO_WARNINGS, 24);

@@ -1,24 +1,19 @@
-//! The self-selecting indicators of the footer row (oracle `chat_composer/passive_hints.rs`,
-//! `bottom_pane/footer.rs`): each leaf listens to `ui.composer` / `DraftRev` directly, selects
-//! its own provider slice (`select` + `eq`), and names its forms and collapse order (`steps`,
-//! `keep`) to `AdaptiveRow`. A usage change rebuilds `Context` alone.
+//! Self-selecting indicator leaves of the footer row (oracle `chat_composer/passive_hints.rs`,
+//! `bottom_pane/footer.rs`): each leaf listens to its own `Listenable` / selects its own
+//! provider slice (`select` + `eq`), and names its forms and collapse order (`Give`) to
+//! `AdaptiveRow`. A usage change rebuilds `Context` alone.
 //!
-//! Clicks press the advertised key (ADR-011): `Agents`, `Shortcuts`, `Queue`, and the key half
-//! of `Warnings` use `KeyHintsBar::pressable(true)`; the `⚠ N` badge wraps a `GestureDetector`
-//! that presses `f2`.
+//! All clicks press their advertised key via `KeyHintsBar::pressable(true)` (ADR-011).
 
 use std::rc::Rc;
 
-use rtwk::binding::AppBinding;
 use rtwk::controls::KeyHintsBar;
-use rtwk::focus::KeyCombo;
 use rtwk::foundation::ListenableBuilder;
-use rtwk::gestures::{GestureDetector, PointerEvent};
 use rtwk::layout::{MainAxisSize, Row, SizedBox};
 use rtwk::provider::{Provider, select};
 use rtwk::style::{Attrs, Span, Style};
 use rtwk::widgets::Text;
-use rtwk::{AnyWidget, Cx, Rebuild, State, StatefulWidget, StatelessWidget, impl_widget};
+use rtwk::{AnyWidget, Cx, StatelessWidget, impl_widget};
 
 use codex_protocol::config_types::ModeKind;
 use codex_tui_core::app::{Session, SessionSlice};
@@ -34,13 +29,12 @@ use crate::app::theme::Tokens;
 use crate::l10n::strings as l10n;
 use crate::pages::session::composer::strings as composer_strings;
 use crate::pages::session::composer::vim as composer_vim;
-use crate::widgets::adaptive_row::Adaptive;
+use crate::widgets::adaptive_row::{Adaptive, Give};
 use crate::widgets::page_keys;
 use crate::widgets::status_line::SEPARATOR;
 use crate::widgets::thread_ui::ThreadUi;
 
-use super::slot::DraftRev;
-use super::strings;
+use super::{compat, strings};
 
 fn none() -> AnyWidget {
     SizedBox::shrink().into()
@@ -50,43 +44,10 @@ fn plain(text: impl Into<String>, style: Style) -> AnyWidget {
     Text::rich_line(vec![Span::styled(text.into(), style)]).into()
 }
 
-/// A key and what it does: a click presses the key (`KeyHintsBar::pressable`, ADR-011).
 pub(super) fn key_hint(hint: (&'static str, &'static str), tokens: &Tokens) -> AnyWidget {
     page_keys::footer_with([hint], tokens.bold(), tokens.dim(), SEPARATOR)
         .pressable(true)
         .into()
-}
-
-/// Wraps a bare badge (`⚠ N`) in a `GestureDetector` that presses `f2` on tap (ADR-011).
-#[derive(Clone, PartialEq)]
-struct PressF2(AnyWidget);
-struct PressF2State;
-
-impl StatefulWidget for PressF2 {
-    type State = PressF2State;
-    fn create_state(&self) -> PressF2State {
-        PressF2State
-    }
-}
-impl_widget!(stateful eq PressF2);
-
-impl State for PressF2State {
-    type Widget = PressF2;
-    type Msg = ();
-
-    fn update(&mut self, _: (), _: &PressF2, cx: &mut Cx<'_, Self>) -> Rebuild {
-        if let (Some(binding), Ok(combo)) = (AppBinding::maybe_of(cx), KeyCombo::parse("f2")) {
-            binding.press_key(combo);
-        }
-        Rebuild::No
-    }
-
-    fn build(&self, w: &PressF2, cx: &mut Cx<'_, Self>) -> AnyWidget {
-        GestureDetector::new()
-            .on_tap(cx.map(|_: PointerEvent| ()))
-            .child(w.0.clone())
-            .into()
-    }
 }
 
 fn is_running(cx: &mut Cx<'_>) -> bool {
@@ -112,175 +73,6 @@ fn plan_mode(cx: &mut Cx<'_>) -> bool {
         })
 }
 
-/// Subscribe to draft-mode changes (`shell`/`vim`/`search`) until `ComposerDraft` exposes its
-/// own `Listenable` in `sp-composer`.
-fn watch_draft(cx: &mut Cx<'_>) {
-    let _ = Provider::<DraftRev>::maybe_of(cx, true);
-}
-
-// ---- shared form builders (used by both live leaves and standalone compat Footer) ----
-
-pub(super) fn agents_view(cx: &mut Cx<'_>, allowed: bool) -> AnyWidget {
-    if !allowed || !select::<ScreenStates, bool, _>(cx, |s| s.chat.facts.agents_navigation) {
-        return none();
-    }
-    let pages = l10n::of(cx).pages;
-    Adaptive::new([key_hint(
-        (pages.key_agents, pages.hint_agents),
-        &Tokens::of(cx),
-    )])
-    .keep(20)
-    .steps([8])
-    .into()
-}
-
-pub(super) fn shortcuts_view(cx: &mut Cx<'_>, empty: bool) -> AnyWidget {
-    if !empty {
-        return none();
-    }
-    let pages = l10n::of(cx).pages;
-    Adaptive::new([key_hint(
-        (pages.key_shortcuts, pages.hint_shortcuts),
-        &Tokens::of(cx),
-    )])
-    .keep(10)
-    .steps([1])
-    .into()
-}
-
-pub(super) fn queue_view(cx: &mut Cx<'_>, has_draft: bool) -> AnyWidget {
-    if !has_draft || !is_running(cx) {
-        return none();
-    }
-    let (tokens, own) = (Tokens::of(cx), strings::of(cx));
-    Adaptive::new([
-        key_hint((own.queue_key, own.queue_long.trim_start()), &tokens),
-        key_hint((own.queue_key, own.queue_short.trim_start()), &tokens),
-    ])
-    .keep(130)
-    .steps([6])
-    .lower()
-    .essential()
-    .into()
-}
-
-pub(super) fn shell_view(cx: &mut Cx<'_>, shell: bool) -> AnyWidget {
-    if !shell {
-        return none();
-    }
-    Adaptive::new([plain(
-        composer_strings::of(cx).shell_mode,
-        Tokens::of(cx).shell(),
-    )])
-    .end()
-    .keep(110)
-    .essential()
-    .into()
-}
-
-pub(super) fn vim_view(cx: &mut Cx<'_>, mode: Option<VimMode>) -> AnyWidget {
-    let Some(mode) = mode else { return none() };
-    let (own, tokens) = (strings::of(cx), Tokens::of(cx));
-    let (text, style) = match mode {
-        VimMode::Normal => (own.vim_normal, tokens.accent()),
-        VimMode::Insert => (own.vim_insert, tokens.success()),
-        VimMode::Replace => (own.vim_replace, tokens.info()),
-    };
-    Adaptive::new([plain(text, style)])
-        .end()
-        .keep(100)
-        .essential()
-        .into()
-}
-
-#[derive(Clone, PartialEq)]
-enum Meter {
-    Left(i64),
-    Used(i64),
-    Unknown,
-}
-
-pub(super) fn context_view(cx: &mut Cx<'_>, shell: bool) -> AnyWidget {
-    let free = !shell
-        && select::<ScreenStates, bool, _>(cx, |s| status_line_off(s) && side_label(s).is_none());
-    if !free {
-        return none();
-    }
-    let meter = select::<ThreadModel, Option<Meter>, _>(cx, |thread| {
-        let slots = thread.screen_slots();
-        let usage = &slots.status;
-        let used = usage.tokens.blended_total();
-        (!chat_facts::usage_pending(slots)).then_some(match usage.context {
-            Some(context) => Meter::Left(context.percent_left),
-            None if usage.received && used > 0 => Meter::Used(used),
-            None => Meter::Unknown,
-        })
-    });
-    let Some(meter) = meter else { return none() };
-    let own = strings::of(cx);
-    let text = match meter {
-        Meter::Left(percent) => own.left(percent),
-        Meter::Used(used) => own.used(&format_tokens_compact(used)),
-        Meter::Unknown => own.context_unknown.to_owned(),
-    };
-    Adaptive::new([plain(text, Tokens::of(cx).dim())])
-        .end()
-        .keep(50)
-        .lower()
-        .inset(1)
-        .into()
-}
-
-pub(super) fn warnings_view(cx: &mut Cx<'_>, draft_empty: bool) -> AnyWidget {
-    let count = select::<ScreenStates, usize, _>(cx, |states| states.dialogs.retained.len());
-    if count == 0 || !(draft_empty || !is_running(cx)) {
-        return none();
-    }
-    let (own, tokens) = (strings::of(cx), Tokens::of(cx));
-    let (dim, accent) = (tokens.dim(), tokens.warning());
-    let badge = || Span::styled(own.warning_badge, dim.clone());
-    let join = || Span::styled(SEPARATOR, dim.clone());
-    let number = || Span::styled(count.to_string(), accent.clone());
-    let full: AnyWidget = Row::new()
-        .main_axis_size(MainAxisSize::Min)
-        .child(PressF2(
-            Text::rich_line(vec![
-                badge(),
-                Span::styled(own.warnings(count), accent.clone()),
-                join(),
-            ])
-            .into(),
-        ))
-        .child(key_hint(
-            (own.warning_key, own.warning_view.trim_start()),
-            &tokens,
-        ))
-        .into();
-    let f2_label = own.warning_key;
-    let compact: AnyWidget = Row::new()
-        .main_axis_size(MainAxisSize::Min)
-        .child(PressF2(
-            Text::rich_line(vec![badge(), number(), join()]).into(),
-        ))
-        .child(
-            KeyHintsBar::from_pairs([("f2", "")])
-                .show_unhinted(true)
-                .key_label(move |_| f2_label.to_owned())
-                .key_style(tokens.bold())
-                .pressable(true),
-        )
-        .into();
-    let bare: AnyWidget = PressF2(Text::rich_line(vec![badge(), number()]).into()).into();
-    Adaptive::new([full, compact, bare])
-        .end()
-        .keep(60)
-        .steps([3, 7])
-        .lower()
-        .into()
-}
-
-// ---- self-selecting leaf widgets (take only Rc<ThreadUi> or zero args) ----
-
 macro_rules! ui_leaf {
     ($name:ident) => {
         #[derive(Clone)]
@@ -297,16 +89,32 @@ macro_rules! ui_leaf {
 ui_leaf!(Agents);
 impl StatelessWidget for Agents {
     fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
-        watch_draft(cx);
         let ui = self.0.clone();
-        ListenableBuilder::new(ui.composer.listenable(), move |cx, _| {
+        let listenable = compat::draft_listenable(cx, &ui);
+        ListenableBuilder::new(listenable, move |cx, _| {
             let empty = !ui.draft.shell() && ui.composer.text().is_empty();
             let startup = Provider::<SessionSlice>::maybe_of(cx, false).is_some()
                 && select::<SessionSlice, bool, _>(cx, |s| s.status == Session::Starting);
             let allowed = empty
                 && !startup
                 && composer_vim::agents_key_available(&ui.draft, &crate::keymap::keymap(cx));
-            agents_view(cx, allowed)
+            if !allowed || !select::<ScreenStates, bool, _>(cx, |s| s.chat.facts.agents_navigation)
+            {
+                return none();
+            }
+            let pages = l10n::of(cx).pages;
+            Adaptive::new(
+                [key_hint(
+                    (pages.key_agents, pages.hint_agents),
+                    &Tokens::of(cx),
+                )],
+                Give {
+                    keep: 20,
+                    steps: &[8],
+                    ..Give::default()
+                },
+            )
+            .into()
         })
         .into()
     }
@@ -315,10 +123,25 @@ impl StatelessWidget for Agents {
 ui_leaf!(Shortcuts);
 impl StatelessWidget for Shortcuts {
     fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
-        watch_draft(cx);
         let ui = self.0.clone();
-        ListenableBuilder::new(ui.composer.listenable(), move |cx, _| {
-            shortcuts_view(cx, !ui.draft.shell() && ui.composer.text().is_empty())
+        let listenable = compat::draft_listenable(cx, &ui);
+        ListenableBuilder::new(listenable, move |cx, _| {
+            if ui.draft.shell() || !ui.composer.text().is_empty() {
+                return none();
+            }
+            let pages = l10n::of(cx).pages;
+            Adaptive::new(
+                [key_hint(
+                    (pages.key_shortcuts, pages.hint_shortcuts),
+                    &Tokens::of(cx),
+                )],
+                Give {
+                    keep: 10,
+                    steps: &[1],
+                    ..Give::default()
+                },
+            )
+            .into()
         })
         .into()
     }
@@ -327,10 +150,27 @@ impl StatelessWidget for Shortcuts {
 ui_leaf!(Queue);
 impl StatelessWidget for Queue {
     fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
-        watch_draft(cx);
         let ui = self.0.clone();
-        ListenableBuilder::new(ui.composer.listenable(), move |cx, _| {
-            queue_view(cx, !ui.draft.shell() && !ui.composer.text().is_empty())
+        let listenable = compat::draft_listenable(cx, &ui);
+        ListenableBuilder::new(listenable, move |cx, _| {
+            if ui.draft.shell() || ui.composer.text().is_empty() || !is_running(cx) {
+                return none();
+            }
+            let (tokens, own) = (Tokens::of(cx), strings::of(cx));
+            Adaptive::new(
+                [
+                    key_hint((own.queue_key, own.queue_long.trim_start()), &tokens),
+                    key_hint((own.queue_key, own.queue_short.trim_start()), &tokens),
+                ],
+                Give {
+                    keep: 130,
+                    steps: &[6],
+                    line: 1,
+                    essential: true,
+                    ..Give::default()
+                },
+            )
+            .into()
         })
         .into()
     }
@@ -339,38 +179,176 @@ impl StatelessWidget for Queue {
 ui_leaf!(Shell);
 impl StatelessWidget for Shell {
     fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
-        watch_draft(cx);
-        shell_view(cx, self.0.draft.shell())
+        let ui = self.0.clone();
+        let listenable = compat::draft_listenable(cx, &ui);
+        ListenableBuilder::new(listenable, move |cx, _| {
+            if !ui.draft.shell() {
+                return none();
+            }
+            Adaptive::new(
+                [plain(
+                    composer_strings::of(cx).shell_mode,
+                    Tokens::of(cx).shell(),
+                )],
+                Give {
+                    end: true,
+                    keep: 110,
+                    essential: true,
+                    ..Give::default()
+                },
+            )
+            .into()
+        })
+        .into()
     }
 }
 
 ui_leaf!(Vim);
 impl StatelessWidget for Vim {
     fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
-        watch_draft(cx);
-        let mode = self
-            .0
-            .draft
-            .with_vim(|vim| vim.is_enabled().then(|| vim.mode()));
-        vim_view(cx, mode)
+        let ui = self.0.clone();
+        let listenable = compat::draft_listenable(cx, &ui);
+        ListenableBuilder::new(listenable, move |cx, _| {
+            let Some(mode) = ui
+                .draft
+                .with_vim(|vim| vim.is_enabled().then(|| vim.mode()))
+            else {
+                return none();
+            };
+            let (own, tokens) = (strings::of(cx), Tokens::of(cx));
+            let (text, style) = match mode {
+                VimMode::Normal => (own.vim_normal, tokens.accent()),
+                VimMode::Insert => (own.vim_insert, tokens.success()),
+                VimMode::Replace => (own.vim_replace, tokens.info()),
+            };
+            Adaptive::new(
+                [plain(text, style)],
+                Give {
+                    end: true,
+                    keep: 100,
+                    essential: true,
+                    ..Give::default()
+                },
+            )
+            .into()
+        })
+        .into()
     }
+}
+
+#[derive(Clone, PartialEq)]
+enum Meter {
+    Left(i64),
+    Used(i64),
+    Unknown,
 }
 
 ui_leaf!(Context);
 impl StatelessWidget for Context {
     fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
-        watch_draft(cx);
-        context_view(cx, self.0.draft.shell())
+        let ui = self.0.clone();
+        let listenable = compat::draft_listenable(cx, &ui);
+        ListenableBuilder::new(listenable, move |cx, _| {
+            let free = !ui.draft.shell()
+                && select::<ScreenStates, bool, _>(cx, |s| {
+                    status_line_off(s) && side_label(s).is_none()
+                });
+            if !free {
+                return none();
+            }
+            let meter = select::<ThreadModel, Option<Meter>, _>(cx, |thread| {
+                let slots = thread.screen_slots();
+                let usage = &slots.status;
+                let used = usage.tokens.blended_total();
+                (!chat_facts::usage_pending(slots)).then_some(match usage.context {
+                    Some(context) => Meter::Left(context.percent_left),
+                    None if usage.received && used > 0 => Meter::Used(used),
+                    None => Meter::Unknown,
+                })
+            });
+            let Some(meter) = meter else { return none() };
+            let own = strings::of(cx);
+            let text = match meter {
+                Meter::Left(percent) => own.left(percent),
+                Meter::Used(used) => own.used(&format_tokens_compact(used)),
+                Meter::Unknown => own.context_unknown.to_owned(),
+            };
+            Adaptive::new(
+                [plain(text, Tokens::of(cx).dim())],
+                Give {
+                    end: true,
+                    keep: 50,
+                    line: 1,
+                    inset: 1,
+                    ..Give::default()
+                },
+            )
+            .into()
+        })
+        .into()
     }
 }
 
 ui_leaf!(Warnings);
 impl StatelessWidget for Warnings {
     fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
-        watch_draft(cx);
         let ui = self.0.clone();
-        ListenableBuilder::new(ui.composer.listenable(), move |cx, _| {
-            warnings_view(cx, !ui.draft.shell() && ui.composer.text().is_empty())
+        let listenable = compat::draft_listenable(cx, &ui);
+        ListenableBuilder::new(listenable, move |cx, _| {
+            let count =
+                select::<ScreenStates, usize, _>(cx, |states| states.dialogs.retained.len());
+            let draft_empty = !ui.draft.shell() && ui.composer.text().is_empty();
+            if count == 0 || !(draft_empty || !is_running(cx)) {
+                return none();
+            }
+            let (own, tokens) = (strings::of(cx), Tokens::of(cx));
+            let (dim, accent) = (tokens.dim(), tokens.warning());
+            let badge = own.warning_badge.trim_end();
+            let f2_label = own.warning_key;
+            let bare: AnyWidget = KeyHintsBar::from_pairs([("f2", count.to_string())])
+                .key_label(move |_| badge.to_owned())
+                .key_style(dim.clone())
+                .hint_style(accent.clone())
+                .pressable(true)
+                .into();
+            let full: AnyWidget = Row::new()
+                .main_axis_size(MainAxisSize::Min)
+                .child(
+                    KeyHintsBar::from_pairs([("f2", own.warnings(count))])
+                        .key_label(move |_| badge.to_owned())
+                        .key_style(dim.clone())
+                        .hint_style(accent)
+                        .pressable(true),
+                )
+                .child(Text::rich_line(vec![Span::styled(SEPARATOR, dim.clone())]))
+                .child(key_hint(
+                    (own.warning_key, own.warning_view.trim_start()),
+                    &tokens,
+                ))
+                .into();
+            let compact: AnyWidget = Row::new()
+                .main_axis_size(MainAxisSize::Min)
+                .child(bare.clone())
+                .child(Text::rich_line(vec![Span::styled(SEPARATOR, dim)]))
+                .child(
+                    KeyHintsBar::from_pairs([("f2", "")])
+                        .show_unhinted(true)
+                        .key_label(move |_| f2_label.to_owned())
+                        .key_style(tokens.bold())
+                        .pressable(true),
+                )
+                .into();
+            Adaptive::new(
+                [full, compact, bare],
+                Give {
+                    end: true,
+                    keep: 60,
+                    steps: &[3, 7],
+                    line: 1,
+                    ..Give::default()
+                },
+            )
+            .into()
         })
         .into()
     }
@@ -417,13 +395,20 @@ impl StatelessWidget for Side {
                 None => spans.push(Span::styled(part.to_owned(), tokens.accent())),
             }
         }
-        let side = Adaptive::new([Text::rich_line(spans).into()]);
-        if active {
-            side.keep(120).lower().essential()
+        let give = if active {
+            Give {
+                keep: 120,
+                line: 1,
+                essential: true,
+                ..Give::default()
+            }
         } else {
-            side.keep(40)
-        }
-        .into()
+            Give {
+                keep: 40,
+                ..Give::default()
+            }
+        };
+        Adaptive::new([Text::rich_line(spans).into()], give).into()
     }
 }
 
@@ -440,11 +425,16 @@ impl StatelessWidget for AgentName {
                 .flatten()
         });
         let Some(label) = label else { return none() };
-        Adaptive::new([plain(label, Tokens::of(cx).dim())])
-            .end()
-            .keep(30)
-            .lower()
-            .into()
+        Adaptive::new(
+            [plain(label, Tokens::of(cx).dim())],
+            Give {
+                end: true,
+                keep: 30,
+                line: 1,
+                ..Give::default()
+            },
+        )
+        .into()
     }
 }
 
@@ -468,12 +458,17 @@ impl StatelessWidget for Plan {
                 Span::styled(own.plan_cycle_close, tokens.dim()),
             ]);
         }
-        Adaptive::new([Text::rich_line(full).into(), Text::rich_line(bare()).into()])
-            .end()
-            .keep(90)
-            .steps([2])
-            .essential()
-            .into()
+        Adaptive::new(
+            [Text::rich_line(full).into(), Text::rich_line(bare()).into()],
+            Give {
+                end: true,
+                keep: 90,
+                steps: &[2],
+                essential: true,
+                ..Give::default()
+            },
+        )
+        .into()
     }
 }
 
@@ -492,11 +487,16 @@ impl StatelessWidget for Goal {
             chat_facts::goal_indicator(thread, now)
         });
         let Some(goal) = goal else { return none() };
-        Adaptive::new([plain(strings::of(cx).goal(&goal), Tokens::of(cx).accent())])
-            .end()
-            .keep(80)
-            .lower()
-            .into()
+        Adaptive::new(
+            [plain(strings::of(cx).goal(&goal), Tokens::of(cx).accent())],
+            Give {
+                end: true,
+                keep: 80,
+                line: 1,
+                ..Give::default()
+            },
+        )
+        .into()
     }
 }
 
@@ -513,14 +513,19 @@ impl StatelessWidget for Ide {
             return none();
         }
         let (own, tokens) = (strings::of(cx), Tokens::of(cx));
-        Adaptive::new([
-            plain(own.ide_context, tokens.info()),
-            plain(own.ide_short, tokens.info()),
-        ])
-        .end()
-        .keep(70)
-        .steps([4])
-        .lower()
+        Adaptive::new(
+            [
+                plain(own.ide_context, tokens.info()),
+                plain(own.ide_short, tokens.info()),
+            ],
+            Give {
+                end: true,
+                keep: 70,
+                steps: &[4],
+                line: 1,
+                ..Give::default()
+            },
+        )
         .into()
     }
 }
@@ -555,11 +560,16 @@ impl StatelessWidget for Voice {
             }
             forms.insert(0, Text::rich_line(controls).into());
         }
-        Adaptive::new(forms)
-            .end()
-            .keep(75)
-            .steps([5])
-            .lower()
-            .into()
+        Adaptive::new(
+            forms,
+            Give {
+                end: true,
+                keep: 75,
+                steps: &[5],
+                line: 1,
+                ..Give::default()
+            },
+        )
+        .into()
     }
 }
