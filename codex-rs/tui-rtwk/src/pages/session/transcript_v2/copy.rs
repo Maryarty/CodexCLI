@@ -3,8 +3,8 @@
 
 use std::rc::Rc;
 
-use rtwk::foundation::ValueNotifier;
 use rtwk::focus::KeyPress;
+use rtwk::foundation::ValueNotifier;
 
 #[derive(Clone)]
 pub struct CopyController {

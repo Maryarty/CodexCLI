@@ -10,8 +10,8 @@
 //! to the widgets that own what they act on.
 
 use rtwk::focus::{AnyIntent, Intent, KeyCombo, KeyPress, Shortcuts};
-use rtwk::{AnyWidget, Cx};
 use rtwk::provider::{read, select};
+use rtwk::{AnyWidget, Cx};
 
 use codex_tui_core::commands::VoiceControl;
 use codex_tui_core::features::FeatureStates;

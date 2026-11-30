@@ -23,11 +23,12 @@
 //!   layers (a sibling of the transcript) and the page's actions read the same controllers. They do
 //!   not survive a thread switch (the page is keyed by the thread's controllers), so not ThreadUi.
 //! - Exactly one mode at a time: `TranscriptModes::mode` (a `ValueNotifier<Mode>`).
-//! - Fold open/closed: one `ExpansionController` per fold, kept by `rows::Folds` in `TranscriptModes`
-//!   (F4 walks them).
+//! - What is open (a fold, a cell's disclosure): the `OpenSet` in `TranscriptModes`, the truth; a
+//!   tile's own controller follows it and a tap writes it (F4 and Find write it too).
 //!
 //! ## Files and budgets (each over ~300 lines must say why here)
-//! - view.rs ~250, rows.rs ~200, find.rs ~150, select.rs ~200, copy.rs ~200, activity.rs ~120,
+//! - view.rs ~200, plan.rs ~370 (the fold plan is UI, ADR-013), rows.rs ~250, fold_tile.rs ~150,
+//!   calls.rs ~140, find.rs ~150, select.rs ~200, copy.rs ~200, activity.rs ~120,
 //!   prompt_header.rs ~120, footers.rs ~200. Total ~1.5k. Cell painting stays in cells/.
 //! - Core (domain, with core tests): the Markdown copy serializer (selection → balanced Markdown).
 //!   The fold plan goes to core only if it is thread data (grouping of turn items) — it is: core.
@@ -43,10 +44,13 @@
 #![allow(dead_code, unused_variables)] // design gate: bodies come with the fill; removed then
 
 pub mod activity;
+pub mod calls;
 pub mod copy;
 pub mod find;
+pub mod fold_tile;
 pub mod footers;
 pub mod modes;
+pub mod plan;
 pub mod prompt_header;
 pub mod rows;
 pub mod select;

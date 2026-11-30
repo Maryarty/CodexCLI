@@ -3,8 +3,8 @@
 
 use std::rc::Rc;
 
-use rtwk::foundation::ValueNotifier;
 use rtwk::focus::KeyPress;
+use rtwk::foundation::ValueNotifier;
 
 /// Where the caret is: a row and a byte in its text.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

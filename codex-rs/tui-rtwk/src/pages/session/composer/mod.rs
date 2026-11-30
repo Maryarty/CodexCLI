@@ -760,8 +760,7 @@ fn drawn(cx: &mut Cx<'_, ComposerState>) -> Drawn {
     let model =
         select::<ThreadModel, Option<String>, _>(cx, |t| t.screen_slots().chat.model.clone());
     let tui = read::<TuiSettings, _>(cx);
-    let daybreak =
-        select::<ThreadModel, popup::Thread, _>(cx, move |t| popup::Thread::of(t, &tui));
+    let daybreak = select::<ThreadModel, popup::Thread, _>(cx, move |t| popup::Thread::of(t, &tui));
     select::<ScreenStates, Drawn, _>(cx, move |states| Drawn {
         popovers: Rc::new(states.popovers.clone()),
         slash: popup::slash(states, model.as_deref(), &daybreak),

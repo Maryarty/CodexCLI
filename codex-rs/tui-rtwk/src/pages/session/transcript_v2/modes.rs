@@ -24,6 +24,28 @@ pub enum Mode {
     Activity,
 }
 
+/// What is open in the list: a fold of the rows (turn details, a run of tool calls) or the
+/// disclosure of one cell. Two kinds, so a fold headed by a call and the call's own cell stay
+/// apart.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Opened {
+    Fold(ItemKey),
+    Cell(ItemKey),
+}
+
+/// The open set: the truth of every disclosure of the list. A tile follows it (a rebuild reads
+/// it), a tap on a tile writes it, F4 and Find write it too.
+pub type OpenSet = Rc<ValueNotifier<HashSet<Opened>>>;
+
+/// Opens what is closed and closes what is open.
+pub fn toggle(open: &OpenSet, what: Opened) {
+    let mut set = open.value();
+    if !set.remove(&what) {
+        set.insert(what);
+    }
+    open.set_value(set);
+}
+
 /// The controllers of the transcript's modes; clones share them.
 #[derive(Clone)]
 pub struct TranscriptModes {
@@ -33,8 +55,8 @@ pub struct TranscriptModes {
     pub select: SelectController,
     pub copy: CopyController,
     pub activity: ActivityController,
-    /// The turns whose fold is open (`rows::FoldTile` follows it both ways, F4 walks it).
-    pub open: Rc<ValueNotifier<HashSet<ItemKey>>>,
+    /// What is open in the list.
+    pub open: OpenSet,
 }
 
 impl PartialEq for TranscriptModes {

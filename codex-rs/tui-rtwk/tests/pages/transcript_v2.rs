@@ -2,6 +2,7 @@
 //! `transcript_v2::Transcript` mounted alone over a thread the fake backend filled: the rows it
 //! plans, in the order the reader has them (oldest at the top, the newest at the bottom), a
 //! streamed answer, and a completed turn's work folded behind its prompt.
+#![allow(clippy::expect_used)]
 
 use std::cell::Cell;
 
@@ -11,7 +12,8 @@ use rtwk::provider::{MultiProvider, Provider};
 
 use codex_tui_core::app::AppEv;
 use codex_tui_core::fixtures::builders::{
-    agent_completed, agent_delta, turn_completed, turn_started, user_item,
+    agent_completed, agent_delta, command_completed, reasoning_completed, turn_completed,
+    turn_started, user_item,
 };
 use codex_tui_rtwk::app::UiApp;
 use codex_tui_rtwk::app::run::{localized, root};
@@ -25,6 +27,7 @@ use crate::common::{Harness, ms, start_driven};
 thread_local! {
     static MODES: TranscriptModes = TranscriptModes::new();
     static FOLD: Cell<bool> = const { Cell::new(false) };
+    static DETAILED: Cell<bool> = const { Cell::new(false) };
 }
 
 /// The harness app's home is the transcript of the active thread and nothing else (the providers
@@ -44,12 +47,18 @@ fn view(app: &UiApp, _: &mut ViewCx<'_, '_, UiApp>) -> AnyWidget {
             ui,
             inline_draft: false,
             blossom: false,
+            detailed: DETAILED.with(Cell::get),
         }))
         .into()
 }
 
 fn mounted(fold: bool, width: u16, height: u16) -> Harness {
+    mounted_as(fold, false, width, height)
+}
+
+fn mounted_as(fold: bool, detailed: bool, width: u16, height: u16) -> Harness {
     FOLD.with(|f| f.set(fold));
+    DETAILED.with(|d| d.set(detailed));
     let mut h = start_driven(false, width, height);
     h.wait_idle();
     // the app stays and only its view is this file's, as `kit/view.rs` does it
@@ -177,4 +186,103 @@ fn a_completed_turn_folds_its_work_behind_its_prompt() {
     h.advance(200);
     let open = h.t.screen();
     assert!(open.contains("Intermediate progress"), "{open}");
+}
+
+/// What the list's `item_text` says, as a select-all sees it: the text of the row as it is now,
+/// not as it was when the list was built.
+fn selected_text(h: &mut Harness) -> String {
+    MODES.with(|m| m.area.select_all());
+    h.advance(50);
+    MODES.with(|m| m.area.text())
+}
+
+#[test]
+fn the_selectable_text_follows_a_streaming_answer() {
+    let mut h = mounted(false, 60, 24);
+    h.inject([
+        AppEv::Backend(turn_started(FAKE_THREAD, "live")),
+        AppEv::Backend(user_item(FAKE_THREAD, "live", "prompt", "stream it")),
+        AppEv::Backend(agent_delta(FAKE_THREAD, "live", "answer", "alpha")),
+    ]);
+    h.advance(100);
+    let first = selected_text(&mut h);
+    assert!(first.contains("alpha"), "{first:?}");
+    h.inject([AppEv::Backend(agent_delta(
+        FAKE_THREAD,
+        "live",
+        "answer",
+        " beta",
+    ))]);
+    h.advance(100);
+    let second = selected_text(&mut h);
+    assert!(second.contains("alpha beta"), "{second:?}");
+}
+
+/// A turn that is still running: two commands, no answer yet.
+fn running_commands(h: &mut Harness) {
+    let mut events = vec![
+        AppEv::Backend(turn_started(FAKE_THREAD, "run")),
+        AppEv::Backend(user_item(FAKE_THREAD, "run", "prompt", "do it")),
+    ];
+    for (item, command) in [("c1", "make build"), ("c2", "make test")] {
+        let done = command_completed(FAKE_THREAD, "run", item, command, "ok", 0);
+        events.push(AppEv::Backend(done.expect("a command")));
+    }
+    h.inject(events);
+    h.advance(100);
+}
+
+#[test]
+fn a_run_of_commands_is_one_summary_row_that_opens_on_a_tap() {
+    let mut h = mounted(true, 60, 24);
+    running_commands(&mut h);
+    let screen = h.t.screen();
+    assert!(screen.contains("Ran 2 commands"), "{screen}");
+    assert!(!screen.contains("make build"), "{screen}");
+    let row = row_of(&screen, "Ran 2 commands");
+    let column = screen.lines().nth(row).unwrap().find("Ran").unwrap();
+    h.t.click(u16::try_from(column).unwrap(), u16::try_from(row).unwrap());
+    h.advance(200);
+    let open = h.t.screen();
+    assert!(open.contains("make build"), "{open}");
+    assert!(open.contains("make test"), "{open}");
+    // the summary and the open set agree: the rows stay open while the thread streams on
+    h.inject([AppEv::Backend(agent_delta(
+        FAKE_THREAD,
+        "run",
+        "answer",
+        "done\n",
+    ))]);
+    h.advance(100);
+    assert!(h.t.screen().contains("make build"), "{}", h.t.screen());
+}
+
+#[test]
+fn without_the_setting_the_commands_are_their_own_rows() {
+    let mut h = mounted(false, 60, 24);
+    running_commands(&mut h);
+    let screen = h.t.screen();
+    assert!(!screen.contains("Ran 2 commands"), "{screen}");
+    assert!(screen.contains("make build"), "{screen}");
+}
+
+#[test]
+fn the_reasoning_summary_shows_only_in_the_detailed_transcript() {
+    for (detailed, shown) in [(false, false), (true, true)] {
+        let mut h = mounted_as(false, detailed, 60, 24);
+        h.inject([
+            AppEv::Backend(turn_started(FAKE_THREAD, "one")),
+            AppEv::Backend(user_item(FAKE_THREAD, "one", "prompt", "think")),
+            AppEv::Backend(
+                reasoning_completed(FAKE_THREAD, "one", "r", "weighing the options")
+                    .expect("a reasoning item"),
+            ),
+            AppEv::Backend(agent_completed(FAKE_THREAD, "one", "answer", "decided")),
+            AppEv::Backend(turn_completed(FAKE_THREAD, "one")),
+        ]);
+        h.advance(100);
+        let screen = h.t.screen();
+        assert!(screen.contains("decided"), "{screen}");
+        assert_eq!(screen.contains("weighing the options"), shown, "{screen}");
+    }
 }

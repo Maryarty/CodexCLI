@@ -202,7 +202,11 @@ impl State for SlashOptionsState {
         let body = LayoutBuilder::new(move |cx, constraints| {
             let width = usize::try_from(constraints.max_width.max(0)).unwrap_or(0);
             // in the column of the pane the popup leaves the status row under the draft its place
-            let kept = if max_rows_cap.is_none() { STATUS_ROWS } else { 0 };
+            let kept = if max_rows_cap.is_none() {
+                STATUS_ROWS
+            } else {
+                0
+            };
             let avail_rows = usize::try_from((constraints.max_height - kept).max(0))
                 .unwrap_or(MAX_POPUP_ROWS)
                 .min(max_rows_cap.unwrap_or(usize::MAX));

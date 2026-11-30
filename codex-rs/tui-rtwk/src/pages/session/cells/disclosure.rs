@@ -10,6 +10,8 @@
 //! the cell, as F4 does). The cell's own flag stays for a cell outside a tile (the sheets, the
 //! tests).
 
+use std::rc::Rc;
+
 use rtwk::controls::Pressable;
 use rtwk::foundation::ListenableBuilder;
 use rtwk::gestures::{ExcludeSelection, PointerEvent};
@@ -25,14 +27,43 @@ use codex_tui_core::threads::ItemKey;
 use crate::app::theme::Tokens;
 use crate::pages::session::transcript::activity_focus::Activity;
 
-/// What a row tells the disclosing cell in it: which item it is, whether the thread has it open
-/// and has the focus on it, and the controller that opens and closes it.
-#[derive(Clone, PartialEq)]
+/// What a row tells the disclosing cell in it: which item it is, whether it is open and in
+/// focus, and what a tap on its control does (the owner of the answer decides).
+#[derive(Clone)]
 pub struct Tile {
     key: ItemKey,
     open: bool,
     focused: bool,
-    activity: Activity,
+    toggle: Rc<dyn Fn()>,
+    /// The cell says it has a control (the old transcript's F4 list; the new one reads its plan).
+    seen: Option<Rc<dyn Fn()>>,
+}
+
+impl PartialEq for Tile {
+    /// The callbacks of one owner do the same: only what the cell reads decides.
+    fn eq(&self, other: &Tile) -> bool {
+        self.key == other.key && self.open == other.open && self.focused == other.focused
+    }
+}
+
+/// `cell` as the disclosing cell of the item `key`, `open` or not: its control calls `toggle`, and
+/// the owner builds the row again with the new answer.
+pub fn tile_with(
+    key: ItemKey,
+    open: bool,
+    focused: bool,
+    toggle: Rc<dyn Fn()>,
+    cell: AnyWidget,
+) -> AnyWidget {
+    Provider::value(Tile {
+        key,
+        open,
+        focused,
+        toggle,
+        seen: None,
+    })
+    .child(cell)
+    .into()
 }
 
 /// `cell` as the disclosing cell of the item `key`: it builds again when the thread's controller
@@ -40,11 +71,14 @@ pub struct Tile {
 pub fn tile(activity: &Activity, key: ItemKey, cell: AnyWidget) -> AnyWidget {
     let activity = activity.clone();
     ListenableBuilder::new(activity.listenable(), move |_, _| {
+        let (toggled, noted, id) = (activity.clone(), activity.clone(), key.clone());
+        let toggle_key = key.clone();
         Provider::value(Tile {
             key: key.clone(),
             open: activity.disclosed().is_open(&key),
             focused: activity.is_focused(std::slice::from_ref(&key)),
-            activity: activity.clone(),
+            toggle: Rc::new(move || toggled.toggle_cell(&toggle_key)),
+            seen: Some(Rc::new(move || noted.disclosed().note(&id))),
         })
         .child(cell.clone())
         .into()
@@ -79,7 +113,9 @@ pub fn disclosing<S: State<Msg = bool>>(
     // under a tile the control opens and closes the cell through the thread's controller, as a
     // key does; the cell reads the answer back with `expanded`
     let control = if let Some(tile) = Provider::<Tile>::maybe_of(cx, false) {
-        tile.activity.disclosed().note(&tile.key);
+        if let Some(seen) = &tile.seen {
+            seen();
+        }
         // in focus the control is the accent, bold and no longer dim
         let style = if tile.focused {
             Tokens::of(cx).accent().attrs(Attrs::BOLD)
@@ -91,7 +127,7 @@ pub fn disclosing<S: State<Msg = bool>>(
         // transcript's own (`activity_focus`), whose Enter toggles it
         Pressable::new(move |_, _| row.clone())
             .can_request_focus(false)
-            .on_tap(cx.callback(move |_, _: PointerEvent| tile.activity.toggle_cell(&tile.key)))
+            .on_tap(cx.callback(move |_, _: PointerEvent| (tile.toggle)()))
     } else {
         let row = control(label.into(), style);
         let toggle = cx.send(!expanded);

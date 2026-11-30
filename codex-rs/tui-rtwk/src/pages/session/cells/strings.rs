@@ -127,6 +127,10 @@ pub struct Strings {
     /// What a failed call adds to its last line.
     pub explore_exit: &'static str,
     pub explore_command_exit: &'static str,
+    /// The words a folded run of calls names a call by (oracle `ExecCell::tool_call_labels`).
+    pub reading: &'static str,
+    pub listing_files_in: &'static str,
+    pub listed_files_in: &'static str,
     /// What the header adds when calls failed.
     pub nonzero_exit: &'static str,
     pub nonzero_exits: &'static str,
@@ -413,6 +417,9 @@ pub const EN: Strings = Strings {
     explore_names_separator: ", ",
     explore_exit: " (exit {})",
     explore_command_exit: " (command exit {})",
+    reading: "Reading",
+    listing_files_in: "Listing files in",
+    listed_files_in: "Listed files in",
     nonzero_exit: " \u{b7} {} nonzero exit",
     nonzero_exits: " \u{b7} {} nonzero exits",
     tool_no_output: "(no output)",
