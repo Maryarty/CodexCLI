@@ -360,6 +360,21 @@ pub fn pressed_fixed(id: ActionId, key: &KeyPress) -> bool {
     fixed::bindings_of(id).is_some_and(|keys| keys.iter().any(|binding| holds(binding, key)))
 }
 
+/// Every key that copies what is selected: Ctrl+C, Kitty's Super+C (Cmd+C), Windows Terminal's
+/// Ctrl+Shift+C and Ctrl+Insert (`text_selection::is_copy_key`).
+pub const COPY_KEYS: &[&str] = &["ctrl+c", "super+c", "ctrl+shift+c", "ctrl+insert"];
+
+/// What the first row of `table` that names `key` stands for: the keys a mode hardwires, spelled
+/// as in a keymap file.
+pub fn meaning<T: Copy>(table: &[(&[&str], T)], key: &KeyPress) -> Option<T> {
+    table.iter().find_map(|(names, what)| {
+        names
+            .iter()
+            .any(|name| KeyCombo::parse(name).is_ok_and(|combo| combo.accepts_press(key)))
+            .then_some(*what)
+    })
+}
+
 /// The presses of every key of a hardwired action, in the table's order (a prompt that gives each
 /// key of a set its own answer: the number keys, the `y` beside `1`).
 pub fn fixed_presses(id: ActionId) -> Vec<KeyPress> {

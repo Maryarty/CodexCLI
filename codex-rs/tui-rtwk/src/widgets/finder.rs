@@ -20,7 +20,7 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use rtwk::editing::{TextBuffer, TextEditingController, TextSelection as Caret};
-use rtwk::focus::{FocusNode, KeyCombo, KeyPress};
+use rtwk::focus::{FocusNode, KeyPress};
 use rtwk::foundation::ValueNotifier;
 
 use super::thread_ui::{Follow, TextSelection};
@@ -987,31 +987,23 @@ pub enum Key {
     Newer,
 }
 
-const CHORDS: [(&str, Key); 4] = [
-    ("enter", Key::Accept),
-    ("ctrl+c", Key::Cancel),
-    ("ctrl+p", Key::Older),
-    ("ctrl+n", Key::Newer),
-];
-
 /// What `key` does to a Find in `mode`, if it does anything.
 pub fn key(mode: Mode, key: &KeyPress) -> Option<Key> {
-    if mode == Mode::Closed {
-        return None;
-    }
-    if KeyCombo::parse("esc").is_ok_and(|combo| combo.accepts_press(key)) {
-        return Some(if mode == Mode::Reading {
-            Key::Latest
-        } else {
-            Key::Cancel
-        });
-    }
-    CHORDS.iter().find_map(|(spec, step)| {
-        KeyCombo::parse(spec)
-            .ok()
-            .filter(|combo| combo.accepts_press(key))
-            .map(|_| *step)
-    })
+    let esc = match mode {
+        Mode::Closed => return None,
+        Mode::Reading => Key::Latest,
+        Mode::Editing => Key::Cancel,
+    };
+    crate::keymap::meaning(
+        &[
+            (&["esc"], esc),
+            (&["enter"], Key::Accept),
+            (&["ctrl+c"], Key::Cancel),
+            (&["ctrl+p"], Key::Older),
+            (&["ctrl+n"], Key::Newer),
+        ],
+        key,
+    )
 }
 
 impl Finder {

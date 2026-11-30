@@ -1,7 +1,7 @@
 //! Keyboard movement of an existing native mouse selection. Its active end lies between
 //! graphemes, unlike the inclusive caret of explicit Select mode.
 
-use rtwk::focus::{KeyCombo, KeyPress};
+use rtwk::focus::KeyPress;
 
 use codex_tui_core::threads::ItemKey;
 
@@ -44,19 +44,15 @@ pub(super) enum Range {
 
 /// What an arrow does to the active end.
 fn motion(key: &KeyPress) -> Option<Motion> {
-    [
-        (["left", "shift+left"], Motion::Left),
-        (["right", "shift+right"], Motion::Right),
-        (["up", "shift+up"], Motion::Rows(-1)),
-        (["down", "shift+down"], Motion::Rows(1)),
-    ]
-    .into_iter()
-    .find(|(specs, _)| {
-        specs
-            .iter()
-            .any(|spec| KeyCombo::parse(spec).is_ok_and(|combo| combo.accepts_press(key)))
-    })
-    .map(|(_, step)| step)
+    crate::keymap::meaning(
+        &[
+            (&["left", "shift+left"], Motion::Left),
+            (&["right", "shift+right"], Motion::Right),
+            (&["up", "shift+up"], Motion::Rows(-1)),
+            (&["down", "shift+down"], Motion::Rows(1)),
+        ],
+        key,
+    )
 }
 
 impl Select {

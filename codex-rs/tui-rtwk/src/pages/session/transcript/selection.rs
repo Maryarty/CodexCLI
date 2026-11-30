@@ -14,7 +14,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use rtwk::binding::InputListener;
-use rtwk::focus::{KeyCombo, KeyPress};
+use rtwk::focus::KeyPress;
 use rtwk::foundation::{Listenable, ListenableBuilder};
 use rtwk::gestures::{Listener, MouseTracker, PointerEvent, RenderExcludeSelection, SelectionArea};
 use rtwk::navigation::Route;
@@ -135,25 +135,16 @@ pub enum Key {
     Clear,
 }
 
-/// The chords of a selection (oracle `handle_selection_key`, `text_selection::is_copy_key`): Kitty
-/// reports Cmd+C as Super+C, and Windows Terminal forwards Ctrl+Insert for its copy action.
-const CHORDS: [(&str, Key); 6] = [
-    ("ctrl+c", Key::Copy),
-    ("super+c", Key::Copy),
-    ("ctrl+shift+c", Key::Copy),
-    ("ctrl+insert", Key::Copy),
-    ("enter", Key::CopyAndFollow),
-    ("esc", Key::Clear),
-];
-
-/// The selection's meaning of `key`, if it has one.
+/// The selection's meaning of `key`, if it has one (oracle `handle_selection_key`).
 pub(in crate::pages::session) fn key(key: &KeyPress) -> Option<Key> {
-    CHORDS.iter().find_map(|(spec, step)| {
-        KeyCombo::parse(spec)
-            .ok()
-            .filter(|combo| combo.accepts_press(key))
-            .map(|_| *step)
-    })
+    crate::keymap::meaning(
+        &[
+            (crate::keymap::COPY_KEYS, Key::Copy),
+            (&["enter"], Key::CopyAndFollow),
+            (&["esc"], Key::Clear),
+        ],
+        key,
+    )
 }
 
 pub(in crate::pages::session) enum Msg {

@@ -29,7 +29,7 @@ use std::cell::{Cell, RefCell};
 use std::ops::Range;
 use std::rc::Rc;
 
-use rtwk::focus::{KeyCombo, KeyPress};
+use rtwk::focus::KeyPress;
 use rtwk::foundation::ValueNotifier;
 use rtwk::gestures::{SelectionDecoration, SelectionPoint, SelectionTarget};
 use rtwk::render::{Pen, RenderId};
@@ -121,10 +121,8 @@ enum Motion {
 
 /// The mode's keys (the table of `handle_select_mode_key`).
 const KEYS: &[(&[&str], Do)] = &[
-    (
-        &["ctrl+c", "super+c", "ctrl+shift+c", "ctrl+insert", "y"],
-        Do::Copy,
-    ),
+    (crate::keymap::COPY_KEYS, Do::Copy),
+    (&["y"], Do::Copy),
     (&["enter"], Do::Enter),
     (&["esc"], Do::Esc),
     (&["q"], Do::Quit),
@@ -157,9 +155,7 @@ const KEYS: &[(&[&str], Do)] = &[
 
 /// What `key` does in select mode, if it does anything.
 fn what(key: &KeyPress) -> Option<Do> {
-    let accepts = |spec: &&str| KeyCombo::parse(spec).is_ok_and(|combo| combo.accepts_press(key));
-    KEYS.iter()
-        .find_map(|(specs, what)| specs.iter().any(accepts).then_some(*what))
+    crate::keymap::meaning(KEYS, key)
 }
 
 /// The state of select mode (drawn state: ADR-013).

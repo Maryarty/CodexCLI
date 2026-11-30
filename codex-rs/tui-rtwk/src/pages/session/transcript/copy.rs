@@ -17,7 +17,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use rtwk::Cx;
-use rtwk::focus::{KeyCombo, KeyPress};
+use rtwk::focus::KeyPress;
 use rtwk::foundation::ValueNotifier;
 use rtwk::gestures::{SelectionPoint, SelectionTarget};
 use rtwk::layout::{CellPainter, CustomPaint};
@@ -751,35 +751,20 @@ enum Do {
 
 /// The keys of the mode (`handle_copy_mode_key`): the vim pairs map onto the arrows; every other
 /// key is the mode's and does nothing, so no text reaches the composer.
-const KEYS: &[(&str, Do)] = &[
-    ("up", Do::Up),
-    ("k", Do::Up),
-    ("down", Do::Down),
-    ("j", Do::Down),
-    ("home", Do::Home),
-    ("g", Do::Home),
-    ("end", Do::End),
-    ("shift+g", Do::End),
-    ("G", Do::End),
-    ("esc", Do::Exit),
-    ("enter", Do::Copy),
-    ("ctrl+c", Do::Copy),
-    ("super+c", Do::Copy),
-    ("ctrl+shift+c", Do::Copy),
-    ("ctrl+insert", Do::Copy),
-    ("pageup", Do::Page(-1)),
-    ("pagedown", Do::Page(1)),
+const KEYS: &[(&[&str], Do)] = &[
+    (&["up", "k"], Do::Up),
+    (&["down", "j"], Do::Down),
+    (&["home", "g"], Do::Home),
+    (&["end", "shift+g", "G"], Do::End),
+    (&["esc"], Do::Exit),
+    (&["enter"], Do::Copy),
+    (crate::keymap::COPY_KEYS, Do::Copy),
+    (&["pageup"], Do::Page(-1)),
+    (&["pagedown"], Do::Page(1)),
 ];
 
 fn what(key: &KeyPress) -> Do {
-    KEYS.iter()
-        .find_map(|(spec, what)| {
-            KeyCombo::parse(spec)
-                .ok()
-                .filter(|combo| combo.accepts_press(key))
-                .map(|_| *what)
-        })
-        .unwrap_or(Do::Other)
+    crate::keymap::meaning(KEYS, key).unwrap_or(Do::Other)
 }
 
 /// What a copy of the target answers with where it is not what the area selects.
