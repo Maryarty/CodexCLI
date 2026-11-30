@@ -12,7 +12,8 @@ mod editors;
 use std::rc::Rc;
 
 use rtwk::Handler;
-use rtwk::focus::{Focus, FocusNode, KeyCombo, KeyEventResult, KeyPress};
+use rtwk::editing::{TextEditingController, TextField};
+use rtwk::focus::Focus;
 use rtwk::gestures::{GestureDetector, PointerEvent};
 use rtwk::layout::{
     BoxWidget, Column, CrossAxisAlignment, EdgeInsets, Expanded, MainAxisSize, Padding, Row,
@@ -25,14 +26,15 @@ use rtwk::text::{Text, TextWrap, segmenter_of};
 use rtwk::{AnyWidget, Cx, Rebuild, State, StatefulWidget, impl_widget};
 
 use codex_tui_core::features::FeatureStates;
+use codex_tui_core::keymap::Keymap;
 use codex_tui_core::features::settings::{
     ConfigPanel, Edit, Offer, PanelNotice, Section, SettingId, Value, Which,
 };
 
-use super::keys::{Keys, ListKey, is_interrupt, letter_of, list_key};
+use super::keys::{ListKey, before, bound, door, table};
 use super::strings::{self, Strings};
 use crate::app::theme::Tokens;
-use crate::keymap::{types_text, unmodified};
+use crate::keymap::keymap;
 use crate::widgets::dots::dots_end;
 use crate::widgets::session_list::{Move, target};
 use crate::widgets::tab_strip::Tabs;
@@ -45,12 +47,10 @@ pub struct ConfigSheet;
 
 /// Widget state: the group, the cursor and the search text, and the editor on top.
 pub struct ConfigState {
-    keys: Keys,
-    node: FocusNode,
     section: usize,
     cursor: usize,
     searching: bool,
-    query: String,
+    query: TextEditingController,
     /// The editor of a row that is up in place of the list.
     editor: Option<Editor>,
     /// The row of the editor's list the cursor is on.
@@ -64,38 +64,38 @@ pub enum Act {
     Accept,
     Close,
     Search,
-    Backspace,
-    Type(char),
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Msg {
     Act(Act),
+    /// The search text changed.
+    Query,
     /// A tap on a row (of the list or of the editor).
     Row(usize),
     Tab(usize),
 }
 
-fn act_of(keys: &codex_tui_core::keymap::Keymap, key: &KeyPress, searching: bool) -> Option<Act> {
-    if is_interrupt(key) {
-        return Some(Act::Close);
-    }
-    if KeyCombo::parse("backspace").is_ok_and(|combo| combo.accepts_press(key)) {
-        return Some(Act::Backspace);
-    }
-    if let Some(ch) = letter_of(key)
-        && types_text(key)
-        && (searching || (ch == '/' && unmodified(key)))
-    {
-        return Some(if searching { Act::Type(ch) } else { Act::Search });
-    }
-    match list_key(keys, key, searching)? {
-        ListKey::Move(mv) => Some(Act::Move(mv)),
-        ListKey::Left => Some(Act::Group(false)),
-        ListKey::Right => Some(Act::Group(true)),
-        ListKey::Accept => Some(Act::Accept),
-        ListKey::Cancel => Some(Act::Close),
-    }
+/// The keys of the sheet in each of its modes: Ctrl+C closes; the list keymap moves, opens and
+/// closes. The list also has `/` for the search, and left and right for the groups; the search
+/// line (`searching`) leaves what types to the field; an editor on top has only the moves.
+fn keys_of(keys: &Keymap, editing: bool, searching: bool) -> Vec<(String, Msg)> {
+    let own: &[(&str, Msg)] = if editing || searching {
+        &[("ctrl+c", Msg::Act(Act::Close))]
+    } else {
+        &[
+            ("ctrl+c", Msg::Act(Act::Close)),
+            ("/", Msg::Act(Act::Search)),
+        ]
+    };
+    table(keys, searching, own, |key| match key {
+        ListKey::Move(mv) => Some(Msg::Act(Act::Move(mv))),
+        ListKey::Left if !editing => Some(Msg::Act(Act::Group(false))),
+        ListKey::Right if !editing => Some(Msg::Act(Act::Group(true))),
+        ListKey::Left | ListKey::Right => None,
+        ListKey::Accept => Some(Msg::Act(Act::Accept)),
+        ListKey::Cancel => Some(Msg::Act(Act::Close)),
+    })
 }
 
 impl StatefulWidget for ConfigSheet {
@@ -103,12 +103,10 @@ impl StatefulWidget for ConfigSheet {
 
     fn create_state(&self) -> ConfigState {
         ConfigState {
-            keys: Keys::new(),
-            node: FocusNode::new(),
             section: 0,
             cursor: 0,
             searching: false,
-            query: String::new(),
+            query: TextEditingController::new(""),
             editor: None,
             pick: 0,
         }
@@ -128,7 +126,7 @@ fn offered(cx: &mut Cx<'_, ConfigState>) -> Option<ConfigPanel> {
 
 impl ConfigState {
     fn visible(&self, panel: &ConfigPanel) -> Vec<usize> {
-        panel.visible(Section::ALL[self.section], &self.query)
+        panel.visible(Section::ALL[self.section], &self.query.text())
     }
 
     /// The row Enter acts on: the model's request, or the dialog it opens.
@@ -177,7 +175,7 @@ impl ConfigState {
                     self.cursor = to;
                 }
             }
-            Act::Group(next) if self.query.is_empty() => {
+            Act::Group(next) if self.query.text().is_empty() => {
                 let count = Section::ALL.len();
                 self.section = (self.section + if next { 1 } else { count - 1 }) % count;
                 self.cursor = 0;
@@ -185,21 +183,13 @@ impl ConfigState {
             Act::Group(_) => {}
             Act::Accept => self.accept(panel, cx),
             // Esc clears the search first, then closes (`esc clear search/close`).
-            Act::Close if self.searching || !self.query.is_empty() => {
+            Act::Close if self.searching || !self.query.text().is_empty() => {
                 self.searching = false;
                 self.query.clear();
                 self.cursor = 0;
             }
             Act::Close => close_dialog::<_, ()>(cx, None),
             Act::Search => self.searching = true,
-            Act::Backspace => {
-                self.query.pop();
-                self.cursor = 0;
-            }
-            Act::Type(ch) => {
-                self.query.push(ch);
-                self.cursor = 0;
-            }
         }
     }
 }
@@ -208,33 +198,8 @@ impl State for ConfigState {
     type Widget = ConfigSheet;
     type Msg = Msg;
 
-    fn init_state(&mut self, _: &ConfigSheet, cx: &mut Cx<'_, Self>) {
-        let send = cx.local_sender();
-        let keys = self.keys.clone();
-        let searching = Rc::new(std::cell::Cell::new(false));
-        let seen = searching.clone();
-        self.node.set_on_key_event(Some(Rc::new(move |_, key| {
-            match act_of(&keys.get(), &key, seen.get()) {
-                Some(act) => {
-                    if matches!(act, Act::Search) {
-                        seen.set(true);
-                    }
-                    send(Msg::Act(act));
-                    KeyEventResult::Handled
-                }
-                None => KeyEventResult::Ignored,
-            }
-        })));
-        // The callback keeps its own copy of "typing": Esc ends it in `update`.
-        drop(searching);
-    }
-
     fn dispose(&mut self) {
-        self.node.set_on_key_event(None);
-    }
-
-    fn did_change_dependencies(&mut self, _: &ConfigSheet, cx: &mut Cx<'_, Self>) {
-        self.keys.refresh(cx);
+        self.query.dispose();
     }
 
     fn update(&mut self, msg: Msg, _: &ConfigSheet, cx: &mut Cx<'_, Self>) -> Rebuild {
@@ -243,6 +208,7 @@ impl State for ConfigState {
         };
         match msg {
             Msg::Act(act) => self.act(act, &panel, cx),
+            Msg::Query => self.cursor = 0,
             Msg::Tab(index) if self.editor.is_none() && index < Section::ALL.len() => {
                 self.section = index;
                 self.cursor = 0;
@@ -275,10 +241,14 @@ impl State for ConfigState {
             None => self.list_body(&panel, s, &tokens, cx),
         };
         let surface = tokens.prompt_surface(cx, false);
-        Focus::new(Dialog::bare(BoxWidget::new().style(surface).child(body)))
-            .focus_node(self.node.clone())
-            .autofocus()
-            .into()
+        let sheet = Focus::new(Dialog::bare(BoxWidget::new().style(surface).child(body)))
+            .autofocus();
+        // The search line's field has the focus while it is open, and its door has the keys.
+        if self.editor.is_none() && self.searching {
+            return sheet.into();
+        }
+        let table = keys_of(&keymap(cx), self.editor.is_some(), false);
+        bound(cx, table, sheet)
     }
 }
 
@@ -316,7 +286,7 @@ impl ConfigState {
         let gutter = EdgeInsets::symmetric(2, 0);
         let blank = || Text::new(String::new());
         let rows = self.visible(panel);
-        let searching = self.searching || !self.query.is_empty();
+        let searching = self.searching || !self.query.text().is_empty();
         // The columns are as wide as the widest of every group's rows.
         let name_wide = panel
             .rows
@@ -413,8 +383,17 @@ impl ConfigState {
             .child(Padding::new(EdgeInsets::symmetric(2, 0), tabs.widget()))
             .child(blank());
         if searching {
+            let door = door(&keys_of(&keymap(cx), false, true), cx.local_sender());
+            let field = TextField::new()
+                .controller(self.query.clone())
+                .autofocus(true)
+                .on_changed(cx.map(|_: Rc<str>| Msg::Query));
             column = column
-                .child(Text::line(format!("{}{}", s.indent_search(), self.query)))
+                .child(
+                    Row::new()
+                        .child(Text::line(s.indent_search()))
+                        .child(Expanded::new(1, before(&door, &self.query, field))),
+                )
                 .child(blank());
         }
         column

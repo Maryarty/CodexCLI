@@ -4,17 +4,16 @@
 //! it is a bottom sheet whose content is a `Column(min)` of a header, a few
 //! tappable rows and a hint; the cursor of each list is a
 //! `SelectionController` (the sheet owns both, the confirmation's starts on
-//! its first row each time), the keys come from the `FocusNode.onKeyEvent` of
-//! a `Focus`. What the switches are before Save and whether the confirmation
+//! its first row each time), the keys are the `KeyBindings`
+//! over a `Focus`. What the switches are before Save and whether the confirmation
 //! is up are the sheet's draft (`MemoriesDraft`); what Enter sends is the
 //! model's request (`Edit::MemoriesSaved`, `Edit::MemoriesReset`, ADR-013). The mouse (ADR-011, beyond the
 //! oracle): a tap puts the cursor on a row, a tap on the row the cursor is on
 //! does what Enter (a switch: Space) does.
 
-use std::rc::Rc;
 
 use rtwk::controls::SelectionController;
-use rtwk::focus::{Focus, FocusNode, KeyEventResult, KeyPress};
+use rtwk::focus::Focus;
 use rtwk::gestures::{GestureDetector, PointerEvent};
 use rtwk::layout::{
     BoxWidget, Column, CrossAxisAlignment, EdgeInsets, Expanded, MainAxisSize, Padding, Row,
@@ -31,9 +30,10 @@ use codex_tui_core::features::settings::{Memories, Offer, Which};
 use codex_tui_core::keymap::Keymap;
 
 use super::draft::MemoriesDraft;
-use super::keys::{Keys, ListKey, is_interrupt, is_space, list_key};
+use super::keys::{ListKey, bound, table};
 use super::strings::{self, Strings};
 use crate::app::theme::Tokens;
+use crate::keymap::keymap;
 use crate::widgets::session_list::{Move, target};
 
 /// The sheet of the memories dialog and its reset confirmation.
@@ -45,9 +45,7 @@ pub struct MemoriesSheet {
 
 /// Widget state: the controllers (R14).
 pub struct MemoriesState {
-    keys: Keys,
     draft: Option<MemoriesDraft>,
-    node: FocusNode,
     /// The switches and the reset row.
     main: SelectionController<usize>,
     /// The confirmation's two choices.
@@ -75,20 +73,23 @@ pub enum Msg {
     Row(usize),
 }
 
-fn act_of(keys: &Keymap, key: &KeyPress) -> Option<Act> {
-    if is_space(key) {
-        return Some(Act::Toggle);
-    }
-    // Ctrl+C is the view's cancel too (`on_ctrl_c`).
-    if is_interrupt(key) {
-        return Some(Act::Close);
-    }
-    match list_key(keys, key, false)? {
-        ListKey::Move(mv) => Some(Act::Move(mv)),
-        ListKey::Accept => Some(Act::Accept),
-        ListKey::Cancel => Some(Act::Close),
-        ListKey::Left | ListKey::Right => None,
-    }
+/// The keys of the dialog: Space flips, Ctrl+C is the view's cancel too (`on_ctrl_c`), the list
+/// keymap moves, accepts and cancels.
+fn keys_of(keys: &Keymap) -> Vec<(String, Msg)> {
+    table(
+        keys,
+        false,
+        &[
+            ("space", Msg::Act(Act::Toggle)),
+            ("ctrl+c", Msg::Act(Act::Close)),
+        ],
+        |key| match key {
+            ListKey::Move(mv) => Some(Msg::Act(Act::Move(mv))),
+            ListKey::Accept => Some(Msg::Act(Act::Accept)),
+            ListKey::Cancel => Some(Msg::Act(Act::Close)),
+            ListKey::Left | ListKey::Right => None,
+        },
+    )
 }
 
 impl StatefulWidget for MemoriesSheet {
@@ -96,9 +97,7 @@ impl StatefulWidget for MemoriesSheet {
 
     fn create_state(&self) -> MemoriesState {
         MemoriesState {
-            keys: Keys::new(),
             draft: None,
-            node: FocusNode::new(),
             main: SelectionController::new(),
             confirm: SelectionController::new(),
         }
@@ -196,30 +195,17 @@ impl State for MemoriesState {
     type Widget = MemoriesSheet;
     type Msg = Msg;
 
-    fn init_state(&mut self, _: &MemoriesSheet, cx: &mut Cx<'_, Self>) {
-        let send = cx.local_sender();
-        let keys = self.keys.clone();
-        self.node.set_on_key_event(Some(Rc::new(move |_, key| {
-            match act_of(&keys.get(), &key) {
-                Some(act) => {
-                    send(Msg::Act(act));
-                    KeyEventResult::Handled
-                }
-                None => KeyEventResult::Ignored,
-            }
-        })));
+    fn init_state(&mut self, _: &MemoriesSheet, _: &mut Cx<'_, Self>) {
         Self::put(&self.main, 0);
         Self::put(&self.confirm, 0);
     }
 
     fn dispose(&mut self) {
-        self.node.set_on_key_event(None);
         self.main.dispose();
         self.confirm.dispose();
     }
 
     fn did_change_dependencies(&mut self, w: &MemoriesSheet, cx: &mut Cx<'_, Self>) {
-        self.keys.refresh(cx);
         if self.draft.is_none()
             && let Some(offered) = offered(cx)
         {
@@ -327,10 +313,10 @@ impl State for MemoriesState {
         // The surface is the sheet's own (`user_message_style`): a bare dialog
         // leaves what it does not paint to the app under it.
         let surface = tokens.prompt_surface(cx, false);
-        Focus::new(Dialog::bare(BoxWidget::new().style(surface).child(column)))
-            .focus_node(self.node.clone())
-            .autofocus()
-            .into()
+        let sheet = Focus::new(Dialog::bare(BoxWidget::new().style(surface).child(column)))
+            .autofocus();
+        let table = keys_of(&keymap(cx));
+        bound(cx, table, sheet)
     }
 }
 

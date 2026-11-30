@@ -4,8 +4,8 @@
 //! search line, checkable rows with a description column, arrows for what is
 //! hidden, the preview of what the checked rows make and a key hint. In
 //! Flutter it is a bottom sheet whose content is a `Column(min)` over a
-//! `TextField` with a `TextEditingController` (its `FocusNode.onKeyEvent`
-//! takes the keys that are the list's: Space, the arrows), a `ListView`
+//! `TextField` with a `TextEditingController` (`EditingKeys`
+//! takes the keys that are the list's before it: Space, the arrows), a `ListView`
 //! over a `ListController` with the cursor in a `SelectionController` keyed
 //! by the item's id. What is checked and in which order before Save is the
 //! sheet's draft (`SetupDraft`); what Enter saves is the model's request
@@ -18,7 +18,6 @@ use std::rc::Rc;
 use rtwk::NotificationListener;
 use rtwk::controls::SelectionController;
 use rtwk::editing::{TextEditingController, TextField};
-use rtwk::focus::{FocusNode, KeyEventResult, KeyPress};
 use rtwk::foundation::{ListenableBuilder, ValueListenableBuilder, ValueNotifier};
 use rtwk::gestures::{GestureDetector, PointerEvent};
 use rtwk::layout::{
@@ -40,9 +39,10 @@ use codex_tui_core::features::settings::{
 use codex_tui_core::keymap::Keymap;
 
 use super::draft::SetupDraft;
-use super::keys::{Keys, ListKey, is_space, list_key};
+use super::keys::{ListKey, before, door, table};
 use super::strings::{self, Strings};
 use crate::app::theme::Tokens;
+use crate::keymap::keymap;
 use crate::widgets::dots::dots_end;
 use crate::widgets::session_list::{Move, Scrolled, page_rows, target};
 
@@ -99,10 +99,8 @@ pub struct SetupSheet {
 
 /// Widget state: the controllers and the draft (R14).
 pub struct SetupState {
-    keys: Keys,
     draft: SetupDraft,
     ready: bool,
-    node: FocusNode,
     query: TextEditingController,
     cursor: SelectionController<String>,
     list: ListController,
@@ -128,20 +126,22 @@ pub enum Msg {
     Row(usize),
 }
 
-/// The act of a key; none: the key is the search field's.
-fn act_of(keys: &Keymap, key: &KeyPress) -> Option<Act> {
-    if is_space(key) {
-        return Some(Act::Toggle);
-    }
-    // Left and Right reorder; with a search typed they move nothing (the
-    // oracle's search has no caret to move).
-    match list_key(keys, key, true)? {
-        ListKey::Move(mv) => Some(Act::Move(mv)),
-        ListKey::Left => Some(Act::Reorder(-1)),
-        ListKey::Right => Some(Act::Reorder(1)),
-        ListKey::Accept => Some(Act::Save),
-        ListKey::Cancel => Some(Act::Close),
-    }
+/// The keys that are the list's, not the search field's: Space flips; the list keymap moves,
+/// reorders (left and right: with a search typed they move nothing, the oracle's search has no
+/// caret to move), saves and closes; a key that types is the query's.
+fn keys_of(keys: &Keymap) -> Vec<(String, Msg)> {
+    table(
+        keys,
+        true,
+        &[("space", Msg::Act(Act::Toggle))],
+        |key| match key {
+            ListKey::Move(mv) => Some(Msg::Act(Act::Move(mv))),
+            ListKey::Left => Some(Msg::Act(Act::Reorder(-1))),
+            ListKey::Right => Some(Msg::Act(Act::Reorder(1))),
+            ListKey::Accept => Some(Msg::Act(Act::Save)),
+            ListKey::Cancel => Some(Msg::Act(Act::Close)),
+        },
+    )
 }
 
 impl StatefulWidget for SetupSheet {
@@ -149,10 +149,8 @@ impl StatefulWidget for SetupSheet {
 
     fn create_state(&self) -> SetupState {
         SetupState {
-            keys: Keys::new(),
             draft: SetupDraft::default(),
             ready: false,
-            node: FocusNode::new(),
             query: TextEditingController::new(""),
             cursor: SelectionController::new(),
             list: ListController::new(),
@@ -267,28 +265,12 @@ impl State for SetupState {
     type Widget = SetupSheet;
     type Msg = Msg;
 
-    fn init_state(&mut self, _: &SetupSheet, cx: &mut Cx<'_, Self>) {
-        let send = cx.local_sender();
-        let keys = self.keys.clone();
-        self.node.set_on_key_event(Some(Rc::new(move |_, key| {
-            match act_of(&keys.get(), &key) {
-                Some(act) => {
-                    send(Msg::Act(act));
-                    KeyEventResult::Handled
-                }
-                None => KeyEventResult::Ignored,
-            }
-        })));
-    }
-
     fn dispose(&mut self) {
-        self.node.set_on_key_event(None);
         self.query.dispose();
         self.cursor.dispose();
     }
 
     fn did_change_dependencies(&mut self, w: &SetupSheet, cx: &mut Cx<'_, Self>) {
-        self.keys.refresh(cx);
         if let (Some(setup), false) = (offered(cx, w.which), self.ready) {
             self.ready = true;
             let rows = entries(&setup, "");
@@ -318,6 +300,8 @@ impl State for SetupState {
 
     fn build(&self, w: &SetupSheet, cx: &mut Cx<'_, Self>) -> AnyWidget {
         let s = strings::of(cx);
+        let keys = keymap(cx);
+        let door = door(&keys_of(&keys), cx.local_sender());
         let tokens = Tokens::of(cx);
         let seg = segmenter_of(cx);
         let Some(offered) = offered(cx, w.which) else {
@@ -490,25 +474,28 @@ impl State for SetupState {
                     .child(SizedBox::new(Some(2), None, None))
                     .child(Expanded::new(
                         1,
-                        TextField::new()
-                            .controller(self.query.clone())
-                            .placeholder(placeholder)
-                            .focus_node(self.node.clone())
-                            .autofocus(true)
-                            .on_changed(cx.map(|_: Rc<str>| Msg::Query))
-                            .on_paste({
-                                // Whitespace folds to one blank; nothing left: ignored
-                                // (`normalize_pasted_search_query`).
-                                let query = self.query.clone();
-                                let send = cx.local_sender();
-                                move |text| {
-                                    if let Some(text) = normalize_paste(text) {
-                                        query.insert(&text);
-                                        send(Msg::Query);
+                        before(
+                            &door,
+                            &self.query,
+                            TextField::new()
+                                .controller(self.query.clone())
+                                .placeholder(placeholder)
+                                .autofocus(true)
+                                .on_changed(cx.map(|_: Rc<str>| Msg::Query))
+                                .on_paste({
+                                    // Whitespace folds to one blank; nothing left: ignored
+                                    // (`normalize_pasted_search_query`).
+                                    let query = self.query.clone();
+                                    let send = cx.local_sender();
+                                    move |text| {
+                                        if let Some(text) = normalize_paste(text) {
+                                            query.insert(&text);
+                                            send(Msg::Query);
+                                        }
+                                        true
                                     }
-                                    true
-                                }
-                            }),
+                                }),
+                        ),
                     )),
             )
             .child(mark(true))
@@ -534,7 +521,7 @@ impl State for SetupState {
             column = column.child(preview);
         }
         let hint = if setup.kind == SetupKind::Skills {
-            super::keys::keyed(hint, &self.keys.get())
+            super::keys::keyed(hint, &keys)
         } else {
             hint.to_owned()
         };

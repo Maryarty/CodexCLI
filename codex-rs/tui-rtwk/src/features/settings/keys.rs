@@ -1,14 +1,14 @@
 //! The keys of the settings sheets: the user's list keymap (`tui.keymap.list.*`, ADR-006) over
 //! the sheets' lists, as the oracle's `ListKeymap` is over its pickers. In Flutter it is the
-//! `Shortcuts` map above the sheet; here the key callback of the sheet's `FocusNode` runs
-//! between builds, so the keymap it reads is shared with the state and replaced when the
-//! app provides another (`did_change_dependencies`).
+//! `Shortcuts` map above the sheet: one table of key names a sheet builds from the keymap the
+//! app provides, bound with `KeyBindings` above the list, or asked before the search field's own
+//! keys through `EditingKeys` (`bound`, `door`).
 
-use std::cell::RefCell;
 use std::rc::Rc;
 
-use rtwk::Cx;
-use rtwk::focus::{KeyCombo, KeyPress};
+use rtwk::{AnyWidget, Cx, State};
+use rtwk::editing::{EditingKeys, KeyCx, TextEditingController};
+use rtwk::focus::{KeyBindings, KeyPress};
 
 use codex_tui_core::keymap::Keymap;
 use codex_tui_core::keymap::actions::{
@@ -16,7 +16,7 @@ use codex_tui_core::keymap::actions::{
     LIST_MOVE_RIGHT, LIST_MOVE_UP, LIST_PAGE_DOWN, LIST_PAGE_UP,
 };
 
-use crate::keymap::{keymap, pressed, types_text, unmodified};
+use crate::keymap::{first_of_each, names, shortcut_names, taken};
 use crate::widgets::session_list::Move;
 
 /// A footer hint of the sheets with the list keymap's own keys: `enter` is the first binding of
@@ -30,25 +30,6 @@ pub(super) fn keyed(hint: &str, keys: &Keymap) -> String {
         }
     }
     hint
-}
-
-/// The keymap the sheet's key callback reads.
-#[derive(Clone)]
-pub(super) struct Keys(Rc<RefCell<Rc<Keymap>>>);
-
-impl Keys {
-    pub(super) fn new() -> Self {
-        Self(Rc::new(RefCell::new(Rc::new(Keymap::defaults()))))
-    }
-
-    /// Takes the keymap the app provides now.
-    pub(super) fn refresh<S: 'static>(&self, cx: &mut Cx<'_, S>) {
-        *self.0.borrow_mut() = keymap(cx);
-    }
-
-    pub(super) fn get(&self) -> Rc<Keymap> {
-        self.0.borrow().clone()
-    }
 }
 
 /// What a key means to a list of a sheet.
@@ -71,50 +52,75 @@ const MOVES: [(codex_tui_core::keymap::ActionId, Move); 6] = [
     (LIST_JUMP_BOTTOM, Move::Edge(true)),
 ];
 
-/// The single character a key types, if it types one.
-pub(super) fn letter_of(key: &KeyPress) -> Option<char> {
-    key.text().and_then(|text| {
-        let mut chars = text.chars();
-        let first = chars.next()?;
-        chars.next().is_none().then_some(first)
-    })
-}
-
-/// The list key a press is under the user's keymap (`MultiSelectPicker::handle_key_event`).
-/// With a search line (`searching`) printable characters are the query's: they move nothing,
-/// but a key the keymap binds to accept or cancel is still that.
-pub(super) fn list_key(keys: &Keymap, key: &KeyPress, searching: bool) -> Option<ListKey> {
-    if !(searching && letter_of(key).is_some() && types_text(key)) {
-        if let Some((_, mv)) = MOVES.iter().find(|(id, _)| pressed(keys, *id, key)) {
-            return Some(ListKey::Move(*mv));
+/// The keys of a sheet's list under the user's keymap (`MultiSelectPicker::handle_key_event`),
+/// each with the message `of` makes of what it means (none: the sheet has no use for it): the
+/// sheet's `own` keys first (Space, Ctrl+C: what no setting names), then the moves, left and
+/// right, accept and cancel. With a search line (`searching`) a key that types a character
+/// moves nothing, it is the query's; a key the keymap binds to accept or cancel is still that.
+pub(super) fn table<T: Clone>(
+    keys: &Keymap,
+    searching: bool,
+    own: &[(&str, T)],
+    of: impl Fn(ListKey) -> Option<T>,
+) -> Vec<(String, T)> {
+    let moving = |id| {
+        if searching {
+            shortcut_names(keys, id)
+        } else {
+            names(keys, id)
         }
-        if pressed(keys, LIST_MOVE_LEFT, key) {
-            return Some(ListKey::Left);
+    };
+    let mut out: Vec<(String, T)> = own
+        .iter()
+        .map(|(name, value)| ((*name).to_owned(), value.clone()))
+        .collect();
+    let mut add = |names: Vec<String>, key: ListKey| {
+        if let Some(value) = of(key) {
+            out.extend(names.into_iter().map(|name| (name, value.clone())));
         }
-        if pressed(keys, LIST_MOVE_RIGHT, key) {
-            return Some(ListKey::Right);
-        }
+    };
+    for (id, mv) in MOVES {
+        add(moving(id), ListKey::Move(mv));
     }
-    if pressed(keys, LIST_ACCEPT, key) {
-        return Some(ListKey::Accept);
-    }
-    if pressed(keys, LIST_CANCEL, key) {
-        return Some(ListKey::Cancel);
-    }
-    None
+    add(moving(LIST_MOVE_LEFT), ListKey::Left);
+    add(moving(LIST_MOVE_RIGHT), ListKey::Right);
+    add(names(keys, LIST_ACCEPT), ListKey::Accept);
+    add(names(keys, LIST_CANCEL), ListKey::Cancel);
+    first_of_each(out)
 }
 
-/// Space, with no modifier: flips the row.
-pub(super) fn is_space(key: &KeyPress) -> bool {
-    letter_of(key) == Some(' ') && unmodified(key)
+/// `table` as the handlers `KeyBindings` takes, each key sending what it means to the sheet.
+pub(super) fn bound<S: State>(
+    cx: &mut Cx<'_, S>,
+    table: Vec<(String, S::Msg)>,
+    child: impl Into<AnyWidget>,
+) -> AnyWidget
+where
+    S::Msg: Clone + PartialEq,
+{
+    let keys: Vec<_> = table
+        .into_iter()
+        .map(|(name, msg)| (name, cx.send(msg)))
+        .collect();
+    KeyBindings::new(keys, child).into()
 }
 
-/// The plain letter `letter` (a key the view binds itself, as the hooks browser's `t`).
-pub(super) fn is_letter(key: &KeyPress, letter: char) -> bool {
-    letter_of(key) == Some(letter) && unmodified(key)
+/// What the search field asks before its own keys.
+pub(super) type Door = Rc<dyn Fn(&TextEditingController, &KeyPress, KeyCx) -> bool>;
+
+/// `table` asked before the search field's own keys (`EditingKeys`): a key of the table is told
+/// to `tell` and the field leaves it alone; the rest is typing.
+pub(super) fn door<M: Clone + 'static>(table: &[(String, M)], tell: Rc<dyn Fn(M)>) -> Door {
+    let table = taken(table);
+    Rc::new(move |_, key, kcx| !kcx.read_only && table(key).map(|msg| tell(msg)).is_some())
 }
 
-/// Ctrl+C: the view's own cancel too (`on_ctrl_c`).
-pub(super) fn is_interrupt(key: &KeyPress) -> bool {
-    KeyCombo::parse("ctrl+c").is_ok_and(|combo| combo.accepts_press(key))
+/// `field` with `door` asked first about the keys of the one `query` it edits.
+pub(super) fn before(
+    door: &Door,
+    query: &TextEditingController,
+    field: impl Into<AnyWidget>,
+) -> EditingKeys {
+    let door = door.clone();
+    EditingKeys::new(move |text, key, kcx| door(text, key, kcx), field).controller(query.clone())
 }

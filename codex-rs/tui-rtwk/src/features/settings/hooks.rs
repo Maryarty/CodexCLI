@@ -6,7 +6,7 @@
 //! events, and the hooks of one event. Each page's cursor is a
 //! `SelectionController`, the list's scroll a `ListController` (the sheet owns
 //! them; going to a page puts them where the oracle's fresh `ScrollState`
-//! does), the keys come from the `FocusNode.onKeyEvent` of a `Focus`. Which
+//! does), the keys are the `KeyBindings` over its `Focus`. Which
 //! page is open and what Space and `t` changed before the app takes it are
 //! the sheet's draft (`HooksDraft`); what a hook is, and what Space and `t`
 //! ask of the app, are the model's (`Hooks`, `Edit::HookEnabled`,
@@ -23,7 +23,7 @@ use std::rc::Rc;
 
 use rtwk::NotificationListener;
 use rtwk::controls::SelectionController;
-use rtwk::focus::{Focus, FocusNode, KeyEventResult, KeyPress};
+use rtwk::focus::Focus;
 use rtwk::foundation::{ValueListenableBuilder, ValueNotifier};
 use rtwk::gestures::{GestureDetector, PointerEvent};
 use rtwk::layout::{
@@ -45,9 +45,10 @@ use codex_tui_core::features::settings::{Offer, Which};
 use codex_tui_core::keymap::Keymap;
 
 use super::draft::{HooksDraft, HooksView};
-use super::keys::{Keys, ListKey, is_interrupt, is_letter, is_space, list_key};
+use super::keys::{ListKey, bound, table};
 use super::strings::{self, Strings};
 use crate::app::theme::Tokens;
+use crate::keymap::keymap;
 use crate::widgets::dots::dots_end;
 use crate::widgets::session_list::{Move, Scrolled, target};
 
@@ -73,11 +74,9 @@ const COMMAND_LINES: usize = 3;
 
 /// Widget state: the controllers (R14).
 pub struct HooksState {
-    keys: Keys,
     draft: HooksDraft,
     /// The page the controllers were last put for (none: no page yet).
     seen: Cell<Option<usize>>,
-    node: FocusNode,
     /// The cursor of the events page: an index among the events.
     events: SelectionController<usize>,
     /// The cursor of the hooks page: an index among the hooks of the event.
@@ -107,22 +106,24 @@ pub enum Msg {
     Row(usize),
 }
 
-fn act_of(keys: &Keymap, key: &KeyPress) -> Option<Act> {
-    if is_space(key) {
-        return Some(Act::Toggle);
-    }
-    if is_letter(key, 't') {
-        return Some(Act::Trust);
-    }
-    if is_interrupt(key) {
-        return Some(Act::Dismiss);
-    }
-    match list_key(keys, key, false)? {
-        ListKey::Move(mv) => Some(Act::Move(mv)),
-        ListKey::Accept => Some(Act::Accept),
-        ListKey::Cancel => Some(Act::Close),
-        ListKey::Left | ListKey::Right => None,
-    }
+/// The keys of the browser: Space flips, `t` trusts, Ctrl+C closes from either page, the list
+/// keymap moves, opens and closes.
+fn keys_of(keys: &Keymap) -> Vec<(String, Msg)> {
+    table(
+        keys,
+        false,
+        &[
+            ("space", Msg::Act(Act::Toggle)),
+            ("t", Msg::Act(Act::Trust)),
+            ("ctrl+c", Msg::Act(Act::Dismiss)),
+        ],
+        |key| match key {
+            ListKey::Move(mv) => Some(Msg::Act(Act::Move(mv))),
+            ListKey::Accept => Some(Msg::Act(Act::Accept)),
+            ListKey::Cancel => Some(Msg::Act(Act::Close)),
+            ListKey::Left | ListKey::Right => None,
+        },
+    )
 }
 
 impl StatefulWidget for HooksSheet {
@@ -130,10 +131,8 @@ impl StatefulWidget for HooksSheet {
 
     fn create_state(&self) -> HooksState {
         HooksState {
-            keys: Keys::new(),
             draft: HooksDraft::default(),
             seen: Cell::new(None),
-            node: FocusNode::new(),
             events: SelectionController::new(),
             handlers: SelectionController::new(),
             list: ListController::new(),
@@ -268,28 +267,12 @@ impl State for HooksState {
     type Widget = HooksSheet;
     type Msg = Msg;
 
-    fn init_state(&mut self, _: &HooksSheet, cx: &mut Cx<'_, Self>) {
-        let send = cx.local_sender();
-        let keys = self.keys.clone();
-        self.node.set_on_key_event(Some(Rc::new(move |_, key| {
-            match act_of(&keys.get(), &key) {
-                Some(act) => {
-                    send(Msg::Act(act));
-                    KeyEventResult::Handled
-                }
-                None => KeyEventResult::Ignored,
-            }
-        })));
-    }
-
     fn dispose(&mut self) {
-        self.node.set_on_key_event(None);
         self.events.dispose();
         self.handlers.dispose();
     }
 
     fn did_change_dependencies(&mut self, _: &HooksSheet, cx: &mut Cx<'_, Self>) {
-        self.keys.refresh(cx);
         if let Some(offered) = offered(cx) {
             self.arrive(&self.draft.view(&offered));
         }
@@ -366,12 +349,12 @@ impl State for HooksState {
             .child(footer);
         // The footer row is the sheet's too: what it does not write is
         // cleared, not left to the page under it.
-        Focus::new(Dialog::bare(
+        let sheet = Focus::new(Dialog::bare(
             BoxWidget::new().style(Style::new()).child(column),
         ))
-        .focus_node(self.node.clone())
-        .autofocus()
-        .into()
+        .autofocus();
+        let table = keys_of(&keymap(cx));
+        bound(cx, table, sheet)
     }
 }
 

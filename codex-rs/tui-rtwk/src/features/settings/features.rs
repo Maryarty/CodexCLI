@@ -4,8 +4,8 @@
 //! descriptions wrap under their own column, and a key hint. In Flutter it
 //! is a bottom sheet whose content is a `Column(min)` over a `ListView` with
 //! `shrinkWrap` and a `ListController`; the cursor is a
-//! `SelectionController` keyed by the feature, the keys come from the
-//! `FocusNode.onKeyEvent` of a `Focus`. What is checked before Save is the
+//! `SelectionController` keyed by the feature, the keys are the
+//! `KeyBindings` over its `Focus`. What is checked before Save is the
 //! sheet's draft (`FeaturesDraft`, the keys flipped); what a write sends
 //! (`Edit::FeaturesSave`) and what its answer did (`Ev::FeaturesSaved`) are
 //! the model's (ADR-013), read back as the dialog's `saving`, `status` and
@@ -15,7 +15,7 @@
 use std::rc::Rc;
 
 use rtwk::controls::SelectionController;
-use rtwk::focus::{Focus, FocusNode, KeyEventResult, KeyPress};
+use rtwk::focus::Focus;
 use rtwk::gestures::{GestureDetector, PointerEvent};
 use rtwk::layout::{
     BoxWidget, Column, CrossAxisAlignment, EdgeInsets, Expanded, Flexible, MainAxisSize, Padding,
@@ -33,9 +33,10 @@ use codex_tui_core::features::settings::{Experimental, FeaturesStatus, Offer, Wh
 use codex_tui_core::keymap::Keymap;
 
 use super::draft::{FeaturesDraft, Saving};
-use super::keys::{Keys, ListKey, is_interrupt, is_space, keyed, list_key};
+use super::keys::{ListKey, bound, keyed, table};
 use super::strings::{self, Strings};
 use crate::app::theme::Tokens;
+use crate::keymap::keymap;
 use crate::widgets::session_list::{Move, page_rows, target};
 
 /// The sheet of the experimental features.
@@ -44,9 +45,7 @@ pub struct FeaturesSheet;
 
 /// Widget state: the controllers (R14).
 pub struct FeaturesState {
-    keys: Keys,
     draft: Option<FeaturesDraft>,
-    node: FocusNode,
     cursor: SelectionController<String>,
     list: ListController,
 }
@@ -68,20 +67,23 @@ pub enum Msg {
     Row(usize),
 }
 
-fn act_of(keys: &Keymap, key: &KeyPress) -> Option<Act> {
-    if is_space(key) {
-        return Some(Act::Toggle);
-    }
-    // Ctrl+C is the view's cancel too (`on_ctrl_c`).
-    if is_interrupt(key) {
-        return Some(Act::Close);
-    }
-    match list_key(keys, key, false)? {
-        ListKey::Move(mv) => Some(Act::Move(mv)),
-        ListKey::Accept => Some(Act::Save),
-        ListKey::Cancel => Some(Act::Close),
-        ListKey::Left | ListKey::Right => None,
-    }
+/// The keys of the sheet: Space flips, Ctrl+C is the view's cancel too (`on_ctrl_c`), the list
+/// keymap moves, saves and closes.
+fn keys_of(keys: &Keymap) -> Vec<(String, Msg)> {
+    table(
+        keys,
+        false,
+        &[
+            ("space", Msg::Act(Act::Toggle)),
+            ("ctrl+c", Msg::Act(Act::Close)),
+        ],
+        |key| match key {
+            ListKey::Move(mv) => Some(Msg::Act(Act::Move(mv))),
+            ListKey::Accept => Some(Msg::Act(Act::Save)),
+            ListKey::Cancel => Some(Msg::Act(Act::Close)),
+            ListKey::Left | ListKey::Right => None,
+        },
+    )
 }
 
 impl StatefulWidget for FeaturesSheet {
@@ -89,9 +91,7 @@ impl StatefulWidget for FeaturesSheet {
 
     fn create_state(&self) -> FeaturesState {
         FeaturesState {
-            keys: Keys::new(),
             draft: None,
-            node: FocusNode::new(),
             cursor: SelectionController::new(),
             list: ListController::new(),
         }
@@ -173,27 +173,11 @@ impl State for FeaturesState {
     type Widget = FeaturesSheet;
     type Msg = Msg;
 
-    fn init_state(&mut self, _: &FeaturesSheet, cx: &mut Cx<'_, Self>) {
-        let send = cx.local_sender();
-        let keys = self.keys.clone();
-        self.node.set_on_key_event(Some(Rc::new(move |_, key| {
-            match act_of(&keys.get(), &key) {
-                Some(act) => {
-                    send(Msg::Act(act));
-                    KeyEventResult::Handled
-                }
-                None => KeyEventResult::Ignored,
-            }
-        })));
-    }
-
     fn dispose(&mut self) {
-        self.node.set_on_key_event(None);
         self.cursor.dispose();
     }
 
     fn did_change_dependencies(&mut self, _: &FeaturesSheet, cx: &mut Cx<'_, Self>) {
-        self.keys.refresh(cx);
         let Some(offered) = offered(cx) else {
             return;
         };
@@ -233,6 +217,7 @@ impl State for FeaturesState {
 
     fn build(&self, _: &FeaturesSheet, cx: &mut Cx<'_, Self>) -> AnyWidget {
         let s = strings::of(cx);
+        let keys = keymap(cx);
         let tokens = Tokens::of(cx);
         let seg = segmenter_of(cx);
         let Some(offered) = offered(cx) else {
@@ -252,7 +237,7 @@ impl State for FeaturesState {
         } else if !dialog.unconfirmed.is_empty() {
             s.features_hint_retained.to_owned()
         } else {
-            keyed(s.features_hint, &self.keys.get())
+            keyed(s.features_hint, &keys)
         };
         let gutter = EdgeInsets::symmetric(2, 0);
         let note = |text: &str| -> AnyWidget {
@@ -329,10 +314,9 @@ impl State for FeaturesState {
         // The surface is the sheet's own (`user_message_style`): a bare dialog
         // leaves what it does not paint to the app under it.
         let surface = tokens.prompt_surface(cx, false);
-        Focus::new(Dialog::bare(BoxWidget::new().style(surface).child(column)))
-            .focus_node(self.node.clone())
-            .autofocus()
-            .into()
+        let sheet = Focus::new(Dialog::bare(BoxWidget::new().style(surface).child(column)))
+            .autofocus();
+        bound(cx, keys_of(&keys), sheet)
     }
 }
 

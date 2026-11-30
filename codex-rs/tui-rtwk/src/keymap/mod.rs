@@ -148,6 +148,23 @@ pub fn names(keymap: &Keymap, id: ActionId) -> Vec<String> {
     names
 }
 
+/// `names` without the keys that type a character (a plain or shifted character, no Ctrl, Alt or
+/// Super): what an action may take while a text line is open, where the line owns every typed key.
+pub fn shortcut_names(keymap: &Keymap, id: ActionId) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for binding in keymap.bindings(id) {
+        if matches!(&binding, Binding::Single(stroke) if is_text(stroke)) {
+            continue;
+        }
+        if let Some(name) = name_of_binding(&binding)
+            && !names.contains(&name)
+        {
+            names.push(name);
+        }
+    }
+    names
+}
+
 /// The pairs of keys and what they do, with a key two pairs name the way
 /// `KeyBindings` reads them (`shift+?` and `?` are one key) left to the first
 /// of them: it panics on a key bound twice, and a user's keymap may bind two

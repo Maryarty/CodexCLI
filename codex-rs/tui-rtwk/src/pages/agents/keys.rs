@@ -146,12 +146,8 @@ fn editing(keymap: &Keymap, list: bool) -> Pairs {
         if !wanted {
             continue;
         }
-        for binding in keymap.bindings(*id) {
-            let is_text =
-                matches!(binding, Binding::Single(stroke) if crate::keymap::is_text(&stroke));
-            if !is_text && let Some(name) = crate::keymap::name_of_binding(&binding) {
-                out.push((name, *act));
-            }
+        for name in crate::keymap::shortcut_names(keymap, *id) {
+            out.push((name, *act));
         }
     }
     out

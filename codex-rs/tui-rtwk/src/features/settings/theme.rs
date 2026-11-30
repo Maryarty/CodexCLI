@@ -5,8 +5,8 @@
 //! not) and a key hint. In Flutter it is a bottom sheet whose content is a
 //! `LayoutBuilder` choosing between a `Row` (rows, preview) and a `Column`
 //! (rows, preview) by the width it is given, over a `TextField` with a
-//! `TextEditingController` (its `FocusNode.onKeyEvent` takes the keys that
-//! are the list's), a `ListView` over a `ListController` with the cursor in a
+//! `TextEditingController` (`EditingKeys` takes the keys that
+//! are the list's before it), a `ListView` over a `ListController` with the cursor in a
 //! `SelectionController` keyed by the theme's name. The theme in force while
 //! the picker is open is the model's (`Intent::SyntaxTheme` on every move of
 //! the cursor and on Esc, which restores it; `Edit::ThemeSelected` keeps it,
@@ -20,7 +20,6 @@ use std::rc::Rc;
 use rtwk::NotificationListener;
 use rtwk::controls::SelectionController;
 use rtwk::editing::{TextEditingController, TextField};
-use rtwk::focus::{FocusNode, KeyEventResult, KeyPress};
 use rtwk::foundation::{ListenableBuilder, ValueListenableBuilder, ValueNotifier};
 use rtwk::gestures::{GestureDetector, PointerEvent};
 use rtwk::layout::{
@@ -41,11 +40,12 @@ use codex_tui_core::features::FeatureStates;
 use codex_tui_core::features::settings::{Edit, Intent, Offer, ThemePicker, Which};
 use codex_tui_core::keymap::Keymap;
 
-use super::keys::{Keys, ListKey, list_key};
+use super::keys::{Door, ListKey, before, door, table};
 use super::strings::{self, Change, PreviewRow, Strings};
 use crate::app::theme::Tokens;
 use crate::app::view::Hs;
 use crate::features::{verb, verb_by};
+use crate::keymap::keymap;
 use crate::widgets::session_list::{Move, Scrolled, page_rows, target};
 
 /// Rows of the list shown at once (`MAX_POPUP_ROWS`).
@@ -65,9 +65,7 @@ pub struct ThemeSheet;
 
 /// Widget state: the controllers (R14).
 pub struct ThemeState {
-    keys: Keys,
     ready: bool,
-    node: FocusNode,
     query: TextEditingController,
     cursor: SelectionController<String>,
     list: ListController,
@@ -96,14 +94,15 @@ pub enum Msg {
     Row(usize),
 }
 
-/// The act of a key; none: the key is the search field's.
-fn act_of(keys: &Keymap, key: &KeyPress) -> Option<Act> {
-    match list_key(keys, key, true)? {
-        ListKey::Move(mv) => Some(Act::Move(mv)),
-        ListKey::Accept => Some(Act::Pick),
-        ListKey::Cancel => Some(Act::Close),
+/// The keys that are the list's, not the search field's: the list keymap moves, picks and
+/// closes; a key that types is the query's.
+fn keys_of(keys: &Keymap) -> Vec<(String, Msg)> {
+    table(keys, true, &[], |key| match key {
+        ListKey::Move(mv) => Some(Msg::Act(Act::Move(mv))),
+        ListKey::Accept => Some(Msg::Act(Act::Pick)),
+        ListKey::Cancel => Some(Msg::Act(Act::Close)),
         ListKey::Left | ListKey::Right => None,
-    }
+    })
 }
 
 impl StatefulWidget for ThemeSheet {
@@ -111,9 +110,7 @@ impl StatefulWidget for ThemeSheet {
 
     fn create_state(&self) -> ThemeState {
         ThemeState {
-            keys: Keys::new(),
             ready: false,
-            node: FocusNode::new(),
             query: TextEditingController::new(""),
             cursor: SelectionController::new(),
             list: ListController::new(),
@@ -240,22 +237,7 @@ impl State for ThemeState {
     type Widget = ThemeSheet;
     type Msg = Msg;
 
-    fn init_state(&mut self, _: &ThemeSheet, cx: &mut Cx<'_, Self>) {
-        let send = cx.local_sender();
-        let keys = self.keys.clone();
-        self.node.set_on_key_event(Some(Rc::new(move |_, key| {
-            match act_of(&keys.get(), &key) {
-                Some(act) => {
-                    send(Msg::Act(act));
-                    KeyEventResult::Handled
-                }
-                None => KeyEventResult::Ignored,
-            }
-        })));
-    }
-
     fn dispose(&mut self) {
-        self.node.set_on_key_event(None);
         self.query.dispose();
         self.cursor.dispose();
     }
@@ -272,7 +254,6 @@ impl State for ThemeState {
     }
 
     fn did_change_dependencies(&mut self, _: &ThemeSheet, cx: &mut Cx<'_, Self>) {
-        self.keys.refresh(cx);
         if self.hs.is_none() {
             self.hs = Some(read::<Hs, _>(cx));
         }
@@ -335,13 +316,13 @@ impl State for ThemeState {
             ..Side::default()
         };
         let sheet = {
-            let (tokens, query, cursor, list, scroll, node, change) = (
+            let (tokens, query, cursor, list, scroll, keys, change) = (
                 tokens.clone(),
                 self.query.clone(),
                 self.cursor.clone(),
                 self.list.clone(),
                 self.scroll.clone(),
-                self.node.clone(),
+                door(&keys_of(&keymap(cx)), cx.local_sender()),
                 cx.map(|_: Rc<str>| Msg::Query),
             );
             LayoutBuilder::new(move |_, constraints| {
@@ -362,7 +343,7 @@ impl State for ThemeState {
                     .filter(|text| seg.width(text) <= usize::from(room))
                     .unwrap_or_else(|| s.theme_subtitle.to_string());
                 let body = header_and_rows(
-                    s, &tokens, &subtitle, &picker, &query, &cursor, &list, &scroll, &node,
+                    s, &tokens, &subtitle, &picker, &query, &cursor, &list, &scroll, &keys,
                     &change, &taps,
                 );
                 match beside {
@@ -420,7 +401,7 @@ fn header_and_rows(
     cursor: &SelectionController<String>,
     list: &ListController,
     scroll: &Rc<ValueNotifier<Scrolled>>,
-    node: &FocusNode,
+    keys: &Door,
     change: &rtwk::Handler<Rc<str>>,
     taps: &Rc<Vec<rtwk::Handler<PointerEvent>>>,
 ) -> AnyWidget {
@@ -507,12 +488,15 @@ fn header_and_rows(
                 .child(SizedBox::new(Some(2), None, None))
                 .child(Expanded::new(
                     1,
-                    TextField::new()
-                        .controller(query.clone())
-                        .placeholder(s.theme_search_placeholder)
-                        .focus_node(node.clone())
-                        .autofocus(true)
-                        .on_changed(change.clone()),
+                    before(
+                        keys,
+                        query,
+                        TextField::new()
+                            .controller(query.clone())
+                            .placeholder(s.theme_search_placeholder)
+                            .autofocus(true)
+                            .on_changed(change.clone()),
+                    ),
                 )),
         )
         .child(mark(true))
