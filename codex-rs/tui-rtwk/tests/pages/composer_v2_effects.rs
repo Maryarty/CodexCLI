@@ -37,6 +37,7 @@ use codex_tui_rtwk::app::run::root;
 use codex_tui_rtwk::app::view::Hs;
 use codex_tui_rtwk::l10n::Lang;
 use codex_tui_rtwk::pages::session::composer_v2::effects::Arrivals;
+use codex_tui_rtwk::pages::session::composer_v2::effects::Asks;
 use codex_tui_rtwk::pages::session::composer_v2::effects::ComposerEffects;
 use codex_tui_rtwk::pages::session::composer_v2::history::HistoryController;
 use codex_tui_rtwk::pages::session::composer_v2::history::Recall;
@@ -85,6 +86,7 @@ struct Rig {
     draft: Rc<Draft>,
     clipboard: ClipboardImage,
     history: HistoryController,
+    asks: Asks,
 }
 
 thread_local! {
@@ -103,6 +105,7 @@ fn rig() -> Rig {
         clipboard: ClipboardImage::default(),
         history: HistoryController::new(text.clone(), FocusNode::new(), Plain),
         text,
+        asks: Asks::default(),
     };
     RIG.with(|slot| *slot.borrow_mut() = Some(rig.clone()));
     rig
@@ -166,7 +169,7 @@ fn view(app: &UiApp, cx: &mut ViewCx<'_, '_, UiApp>) -> AnyWidget {
         draft: rig.draft.clone(),
         clipboard: rig.clipboard.clone(),
         history: rig.history,
-        asks: Default::default(),
+        asks: rig.asks,
         child: area.into(),
     };
     MultiProvider::new()
@@ -271,4 +274,25 @@ fn text_a_sheet_leaves_goes_in_at_the_caret_once() {
     let left =
         h.t.read_app(|app: &UiApp| app.core.screens().popovers.handed_text());
     assert!(left.is_none(), "the model was told it was taken");
+}
+
+#[test]
+fn two_asks_before_a_frame_both_reach_the_page() {
+    let (mut h, rig) = mounted();
+    rig.asks
+        .ask([popovers::Intent::RecordMention("app://one".to_owned())]);
+    rig.asks
+        .ask([popovers::Intent::RecordMention("app://two".to_owned())]);
+    h.settle();
+    let recent = h.t.read_app(|app: &UiApp| {
+        app.core
+            .screens()
+            .popovers
+            .usage
+            .recent()
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    });
+    assert!(recent.contains(&"app://one".to_owned()), "{recent:?}");
+    assert!(recent.contains(&"app://two".to_owned()), "{recent:?}");
 }

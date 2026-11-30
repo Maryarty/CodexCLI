@@ -230,6 +230,61 @@ fn the_chat_composer_draws_the_prompt_the_placeholder_and_the_shell_mark() {
 }
 
 #[test]
+fn a_lone_bang_is_shell_mode_with_no_placeholder() {
+    let c = ComposerControllers::new(Lang::En);
+    let keys = Keys {
+        c: c.clone(),
+        thread: None,
+        tell: Rc::new(|_| {}),
+        submit: None,
+        gate: None,
+        field: Field::default(),
+        layers: Layers::CHAT,
+        owner: None,
+    };
+    let mut t = mount(ChatComposer { keys, off: None });
+    t.type_text("!");
+    t.pump_for(crate::common::ms(500));
+    assert!(c.draft.shell());
+    assert!(!t.screen().contains("Ask Codex"), "{}", t.screen());
+}
+
+#[test]
+fn the_history_search_takes_the_thumbnails_away() {
+    use rtwk::graphics::GraphicsScope;
+    use rtwk_core::graphics::{GraphicsCaps, GraphicsProtocol};
+    let file = kit::image_file_sized("v2-thumb.png", 1, 1);
+    let c = ComposerControllers::new(Lang::En);
+    let keys = Keys {
+        c,
+        thread: None,
+        tell: Rc::new(|_| {}),
+        submit: None,
+        gate: None,
+        field: Field::default(),
+        layers: Layers::CHAT,
+        owner: None,
+    };
+    let caps = GraphicsCaps {
+        protocol: GraphicsProtocol::Kitty,
+        ..GraphicsCaps::default()
+    };
+    let mut t = Tester::with(Options::new().size(60, 8).graphics(GraphicsProtocol::Kitty));
+    t.pump_widget(GraphicsScope::new(
+        caps,
+        Provider::value_shared(Rc::new(Keymap::defaults()))
+            .child(rtwk::AnyWidget::from(ChatComposer { keys, off: None })),
+    ));
+    t.paste(&file.display().to_string());
+    t.pump_for(crate::common::ms(50));
+    let row = |t: &Tester| t.lines().iter().position(|l| l.starts_with('›'));
+    assert!(row(&t).is_some_and(|r| r >= 3), "{}", t.screen());
+    t.press("ctrl+r");
+    t.pump_for(crate::common::ms(50));
+    assert_eq!(row(&t), Some(0), "{}", t.screen());
+}
+
+#[test]
 fn a_plain_composer_keeps_bang_and_slash_as_text_and_refuses_a_long_answer() {
     let c = ComposerControllers::plain(Lang::En);
     let refused = Rc::new(Cell::new(0usize));

@@ -16,6 +16,7 @@
 //! clipboard controller. Each answer is applied once: the model's number is kept, as the model
 //! keeps the answer until it is told it was taken.
 
+use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -25,9 +26,9 @@ use rtwk::Rebuild;
 use rtwk::State;
 use rtwk::StatefulWidget;
 use rtwk::editing::TextEditingController;
+use rtwk::foundation::ChangeNotifier;
 use rtwk::foundation::Listenable;
 use rtwk::foundation::Listening;
-use rtwk::foundation::ValueNotifier;
 use rtwk::foundation::VoidCallback;
 use rtwk::impl_widget;
 use rtwk::provider::select;
@@ -46,40 +47,40 @@ use super::history::HistoryLink;
 use super::paste::ClipboardImage;
 use crate::pages::session::page_actions::hs;
 
-/// What a controller asks of the page, as the page's intents: the latest ask, told to the
-/// listeners (a `ValueNotifier`: an answer is an event of the controller, not a queue it keeps).
-/// Every ask is the reaction to one input, and the page is told before the next input is handled,
-/// so no ask is passed over by a later one.
-#[derive(Clone)]
-pub struct Asks(Rc<ValueNotifier<Vec<popovers::Intent>>>);
+/// What a controller asks of the page, as the page's intents: every ask is kept until the page
+/// is told (a frame may hold several; none is passed over by a later one), and the listeners are
+/// told there is something to take.
+#[derive(Clone, Default)]
+pub struct Asks(Rc<AsksInner>);
 
-impl Default for Asks {
-    fn default() -> Asks {
-        Asks(Rc::new(ValueNotifier::new(Vec::new())))
-    }
+#[derive(Default)]
+struct AsksInner {
+    waiting: RefCell<Vec<popovers::Intent>>,
+    changed: ChangeNotifier,
 }
 
 impl Asks {
     /// Asks the page for `intents` (nothing: no ask).
     pub fn ask(&self, intents: impl IntoIterator<Item = popovers::Intent>) {
-        let intents: Vec<_> = intents.into_iter().collect();
-        if !intents.is_empty() {
-            self.0.update(|latest| *latest = intents);
+        let before = self.0.waiting.borrow().len();
+        self.0.waiting.borrow_mut().extend(intents);
+        if self.0.waiting.borrow().len() > before {
+            self.0.changed.notify_listeners();
         }
     }
 
-    /// What was asked last.
-    pub fn latest(&self) -> Vec<popovers::Intent> {
-        self.0.value()
+    /// What was asked since the last take, oldest first.
+    pub fn take(&self) -> Vec<popovers::Intent> {
+        std::mem::take(&mut *self.0.waiting.borrow_mut())
     }
 }
 
 impl Listenable for Asks {
     fn add_listener(&self, listener: VoidCallback) {
-        self.0.add_listener(listener);
+        self.0.changed.add_listener(listener);
     }
     fn remove_listener(&self, listener: &VoidCallback) {
-        self.0.remove_listener(listener);
+        self.0.changed.remove_listener(listener);
     }
 }
 
@@ -136,7 +137,7 @@ impl State for AskingState {
             listening.handled();
         }
         let page = hs(cx);
-        for intent in w.asks.latest() {
+        for intent in w.asks.take() {
             cx.emit(&page.screen, ScreenIntent::from(intent));
         }
         Rebuild::No

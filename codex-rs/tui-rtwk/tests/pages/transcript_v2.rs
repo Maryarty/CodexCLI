@@ -686,12 +686,17 @@ mod activity {
     use rtwk::{Cx, StatelessWidget, impl_widget};
 
     use codex_tui_rtwk::pages::session::transcript_v2::activity::ActivityFooter;
-    use codex_tui_rtwk::pages::session::transcript_v2::plan::PlanScope;
+    use codex_tui_rtwk::pages::session::transcript_v2::plan::{Plan, PlanScope};
     use codex_tui_rtwk::widgets::thread_ui::ThreadUi;
 
     use super::*;
 
     const HINTS: &str = "↑ previous · ↓ next · enter expand · esc back";
+
+    thread_local! {
+        /// What the page would hold for F4: the plan and the list the layer is below.
+        static PLAN: std::cell::RefCell<Option<Rc<Plan>>> = const { std::cell::RefCell::new(None) };
+    }
 
     /// What a page would give the mode: the list inside the walking keys' layer, and the footer
     /// under it.
@@ -709,8 +714,10 @@ mod activity {
     impl_widget!(stateless eq Probe);
 
     impl StatelessWidget for Probe {
-        fn build(&self, _: &mut Cx<'_>) -> AnyWidget {
+        fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
             let modes = MODES.with(Clone::clone);
+            PLAN.with(|p| *p.borrow_mut() = Some(rtwk::provider::watch::<Plan, _>(cx)));
+            LIST.with(|l| *l.borrow_mut() = Some(self.ui.follow.list()));
             let list = Transcript {
                 ui: self.ui.clone(),
                 inline_draft: false,
@@ -720,7 +727,10 @@ mod activity {
             Column::new()
                 .main_axis_size(MainAxisSize::Max)
                 .cross_axis_alignment(CrossAxisAlignment::Stretch)
-                .child(Expanded::new(1, modes.activity.layer(list)))
+                .child(Expanded::new(
+                    1,
+                    modes.activity.layer(self.ui.follow.list(), list),
+                ))
                 // the footer's row is the page's footer line: it is there with or without the hints,
                 // so the list is not laid out again as the focus comes and goes
                 .child(SizedBox::new(
@@ -783,7 +793,8 @@ mod activity {
 
     /// F4, as the page's `FocusActivityIntent` would do it.
     fn f4(h: &mut Harness) {
-        MODES.with(|m| m.activity.toggle());
+        let plan = PLAN.with(|p| p.borrow().clone()).expect("a built list");
+        MODES.with(|m| m.activity.toggle(&plan, &list()));
         h.advance(60);
     }
 
@@ -819,6 +830,46 @@ mod activity {
         f4(&mut h);
         assert_eq!(folds(&h), [false, false]);
         assert!(!h.t.screen().contains(HINTS), "{}", h.t.screen());
+    }
+
+    #[test]
+    fn the_walk_reaches_a_fold_the_list_has_not_built() {
+        let mut h = start_driven(false, 60, 16);
+        h.wait_idle();
+        let (server, _) = FakeServer::new();
+        let spare = UiApp::new(Backend::Fake(server));
+        h.t.pump_widget(localized(root(AppView::new(spare, view)), Lang::En));
+        h.t.pump_for(ms(20));
+        MODES.with(|m| {
+            m.leave();
+            m.open.set_value(Default::default());
+        });
+        for n in 0..12 {
+            turn(
+                &mut h,
+                &format!("t{n}"),
+                &format!("prompt {n:02}"),
+                &[&format!("working {n:02}"), &format!("answer {n:02}")],
+            );
+        }
+        assert!(!h.t.screen().contains("prompt 00"), "{}", h.t.screen());
+        f4(&mut h);
+        assert_eq!(folds(&h).last(), Some(&true), "{}", h.t.screen());
+        let focused = || {
+            MODES
+                .with(|m| m.activity.focused().map(|s| format!("{:?}", s.what)))
+                .unwrap_or_default()
+        };
+        assert!(focused().contains("t11"), "{}", focused());
+        // the first fold is far above the window: the list shows it and the focus follows
+        press(&mut h, "home");
+        assert!(focused().contains("\"t0\""), "{}", h.t.screen());
+        assert!(h.t.screen().contains("prompt 00"), "{}", h.t.screen());
+        press(&mut h, "enter");
+        assert!(h.t.screen().contains("working 00"), "{}", h.t.screen());
+        press(&mut h, "end");
+        assert!(focused().contains("t11"), "{}", h.t.screen());
+        assert_eq!(folds(&h).last(), Some(&true), "{}", h.t.screen());
     }
 
     #[test]
@@ -1691,4 +1742,81 @@ mod header {
 
     #[test]
     fn the_prompt_of_the_turn_at_the_top_is_pinned_and_a_press_on_it_jumps_to_it() {}
+}
+
+mod plan_scope {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use rtwk::provider::watch;
+    use rtwk::{Cx, StatelessWidget, impl_widget};
+
+    use codex_tui_rtwk::pages::session::transcript_v2::plan::Plan;
+
+    use super::*;
+
+    thread_local! {
+        static SEEN: RefCell<Vec<Rc<Plan>>> = const { RefCell::new(Vec::new()) };
+        static TICK: Cell<u32> = const { Cell::new(0) };
+    }
+
+    /// Takes the plan as the widgets below the scope do, and is unequal after every tick.
+    #[derive(Clone, PartialEq)]
+    struct Capture(u32);
+
+    impl_widget!(stateless eq Capture);
+
+    impl StatelessWidget for Capture {
+        fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
+            SEEN.with(|s| s.borrow_mut().push(watch::<Plan, _>(cx)));
+            rtwk::layout::SizedBox::shrink().into()
+        }
+    }
+
+    fn view(app: &UiApp, _: &mut ViewCx<'_, '_, UiApp>) -> AnyWidget {
+        MultiProvider::new()
+            .with(Provider::value_shared(app.core.session().clone()))
+            .with(Provider::value_shared(app.core.active_thread()))
+            .with(Provider::value_shared(app.core.screens().clone()))
+            .with(Provider::value_shared(app.core.features().clone()))
+            .with(Provider::value(app.core.tui()).update_should_notify(|old, new| old != new))
+            .child(AnyWidget::from(PlanScope {
+                detailed: false,
+                child: Capture(TICK.with(Cell::get)).into(),
+            }))
+            .into()
+    }
+
+    #[test]
+    fn a_rebuild_for_another_reason_keeps_the_plan() {
+        let mut h = start_driven(false, 40, 8);
+        h.wait_idle();
+        let (server, _) = FakeServer::new();
+        let spare = UiApp::new(Backend::Fake(server));
+        h.t.pump_widget(localized(root(AppView::new(spare, view)), Lang::En));
+        h.inject([
+            AppEv::Backend(turn_started(FAKE_THREAD, "live")),
+            AppEv::Backend(user_item(FAKE_THREAD, "live", "prompt", "stream it")),
+            AppEv::Backend(agent_delta(FAKE_THREAD, "live", "answer", "one\n")),
+        ]);
+        h.advance(100);
+        let before = SEEN.with(|s| s.borrow().len());
+        // a streamed delta moves no key of the plan; the scope's child is another one
+        TICK.with(|t| t.set(1));
+        h.inject([AppEv::Backend(agent_delta(
+            FAKE_THREAD,
+            "live",
+            "answer",
+            "two\n",
+        ))]);
+        h.advance(100);
+        let seen = SEEN.with(|s| s.borrow().clone());
+        assert!(seen.len() > before, "the scope was built again");
+        assert!(
+            seen[before - 1..]
+                .windows(2)
+                .all(|w| Rc::ptr_eq(&w[0], &w[1])),
+            "the plan was made again by a rebuild that changed none of its keys"
+        );
+    }
 }

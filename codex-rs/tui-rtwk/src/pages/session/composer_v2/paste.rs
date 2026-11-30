@@ -265,8 +265,8 @@ fn take_char(
 // ---------------------------------------------------------------------------- the layer --
 
 /// The layer that feeds the keys under the field to a [`PasteBurst`] (`EditingKeys`), and settles
-/// what is due on a 9 ms `Timer` it arms while the burst holds something. Mounted while bursts
-/// are on (`disable_paste_burst` unmounts it).
+/// what is due on a 9 ms `Timer` it arms while the burst holds something. Mounted by a variant
+/// that has bursts (`Layers::burst`); the setting `disable_paste_burst` is not wired to it yet.
 #[derive(Clone)]
 pub struct BurstKeys {
     /// The field's controller.

@@ -9,7 +9,7 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use rtwk::provider::{Provider, read, select};
+use rtwk::provider::{Provider, ProxyProvider0, read, select};
 use rtwk::{AnyWidget, Cx, Key, StatelessWidget, impl_widget};
 
 use codex_tui_core::app::facts::TuiSettings;
@@ -134,17 +134,47 @@ impl StatelessWidget for PlanScope {
                 t.history_state() == HistoryState::Complete,
             )
         });
-        let thread = read::<ThreadModel, _>(cx);
-        let plan = Plan::of(thread.transcript(), Opts::of(&thread, fold, self.detailed));
-        Provider::value_shared(Rc::new(plan))
-            .child(self.child.clone())
-            .into()
+        let detailed = self.detailed;
+        // a plan is made again only when its key moved: a rebuild of the scope for another
+        // reason (the page's) hands the same `Rc<Plan>` on, so nothing below it is told
+        ProxyProvider0::<Plan>::new(move |cx, before| {
+            let thread = read::<ThreadModel, _>(cx);
+            let (transcript, opts) = (thread.transcript(), Opts::of(&thread, fold, detailed));
+            match before {
+                Some(plan) if plan.key == PlanKey::of(transcript, opts) => plan,
+                _ => Rc::new(Plan::of(transcript, opts)),
+            }
+        })
+        .child(self.child.clone())
+        .into()
+    }
+}
+
+/// What a plan was made from: the options and what it reads of the transcript (the layout, the
+/// tool calls: a lone finished search stays a row). A streamed delta moves none of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PlanKey {
+    opts: Opts,
+    reset: u64,
+    layout: u64,
+    activity: u64,
+}
+
+impl PlanKey {
+    fn of(t: &Transcript, opts: Opts) -> PlanKey {
+        PlanKey {
+            opts,
+            reset: t.reset_revision(),
+            layout: t.layout_revision(),
+            activity: t.activity_revision(),
+        }
     }
 }
 
 /// The rows, and where each one is by its key (the list asks to keep its place).
 pub struct Plan {
     pub rows: Vec<Row>,
+    key: PlanKey,
     by_key: HashMap<Key, usize>,
 }
 
@@ -158,7 +188,11 @@ impl Plan {
             .enumerate()
             .map(|(i, row)| (row.key(), i))
             .collect();
-        Plan { rows, by_key }
+        Plan {
+            rows,
+            key: PlanKey::of(t, opts),
+            by_key,
+        }
     }
 
     pub fn position(&self, key: &Key) -> Option<usize> {

@@ -24,7 +24,7 @@ use codex_tui_core::screens::ScreenStates;
 use codex_tui_core::screens::cells::ViewerClock;
 use codex_tui_core::threads::{ItemKey, ThreadModel};
 
-use super::activity::ActivityController;
+use super::activity::{ActivityController, walk_keys};
 use super::calls;
 use super::modes::{OpenSet, Opened, TranscriptModes, toggle};
 use super::plan::{FoldKind, Row};
@@ -57,6 +57,8 @@ pub struct FoldState {
     node: FocusNode,
     activity: ActivityController,
     listening: Option<Listening>,
+    /// The focus a step gives this tile.
+    wanting: Option<Listening>,
 }
 
 impl FoldTile {
@@ -74,6 +76,7 @@ impl StatefulWidget for FoldTile {
             node: FocusNode::new(),
             activity: ActivityController::default(),
             listening: None,
+            wanting: None,
         }
     }
 }
@@ -86,12 +89,17 @@ impl State for FoldState {
 
     fn init_state(&mut self, w: &FoldTile, cx: &mut Cx<'_, Self>) {
         self.activity = read::<TranscriptModes, _>(cx).activity.clone();
-        self.activity.attach(w.opened(), self.node.clone());
         self.listening = Some(Listening::new(cx, w.open.clone(), ()));
+        self.wanting = Some(Listening::new(cx, self.activity.wanted_changes(), ()));
+        // a step that landed here before the tile was built tells it: the focus comes in `update`
+        self.activity.attach(w.opened(), self.node.clone());
     }
 
     fn dispose(&mut self) {
-        if let Some(listening) = self.listening.take() {
+        for listening in [self.listening.take(), self.wanting.take()]
+            .into_iter()
+            .flatten()
+        {
             listening.cancel();
         }
         self.activity.detach(&self.node);
@@ -99,11 +107,12 @@ impl State for FoldState {
         self.controller.dispose();
     }
 
-    /// The open set changed: the controller follows it.
+    /// The open set changed: the controller follows it. A step that landed here takes the focus.
     fn update(&mut self, _: (), w: &FoldTile, _: &mut Cx<'_, Self>) -> Rebuild {
-        if let Some(listening) = &self.listening {
+        for listening in [&self.listening, &self.wanting].into_iter().flatten() {
             listening.handled();
         }
+        self.activity.take_wanted(&w.opened(), &self.node);
         self.controller
             .set_expanded(w.open.value().contains(&w.opened()));
         Rebuild::No
@@ -147,11 +156,11 @@ impl State for FoldState {
                 text.into()
             }
         });
-        ExpansionTile::new(header, body)
+        let tile = ExpansionTile::new(header, body)
             .controller(self.controller.clone())
             .focus_node(self.node.clone())
-            .on_expansion_changed(changed)
-            .into()
+            .on_expansion_changed(changed);
+        walk_keys(cx, tile.into())
     }
 }
 
@@ -175,6 +184,8 @@ impl PartialEq for DisclosureTile {
 pub struct DisclosureState {
     node: FocusNode,
     activity: ActivityController,
+    /// The focus a step gives this tile.
+    wanting: Option<Listening>,
 }
 
 impl StatefulWidget for DisclosureTile {
@@ -184,6 +195,7 @@ impl StatefulWidget for DisclosureTile {
         DisclosureState {
             node: FocusNode::new(),
             activity: ActivityController::default(),
+            wanting: None,
         }
     }
 }
@@ -196,27 +208,37 @@ impl State for DisclosureState {
 
     fn init_state(&mut self, w: &DisclosureTile, cx: &mut Cx<'_, Self>) {
         self.activity = read::<TranscriptModes, _>(cx).activity.clone();
+        self.wanting = Some(Listening::new(cx, self.activity.wanted_changes(), ()));
+        // a step that landed here before the cell was built tells it: the focus comes in `update`
         self.activity
             .attach(Opened::Cell(w.key.clone()), self.node.clone());
     }
 
     fn dispose(&mut self) {
+        if let Some(wanting) = self.wanting.take() {
+            wanting.cancel();
+        }
         self.activity.detach(&self.node);
         self.node.dispose();
     }
 
-    fn update(&mut self, _: (), _: &DisclosureTile, _: &mut Cx<'_, Self>) -> Rebuild {
+    fn update(&mut self, _: (), w: &DisclosureTile, _: &mut Cx<'_, Self>) -> Rebuild {
+        if let Some(wanting) = &self.wanting {
+            wanting.handled();
+        }
+        self.activity
+            .take_wanted(&Opened::Cell(w.key.clone()), &self.node);
         Rebuild::No
     }
 
     /// Only this cell builds again when the open set or its focus changes.
-    fn build(&self, w: &DisclosureTile, _: &mut Cx<'_, Self>) -> AnyWidget {
+    fn build(&self, w: &DisclosureTile, cx: &mut Cx<'_, Self>) -> AnyWidget {
         let changes = <dyn Listenable>::merge([
             Some(w.open.clone() as Rc<dyn Listenable>),
             Some(Rc::new(self.node.clone()) as Rc<dyn Listenable>),
         ]);
         let (w, node) = (w.clone(), self.node.clone());
-        ListenableBuilder::new(Rc::new(changes), move |_, _| {
+        let tile = ListenableBuilder::new(Rc::new(changes), move |_, _| {
             let what = Opened::Cell(w.key.clone());
             let open = w.open.value().contains(&what);
             let set = w.open.clone();
@@ -229,8 +251,8 @@ impl State for DisclosureState {
                 tap,
                 w.cell.clone(),
             )
-        })
-        .into()
+        });
+        walk_keys(cx, tile.into())
     }
 }
 

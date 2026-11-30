@@ -27,6 +27,7 @@
 //! (`VimDraft::editor`).
 
 use std::rc::Rc;
+use std::sync::LazyLock;
 
 use rtwk::AnyWidget;
 use rtwk::Cx;
@@ -249,9 +250,9 @@ impl StatelessWidget for EditKeys {
     }
 }
 
-thread_local! {
-    static DEFAULTS: Keymap = Keymap::defaults();
-}
+/// The keymap as shipped: the editor's keys the field's own `EditingKeys` take whatever the user's
+/// keymap says.
+static DEFAULTS: LazyLock<Keymap> = LazyLock::new(Keymap::defaults);
 
 fn edit_key(
     c: &ComposerControllers,
@@ -288,7 +289,7 @@ fn edit_key(
         return true;
     }
     // a key the user took away from an editor action is nothing now, not the field's default
-    DEFAULTS.with(|defaults| EDITOR.iter().any(|(id, _)| pressed(defaults, *id, key)))
+    EDITOR.iter().any(|(id, _)| pressed(&DEFAULTS, *id, key))
 }
 
 /// The Composer-context actions a key may be: Enter and Tab are the field's and the page's own, so

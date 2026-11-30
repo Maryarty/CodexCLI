@@ -48,7 +48,9 @@
 //!             └ PopupKeys    iff a popup is open: / ↑ ↓ ⌃p ⌃n ← → Tab Enter Esc (field's keys)           popups.rs
 //!               └ HistoryKeys     EditingKeys: ↑ ↓ walk, ⌃r                              history.rs
 //!                 └ RemoteImageKeys  iff there are rows: ↑ ↓ Delete                      images.rs
-//!                   └ BurstKeys    iff burst: EditingKeys + its 9 ms timer               paste.rs
+//!                   └ BurstKeys    iff the variant has bursts (`Layers::burst`: all three today; the
+//!                     setting `disable_paste_burst` is not wired yet): EditingKeys + its
+//!                     9 ms timer, armed only while the burst holds something   paste.rs
 //!                     └ DraftKeys  EditingKeys → page intents (intents::raise) for what the
 //!                       │          field eats or types: `?`, banner digits and Esc, `←`,
 //!                       │          Shift+`←`, PageUp/Down, Ctrl+Home/End          edit_keys.rs

@@ -140,7 +140,7 @@ struct Inner {
     remote: RemoteImages,
     /// A plain draft (the answers inside question sheets) has no shell mode and no image paths.
     plain: bool,
-    lang: Cell<Lang>,
+    lang: Lang,
     st: RefCell<St>,
     /// Our own writes to the text are in progress: the listener leaves them to their author.
     busy: Cell<bool>,
@@ -183,7 +183,7 @@ impl DraftController {
         let inner = Rc::new(Inner {
             remote: remote.clone(),
             plain,
-            lang: Cell::new(lang),
+            lang,
             st: RefCell::new(St {
                 elements: Vec::new(),
                 seen: text.buffer(),
@@ -210,13 +210,8 @@ impl DraftController {
         DraftController(inner)
     }
 
-    /// The language the placeholders are written in (a new paste or image).
-    pub fn set_lang(&self, lang: Lang) {
-        self.0.lang.set(lang);
-    }
-
     fn strings(&self) -> &'static Strings {
-        table(self.0.lang.get())
+        table(self.0.lang)
     }
 
     pub fn is_plain(&self) -> bool {

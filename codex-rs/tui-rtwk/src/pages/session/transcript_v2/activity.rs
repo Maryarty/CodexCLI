@@ -7,20 +7,27 @@
 //! nothing here keeps a second one. The tile's own keys do Enter, Space, `←` and `→` (they write
 //! the open set as a tap does); this file adds what the tiles do not have: [`ActivityController`]
 //! knows the tiles (they attach their node when they are made), F4 puts the focus on the last one,
-//! and [`ActivityKeys`], a layer around the list, turns the walking keys (↑ ↓ Page Up Page Down
-//! Home End Esc) into [`Move`]s over the tiles in the order of the tree. A cell that draws no
-//! control never mounts its node, so it is not a stop: which cells disclose is the cell's own word.
+//! and [`ActivityKeys`], a layer around the list, gives the tiles what the walk steps over; each
+//! tile binds the walking keys (↑ ↓ Page Up Page Down Home End Esc) with [`walk_keys`] (`Shortcuts`
+//! to an `Action` that moves the focus over the stops). A cell that
+//! draws no control never mounts its node, so it is not a stop: which cells disclose is the cell's
+//! own word.
 //!
-//! The walk reaches the tiles that are built; a stop beyond the window waits for the list's
-//! addressing (`address.rs`: show it, then focus it).
+//! The walk is the plan's, not the tree's: the folds are known from the plan (`Provider<Rc<Plan>>`)
+//! whether the list built them or not, so a step may land on a fold the list has not built. The
+//! list is asked to show it (`ListController::jump_to_index`), and the focus goes to it when its
+//! tile attaches (`wanted`). Plain ↑ ↓ are not `FocusNode::next_focus`/`previous_focus`: those wrap
+//! at the ends, the walk stops there, and they only reach the tiles that are built.
 
 use std::rc::Rc;
 
-use rtwk::focus::{Focus, FocusNode, KeyBindings};
+use rtwk::focus::{Action, ActionCx, Actions, AnyIntent, Focus, FocusNode, Intent, Shortcuts};
 use rtwk::foundation::{Listenable, ListenableBuilder, ValueListenableBuilder, ValueNotifier};
 use rtwk::layout::SizedBox;
+use rtwk::provider::{Provider, watch};
+use rtwk::scroll::ListController;
 use rtwk::style::Style;
-use rtwk::{AnyWidget, Cx, Rebuild, State, StatefulWidget, StatelessWidget, impl_widget};
+use rtwk::{AnyWidget, Cx, StatelessWidget, impl_widget};
 
 use codex_tui_core::keymap::actions::{
     LIST_ACCEPT, LIST_CANCEL, LIST_JUMP_BOTTOM, LIST_JUMP_TOP, LIST_MOVE_DOWN, LIST_MOVE_UP,
@@ -28,8 +35,9 @@ use codex_tui_core::keymap::actions::{
 };
 
 use super::modes::{OpenSet, Opened};
+use super::plan::{Plan, Row};
 use crate::app::theme::Tokens;
-use crate::keymap::{bindings, keymap, label};
+use crate::keymap::{first_of_each, keymap, label, names};
 use crate::pages::session::strings as chat_strings;
 use crate::widgets::page_keys::{Variant, footer_fit};
 
@@ -41,6 +49,15 @@ const PAGE: usize = 5;
 pub struct Stop {
     pub what: Opened,
     pub node: FocusNode,
+}
+
+/// A stop of the walk: its disclosure, where its row is in the list, and its node while its tile
+/// is built.
+#[derive(Clone, Debug)]
+struct Place {
+    what: Opened,
+    row: usize,
+    node: Option<FocusNode>,
 }
 
 /// A step of the walk.
@@ -73,6 +90,8 @@ pub struct ActivityController {
     /// The node every tile of the list is below: the order of the walk is the order of its tree.
     group: FocusNode,
     stops: Rc<ValueNotifier<Vec<Stop>>>,
+    /// The stop a step landed on before its tile was built: it takes the focus as it attaches.
+    wanted: Rc<ValueNotifier<Option<Opened>>>,
 }
 
 impl Default for ActivityController {
@@ -80,14 +99,40 @@ impl Default for ActivityController {
         ActivityController {
             group: FocusNode::new(),
             stops: Rc::new(ValueNotifier::new(Vec::new())),
+            wanted: Rc::new(ValueNotifier::new(None)),
         }
     }
 }
 
 impl ActivityController {
-    /// A tile made: its node is a stop while the tile lives.
+    /// A tile made: its node is a stop while the tile lives. A tile a step reached before it was
+    /// built asks [`wants`](Self::wants) and takes the focus in its `update`, once the tree has its
+    /// node (`take_wanted`).
     pub fn attach(&self, what: Opened, node: FocusNode) {
+        let wanted = self.wants(&what);
         self.stops.update(|stops| stops.push(Stop { what, node }));
+        if wanted {
+            // the tiles listen to `wanted_changes`: this one is told once it is built
+            self.wanted.notifier().notify_listeners();
+        }
+    }
+
+    /// What the tiles listen to for the focus a step gives them.
+    pub fn wanted_changes(&self) -> Rc<dyn Listenable> {
+        self.wanted.clone()
+    }
+
+    /// A step landed on `what` before its tile was built.
+    pub fn wants(&self, what: &Opened) -> bool {
+        self.wanted.value().as_ref() == Some(what)
+    }
+
+    /// The tile of `what`, built and in the tree, takes the focus a step reached it for.
+    pub fn take_wanted(&self, what: &Opened, node: &FocusNode) {
+        if self.wants(what) {
+            self.wanted.set_value(None);
+            node.request_focus();
+        }
     }
 
     /// A tile gone.
@@ -95,18 +140,20 @@ impl ActivityController {
         self.stops.update(|stops| stops.retain(|s| s.node != *node));
     }
 
-    /// `child` as the list of disclosures: the walking keys go to the controller while a tile is in
-    /// focus. The list is built inside it.
-    pub fn layer(&self, child: impl Into<AnyWidget>) -> AnyWidget {
+    /// `child` as the list of disclosures of `plan`'s rows: the walking keys move the focus
+    /// while a tile is in focus. The list is built inside it, `list` is the one it scrolls by, and
+    /// the layer is below the `PlanScope`.
+    pub fn layer(&self, list: ListController, child: impl Into<AnyWidget>) -> AnyWidget {
         ActivityKeys {
             activity: self.clone(),
+            list,
             child: child.into(),
         }
         .into()
     }
 
-    /// The stops that are mounted, in the order of the tree (the order of the list).
-    pub fn walk(&self) -> Vec<Stop> {
+    /// The stops that are built, in the order of the tree (the order of the list).
+    fn built(&self) -> Vec<Stop> {
         fn below(node: &FocusNode, out: &mut Vec<FocusNode>) {
             for child in node.children() {
                 out.push(child.clone());
@@ -122,9 +169,50 @@ impl ActivityController {
             .collect()
     }
 
+    /// Every stop of the plan in the order of the list: the folds of the rows (built or not) and
+    /// the built tiles inside them.
+    fn places(&self, plan: &Plan) -> Vec<Place> {
+        let built = self.built();
+        let node_of = |what: &Opened| {
+            built
+                .iter()
+                .find(|s| s.what == *what)
+                .map(|s| s.node.clone())
+        };
+        let mut found: Vec<(usize, usize, Place)> = Vec::new();
+        for (row, r) in plan.rows.iter().enumerate() {
+            if let Row::Fold { head, .. } = r {
+                let what = Opened::Fold(head.clone());
+                let node = node_of(&what);
+                found.push((row, 0, Place { what, row, node }));
+            }
+        }
+        for (tree, stop) in built.iter().enumerate() {
+            if found.iter().any(|(_, _, p)| p.what == stop.what) {
+                continue;
+            }
+            let (Opened::Fold(key) | Opened::Cell(key)) = &stop.what;
+            let row = plan
+                .rows
+                .iter()
+                .position(|r| r.items().iter().any(|at| at.key == *key))
+                .unwrap_or(usize::MAX);
+            let place = Place {
+                what: stop.what.clone(),
+                row,
+                node: Some(stop.node.clone()),
+            };
+            found.push((row, tree + 1, place));
+        }
+        found.sort_by_key(|(row, tree, _)| (*row, *tree));
+        found.into_iter().map(|(_, _, place)| place).collect()
+    }
+
     /// The stop in focus.
     pub fn focused(&self) -> Option<Stop> {
-        self.walk().into_iter().find(|s| s.node.has_primary_focus())
+        self.built()
+            .into_iter()
+            .find(|s| s.node.has_primary_focus())
     }
 
     /// Something is in focus.
@@ -132,29 +220,44 @@ impl ActivityController {
         self.focused().is_some()
     }
 
-    /// F4: the focus goes to the last stop (none: nothing happens), or leaves when it is on one.
-    pub fn toggle(&self) {
+    /// F4: the focus goes to the last stop of `plan` (none: nothing happens), or leaves when it is
+    /// on one.
+    pub fn toggle(&self, plan: &Plan, list: &ListController) {
         if self.is_active() {
             self.leave();
-        } else if let Some(last) = self.walk().last() {
-            last.node.request_focus();
+        } else if let Some(last) = self.places(plan).last() {
+            self.focus(last, list);
         }
     }
 
     /// Lets go of the focus.
     pub fn leave(&self) {
+        self.wanted.set_value(None);
         if let Some(stop) = self.focused() {
             stop.node.unfocus();
         }
     }
 
+    /// The focus goes to `place` and the list shows its row: the tile takes the focus now, or as
+    /// it is built.
+    fn focus(&self, place: &Place, list: &ListController) {
+        match &place.node {
+            Some(node) => node.request_focus(),
+            None => self.wanted.set_value(Some(place.what.clone())),
+        }
+        list.jump_to_index(place.row);
+    }
+
     /// One step of the walk from the stop in focus; the ends stop it.
-    pub fn go(&self, step: Move) {
-        let walk = self.walk();
-        let Some(at) = walk.iter().position(|s| s.node.has_primary_focus()) else {
+    pub fn go(&self, step: Move, plan: &Plan, list: &ListController) {
+        let places = self.places(plan);
+        let Some(at) = places
+            .iter()
+            .position(|p| p.node.as_ref().is_some_and(FocusNode::has_primary_focus))
+        else {
             return;
         };
-        let last = walk.len() - 1;
+        let last = places.len() - 1;
         let to = match step {
             Move::Up => at.saturating_sub(1),
             Move::Down => (at + 1).min(last),
@@ -164,55 +267,97 @@ impl ActivityController {
             Move::Last => last,
             Move::Leave => return self.leave(),
         };
-        walk[to].node.request_focus();
+        self.focus(&places[to], list);
     }
 }
 
-/// The layer around the list that gives the walking keys to the controller.
+/// A step of the walk, as the keys raise it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Walk(Move);
+
+impl Intent for Walk {}
+
+/// What the walk steps over, given down by the layer around the list: the controller, the plan
+/// whose folds are the stops, and the list that shows one that is not built.
+#[derive(Clone)]
+struct Walking {
+    activity: ActivityController,
+    plan: Rc<Plan>,
+    list: ListController,
+}
+
+/// What the walking keys do, while a stop is in focus (otherwise the key is not taken and goes on
+/// up).
+struct Walker(Rc<Walking>);
+
+impl Action<Walk> for Walker {
+    fn is_enabled(&self, _: &Walk) -> bool {
+        self.0.activity.is_active()
+    }
+
+    fn invoke(&self, intent: &Walk, _: &mut ActionCx<'_>) {
+        let Walking {
+            activity,
+            plan,
+            list,
+        } = &*self.0;
+        activity.go(intent.0, plan, list);
+    }
+}
+
+/// `tile` with the walking keys bound around it, nearest the node that has the focus: the list's
+/// own scrolling keys sit between a tile and anything above the list, and would take ↑ ↓ Page Up
+/// Page Down Home End first. A tile outside a layer of the list is `tile` as it is.
+pub fn walk_keys<S: 'static>(cx: &mut Cx<'_, S>, tile: AnyWidget) -> AnyWidget {
+    let Some(walking) = Provider::<Walking>::maybe_of(cx, true) else {
+        return tile;
+    };
+    let keys = keymap(cx);
+    let table: Vec<(String, AnyIntent)> = KEYS
+        .iter()
+        .flat_map(|(id, step)| {
+            names(&keys, *id)
+                .into_iter()
+                .map(|name| (name, AnyIntent::new(Walk(*step))))
+        })
+        .collect();
+    Shortcuts::new(
+        first_of_each(table),
+        Actions::new(tile).action(Walker(walking)),
+    )
+    .into()
+}
+
+/// The layer around the list: the stops' group node, and what the tiles' walking keys step over.
 #[derive(Clone)]
 struct ActivityKeys {
     activity: ActivityController,
+    list: ListController,
     child: AnyWidget,
 }
 
 impl PartialEq for ActivityKeys {
     fn eq(&self, other: &Self) -> bool {
-        Rc::ptr_eq(&self.activity.stops, &other.activity.stops) && self.child == other.child
+        Rc::ptr_eq(&self.activity.stops, &other.activity.stops)
+            && self.list == other.list
+            && self.child == other.child
     }
 }
 
-impl StatefulWidget for ActivityKeys {
-    type State = KeysState;
+impl_widget!(stateless eq ActivityKeys);
 
-    fn create_state(&self) -> KeysState {
-        KeysState
-    }
-}
-
-impl_widget!(stateful eq ActivityKeys);
-
-struct KeysState;
-
-impl State for KeysState {
-    type Widget = ActivityKeys;
-    type Msg = Move;
-
-    fn update(&mut self, step: Move, w: &ActivityKeys, _: &mut Cx<'_, Self>) -> Rebuild {
-        w.activity.go(step);
-        Rebuild::No
-    }
-
-    fn build(&self, w: &ActivityKeys, cx: &mut Cx<'_, Self>) -> AnyWidget {
-        let keys = keymap(cx);
-        let table: Vec<_> = KEYS
-            .iter()
-            .flat_map(|(id, step)| bindings(&keys, *id, &cx.send(*step)))
-            .collect();
-        let group = Focus::new(w.child.clone())
-            .focus_node(w.activity.group.clone())
+impl StatelessWidget for ActivityKeys {
+    fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
+        let walking = Walking {
+            activity: self.activity.clone(),
+            plan: watch::<Plan, _>(cx),
+            list: self.list.clone(),
+        };
+        let group = Focus::new(self.child.clone())
+            .focus_node(self.activity.group.clone())
             .can_request_focus(false)
             .skip_traversal(true);
-        KeyBindings::new(table, group).into()
+        Provider::value_shared(Rc::new(walking)).child(group).into()
     }
 }
 

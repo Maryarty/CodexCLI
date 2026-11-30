@@ -242,7 +242,9 @@ impl StatelessWidget for Keys {
         // a layer is there while its controller is on: the stack is made again as one of them
         // moves (the field keeps its state by its `GlobalKey`)
         let c = &self.c;
-        let on: [Rc<dyn Listenable>; 4] = [
+        // the draft is in it: shell mode's `!` takes the placeholder away
+        let on: [Rc<dyn Listenable>; 5] = [
+            Rc::new(c.draft.clone()),
             Rc::new(c.vim.clone()),
             c.slash.shown().clone(),
             c.mentions.session().clone(),
@@ -457,12 +459,9 @@ impl StatelessWidget for ChatComposer {
             keys.field.placeholder = Some(chat.placeholder);
         }
         let passive = keys.field.passive;
-        // shell mode shows its `!` and no placeholder: the field is built again as it changes
-        let (draft, remote) = (c.draft.clone(), c.remote.clone());
+        let remote = c.remote.clone();
         let history = c.history.clone();
-        let shell_field = keys;
-        let field: AnyWidget =
-            ListenableBuilder::new(Rc::new(draft), move |_, _| shell_field.clone().into()).into();
+        let field: AnyWidget = keys.into();
         let draft = c.draft.clone();
         let mark = ListenableBuilder::new(Rc::new(draft.clone()), move |_, _| {
             if draft.shell() {
@@ -482,8 +481,12 @@ impl StatelessWidget for ChatComposer {
             .child(Expanded::new(1, field));
         // the thumbnails of the local images stand while the history search is not over the draft
         let thumbnails = {
-            let (draft, history) = (c.draft.clone(), history);
-            ListenableBuilder::new(Rc::new(c.draft), move |_, _| {
+            let (draft, history) = (c.draft, history);
+            let changes = <dyn Listenable>::merge([
+                Some(Rc::new(draft.clone()) as Rc<dyn Listenable>),
+                Some(Rc::new(history.clone()) as Rc<dyn Listenable>),
+            ]);
+            ListenableBuilder::new(Rc::new(changes), move |_, _| {
                 let images: Vec<Thumb> = draft
                     .all()
                     .into_iter()

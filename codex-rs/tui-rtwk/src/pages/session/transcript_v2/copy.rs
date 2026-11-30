@@ -298,6 +298,10 @@ fn blocks_of(
 }
 
 /// The text of `blocks`, a line for each paragraph (what a quote says without its marks).
+///
+/// Markdown to plain text is app code, by the person's decision (2026-11-30): rtwk parses the
+/// blocks (`parse_markdown`, as the cell does) and gives no text of a document that is not
+/// mounted, and what `/copy` puts on the clipboard is the oracle's wording of a quote.
 fn plain(blocks: &[Block], out: &mut String) {
     for block in blocks {
         match &**block {
