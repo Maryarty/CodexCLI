@@ -54,7 +54,7 @@ use super::transcript::find::{Finder, Held, Hit, RowTexts, SelectedTool};
 use super::transcript::item_text::{Reading, body_nodes, mounted_parts};
 use super::transcript::markdown_copy::{self, Marks};
 use super::transcript::row_text::RowTextCache;
-use super::transcript::select::{self, Pos, Select};
+use super::transcript::select::{self, Pos};
 use super::transcript::selection::{SelectedRevision, SelectionHost};
 use super::transcript::strings as transcript_strings;
 use super::transcript::turn_details::{
@@ -377,21 +377,10 @@ pub(super) struct ViewportState {
     left: Vec<(Follow, i64)>,
     /// The restore a thread's list waits to make once it knows its extents.
     restoring: Option<Restore>,
-    /// The finder of the thread shown, and what it told this list to listen with: the list
-    /// builds again when Find moves.
-    finding: RefCell<Option<(Finder, VoidCallback)>>,
-    /// The folds of the thread shown, and its listener: the list builds again when the reader
-    /// opens one or the focus moves.
-    folding: RefCell<Option<(Activity, VoidCallback)>>,
-    /// The select mode of the thread shown, and its listener: the list builds again when the
-    /// caret moves.
-    selecting: RefCell<Option<(Select, VoidCallback)>>,
-    /// The selection of the thread shown, and its listener: the list builds again when something
-    /// comes to be selected, to read the Markdown of the rows the selection is copied with.
-    watching: RefCell<Option<(TextSelection, VoidCallback)>>,
-    /// The reader of the thread shown, and its listener: the list builds again when the reader
-    /// moves the view by a key (a match held in the live tail is let go).
-    moving: RefCell<Option<(Follow, VoidCallback)>>,
+    /// What the list is built from, listened to as one, and the listener: the list builds again
+    /// when Find, the folds, the select mode, the selection or the reader's keys of the thread
+    /// shown move.
+    watching: Option<(Rc<dyn Listenable>, VoidCallback)>,
     /// The thread and the revision of its rows whose Markdown `Marks` holds.
     marked: RefCell<Option<(ThreadId, u64)>>,
     /// The texts of the rows Find reads, kept while they are the same so that what the selection
@@ -590,79 +579,31 @@ impl ViewportState {
 }
 
 impl ViewportState {
-    /// The list builds again when `finder` moves (its footer and its match are drawn from the
-    /// build): one listener, on the finder of the thread shown.
-    fn listen(&self, finder: &Finder, send: Rc<dyn Fn(Msg)>) {
-        let mut held = self.finding.borrow_mut();
-        if held.as_ref().is_some_and(|(held, _)| held == finder) {
-            return;
-        }
-        if let Some((old, listener)) = held.take() {
-            old.listenable().remove_listener(&listener);
-        }
+    /// The list builds again when anything it is drawn from moves in the thread shown: Find (its
+    /// footer and its match), the folds (one opens or closes, the focus moves), the select mode
+    /// (the caret), the selection (something comes to be selected, to read the Markdown of the
+    /// rows it is copied with) and the reader (a key moved the view, a match held in the live tail
+    /// is let go). One listener on all of them.
+    fn watch(&mut self, widget: &Pane, cx: &mut Cx<'_, Self>) {
+        self.unwatch();
+        let find = &widget.find;
+        let sources = <dyn Listenable>::merge([
+            Some(find.listenable() as Rc<dyn Listenable>),
+            Some(activity_focus::of(find).listenable()),
+            Some(select::of(find).listenable()),
+            Some(widget.selection.listenable()),
+            Some(widget.follow.moves_listenable()),
+        ]);
+        let send = cx.local_sender();
         let listener: VoidCallback = Rc::new(move || send(Msg::Find));
-        finder.listenable().add_listener(listener.clone());
-        *held = Some((finder.clone(), listener));
+        sources.add_listener(listener.clone());
+        self.watching = Some((sources, listener));
     }
 
-    /// The list builds again when the folds of the thread shown change (one opens or closes, the
-    /// focus moves): one listener, on its `activity`.
-    fn listen_folds(&self, activity: &Activity, send: Rc<dyn Fn(Msg)>) {
-        let mut held = self.folding.borrow_mut();
-        if held.as_ref().is_some_and(|(held, _)| held == activity) {
-            return;
+    fn unwatch(&mut self) {
+        if let Some((sources, listener)) = self.watching.take() {
+            sources.remove_listener(&listener);
         }
-        if let Some((old, listener)) = held.take() {
-            old.listenable().remove_listener(&listener);
-        }
-        let listener: VoidCallback = Rc::new(move || send(Msg::Find));
-        activity.listenable().add_listener(listener.clone());
-        *held = Some((activity.clone(), listener));
-    }
-
-    /// The list builds again when `select` moves: one listener, on the select mode of the thread
-    /// shown.
-    fn listen_select(&self, select: &Select, send: Rc<dyn Fn(Msg)>) {
-        let mut held = self.selecting.borrow_mut();
-        if held.as_ref().is_some_and(|(held, _)| held == select) {
-            return;
-        }
-        if let Some((old, listener)) = held.take() {
-            old.listenable().remove_listener(&listener);
-        }
-        let listener: VoidCallback = Rc::new(move || send(Msg::Find));
-        select.listenable().add_listener(listener.clone());
-        *held = Some((select.clone(), listener));
-    }
-
-    /// The list builds again when the reader moves the view by a key: one listener, on the reader
-    /// of the thread shown.
-    fn listen_moves(&self, follow: &Follow, send: Rc<dyn Fn(Msg)>) {
-        let mut held = self.moving.borrow_mut();
-        if held.as_ref().is_some_and(|(held, _)| held == follow) {
-            return;
-        }
-        if let Some((old, listener)) = held.take() {
-            old.moves_listenable().remove_listener(&listener);
-        }
-        let listener: VoidCallback = Rc::new(move || send(Msg::Find));
-        follow.moves_listenable().add_listener(listener.clone());
-        *held = Some((follow.clone(), listener));
-    }
-
-    /// The list builds again when something comes to be selected or nothing is any more: one
-    /// listener, on the selection of the thread shown.
-    fn listen_selection(&self, selection: &TextSelection, send: Rc<dyn Fn(Msg)>) {
-        let mut held = self.watching.borrow_mut();
-        if held.as_ref().is_some_and(|(held, _)| held == selection) {
-            return;
-        }
-        if let Some((old, listener)) = held.take() {
-            old.controller().remove_listener(&listener);
-        }
-        let listener: VoidCallback = Rc::new(move || send(Msg::Find));
-        selection.controller().add_listener(listener.clone());
-        *held = Some((selection.clone(), listener));
     }
 
     /// The Markdown bodies of the rows, for the copy of a selection nobody made through a mode
@@ -1010,11 +951,7 @@ impl StatefulWidget for Pane {
             scan_match: RefCell::default(),
             left: Vec::new(),
             restoring: None,
-            finding: RefCell::default(),
-            folding: RefCell::default(),
-            selecting: RefCell::default(),
-            watching: RefCell::default(),
-            moving: RefCell::default(),
+            watching: None,
             marked: RefCell::default(),
             texts: RefCell::default(),
             row_text_cache: RefCell::default(),
@@ -1030,10 +967,15 @@ impl State for ViewportState {
     type Widget = Pane;
     type Msg = Msg;
 
-    fn did_update_widget(&mut self, old: &Pane, widget: &Pane, _cx: &mut Cx<'_, Self>) {
+    fn init_state(&mut self, widget: &Pane, cx: &mut Cx<'_, Self>) {
+        self.watch(widget, cx);
+    }
+
+    fn did_update_widget(&mut self, old: &Pane, widget: &Pane, cx: &mut Cx<'_, Self>) {
         if old.follow == widget.follow {
             return;
         }
+        self.watch(widget, cx);
         // another thread's reader: the one left keeps its place if it was away from the last
         // row, the one come to is put back where it was
         if let Some(restore) = self.restoring.take() {
@@ -1062,18 +1004,7 @@ impl State for ViewportState {
         if let Some(restore) = self.restoring.take() {
             restore.disarm();
         }
-        if let Some((finder, listener)) = self.finding.get_mut().take() {
-            finder.listenable().remove_listener(&listener);
-        }
-        if let Some((select, listener)) = self.selecting.get_mut().take() {
-            select.listenable().remove_listener(&listener);
-        }
-        if let Some((follow, listener)) = self.moving.get_mut().take() {
-            follow.moves_listenable().remove_listener(&listener);
-        }
-        if let Some((activity, listener)) = self.folding.get_mut().take() {
-            activity.listenable().remove_listener(&listener);
-        }
+        self.unwatch();
     }
 
     fn update(&mut self, msg: Msg, widget: &Pane, cx: &mut Cx<'_, Self>) -> Rebuild {
@@ -1582,7 +1513,6 @@ impl State for ViewportState {
             self.inline_layout.borrow_mut().take();
         }
         let grew = self.counted.replace(count) != count;
-        self.listen_folds(&activity, cx.local_sender());
         // the folds and the cells with a control the chat's own list has, for the keys that walk
         // them (F4); the Ctrl+T transcript has none, and leaves the chat's alone. A raw row has
         // no control.
@@ -1617,8 +1547,6 @@ impl State for ViewportState {
             widget,
         );
         let folds = transcript_strings::of(cx);
-        self.listen(&search, cx.local_sender());
-        self.listen_moves(&widget.follow, cx.local_sender());
 
         // Find closed: the list builds again and takes no move made in the frame that does, so the
         // reader is put back after it
@@ -1627,8 +1555,6 @@ impl State for ViewportState {
         {
             binding.add_post_frame_callback(cx.map(|_: Duration| Msg::Restore));
         }
-        self.listen_select(&caret, cx.local_sender());
-        self.listen_selection(&widget.selection, cx.local_sender());
         self.mark(
             &markdown_copy::of(&search),
             &widget.selection,
