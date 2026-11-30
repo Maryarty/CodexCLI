@@ -24,14 +24,14 @@ use codex_tui_core::threads::ThreadModel;
 use crate::app::theme;
 use crate::keymap::press::is_escape;
 use crate::keymap::{pressed_fixed, types_text};
-use crate::pages::session::footer::{Flash, Footer, Line, StatusRows, Timed};
+use crate::pages::session::footer::{Flash, FooterSlot, StatusRows};
 use crate::pages::session::popovers::mention;
 use crate::sheets::dialogs::{Panel, shortcut_panel_fixed};
 use crate::widgets::thread_ui::ThreadUi;
 
 use codex_tui_core::kit::vim::VimMode;
 
-use super::{Composer, clear_sent, search, vim};
+use super::{Composer, clear_sent, vim};
 
 /// The footer's row (`FooterMode::Passive`), kept clear of the popup.
 const FOOTER_ROWS: i32 = 1;
@@ -345,57 +345,39 @@ impl State for AloneState {
             .with_history_field(w.ui.draft.searching())
             .on_changed(cx.map(|_| Msg::Changed))
             .on_submitted(cx.map(|_| Msg::Submitted));
-        let footer: AnyWidget = if let Some((query, status)) = w.ui.draft.search_state() {
-            search::footer(
-                &w.ui,
-                self.node.clone(),
-                cx.map(|_| Msg::Changed),
-                query,
-                status,
-            )
-        } else if let Some(row) = search::query_footer(cx, &w.ui.draft) {
-            row
-        } else {
-            let footer = Footer {
-                line: match self.mode {
-                    Mode::Passive => Line::Passive,
-                    Mode::Overlay => Line::Close,
-                    Mode::Quit => Line::Quit,
-                    Mode::Esc if self.esc_hint => Line::EscPrimed,
-                    Mode::Esc => Line::EscIdle,
-                },
-                agents: w.agents,
-                draft_empty: self.draft_empty,
-                shell: self.draft_shell,
-                vim: w
-                    .ui
-                    .draft
-                    .with_vim(|vim| vim.is_enabled().then(|| vim.mode())),
-                hint_override: w.hint_override.clone(),
-                flash: w.flash.clone(),
-                on_queue: None,
-                on_warnings: None,
-                on_close: Some(cx.send(Msg::Shortcuts)),
-            };
-            let hints: AnyWidget = Timed {
-                footer: footer.clone(),
-            }
-            .into();
-            match &w.status {
-                // the status line stands over the hints (`status_surface`)
-                Some(text) => Column::new()
+        let hints: AnyWidget = match self.mode {
+            Mode::Quit => FooterSlot::quit(w.ui.clone()).into(),
+            Mode::Esc if self.esc_hint => FooterSlot::esc_primed(w.ui.clone()).into(),
+            Mode::Esc => FooterSlot::esc_idle(w.ui.clone()).into(),
+            Mode::Overlay => FooterSlot::new(w.ui.clone())
+                .agents(w.agents)
+                .shortcuts(true)
+                .search_hooks(self.node.clone(), cx.map(|_| Msg::Changed))
+                .into(),
+            Mode::Passive => FooterSlot::new(w.ui.clone())
+                .agents(w.agents)
+                .hint_override(w.hint_override.clone())
+                .flash(w.flash.clone())
+                .search_hooks(self.node.clone(), cx.map(|_| Msg::Changed))
+                .into(),
+        };
+        let footer: AnyWidget = match &w.status {
+            // the status line stands over the hints (`status_surface`)
+            Some(text)
+                if !w.ui.draft.searching() && w.ui.draft.with_vim(|v| v.searching()).is_none() =>
+            {
+                Column::new()
                     .cross_axis_alignment(CrossAxisAlignment::Start)
                     .main_axis_size(MainAxisSize::Min)
                     .child(StatusRows {
                         spans: vec![Span::styled(text.to_string(), tokens.dim())],
                         composer: w.ui.composer.clone(),
-                        hints: Some(footer),
                         footer: None,
                     })
                     .child(hints)
-                    .into(),
-                None => hints,
+                    .into()
             }
+            _ => hints,
         };
         let panel = Panel {
             running,

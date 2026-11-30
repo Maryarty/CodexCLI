@@ -90,7 +90,7 @@ impl State for ChordRevealState {
     type Msg = RevealMsg;
 
     fn init_state(&mut self, _: &ChordReveal, cx: &mut Cx<'_, Self>) {
-        let manager = cx.focus_manager().clone();
+        let manager = cx.focus_manager();
         let tell = cx.local_sender();
         let cb: VoidCallback = std::rc::Rc::new(move || tell(RevealMsg::KeysChanged));
         manager.keys_changed().add_listener(cb.clone());
@@ -218,9 +218,11 @@ fn is_holding<S>(cx: &Cx<'_, S>) -> bool {
         .is_some_and(FocusNode::holds_keys)
 }
 
+type GuideRow = (Vec<String>, String);
+
 /// Reads the holding `Shortcuts` layer's completions from `FocusManagerKeys::active_keys()`,
 /// grouping multiple keys bound to the same action label in layer order.
-fn active_guide_rows<S>(cx: &Cx<'_, S>) -> Option<(String, Vec<(Vec<String>, String)>)> {
+fn active_guide_rows<S>(cx: &Cx<'_, S>) -> Option<(String, Vec<GuideRow>)> {
     if !is_holding(cx) {
         return None;
     }

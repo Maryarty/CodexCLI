@@ -454,7 +454,7 @@ fn composer_key(data: &KeyData, c: &TextEditingController, key: &KeyPress) -> Op
 /// The Editor-context actions the composer carries out itself, each with the
 /// key its editing is written for (`canonical`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) enum Edit {
+pub enum Edit {
     Newline,
     Left,
     Right,
@@ -715,7 +715,12 @@ pub(super) fn run_editor_chord(data: &KeyData, c: &TextEditingController, edit: 
         data.draft.slash().hide(c.text());
     }
     let via = edit.canonical();
-    let fallback = via.clone().unwrap_or(KeyPress::ENTER);
+    let Some(fallback) = via
+        .clone()
+        .or_else(|| press_for(codex_tui_core::keymap::fixed::ENTER))
+    else {
+        return;
+    };
     carry_edit(data, c, edit, via, &fallback, skill_space);
 }
 
@@ -1015,7 +1020,6 @@ mod tests {
             history: Shared::default(),
             tell: Rc::new(|_| {}),
             burst: None,
-            suggest: Rc::default(),
             keymap: Rc::new(Keymap::defaults()),
             popovers: Rc::default(),
             restricted: None,

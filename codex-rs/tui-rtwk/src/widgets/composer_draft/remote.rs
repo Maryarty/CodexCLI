@@ -184,12 +184,17 @@ impl ComposerDraft {
             Some(rest) if !plain => (rest, true),
             _ => (text, false),
         };
-        {
+        let shell_changed = {
             let mut inner = self.0.borrow_mut();
             inner.elements.clear();
             inner.seen = None;
+            let changed = inner.shell != shell;
             inner.shell = shell;
             inner.vim.history = Default::default();
+            changed
+        };
+        if shell_changed {
+            self.notify_draft();
         }
         // Replace mode's recovery starts empty over the imported text
         self.with_vim(codex_tui_core::kit::vim::Vim::forget_recovery);

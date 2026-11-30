@@ -516,7 +516,7 @@ impl Composer {
 
     /// Mounts the session page's `DraftKeys` layer nearest to `TextArea`.
     #[must_use]
-    pub fn draft_keys(mut self, config: draft_keys::DraftKeysConfig) -> Composer {
+    pub(crate) fn draft_keys(mut self, config: draft_keys::DraftKeysConfig) -> Composer {
         self.draft_keys = Some(config);
         self
     }
@@ -1307,7 +1307,7 @@ impl State for ComposerState {
             let inner = match (&w.draft_keys, &w.node) {
                 (Some(config), Some(node)) => {
                     let forward = tell_draft.clone();
-                    draft_keys::wrap(
+                    draft_keys::install(
                         cx,
                         &w.ui,
                         node,

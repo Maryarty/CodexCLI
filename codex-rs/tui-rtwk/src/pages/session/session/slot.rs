@@ -11,16 +11,17 @@ use rtwk::style::Theme;
 use rtwk::widgets::Text;
 use rtwk::{AnyWidget, Cx, map_static};
 
+use codex_tui_core::app::Session;
 use codex_tui_core::ids::BackendId;
 use codex_tui_core::screens::ScreenStates;
 use codex_tui_core::screens::composer::restricted::Restricted;
 use codex_tui_core::threads::composer::{ComposerState, composer_state};
 
+use crate::pages::session::composer::draft_keys::{DraftAction, DraftKeysConfig};
 use crate::pages::session::composer::strings as composer_strings;
 use crate::pages::session::composer::{Composer, Placeholder};
 use crate::pages::session::external_writer;
-use crate::pages::session::footer::{FooterActions, FooterSlot};
-use crate::pages::session::keys::Action;
+use crate::pages::session::footer::FooterSlot;
 use crate::pages::session::live::provider_error;
 use crate::widgets::status_line::{Notice, with_warning_notice};
 use crate::widgets::thread_scope::thread_scope;
@@ -122,8 +123,32 @@ pub(super) fn slot(state: &ChatState, w: &Chat, cx: &mut Cx<'_, ChatState>, fram
             FooterSlot::replaced(w.ui.clone(), SizedBox::shrink().into()).into(),
         )
     } else {
+        let edit_queued = !editing
+            && !state.banner.quick_menu.get()
+            && !state.shortcuts
+            && (frame.run.asking > 0
+                || !thread.queue().is_empty()
+                || !thread.rejected_steers().is_empty());
         let mut composer = Composer::new(w.ui.clone(), state.node.clone())
             .passive(!w.presentation.focused())
+            .workspace(w.presentation != Presentation::Solo)
+            .draft_keys(DraftKeysConfig {
+                banner: state.banner.clone(),
+                running: thread.task_running(),
+                overlay: state.shortcuts,
+                edit_queued,
+                on_action: cx.map(|action| match action {
+                    DraftAction::Page(pages) => ChatMsg::Page(pages),
+                    DraftAction::Beginning => ChatMsg::Beginning,
+                    DraftAction::Latest => ChatMsg::Latest,
+                    DraftAction::BannerPick(row) => ChatMsg::BannerPick(row),
+                    DraftAction::BannerDismiss => ChatMsg::BannerDismiss,
+                    DraftAction::EditQueued => ChatMsg::EditQueued,
+                    DraftAction::CtrlD => ChatMsg::CtrlD,
+                    DraftAction::Shortcuts => ChatMsg::Shortcuts,
+                    DraftAction::Agents => ChatMsg::Agents,
+                }),
+            })
             .on_changed(cx.map(ChatMsg::Changed))
             .on_submitted(cx.map(ChatMsg::Submit))
             .on_picked(cx.map(ChatMsg::Picked))
@@ -161,9 +186,11 @@ pub(super) fn slot(state: &ChatState, w: &Chat, cx: &mut Cx<'_, ChatState>, fram
             FooterSlot::replaced(w.ui.clone(), SizedBox::shrink().into()).into()
         } else {
             // the menu of `/presets` takes the hints away (`set_footer_hint_override`);
-            // startup confirmation shows the waiting hint until Slices 3 & 7 move those states
+            // startup confirmation shows the waiting hint while the session starts
+            let startup_waiting =
+                w.ui.draft.is_confirmed() && frame.session.status == Session::Starting;
             let hint_override = state.banner.quick_menu.get().then(Vec::new).or_else(|| {
-                state.startup_waiting(&frame.session).then(|| {
+                startup_waiting.then(|| {
                     vec![
                         (chat_strings.startup_waiting.to_owned(), String::new()),
                         (
@@ -173,20 +200,14 @@ pub(super) fn slot(state: &ChatState, w: &Chat, cx: &mut Cx<'_, ChatState>, fram
                     ]
                 })
             });
-            let slot = FooterSlot::composer(
-                w.ui.clone(),
-                state.node.clone(),
-                map_static!(cx, Rc<str> => ChatMsg, ChatMsg::Changed),
-                state.shortcuts,
-                hint_override,
-            );
-            FooterActions {
-                on_queue: cx.send(ChatMsg::QueueDraft),
-                on_warnings: cx.send(ChatMsg::Action(Action::Warnings)),
-                on_close: cx.send(ChatMsg::Shortcuts),
-                child: slot.into(),
-            }
-            .into()
+            FooterSlot::new(w.ui.clone())
+                .shortcuts(state.shortcuts)
+                .hint_override(hint_override)
+                .search_hooks(
+                    state.node.clone(),
+                    map_static!(cx, Rc<str> => ChatMsg, ChatMsg::Changed),
+                )
+                .into()
         };
         let composer = AnyWidget::from(composer);
         let composer = if w.presentation == Presentation::Solo {

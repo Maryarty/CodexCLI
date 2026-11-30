@@ -169,7 +169,7 @@ fn the_status_line_stays_under_the_composer_while_the_popup_is_open() {
     let mut s = page(script, 80, 12);
     s.type_text("/m");
     s.keys("down");
-    let row = |s: &Screen, text: &str| s.rows().iter().position(|r| r.contains(text));
+    let row = |s: &Screen, text: &str| s.rows().iter().rposition(|r| r.contains(text));
     let composer = row(&s, "› /m").expect("composer row");
     let status = row(&s, "model · high · fast").expect("status row");
     assert_eq!(status, composer + 2, "{}", s.text());

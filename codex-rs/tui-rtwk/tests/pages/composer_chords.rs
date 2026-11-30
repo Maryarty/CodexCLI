@@ -373,7 +373,9 @@ fn a_default_leader_guide_lists_the_leaders_chords() {
     s.wait(400);
     s.assert_contains("p \u{b7} Open Presets");
     s.assert_contains("[ \u{b7} Select Transcript");
-    s.assert_contains("b \u{b7} Change Where to Run");
+    // Single-backend session: `global.change_host` is disabled (`visible_new_backend_control`),
+    // matching oracle `keymap/chords.rs:252`.
+    s.assert_absent("b \u{b7} Change Where to Run");
     s.assert_contains("Esc cancel");
     s.keys("esc");
     s.assert_absent("Esc cancel");

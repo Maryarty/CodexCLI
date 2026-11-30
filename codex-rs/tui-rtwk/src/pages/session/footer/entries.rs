@@ -4,6 +4,8 @@
 //! builds `FooterProps` by hand; here a thread, a token count or a started
 //! turn make the same state).
 
+use std::rc::Rc;
+
 use rtwk::provider::read;
 use rtwk::{AnyWidget, Cx, StatelessWidget, impl_widget};
 
@@ -11,8 +13,9 @@ use codex_tui_core::threads::ThreadModel;
 
 use crate::app::debug::{DebugEntry, EntryOpen};
 use crate::sheets::dialogs::{Panel, shortcut_panel_fixed};
+use crate::widgets::thread_ui::ThreadUi;
 
-use super::{Footer, Line};
+use super::FooterSlot;
 
 const IDLE: &str = include_str!("fixtures/footer_idle.jsonl");
 const RUNNING: &str = include_str!("fixtures/footer_running.jsonl");
@@ -47,21 +50,14 @@ impl StatelessWidget for Overlay {
     }
 }
 
-/// The footer of a composer with `draft_empty`, drawn as `line`; the page's
-/// agents hint is off as in the oracle's default key hints.
-fn footer(line: Line, draft_empty: bool) -> Footer {
-    Footer {
-        line,
-        agents: false,
-        draft_empty,
-        shell: false,
-        vim: None,
-        hint_override: None,
-        flash: None,
-        on_queue: None,
-        on_warnings: None,
-        on_close: None,
+/// The passive footer of a standalone composer with `draft_empty`; the page's agents hint is off
+/// as in the oracle's default key hints.
+fn passive_footer(draft_empty: bool) -> AnyWidget {
+    let ui = Rc::new(ThreadUi::default());
+    if !draft_empty {
+        ui.composer.set_text("draft");
     }
+    FooterSlot::new(ui).agents(false).into()
 }
 
 /// The entries of this directory.
@@ -71,43 +67,43 @@ pub fn debug_entries() -> Vec<DebugEntry> {
             name: "footer_shortcuts_default",
             description: "the idle footer: ? for shortcuts and the context left",
             script: IDLE,
-            open: EntryOpen::Route(|_| footer(Line::Passive, true).into()),
+            open: EntryOpen::Route(|_| passive_footer(true)),
         },
         DebugEntry {
             name: "footer_shortcuts_context_running",
             description: "a running turn with 72% of the context left",
             script: CONTEXT_72,
-            open: EntryOpen::Route(|_| footer(Line::Passive, true).into()),
+            open: EntryOpen::Route(|_| passive_footer(true)),
         },
         DebugEntry {
             name: "footer_context_tokens_used",
             description: "tokens counted, the window unknown: 123K used",
             script: TOKENS_USED,
-            open: EntryOpen::Route(|_| footer(Line::Passive, true).into()),
+            open: EntryOpen::Route(|_| passive_footer(true)),
         },
         DebugEntry {
             name: "footer_composer_has_draft_queue_hint_enabled",
             description: "a running turn and a draft: tab to queue message",
             script: RUNNING,
-            open: EntryOpen::Route(|_| footer(Line::Passive, false).into()),
+            open: EntryOpen::Route(|_| passive_footer(false)),
         },
         DebugEntry {
             name: "footer_ctrl_c_quit_idle",
             description: "the quit reminder: ctrl c again to quit",
             script: IDLE,
-            open: EntryOpen::Route(|_| footer(Line::Quit, true).into()),
+            open: EntryOpen::Route(|_| FooterSlot::quit(Rc::new(ThreadUi::default())).into()),
         },
         DebugEntry {
             name: "footer_esc_hint_idle",
             description: "esc esc to edit previous message",
             script: IDLE,
-            open: EntryOpen::Route(|_| footer(Line::EscIdle, true).into()),
+            open: EntryOpen::Route(|_| FooterSlot::esc_idle(Rc::new(ThreadUi::default())).into()),
         },
         DebugEntry {
             name: "footer_esc_hint_primed",
             description: "esc again to edit previous message",
             script: IDLE,
-            open: EntryOpen::Route(|_| footer(Line::EscPrimed, true).into()),
+            open: EntryOpen::Route(|_| FooterSlot::esc_primed(Rc::new(ThreadUi::default())).into()),
         },
         DebugEntry {
             name: "footer_shortcuts_shift_and_esc",

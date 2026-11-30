@@ -27,8 +27,8 @@ use codex_tui_core::keymap::fixed;
 
 use crate::keymap::press::PaneActivationGuard;
 use crate::keymap::{holds_ctrl_or_alt, pressed, pressed_fixed, unmodified};
-use crate::pages::session::banners::{BannerGate, BannerId};
-use crate::pages::session::transcript::{self, activity_focus, select as caret};
+use crate::pages::session::banners::BannerGate;
+use crate::pages::session::transcript;
 use crate::widgets::thread_ui::{Input, ThreadUi};
 
 use super::vim;
@@ -43,9 +43,9 @@ pub enum DraftAction {
     /// Jump to the transcript's latest row (`Ctrl+End`, `Alt+>`).
     Latest,
     /// Choose row `row` of the shown inline banner.
-    BannerPick(BannerId, usize),
+    BannerPick(usize),
     /// Dismiss the shown inline banner via Esc.
-    BannerDismiss(BannerId),
+    BannerDismiss,
     /// Pop the newest queued message or open waiting questions.
     EditQueued,
     /// `Ctrl+D` on an empty draft.
@@ -58,16 +58,16 @@ pub enum DraftAction {
 
 /// Live props handed to [`DraftKeys`] by the session page's build (no `Cell` memo on `ChatState`).
 #[derive(Clone)]
-pub struct DraftKeysConfig {
-    pub banner: BannerGate,
+pub(crate) struct DraftKeysConfig {
+    pub(crate) banner: BannerGate,
     /// A turn is running: banner digits and banner Esc yield to the turn.
-    pub running: bool,
+    pub(crate) running: bool,
     /// The shortcut overlay is open: Esc closes the overlay instead of dismissing a banner.
-    pub overlay: bool,
+    pub(crate) overlay: bool,
     /// Questions wait (editor closed) or messages/steers are queued: `CHAT_EDIT_QUEUED_MESSAGE`
     /// wins over the field's selection.
-    pub edit_queued: bool,
-    pub on_action: Handler<DraftAction>,
+    pub(crate) edit_queued: bool,
+    pub(crate) on_action: Handler<DraftAction>,
 }
 
 impl PartialEq for DraftKeysConfig {
@@ -83,7 +83,7 @@ impl PartialEq for DraftKeysConfig {
 /// `TextArea` so draft keys run before Codex editing and the field's own keys, after any active
 /// mode layer — plus the `InputListener::with_raw_key_repeats` filter for Enter repeats on an empty
 /// draft and `PaneActivationGuard`.
-pub fn wrap<S: 'static>(
+pub(crate) fn install<S: 'static>(
     cx: &mut Cx<'_, S>,
     ui: &Rc<ThreadUi>,
     node: &FocusNode,
@@ -145,7 +145,7 @@ pub fn wrap<S: 'static>(
             && ui_rep.input() == Input::Plain
             && !ui_rep.modes.browsing()
             && !ui_rep.selection.held()
-            && !activity_focus::of(&ui_rep.find).focused()
+            && !ui_rep.activity.focused()
             && !menu.get()
             && ui_rep.composer.text().is_empty()
             && !ui_rep.draft.shell()
@@ -186,9 +186,8 @@ fn take_key(
         emit(jump);
         return true;
     }
-    let caret = caret::of(&ui.find);
-    if !ui.find.active() && !caret.active() && (ui.selection.held() || caret.extending()) {
-        caret.end_extension();
+    if !ui.find.active() && !ui.select.active() && (ui.selection.held() || ui.select.extending()) {
+        ui.select.end_extension();
         ui.selection.controller().clear();
     }
     // Banner numbers and Esc: only on an empty composer, off a paste, with no turn running and no
@@ -197,12 +196,12 @@ fn take_key(
         && !ui.draft.in_burst()
         && !vim::mode(&ui.draft).searching
         && unmodified(key)
-        && let Some(shown) = banner.keys.get().backend
+        && banner.keys.get().backend.is_some()
         && !running
     {
         let keys = banner.keys.get();
         if pressed_fixed(fixed::DISMISS, key) && keys.dismissible && !overlay {
-            emit(DraftAction::BannerDismiss(shown));
+            emit(DraftAction::BannerDismiss);
             return true;
         }
         if let Some(row) = key
@@ -211,7 +210,7 @@ fn take_key(
             .filter(|n| (1..=keys.actions).contains(n))
         {
             banner.options.set(row - 1);
-            emit(DraftAction::BannerPick(shown, row - 1));
+            emit(DraftAction::BannerPick(row - 1));
             return true;
         }
     }

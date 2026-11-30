@@ -20,7 +20,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use rtwk::editing::{Suggestion, TextBuffer, TextEditingController, TextSelection};
-use rtwk::foundation::{ChangeNotifier, ValueNotifier};
+use rtwk::foundation::{ChangeNotifier, Listenable};
 
 use codex_tui_core::data::history::{Lookup, Store};
 use codex_tui_core::data::mention::Mention;
@@ -134,7 +134,10 @@ struct Inner {
     keyed: Option<std::time::Duration>,
     /// Enter confirmed the startup draft while the session starts: submitted once when ready
     /// (`startup_draft_input.rs`, `chatwidget/startup_submission.rs`).
-    confirmed: ConfirmedSlot,
+    confirmed: Option<Confirmed>,
+    /// Notifies listeners (footer leaves, `FooterSlot`) when draft-level flags change: shell mode,
+    /// Vim mode/enabled/search state, Ctrl+R reverse history search, or startup confirmation.
+    changes: Rc<ChangeNotifier>,
 }
 
 /// The startup draft Enter confirmed: what it would submit, whether it is in shell mode, and
@@ -143,20 +146,6 @@ struct Confirmed {
     text: Rc<str>,
     shell: bool,
     provisional: bool,
-}
-
-struct ConfirmedSlot {
-    entry: Option<Confirmed>,
-    ticks: Rc<ValueNotifier<u32>>,
-}
-
-impl Default for ConfirmedSlot {
-    fn default() -> ConfirmedSlot {
-        ConfirmedSlot {
-            entry: None,
-            ticks: Rc::new(ValueNotifier::new(0)),
-        }
-    }
 }
 
 /// What the slash command options view shows: the rows, the query they answer, the highlighted
@@ -174,10 +163,12 @@ pub struct SlashShown {
 #[derive(Clone)]
 pub struct Slash(Rc<SlashShared>);
 
+type SlashChooser = Rc<dyn Fn(usize)>;
+
 struct SlashShared {
     inner: RefCell<SlashInner>,
     changed: Rc<ChangeNotifier>,
-    chooser: RefCell<Option<Rc<dyn Fn(usize)>>>,
+    chooser: RefCell<Option<SlashChooser>>,
 }
 
 #[derive(Default)]
@@ -188,6 +179,7 @@ struct SlashInner {
     scroll_top: usize,
     hidden_in: Option<Rc<str>>,
     queueing: bool,
+    inside_press: u64,
 }
 
 impl Default for Slash {
@@ -291,6 +283,19 @@ impl Slash {
             self.0.changed.notify_listeners();
         }
         changed
+    }
+
+    /// Records that pointer press `press` landed inside `SlashOptions`.
+    pub fn note_inside_press(&self, press: u64) {
+        self.0.inner.borrow_mut().inside_press = press;
+    }
+
+    /// Dismisses the popup when pointer press `press` landed outside `SlashOptions`.
+    pub fn dismiss_outside_press(&self, press: u64, text: Rc<str>) {
+        let inside = self.0.inner.borrow().inside_press;
+        if inside != press && self.is_open() {
+            self.hide(text);
+        }
     }
 
     /// Closes the popup until the text changes from `text`. Returns whether it was open.
@@ -448,6 +453,21 @@ impl ComposerDraft {
         self.0.borrow().slash.clone()
     }
 
+    /// Notifies when draft-level flags observed by the footer or page change: shell mode, Vim
+    /// enabled/mode/search query, Ctrl+R reverse history search, or startup confirmation.
+    pub fn listenable(&self) -> Rc<impl Listenable + 'static> {
+        let inner = self.0.borrow();
+        Rc::new(<dyn Listenable>::merge([
+            Some(inner.changes.clone() as Rc<dyn Listenable>),
+            Some(inner.vim.query.listenable() as Rc<dyn Listenable>),
+        ]))
+    }
+
+    pub(super) fn notify_draft(&self) {
+        let changes = self.0.borrow().changes.clone();
+        changes.notify_listeners();
+    }
+
     /// A mention completion `text` (`… $skill `, `… @file `) was put in
     /// before the caret with a separator space of its own. As the oracle's
     /// `advance_past_completion_separator`: a plain space already after the
@@ -515,23 +535,22 @@ impl ComposerDraft {
         if !starting || !codex_tui_core::threads::startup::confirms(text) {
             return false;
         }
-        let ticks = {
+        {
             let mut inner = self.0.borrow_mut();
             let shell = inner.shell;
-            inner.confirmed.entry = Some(Confirmed {
+            inner.confirmed = Some(Confirmed {
                 text: Rc::from(text),
                 shell,
                 provisional,
             });
-            inner.confirmed.ticks.clone()
-        };
-        ticks.set_value(ticks.value().wrapping_add(1));
+        }
+        self.notify_draft();
         true
     }
 
     /// Whether Enter has confirmed the current startup draft.
     pub fn is_confirmed(&self) -> bool {
-        self.0.borrow().confirmed.entry.is_some()
+        self.0.borrow().confirmed.is_some()
     }
 
     /// Whether the confirmed startup draft was confirmed while the startup gate was provisional.
@@ -539,21 +558,16 @@ impl ComposerDraft {
         self.0
             .borrow()
             .confirmed
-            .entry
             .as_ref()
             .is_some_and(|c| c.provisional)
     }
 
     /// Clears any confirmed startup draft (`cancel_startup_submission`). Returns whether one was set.
     pub fn clear_confirmed(&self) -> bool {
-        let ticks = {
-            let mut inner = self.0.borrow_mut();
-            if inner.confirmed.entry.take().is_none() {
-                return false;
-            }
-            inner.confirmed.ticks.clone()
-        };
-        ticks.set_value(ticks.value().wrapping_add(1));
+        if self.0.borrow_mut().confirmed.take().is_none() {
+            return false;
+        }
+        self.notify_draft();
         true
     }
 
@@ -565,20 +579,22 @@ impl ComposerDraft {
         }
         let expanded = self.expanded(c);
         let shell = self.shell();
-        let ticks = {
+        {
             let mut inner = self.0.borrow_mut();
-            let holds = inner
-                .confirmed
-                .entry
-                .as_ref()
-                .is_some_and(|entry| *expanded == *entry.text && shell == entry.shell);
+            let holds = inner.confirmed.as_ref().is_some_and(|entry| {
+                shell == entry.shell
+                    && if shell {
+                        entry.text.strip_prefix('!') == Some(&*expanded)
+                    } else {
+                        *expanded == *entry.text
+                    }
+            });
             if holds {
                 return false;
             }
-            inner.confirmed.entry = None;
-            inner.confirmed.ticks.clone()
-        };
-        ticks.set_value(ticks.value().wrapping_add(1));
+            inner.confirmed = None;
+        }
+        self.notify_draft();
         true
     }
 
@@ -590,20 +606,13 @@ impl ComposerDraft {
         }
         let expanded = self.expanded(c);
         let shell = self.shell();
-        let (result, ticks) = {
+        let result = {
             let mut inner = self.0.borrow_mut();
-            let entry = inner.confirmed.entry.take()?;
-            let text = (*expanded == *entry.text && shell == entry.shell && !entry.shell)
-                .then_some(entry.text);
-            (text, inner.confirmed.ticks.clone())
+            let entry = inner.confirmed.take()?;
+            (*expanded == *entry.text && shell == entry.shell && !entry.shell).then_some(entry.text)
         };
-        ticks.set_value(ticks.value().wrapping_add(1));
+        self.notify_draft();
         result
-    }
-
-    /// Notifies whenever the startup confirmation is set or cleared.
-    pub fn confirmed_listenable(&self) -> Rc<ValueNotifier<u32>> {
-        self.0.borrow().confirmed.ticks.clone()
     }
 
     /// Whether keys are held as a paste right now (`is_in_paste_burst`):
@@ -695,6 +704,7 @@ impl ComposerDraft {
         self.clear_confirmed();
         self.slash().hide(Rc::from(""));
         c.reset("");
+        self.notify_draft();
     }
 
     /// The ordinary undo (`composer.undo`) or redo (`composer.redo`): the controller's own
@@ -1059,13 +1069,19 @@ impl ComposerDraft {
 
     /// Enters or leaves shell mode; `true` when that changed it.
     pub fn set_shell(&self, on: bool) -> bool {
-        let mut inner = self.0.borrow_mut();
-        // a plain-text draft has no shell mode (`shell_commands_enabled`)
-        if inner.plain {
-            return false;
+        let changed = {
+            let mut inner = self.0.borrow_mut();
+            // a plain-text draft has no shell mode (`shell_commands_enabled`)
+            if inner.plain {
+                return false;
+            }
+            let changed = inner.shell != on;
+            inner.shell = on;
+            changed
+        };
+        if changed {
+            self.notify_draft();
         }
-        let changed = inner.shell != on;
-        inner.shell = on;
         changed
     }
 
@@ -1656,14 +1672,19 @@ impl ComposerDraft {
     }
 
     fn clear_into_history(&self, c: &TextEditingController, entry: HistoryEntry) {
-        {
+        let was_shell = {
             let mut inner = self.0.borrow_mut();
+            let was = inner.shell;
             inner.shell = false;
             inner.remote = remote::Remote::default();
             inner.vim.history.reset();
             inner.prompts.reset_navigation();
             inner.prompts.record_local_submission(entry);
             inner.clipboard.retire();
+            was
+        };
+        if was_shell {
+            self.notify_draft();
         }
         self.vim_reset_mode(c);
     }

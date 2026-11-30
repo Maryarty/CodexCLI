@@ -5,14 +5,16 @@
 //! the `@`/`$` popup, the sparkle) and the footer, and lets the Luna Reserve selector take the
 //! pane over.
 
-use rtwk::foundation::ListenableBuilder;
+use std::rc::Rc;
+
+use rtwk::foundation::{Listenable, ListenableBuilder};
 use rtwk::layout::{
     BoxWidget, Column, CrossAxisAlignment, EdgeInsets, Flexible, MainAxisSize, Row, SizedBox,
 };
 use rtwk::provider::select;
 use rtwk::style::Span;
 use rtwk::widgets::Text;
-use rtwk::{AnyWidget, Cx, Key};
+use rtwk::{AnyWidget, Cx};
 
 use codex_tui_core::app::Session;
 use codex_tui_core::screens::ScreenStates;
@@ -20,15 +22,14 @@ use codex_tui_core::screens::ScreenStates;
 use crate::pages::session::activity::StatusSlot;
 use crate::pages::session::backtrack::EditWatch;
 use crate::pages::session::banners::{BackendBanners, NoticeLine, ReserveSelector, reserve_of};
-use crate::pages::session::footer::{Sparkle, StatusRows};
+use crate::pages::session::composer::box_widget::ComposerBox;
+use crate::pages::session::footer::StatusRows;
 use crate::pages::session::live::limits;
-use crate::pages::session::popovers::mention;
 use crate::pages::session::status::QuestionSummary;
 use crate::pages::session::status_surfaces::{line_interests, raise};
 use crate::pages::session::transcript;
 use crate::sheets::approvals::PendingThreadsBanner;
 use crate::sheets::dialogs::{Panel, shortcut_panel};
-use crate::sheets::pets::ambient;
 use crate::sheets::select::hud;
 use crate::widgets::status_line::{SEPARATOR, status_spans, thread_color};
 
@@ -36,7 +37,7 @@ use codex_tui_core::screens::startup::Action;
 
 use super::frame::Frame;
 use super::slot::Slot;
-use super::{BannerBlocked, Chat, ChatState};
+use super::{Chat, ChatState};
 
 pub(super) fn body(
     state: &ChatState,
@@ -176,16 +177,6 @@ pub(super) fn body(
                 .child(Text::new(chat_strings.backend_cycle).style(tokens.dim())),
         );
     }
-    state.banner_blocked.set(BannerBlocked {
-        running: thread.task_running(),
-        overlay: state.shortcuts,
-        edit: !editing
-            && !menu
-            && !state.shortcuts
-            && (run.asking > 0
-                || !thread.queue().is_empty()
-                || !thread.rejected_steers().is_empty()),
-    });
     // the threads that wait for an approval, right above the composer (`bottom_pane`)
     let body = body.child(PendingThreadsBanner);
     let banners = BackendBanners {
@@ -222,9 +213,14 @@ pub(super) fn body(
                 ),
             };
             let mentions = w.ui.draft.mentions();
-            ListenableBuilder::new(mentions.listenable(), move |_, _| {
+            let slash = w.ui.draft.slash();
+            let listenable = Rc::new(<dyn Listenable>::merge([
+                Some(mentions.listenable() as Rc<dyn Listenable>),
+                Some(slash.listenable() as Rc<dyn Listenable>),
+            ]));
+            ListenableBuilder::new(listenable, move |_, _| {
                 // the editor's own surface leaves the blank row (`menu_surface_inset`)
-                if editing || mentions.is_open() {
+                if editing || mentions.is_open() || slash.is_open() {
                     SizedBox::shrink().into()
                 } else {
                     gap.clone()
@@ -257,48 +253,33 @@ pub(super) fn body(
         if editing {
             body.child(composer)
         } else {
-            // the `@`/`$` popup stands right above the draft and takes the
-            // rows the draft leaves, 17 at most (`ActivePopup::MentionV2`
-            // above the composer: the draft first, then what remains)
             let (flags, tiers) = frame.commands();
-            body.child(mention::slot(w.ui.clone()))
-                .child(crate::sheets::voice::strip::Strip)
-                .child(
-                    // keyed: the blank rows and the status come and go above it
-                    // and the footer's type changes below, and an unkeyed child
-                    // between two changed neighbours is a new element (its state,
-                    // and the messages queued for it, lost)
-                    AnyWidget::from(Sparkle {
-                        ui: w.ui.clone(),
-                        focus: state.node.clone(),
-                        flags,
-                        tiers,
-                        shell: state.draft_shell,
-                        eligible: thread.screen_slots().chat.sparkle_eligible(facts),
-                        // the footer's overlay and search row, and a turn that runs,
-                        // take the stage (`render_sparkle_at`)
-                        hidden: state.shortcuts || running || searching.is_some(),
-                        placeholder,
-                        child: BoxWidget::new()
-                            .style(tokens.prompt_surface(cx, false))
-                            .padding(EdgeInsets::only(0, 1, 1, 1))
-                            .child(ambient::reserve(composer))
-                            .into(),
-                    })
-                    .with_key(Key::value("composer")),
-                )
+            body.child(
+                ComposerBox {
+                    ui: w.ui.clone(),
+                    focus: state.node.clone(),
+                    flags,
+                    tiers,
+                    shell: state.draft_shell,
+                    eligible: thread.screen_slots().chat.sparkle_eligible(facts),
+                    // the footer's overlay and search row, and a turn that runs,
+                    // take the stage (`render_sparkle_at`)
+                    hidden: state.shortcuts || running || searching.is_some(),
+                    placeholder,
+                    passive: !w.presentation.focused(),
+                    composer,
+                }
+                .slot(),
+            )
         }
     };
     // a status line that names the credits or the cost wants them, whether or not it shows them
     // yet (`thread_usage_selected`): without a figure the line is empty
     let wanted = line_interests(facts);
-    // Find owns the footer slot while its query is open.
-    let footer = transcript::find_footer::slot(cx, &w.ui, footer);
     let pane = if !startup && !thread.read_only() && frame.provider.is_none() && !editing {
         AnyWidget::from(StatusRows {
             spans: line,
             composer: w.ui.composer.clone(),
-            hints: None,
             footer: Some(footer),
         })
     } else {

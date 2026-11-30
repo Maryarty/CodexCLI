@@ -3,12 +3,10 @@
 //! whole build. Reading them here, in the order the build always did, keeps what the page
 //! depends on in one place.
 
-use std::cell::Cell;
 use std::rc::Rc;
 
-use rtwk::layout::SizedBox;
+use rtwk::Cx;
 use rtwk::provider::{read, select, watch};
-use rtwk::{AnyWidget, Cx, State, StatefulWidget, impl_widget};
 
 use codex_protocol::account::PlanType;
 use codex_tui_core::app::{ConnectionState, SessionSlice};
@@ -170,45 +168,6 @@ impl Frame {
         flags.service_tier_commands_enabled = !tiers.is_empty();
         flags.daybreak_command_description = self.daybreak.map(crate::features::daybreak_row);
         (flags, tiers)
-    }
-}
-
-/// Whether the backend control's chord (`change_host`, `Ctrl+X b`) is live: it is while the
-/// control shows. The page's key handler reads the cell between builds; the build hands the
-/// value to this leaf and its `State` keeps the cell (Flutter's `didUpdateWidget`), so the
-/// build itself writes nothing.
-#[derive(Clone, PartialEq)]
-pub(super) struct ControlChord {
-    pub live: bool,
-    pub cell: Rc<Cell<bool>>,
-}
-
-impl_widget!(stateful eq ControlChord);
-
-impl StatefulWidget for ControlChord {
-    type State = ControlChordState;
-
-    fn create_state(&self) -> ControlChordState {
-        ControlChordState
-    }
-}
-
-pub(super) struct ControlChordState;
-
-impl State for ControlChordState {
-    type Widget = ControlChord;
-    type Msg = ();
-
-    fn init_state(&mut self, w: &ControlChord, _: &mut Cx<'_, Self>) {
-        w.cell.set(w.live);
-    }
-
-    fn did_update_widget(&mut self, _: &ControlChord, w: &ControlChord, _: &mut Cx<'_, Self>) {
-        w.cell.set(w.live);
-    }
-
-    fn build(&self, _: &ControlChord, _: &mut Cx<'_, Self>) -> AnyWidget {
-        SizedBox::shrink().into()
     }
 }
 

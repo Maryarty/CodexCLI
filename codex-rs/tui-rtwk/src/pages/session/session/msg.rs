@@ -3,7 +3,6 @@
 
 use std::rc::Rc;
 
-use crate::pages::session::banners::BannerId;
 use crate::pages::session::keys::Action;
 use crate::pages::session::live::browse::Browse;
 use crate::pages::session::transcript::selection::Key as SelectionKey;
@@ -12,9 +11,9 @@ use crate::widgets::directives::Edge;
 #[derive(Clone, Debug, PartialEq)]
 pub enum ChatMsg {
     /// A row of the banner shown was chosen (its number key).
-    BannerPick(BannerId, usize),
+    BannerPick(usize),
     /// Esc dismissed the banner shown.
-    BannerDismiss(BannerId),
+    BannerDismiss,
     /// `change_host`: the empty conversation moves to the next backend.
     Cycle,
     Submit(Rc<str>),

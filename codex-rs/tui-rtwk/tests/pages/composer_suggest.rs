@@ -26,9 +26,13 @@ fn status_ran(s: &Screen) -> bool {
     s.rows().iter().any(|r| r.contains("OpenAI Codex"))
 }
 
-/// The popup is open: its rows carry the highlight bar.
+/// The popup is open: a slash option row (`› /...`) stands above the composer prompt.
 fn popup_open(s: &Screen) -> bool {
-    s.rows().iter().any(|r| r.contains('▎'))
+    let p = prompt(s);
+    let rows = s.rows();
+    rows[..p.min(rows.len())]
+        .iter()
+        .any(|r| r.trim_start().starts_with("› /"))
 }
 
 /// Where `text` first shows on the screen: (column, row).

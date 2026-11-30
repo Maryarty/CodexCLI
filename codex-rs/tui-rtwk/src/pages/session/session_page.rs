@@ -27,7 +27,7 @@
 //! message, the short ones in place) and the build's order. Its line count is a ratchet
 //! (`tests/rules/ui_registry.rs`, `hubs_only_shrink`).
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use rtwk::focus::FocusNode;
@@ -46,7 +46,7 @@ use crate::features::PageKey;
 use crate::pages::session::key_actions::Keyed;
 use crate::pages::session::open::open;
 use crate::widgets::directives::Edge;
-use crate::widgets::thread_ui::{Modes, ThreadUi};
+use crate::widgets::thread_ui::ThreadUi;
 
 use super::Presentation;
 use super::actions::reasoning_shortcut;
@@ -55,8 +55,6 @@ use super::hook_reveal;
 
 #[path = "session/bottom.rs"]
 mod bottom;
-#[path = "session/chord_guide.rs"]
-mod chord_guide;
 #[path = "session/cloud_wait.rs"]
 mod cloud_wait;
 #[path = "session/edges.rs"]
@@ -87,8 +85,6 @@ pub(super) mod safety;
 mod send;
 #[path = "session/slot.rs"]
 mod slot;
-#[path = "session/startup_confirm.rs"]
-mod startup_confirm;
 #[path = "session/title.rs"]
 mod title;
 
@@ -123,8 +119,6 @@ pub struct ChatState {
     /// The shortcut overlay is expanded above the composer (the oracle's
     /// `FooterMode::ShortcutOverlay`).
     shortcuts: bool,
-    /// Enter confirmed the startup draft: it is submitted when the session is ready.
-    startup_confirm: Option<startup_confirm::Confirmed>,
     draft_empty: bool,
     /// The revision of the composer's reverse history search (Ctrl+R) this
     /// page drew: its footer stands in the key footer's place, and a change of
@@ -134,36 +128,16 @@ pub struct ChatState {
     draft_shell: bool,
     /// The footer's modal-editing label this page drew (none with it off).
     draft_vim: Option<&'static str>,
-    /// The composer's focus node: the page sees `?` and `←` before the field
-    /// does (`FocusNode::on_key_event`, the primary focus gets a key first).
+    /// The composer's focus node.
     node: FocusNode,
-    /// The backend control shows: its chord (`change_host`, `Ctrl+X b`) is live (`ControlChord`).
-    control: Rc<Cell<bool>>,
-    /// Active voice call owns the mute shortcut (`VoiceMute::enabled`).
-    voice_controls: Rc<Cell<bool>>,
     /// The backend banner and the page: what it shows, and its rows' cursor.
     banner: BannerGate,
-    /// A turn runs and the shortcut overlay is open: the banner's keys wait
-    /// (`handle_inline_banner_key`); written by the build, read by the key handler.
-    banner_blocked: Rc<Cell<BannerBlocked>>,
     /// The keymap the key handler reads its actions' keys from; told by `did_change_dependencies`.
     keymap: Rc<RefCell<Rc<Keymap>>>,
     /// The active thread's UI controllers (kept current across thread switches for key handlers).
     ui: Rc<RefCell<Rc<ThreadUi>>>,
     /// The hook runs the status row holds back until they have run 300 ms.
     hooks: hook_reveal::Reveal,
-}
-
-/// What keeps the banner's keys from the banner (`handle_inline_banner_key`).
-#[derive(Clone, Copy, Debug, Default)]
-struct BannerBlocked {
-    /// A turn runs: the number keys and Esc are the turn's.
-    running: bool,
-    /// The shortcut overlay is open: Esc closes it.
-    overlay: bool,
-    /// Questions wait (the editor is closed) or messages are queued: the edit-queued key is the
-    /// chat's before it is the field's (`Shift+Left` would select).
-    edit: bool,
 }
 
 impl StatefulWidget for Chat {
@@ -176,7 +150,6 @@ impl StatefulWidget for Chat {
             resume: false,
             forking: None,
             shortcuts: false,
-            startup_confirm: None,
             draft_empty: self.ui.composer.text().is_empty(),
             search_rev: self.ui.draft.search_rev(),
             draft_shell: self.ui.draft.shell(),
@@ -186,10 +159,7 @@ impl StatefulWidget for Chat {
             } else {
                 super::side_pane::composer_node(&self.ui)
             },
-            control: Rc::new(Cell::new(false)),
-            voice_controls: Rc::new(Cell::new(false)),
             banner: BannerGate::new(),
-            banner_blocked: Rc::new(Cell::new(BannerBlocked::default())),
             keymap: Rc::new(RefCell::new(Rc::new(Keymap::defaults()))),
             ui: Rc::new(RefCell::new(self.ui.clone())),
             hooks: hook_reveal::Reveal::default(),
@@ -228,16 +198,16 @@ impl ChatState {
             .is_some_and(|fork| fork.thread == *thread.id())
     }
 
-    fn shown(&self, modes: &Modes) -> Shown {
+    fn shown(&self, ui: &ThreadUi) -> Shown {
         Shown {
             shortcuts: self.shortcuts,
-            confirmed: self.startup_confirm.is_some(),
-            primed: modes.primed(),
+            confirmed: ui.draft.is_confirmed(),
+            primed: ui.modes.primed(),
             draft_empty: self.draft_empty,
             draft_shell: self.draft_shell,
             draft_vim: self.draft_vim,
             search_rev: self.search_rev,
-            detailed: modes.detailed(),
+            detailed: ui.modes.detailed(),
         }
     }
 }
@@ -271,10 +241,6 @@ impl State for ChatState {
             // the thread under the page changed: what it had open closes, and the fork it waited
             // on is another thread's
             old.ui.modes.close();
-            // a leader's prefix the old draft held goes with it
-            if old.ui.draft.chord_is_leader() {
-                old.ui.draft.set_chord(None);
-            }
             self.banner.quick_menu.set(false);
             self.forking = None;
         }
@@ -306,7 +272,7 @@ impl State for ChatState {
         }
         let hs = read::<Hs, _>(cx);
         let modes = &w.ui.modes;
-        let previous = self.shown(modes);
+        let previous = self.shown(&w.ui);
         // a fork in flight takes no key (`handle_key_event`)
         if self.forking_of(&read::<ThreadModel, _>(cx)) {
             return Rebuild::No;
@@ -316,12 +282,17 @@ impl State for ChatState {
             modes.interrupt();
         }
         match msg {
-            ChatMsg::BannerPick(banner, row) => {
-                banner.pick(row, &hs, cx);
+            ChatMsg::BannerPick(row) => {
+                if let Some(banner) = self.banner.keys.get().backend {
+                    banner.pick(row, &hs, cx);
+                }
                 return Rebuild::No;
             }
-            ChatMsg::BannerDismiss(banner) => {
-                return banner.dismiss(&self.banner, &hs, cx);
+            ChatMsg::BannerDismiss => {
+                return match self.banner.keys.get().backend {
+                    Some(banner) => banner.dismiss(&self.banner, &hs, cx),
+                    None => Rebuild::No,
+                };
             }
             ChatMsg::Submit(text) => self.submit(&text, w, cx, &hs, previous.primed),
             ChatMsg::Page(pages) => w.ui.follow.page(i64::from(pages)),
@@ -367,7 +338,7 @@ impl State for ChatState {
             ChatMsg::Edge(_) | ChatMsg::HookRevealed => {}
             ChatMsg::Changed(text) => {
                 self.sync_draft(w);
-                self.startup_edited(w);
+                w.ui.draft.sync_confirmed(&w.ui.composer);
                 // a paste or an edit while prompts are browsed ends browsing
                 w.ui.modes.cancel_browsing(&w.ui.follow);
                 if self.shortcuts && !text.is_empty() {
@@ -399,7 +370,7 @@ impl State for ChatState {
                 }
             }
         }
-        if previous == self.shown(modes) {
+        if previous == self.shown(&w.ui) {
             Rebuild::No
         } else {
             Rebuild::Yes

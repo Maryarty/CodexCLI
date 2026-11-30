@@ -35,7 +35,7 @@ impl ChatState {
             return Some(Rebuild::Yes);
         }
         // Esc cancels the confirmed startup draft: the text stays (`cancel_startup_submission`)
-        if self.startup_confirm.take().is_some() {
+        if w.ui.draft.clear_confirmed() {
             return Some(Rebuild::Yes);
         }
         // the editor of the model's questions goes back to the composer

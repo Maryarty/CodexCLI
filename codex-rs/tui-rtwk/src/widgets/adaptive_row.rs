@@ -122,6 +122,22 @@ impl RenderObject for RenderAdaptive {
             .collect();
         self.widths.iter().copied().max().unwrap_or(0)
     }
+
+    fn compute_min_intrinsic_height(&mut self, cx: &mut IntrinsicCx<'_>, width: i32) -> i32 {
+        self.compute_max_intrinsic_height(cx, width)
+    }
+
+    fn compute_max_intrinsic_height(&mut self, cx: &mut IntrinsicCx<'_>, width: i32) -> i32 {
+        let forms = kids(cx.first_child(), |k| cx.next_sibling(k));
+        let widths: Vec<i32> = forms
+            .iter()
+            .map(|&f| cx.max_intrinsic_width(f, 1))
+            .collect();
+        let widest_fit = widths.iter().position(|&w| w > 0 && w <= width);
+        let cut = self.give.cut.then(|| widths.len().checked_sub(1));
+        let pick = widest_fit.or(cut.flatten().filter(|&i| widths[i] > 0));
+        i32::from(pick.is_some())
+    }
 }
 
 /// [`Adaptive`] children side by side (start and end groups) that collapse by priority;
@@ -345,5 +361,41 @@ impl RenderObject for RenderAdaptiveRow {
             cx.paint_child(child);
         }
         Ok(())
+    }
+
+    fn compute_min_intrinsic_height(&mut self, cx: &mut IntrinsicCx<'_>, width: i32) -> i32 {
+        self.compute_max_intrinsic_height(cx, width)
+    }
+
+    fn compute_max_intrinsic_height(&mut self, cx: &mut IntrinsicCx<'_>, width: i32) -> i32 {
+        let all = kids(cx.first_child(), |k| cx.next_sibling(k));
+        let (item_ids, sep_ids) = all.split_at(self.items.min(all.len()));
+        let sep = sep_ids.first().map_or(0, |&s| cx.max_intrinsic_width(s, 1));
+        for &child in item_ids {
+            cx.max_intrinsic_width(child, 1);
+        }
+        let items: Vec<Item> = item_ids
+            .iter()
+            .filter_map(|&id| {
+                let a = cx.tree().get::<RenderAdaptive>(id)?;
+                let widths: Vec<i32> = a
+                    .widths
+                    .iter()
+                    .map(|&w| if a.give.cut { w.min(width) } else { w })
+                    .collect();
+                widths.iter().any(|&w| w > 0).then_some(Item {
+                    widths,
+                    give: a.give,
+                })
+            })
+            .collect();
+        let two = needs_two(&items, width, sep);
+        let sel = fit(&items, width, two, sep);
+        items
+            .iter()
+            .zip(sel)
+            .filter_map(|(item, form)| form.map(|_| line(item, two) as i32 + 1))
+            .max()
+            .unwrap_or(0)
     }
 }

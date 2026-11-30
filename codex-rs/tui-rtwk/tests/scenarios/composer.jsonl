@@ -59,6 +59,16 @@
 {"key":"esc"}
 {"sleep_ms":300}
 {"check":"search-cancelled"}
+{"send":"?"}
+{"sleep_ms":300}
+{"check":"shortcuts-overlay"}
+{"key":"esc"}
+{"sleep_ms":250}
+{"key":"ctrl-x"}
+{"sleep_ms":500}
+{"check":"chord-guide"}
+{"key":"esc"}
+{"sleep_ms":250}
 {"send":"abc def"}
 {"sleep_ms":300}
 {"send":" ghi"}

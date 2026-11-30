@@ -1,31 +1,25 @@
-//! Input routing of the page: the composer node's key handler (what the page sees before the
-//! field: browsing the prompts, the selection's keys, the `change_host` chord, the banner's
-//! numbers, `?` and `←`) and the bindings the page's focus and its footer's hints carry.
+//! Input routing of the page: transcript/mode handlers on the composer node (presets, activity,
+//! Find, copy, select, browse, mouse selection, detailed close, single-key workspace shortcuts)
+//! and the page-level `Focus` / `KeyBindings` bindings. Draft-level keys (`?`, `←`, `Ctrl+D`,
+//! pager/jump, banner digits/Esc, edit-queued, Enter repeats) live in `composer::draft_keys`;
+//! editor and leader chords live in `composer::chords`.
 
 use std::rc::Rc;
 
-use rtwk::binding::{AppBinding, InputListener};
 use rtwk::focus::{Focus, KeyBindings, KeyEventResult, KeyPress};
 use rtwk::gestures::MouseTracker;
-use rtwk::layout::Stack;
 use rtwk::provider::Provider;
 use rtwk::{AnyWidget, Cx, Key};
-use rtwk_core::input::{InputEvent, KeyKind};
 
 use codex_tui_core::keymap::actions::{
-    CHAT_INTERRUPT_TURN, CHAT_OPEN_PRESETS, COMPOSER_SUBMIT, GLOBAL_CHANGE_HOST,
-    GLOBAL_OPEN_TRANSCRIPT, GLOBAL_SELECT_TRANSCRIPT, PAGER_CLOSE_TRANSCRIPT,
-    VOICE_TOGGLE_VOICE_MUTE,
-};
-use codex_tui_core::keymap::actions::{
-    CHAT_NEXT_PERMISSION_MODE, CHAT_PREVIOUS_PERMISSION_MODE, CHAT_TOGGLE_VOICE,
+    CHAT_INTERRUPT_TURN, CHAT_NEXT_PERMISSION_MODE, CHAT_PREVIOUS_PERMISSION_MODE,
+    CHAT_TOGGLE_VOICE, GLOBAL_OPEN_TRANSCRIPT, PAGER_CLOSE_TRANSCRIPT, VOICE_TOGGLE_VOICE_MUTE,
 };
 use codex_tui_core::keymap::fixed;
 
 use crate::keymap::press::PaneActivationGuard;
-use crate::keymap::{chords_of, holds_ctrl_or_alt, pressed_fixed, unmodified};
-use crate::pages::session::composer::editing::completes_editor_chord;
-use crate::pages::session::composer::vim;
+use crate::keymap::{chords_of, pressed_fixed};
+use crate::pages::session::composer::chords;
 use crate::pages::session::key_actions::KeyAction;
 use crate::pages::session::key_actions::voice_mute::VoiceMute;
 use crate::pages::session::keys;
@@ -52,17 +46,13 @@ pub(super) fn may_close_transcript(ui: &ThreadUi) -> bool {
         && !ui.activity.focused()
 }
 
-/// `?` (the shortcut overlay, `footer_shortcuts_default`) and `←` (the agents page,
-/// `handle_agents_navigation`) on an EMPTY composer belong to the page; with text they go to
-/// the field.
+/// Installs the page's mode key handlers (presets, activity, Find, copy, select, browse,
+/// selection, detailed close, workspace single keys) on the composer's `FocusNode`.
 pub(super) fn install(state: &mut ChatState, workspace: bool, cx: &mut Cx<'_, ChatState>) {
     let send = cx.local_sender();
     let thread_ui = state.ui.clone();
     let mouse = MouseTracker::of(cx);
-    let control = state.control.clone();
-    let voice_controls = state.voice_controls.clone();
-    let clock = AppBinding::maybe_of(cx).map(|binding| binding.clock());
-    let (banner, blocked) = (state.banner.clone(), state.banner_blocked.clone());
+    let banner = state.banner.clone();
     let keymap = state.keymap.clone();
     let activation = Provider::<PaneActivationGuard>::maybe_of(cx, false);
     state.node.set_on_key_event(Some(Rc::new(move |_, key| {
@@ -86,8 +76,7 @@ pub(super) fn install(state: &mut ChatState, workspace: bool, cx: &mut Cx<'_, Ch
         // `Ctrl+C` are Find's (`handle_search_key`), whatever the composer holds
         let ui = thread_ui.borrow().clone();
         let (finder, activity, copier, caret) = (&ui.find, &ui.activity, &ui.copy, &ui.select);
-        let (composer, draft, modes, selection) =
-            (&ui.composer, &ui.draft, &ui.modes, &ui.selection);
+        let (modes, selection) = (&ui.modes, &ui.selection);
         // a fold or a cell of the transcript in focus (F4): the keys of a list, any other key lets
         // go of it and goes on to the field (`handle_disclosure_key`). They come before Find's
         // while a match is read, and not while its query is edited.
@@ -155,14 +144,11 @@ pub(super) fn install(state: &mut ChatState, workspace: bool, cx: &mut Cx<'_, Ch
         ) {
             return KeyEventResult::Handled;
         }
-        // browsing the prompts: its keys come first, any other key ends it
-        // and goes on to the field
-        // (a chord of `open_transcript` shows the details with browsing going on: its keys are
-        // the leader chords' below)
+        // browsing the prompts: its keys come first, any other key ends it and goes on to the
+        // field (a prefix of `open_transcript` passes through to the leader `Shortcuts` layer)
         if modes.browsing() {
             let opens = chords_of(&keymap.borrow(), GLOBAL_OPEN_TRANSCRIPT);
-            let chord = draft.chord_is_leader()
-                || opens.iter().any(|(prefix, _)| prefix.accepts_press(&key));
+            let chord = opens.iter().any(|(prefix, _)| prefix.accepts_press(&key));
             if !chord {
                 match browse::key(&keymap.borrow(), &key) {
                     Some(step) => {
@@ -208,268 +194,24 @@ pub(super) fn install(state: &mut ChatState, workspace: bool, cx: &mut Cx<'_, Ch
             && !caret.extending()
             && !selection.held()
             && !activity.focused();
-        let close_action = ChatMsg::Action(keys::Action::CloseTranscript);
         if may_close
             && !pressed_fixed(fixed::ESCAPE, &key)
             && crate::keymap::pressed(&keymap.borrow(), PAGER_CLOSE_TRANSCRIPT, &key)
         {
-            send(close_action);
+            send(ChatMsg::Action(keys::Action::CloseTranscript));
             return KeyEventResult::Handled;
         }
-        // the leader chords: `change_host` (`Ctrl+X b`) is live while the backend control shows
-        // (`visible_new_backend_control`), `open_presets` (`Ctrl+X p`) opens the menu of `/presets`
-        // where the page is free (`no_modal_or_popup_active`), `select_transcript` (`Ctrl+X [`)
-        // begins select mode; all work with a draft in the composer.
-        let (hosts, presets, selects, voice, close, panes, opens) = {
-            let keymap = keymap.borrow();
-            if workspace && let Some(action) = super::super::side_pane::single(&keymap, &key) {
-                send(ChatMsg::Workspace(action));
-                return KeyEventResult::Handled;
-            }
-            let hosts = if control.get() {
-                chords_of(&keymap, GLOBAL_CHANGE_HOST)
-            } else {
-                Vec::new()
-            };
-            (
-                hosts,
-                chords_of(&keymap, CHAT_OPEN_PRESETS),
-                chords_of(&keymap, GLOBAL_SELECT_TRANSCRIPT),
-                if voice_controls.get() {
-                    chords_of(&keymap, VOICE_TOGGLE_VOICE_MUTE)
-                } else {
-                    Vec::new()
-                },
-                if may_close {
-                    chords_of(&keymap, PAGER_CLOSE_TRANSCRIPT)
-                } else {
-                    Vec::new()
-                },
-                if workspace {
-                    super::super::side_pane::chords(&keymap)
-                } else {
-                    Vec::new()
-                },
-                if modes.browsing() {
-                    chords_of(&keymap, GLOBAL_OPEN_TRANSCRIPT)
-                } else {
-                    Vec::new()
-                },
-            )
-        };
-        // The prefix of a leader chord is held in the draft, as the editor chords' first key is
-        // (one `KeyChordMatcher::pending`), and never expires (`persistent`). What comes with it
-        // held (`KeyChordMatcher::advance`): a completion of the leader's, Esc or the prefix again
-        // cancels, a completion of an editor chord of that prefix is the field's, any other key
-        // is an ordinary one.
-        let now = clock.as_ref().map(|clock| clock.now()).unwrap_or_default();
-        let draft_now = draft.clone();
-        let held = if draft_now.chord_is_leader() {
-            draft_now.chord().map(|(first, _)| first)
-        } else {
-            None
-        };
-        if let Some(first) = held {
-            if let Some((_, _, action)) = panes
-                .iter()
-                .find(|(prefix, done, _)| prefix.accepts_press(&first) && done.accepts_press(&key))
-            {
-                draft_now.set_chord(None);
-                send(ChatMsg::Workspace(action.clone()));
-                return KeyEventResult::Handled;
-            }
-            if close
-                .iter()
-                .any(|(prefix, done)| prefix.accepts_press(&first) && done.accepts_press(&key))
-            {
-                draft_now.set_chord(None);
-                send(close_action);
-                return KeyEventResult::Handled;
-            }
-            if voice
-                .iter()
-                .any(|(prefix, done)| prefix.accepts_press(&first) && done.accepts_press(&key))
-            {
-                draft_now.set_chord(None);
-                send(ChatMsg::Action(keys::Action::VoiceMute));
-                return KeyEventResult::Handled;
-            }
-            if opens
-                .iter()
-                .any(|(prefix, done)| prefix.accepts_press(&first) && done.accepts_press(&key))
-            {
-                draft_now.set_chord(None);
-                send(ChatMsg::Browse(Browse::Details));
-                return KeyEventResult::Handled;
-            }
-            if hosts.iter().any(|(_, done)| done.accepts_press(&key)) {
-                draft_now.set_chord(None);
-                send(ChatMsg::Cycle);
-                return KeyEventResult::Handled;
-            }
-            if presets.iter().any(|(_, done)| done.accepts_press(&key)) {
-                draft_now.set_chord(None);
-                send(ChatMsg::Presets(PresetStep::Open));
-                return KeyEventResult::Handled;
-            }
-            if selects.iter().any(|(_, done)| done.accepts_press(&key)) {
-                draft_now.set_chord(None);
-                send(ChatMsg::Action(keys::Action::Select));
-                return KeyEventResult::Handled;
-            }
-            let again = hosts
-                .iter()
-                .chain(&presets)
-                .chain(&selects)
-                .chain(&voice)
-                .chain(&close)
-                .chain(&opens)
-                .any(|(prefix, _)| prefix.accepts_press(&first) && prefix.accepts_press(&key));
-            if again
-                || panes.iter().any(|(prefix, _, _)| {
-                    prefix.accepts_press(&first) && prefix.accepts_press(&key)
-                })
-                || (unmodified(&key) && pressed_fixed(fixed::DISMISS, &key))
-            {
-                draft_now.set_chord(None);
-                return KeyEventResult::Handled;
-            }
-            // Normal mode and a search in the field read their own keys, not the editor chords
-            let own = vim::mode(&draft_now);
-            if !own.normal
-                && !own.searching
-                && completes_editor_chord(&keymap.borrow(), &first, &key)
-            {
-                return KeyEventResult::Ignored;
-            }
-            draft_now.set_chord(None);
-            // a key that is not the chord's end is an ordinary one: it ends browsing
-            if !opens.is_empty() {
-                send(ChatMsg::Browse(Browse::Leave));
-            }
-        }
-        if hosts
-            .iter()
-            .chain(&presets)
-            .chain(&selects)
-            .chain(&voice)
-            .chain(&close)
-            .chain(&opens)
-            .any(|(prefix, _)| prefix.accepts_press(&key))
-            || panes
-                .iter()
-                .any(|(prefix, _, _)| prefix.accepts_press(&key))
-        {
-            draft_now.set_leader_chord(Some((key, now)));
+        if workspace && let Some(action) = super::super::side_pane::single(&keymap.borrow(), &key) {
+            send(ChatMsg::Workspace(action));
             return KeyEventResult::Handled;
         }
-        if let Some(pages) = transcript::follow::pager_key(&key, composer) {
-            send(ChatMsg::Page(pages));
-            return KeyEventResult::Handled;
-        }
-        // Ctrl+Home, Ctrl+End and their Alt twins jump the transcript wherever the caret is
-        // (`JumpTarget::from_key`; the field would move its caret to the text's ends)
-        if let Some(jump) = jump_of(&key) {
-            send(jump);
-            return KeyEventResult::Handled;
-        }
-        if !finder.active() && !caret.active() && (selection.held() || caret.extending()) {
-            caret.end_extension();
-            selection.controller().clear();
-        }
-        // The banner's numbers and Esc: only on an empty composer, off a
-        // paste, with no turn running and no modifier
-        // (`handle_inline_banner_key`; a popup needs text in the field).
-        if composer.text().is_empty()
-            && !draft.in_burst()
-            && unmodified(&key)
-            && let Some(shown) = banner.keys.get().backend
-            && !blocked.get().running
-        {
-            let keys = banner.keys.get();
-            if pressed_fixed(fixed::DISMISS, &key) && keys.dismissible && !blocked.get().overlay {
-                send(ChatMsg::BannerDismiss(shown));
-                return KeyEventResult::Handled;
-            }
-            if let Some(row) = key
-                .text()
-                .and_then(|digit| digit.parse::<usize>().ok())
-                .filter(|n| (1..=keys.actions).contains(n))
-            {
-                banner.options.set(row - 1);
-                send(ChatMsg::BannerPick(shown, row - 1));
-                return KeyEventResult::Handled;
-            }
-        }
-        // the edit-queued key goes to the questions or the queue before the field's own keys
-        // (`handle_question_key`, the queue's pop)
-        if blocked.get().edit
-            && !draft.in_burst()
-            && crate::keymap::pressed(
-                &keymap.borrow(),
-                codex_tui_core::keymap::actions::CHAT_EDIT_QUEUED_MESSAGE,
-                &key,
-            )
-        {
-            send(ChatMsg::EditQueued);
-            return KeyEventResult::Handled;
-        }
-        // Ctrl+D on an empty composer quits (`on_ctrl_d`); the field would take it for
-        // delete-forward, which is nothing here
-        if composer.text().is_empty()
-            && !draft.in_burst()
-            && pressed_fixed(fixed::QUIT_ON_EMPTY, &key)
-        {
-            send(ChatMsg::CtrlD);
-            return KeyEventResult::Handled;
-        }
-        // keys held as a paste are the paste's, not the shortcuts'
-        // (`is_in_paste_burst`)
-        if !composer.text().is_empty() || draft.in_burst() || holds_ctrl_or_alt(&key) {
-            return KeyEventResult::Ignored;
-        }
-        // Normal mode's search keys come first (`wants_vim_search_key`: `?` searches backward)
-        if vim::wants_search_key(draft, &keymap.borrow(), &key) {
-            return KeyEventResult::Ignored;
-        }
-        if pressed_fixed(fixed::OPEN_SHORTCUTS, &key) {
-            send(ChatMsg::Shortcuts);
-        } else if pressed_fixed(fixed::OPEN_AGENTS_FROM_LEFT, &key)
-            // the plain Left only (`key_hint::plain(KeyCode::Left)`): Shift+Left is the edit-queued
-            // key when it is bound, and nothing when it is not
-            && unmodified(&key)
-            && vim::agents_key_available(draft, &keymap.borrow())
-            && !crate::keymap::pressed(
-                &keymap.borrow(),
-                codex_tui_core::keymap::actions::CHAT_EDIT_QUEUED_MESSAGE,
-                &key,
-            )
-        {
-            send(ChatMsg::Agents);
-        } else {
-            return KeyEventResult::Ignored;
-        }
-        KeyEventResult::Handled
+        KeyEventResult::Ignored
     })));
 }
 
 fn find_selection_key(ui: &ThreadUi, key: &KeyPress) -> Option<SelectionKey> {
     if ui.find.paused() && !ui.select.active() {
         transcript::selection::key(key)
-    } else {
-        None
-    }
-}
-
-/// The jump a key asks of the transcript: its first row (Ctrl+Home, Alt+<) or its last (Ctrl+End,
-/// Alt+>).
-fn jump_of(key: &rtwk::focus::KeyPress) -> Option<ChatMsg> {
-    if pressed_fixed(fixed::TRANSCRIPT_TOP, key) || pressed_fixed(fixed::TRANSCRIPT_TOP_ALT, key) {
-        Some(ChatMsg::Beginning)
-    } else if pressed_fixed(fixed::TRANSCRIPT_LATEST, key)
-        || pressed_fixed(fixed::TRANSCRIPT_LATEST_ALT, key)
-    {
-        Some(ChatMsg::Latest)
     } else {
         None
     }
@@ -482,14 +224,14 @@ pub(super) fn focus(
     state: &ChatState,
     cx: &mut Cx<'_, ChatState>,
     frame: &Frame,
-    ui: &ThreadUi,
     presentation: Presentation,
-    page: Stack,
+    page: AnyWidget,
 ) -> AnyWidget {
     let (thread, keymap) = (&frame.thread, &frame.keymap);
     let thread_ui = state.ui.clone();
     let find_keymap = keymap.clone();
     let send = cx.local_sender();
+    let workspace = presentation != Presentation::Solo;
     // The Find field is a sibling of the composer. Its selection keys reach this common ancestor.
     let mut focus = Focus::new(page).on_key_event(move |_, key| {
         let ui = thread_ui.borrow();
@@ -519,9 +261,11 @@ pub(super) fn focus(
         (fixed::TRANSCRIPT_LATEST_ALT, ChatMsg::Latest),
     ] {
         for key in crate::keymap::presses(keymap, id) {
-            if presentation != Presentation::Solo
-                && super::super::side_pane::claims_key(keymap, &key)
-            {
+            if workspace && super::super::side_pane::claims_key(keymap, &key) {
+                continue;
+            }
+            // A key configured as a chord prefix belongs to the Shortcuts layer, not the dev menu.
+            if id == fixed::DEBUG_KEY && chords::is_any_chord_prefix(keymap, workspace, &key) {
                 continue;
             }
             // A configured turn binding wins over page-level shortcuts such as the debug key.
@@ -564,9 +308,8 @@ pub(super) fn focus(
         }
     }
     let voice_controls = VoiceMute::enabled(cx);
-    state.voice_controls.set(voice_controls);
     for (action, key) in keys::presses(keymap) {
-        if presentation != Presentation::Solo && super::super::side_pane::claims_key(keymap, &key) {
+        if workspace && super::super::side_pane::claims_key(keymap, &key) {
             continue;
         }
         if action == keys::Action::CloseTranscript {
@@ -588,44 +331,7 @@ pub(super) fn focus(
         }
         focus = focus.bind(key, cx.send(ChatMsg::Action(action)));
     }
-    let focus =
-        AnyWidget::from(focus).with_key(Key::value((thread.read_only(), frame.provider.is_some())));
-    let ui = ui.clone();
-    let node = state.node.clone();
-    let menu = state.banner.quick_menu.clone();
-    let submit_on_enter = crate::keymap::press_for(fixed::ENTER)
-        .is_some_and(|key| crate::keymap::pressed(keymap, COMPOSER_SUBMIT, &key));
-    let activation = Provider::<PaneActivationGuard>::maybe_of(cx, false);
-    // Ordinary Enter returns an empty composer to the latest row. The native
-    // focus path treats repeats as presses, so filter this gesture before it.
-    InputListener::with_raw_key_repeats(focus, move |event| {
-        let InputEvent::Key(key) = event else {
-            return false;
-        };
-        if activation
-            .as_ref()
-            .is_some_and(|guard| guard.suppresses(key))
-            && node.has_primary_focus()
-        {
-            return true;
-        }
-        key.kind == KeyKind::Repeat
-            && submit_on_enter
-            && crate::keymap::event_is_fixed(fixed::ENTER, key)
-            && node.has_primary_focus()
-            && ui.follow.away()
-            && ui.input() == Input::Plain
-            && !ui.modes.browsing()
-            && !ui.selection.held()
-            && !ui.activity.focused()
-            && !menu.get()
-            && ui.composer.text().is_empty()
-            && !ui.draft.shell()
-            && ui.draft.remote_count() == 0
-            && !ui.draft.in_burst()
-            && !ui.draft.searching()
-    })
-    .into()
+    AnyWidget::from(focus).with_key(Key::value((thread.read_only(), frame.provider.is_some())))
 }
 
 /// The footer's entries are these bindings' hints: every key it shows is bound here.

@@ -34,7 +34,7 @@ use codex_tui_core::screens::composer::MAX_INPUT_CHARS;
 
 use crate::app::theme::{self, Tokens};
 use crate::pages::session::actions::prompt;
-use crate::pages::session::footer::{Footer, Line};
+use crate::pages::session::footer::FooterSlot;
 use crate::widgets::composer_draft::ComposerDraft;
 use crate::widgets::thread_ui::ThreadUi;
 
@@ -219,10 +219,9 @@ impl PartialEq for Embedded {
 
 impl_widget!(stateful eq Embedded);
 
-/// What the footer reads of the draft, and the flash it shows.
+/// The flash state for an over-long message refusal.
 pub struct EmbeddedState {
     node: FocusNode,
-    draft_empty: bool,
     /// The limit-flash shows, until its timer is up.
     flash: bool,
     timer: Option<Timer>,
@@ -231,8 +230,6 @@ pub struct EmbeddedState {
 /// What the harness is told of.
 #[derive(Clone, PartialEq)]
 pub enum Msg {
-    /// The draft changed.
-    Changed,
     /// A submit of this many characters was refused.
     TooLong(usize),
     /// The flash's five seconds are up.
@@ -245,7 +242,6 @@ impl StatefulWidget for Embedded {
     fn create_state(&self) -> EmbeddedState {
         EmbeddedState {
             node: FocusNode::new(),
-            draft_empty: self.ui.composer.text().is_empty(),
             flash: false,
             timer: None,
         }
@@ -262,9 +258,8 @@ impl State for EmbeddedState {
         }
     }
 
-    fn update(&mut self, msg: Msg, w: &Embedded, cx: &mut Cx<'_, Self>) -> Rebuild {
+    fn update(&mut self, msg: Msg, _: &Embedded, cx: &mut Cx<'_, Self>) -> Rebuild {
         match msg {
-            Msg::Changed => self.draft_empty = w.ui.composer.text().is_empty(),
             Msg::TooLong(_) => {
                 self.flash = true;
                 if let Some(old) = self.timer.take() {
@@ -284,31 +279,22 @@ impl State for EmbeddedState {
 
     fn build(&self, w: &Embedded, cx: &mut Cx<'_, Self>) -> AnyWidget {
         let tokens = theme::Tokens::of(cx);
-        let composer = Composer::plain(w.ui.clone(), self.node.clone())
-            .on_changed(cx.map(|_| Msg::Changed))
-            .on_too_long(cx.map(Msg::TooLong));
+        let composer =
+            Composer::plain(w.ui.clone(), self.node.clone()).on_too_long(cx.map(Msg::TooLong));
         let footer: AnyWidget = if self.flash {
             // the limit is the protocol's, the flash names it
             let table = strings::of(cx);
-            Padding::new(
-                EdgeInsets::only(2, 0, 0, 0),
-                Text::line(table.too_long(MAX_INPUT_CHARS)).style(tokens.error()),
+            FooterSlot::replaced(
+                w.ui.clone(),
+                Padding::new(
+                    EdgeInsets::only(2, 0, 0, 0),
+                    Text::line(table.too_long(MAX_INPUT_CHARS)).style(tokens.error()),
+                )
+                .into(),
             )
             .into()
         } else {
-            Footer {
-                line: Line::Passive,
-                agents: false,
-                draft_empty: self.draft_empty,
-                shell: false,
-                vim: None,
-                hint_override: None,
-                flash: None,
-                on_queue: None,
-                on_warnings: None,
-                on_close: None,
-            }
-            .into()
+            FooterSlot::new(w.ui.clone()).agents(false).into()
         };
         Column::new()
             .cross_axis_alignment(CrossAxisAlignment::Start)

@@ -3,8 +3,6 @@
 //! (`indicators.rs`) wrapped in one live timed `Lead` (`flash.rs`), composed inside [`FooterSlot`]
 //! (`slot.rs`). Clicks on key hints press their advertised key (`KeyHintsBar::pressable(true)`).
 
-mod compat;
-pub use compat::{Footer, FooterActions, Line, Timed};
 mod effort;
 mod effort_frames;
 pub use effort::{Aura, Effort, Prompt};
@@ -73,14 +71,21 @@ pub(super) fn live_modes(ui: &Rc<ThreadUi>) -> Vec<AnyWidget> {
 }
 
 /// The passive footer row for `ui`: `AdaptiveRow` over self-selecting leaves.
-pub(super) fn passive_row<S>(cx: &mut Cx<'_, S>, ui: &Rc<ThreadUi>) -> AnyWidget {
+pub(super) fn passive_row<S>(
+    cx: &mut Cx<'_, S>,
+    ui: &Rc<ThreadUi>,
+    show_agents: bool,
+) -> AnyWidget {
     let sep = Text::line(SEPARATOR).style(Tokens::of(cx).dim());
-    let mut children: Vec<AnyWidget> = vec![
-        Agents(ui.clone()).into(),
+    let mut children: Vec<AnyWidget> = Vec::new();
+    if show_agents {
+        children.push(Agents(ui.clone()).into());
+    }
+    children.extend([
         Shortcuts(ui.clone()).into(),
         Queue(ui.clone()).into(),
         Side.into(),
-    ];
+    ]);
     children.extend(live_modes(ui));
     children.push(Warnings(ui.clone()).into());
     indented(cx, AdaptiveRow::new(sep, children).into())
@@ -115,17 +120,50 @@ pub(super) fn close_hint<S: 'static>(cx: &mut Cx<'_, S>) -> AnyWidget {
     )
 }
 
-/// `esc again to edit previous message` (`Line::EscPrimed`).
-pub(super) fn esc_primed_line<S>(cx: &mut Cx<'_, S>) -> AnyWidget {
-    let (tokens, own) = (Tokens::of(cx), strings::of(cx));
+fn transient_line<S>(cx: &mut Cx<'_, S>, spans: Vec<Span>) -> AnyWidget {
     indented(
         cx,
-        Text::rich_line(vec![
+        Text::rich_line(spans)
+            .max_lines(Some(1))
+            .overflow(TextOverflow::Clip)
+            .into(),
+    )
+}
+
+/// `⌃c again to quit`.
+pub(super) fn quit_line<S>(cx: &mut Cx<'_, S>) -> AnyWidget {
+    let (tokens, own) = (Tokens::of(cx), strings::of(cx));
+    transient_line(
+        cx,
+        vec![
+            Span::styled(own.key_ctrl_c, tokens.bold()),
+            Span::styled(own.quit_again, tokens.dim()),
+        ],
+    )
+}
+
+/// `esc esc to edit previous message`.
+pub(super) fn esc_idle_line<S>(cx: &mut Cx<'_, S>) -> AnyWidget {
+    let (tokens, own) = (Tokens::of(cx), strings::of(cx));
+    transient_line(
+        cx,
+        vec![
+            Span::styled(own.esc_key, tokens.bold()),
+            Span::styled(own.esc_between, tokens.dim()),
+            Span::styled(own.esc_key, tokens.bold()),
+            Span::styled(own.esc_idle_rest, tokens.dim()),
+        ],
+    )
+}
+
+/// `esc again to edit previous message`.
+pub(super) fn esc_primed_line<S>(cx: &mut Cx<'_, S>) -> AnyWidget {
+    let (tokens, own) = (Tokens::of(cx), strings::of(cx));
+    transient_line(
+        cx,
+        vec![
             Span::styled(own.esc_key, tokens.bold()),
             Span::styled(own.esc_primed_rest, tokens.dim()),
-        ])
-        .max_lines(Some(1))
-        .overflow(TextOverflow::Clip)
-        .into(),
+        ],
     )
 }

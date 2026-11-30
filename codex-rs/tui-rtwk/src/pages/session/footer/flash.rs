@@ -22,7 +22,7 @@ use crate::widgets::adaptive_row::{Adaptive, AdaptiveRow, Give};
 use crate::widgets::status_line::SEPARATOR;
 use crate::widgets::thread_ui::ThreadUi;
 
-use super::{compat, indented, live_modes, passive_row, strings};
+use super::{indented, live_modes, passive_row, strings};
 
 /// How long a cloud-switch refusal's hint stays (`cloud_switch_wait.rs`: one failure frame).
 const CLOUD_BRIEF: Duration = Duration::from_millis(50);
@@ -57,7 +57,7 @@ impl Flash {
     }
 }
 
-pub(super) fn override_spans<S>(cx: &mut Cx<'_, S>, items: &[(String, String)]) -> Vec<Span> {
+fn override_spans<S>(cx: &mut Cx<'_, S>, items: &[(String, String)]) -> Vec<Span> {
     let (tokens, own) = (Tokens::of(cx), strings::of(cx));
     items
         .iter()
@@ -76,11 +76,19 @@ pub(super) fn override_spans<S>(cx: &mut Cx<'_, S>, items: &[(String, String)]) 
 /// Live passive-row wrapper: draws active flash / override / cloud switch with right modes,
 /// or falls through to `passive_row`.
 #[derive(Clone)]
-pub(super) struct Lead(pub Rc<ThreadUi>);
+pub(super) struct Lead {
+    pub ui: Rc<ThreadUi>,
+    pub hint_override: Option<Vec<(String, String)>>,
+    pub static_flash: Option<Flash>,
+    pub show_agents: bool,
+}
 
 impl PartialEq for Lead {
     fn eq(&self, other: &Lead) -> bool {
-        Rc::ptr_eq(&self.0, &other.0)
+        Rc::ptr_eq(&self.ui, &other.ui)
+            && self.hint_override == other.hint_override
+            && self.static_flash == other.static_flash
+            && self.show_agents == other.show_agents
     }
 }
 
@@ -117,15 +125,17 @@ impl StatefulWidget for Lead {
 }
 
 impl LeadState {
-    fn sync(&mut self, cx: &mut Cx<'_, Self>) {
-        self.flash = Provider::<ScreenStates>::maybe_of(cx, false)
-            .is_some()
-            .then(|| {
-                select::<ScreenStates, Option<Flash>, _>(cx, |s| {
-                    s.chat.facts.flash().map(Flash::of)
+    fn sync(&mut self, w: &Lead, cx: &mut Cx<'_, Self>) {
+        self.flash = w.static_flash.clone().or_else(|| {
+            Provider::<ScreenStates>::maybe_of(cx, false)
+                .is_some()
+                .then(|| {
+                    select::<ScreenStates, Option<Flash>, _>(cx, |s| {
+                        s.chat.facts.flash().map(Flash::of)
+                    })
                 })
-            })
-            .flatten();
+                .flatten()
+        });
         self.cloud = Provider::<SessionSlice>::maybe_of(cx, false)
             .is_some()
             .then(|| select::<SessionSlice, Option<CloudSwitch>, _>(cx, |s| s.cloud_switch))
@@ -169,12 +179,12 @@ impl State for LeadState {
     type Widget = Lead;
     type Msg = Msg;
 
-    fn did_change_dependencies(&mut self, _: &Lead, cx: &mut Cx<'_, Self>) {
-        self.sync(cx);
+    fn did_change_dependencies(&mut self, w: &Lead, cx: &mut Cx<'_, Self>) {
+        self.sync(w, cx);
     }
 
-    fn did_update_widget(&mut self, _: &Lead, _: &Lead, cx: &mut Cx<'_, Self>) {
-        self.sync(cx);
+    fn did_update_widget(&mut self, _: &Lead, w: &Lead, cx: &mut Cx<'_, Self>) {
+        self.sync(w, cx);
     }
 
     fn dispose(&mut self) {
@@ -201,7 +211,7 @@ impl State for LeadState {
 
     fn build(&self, w: &Lead, cx: &mut Cx<'_, Self>) -> AnyWidget {
         let tokens = Tokens::of(cx);
-        let hint_override = compat::hint_override(cx);
+        let hint_override = w.hint_override.as_ref();
         let active_flash = self
             .flash
             .as_ref()
@@ -217,16 +227,13 @@ impl State for LeadState {
                 };
                 vec![(label.to_owned(), action.to_owned())]
             });
-        let spans = match (
-            active_flash,
-            hint_override.as_ref().or(cloud_items.as_ref()),
-        ) {
+        let spans = match (active_flash, hint_override.or(cloud_items.as_ref())) {
             (Some(flash), _) => vec![match flash.tone {
                 Tone::Plain => Span::new(flash.text.clone()),
                 Tone::Error => Span::styled(flash.text.clone(), tokens.error()),
             }],
             (None, Some(items)) => override_spans(cx, items),
-            (None, None) => return passive_row(cx, &w.0),
+            (None, None) => return passive_row(cx, &w.ui, w.show_agents),
         };
         let lead = (!spans.is_empty()).then(|| {
             Adaptive::new(
@@ -241,7 +248,7 @@ impl State for LeadState {
         });
         let row = AdaptiveRow::new(
             Text::line(SEPARATOR).style(tokens.dim()),
-            lead.into_iter().chain(live_modes(&w.0)),
+            lead.into_iter().chain(live_modes(&w.ui)),
         );
         indented(cx, row.into())
     }

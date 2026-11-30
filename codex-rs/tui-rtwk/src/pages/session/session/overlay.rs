@@ -13,14 +13,20 @@ use rtwk::{AnyWidget, Cx, LayoutBuilder, StatelessWidget, impl_widget};
 
 use codex_tui_core::screens::pets::Motion;
 
+use crate::pages::session::composer::chord_guide::ChordReveal;
+use crate::pages::session::composer::chords::{self, LeaderGates, LeaderTarget};
 use crate::pages::session::composer::images;
 use crate::pages::session::footer::Effort;
+use crate::pages::session::key_actions::KeyAction;
+use crate::pages::session::key_actions::voice_mute::VoiceMute;
+use crate::pages::session::keys;
+use crate::pages::session::live::browse::Browse;
 use crate::sheets::pets::ambient;
+use crate::sheets::select::hud::Step as PresetStep;
 use crate::widgets::directives::Listener;
 
-use super::chord_guide::ChordGuide;
-use super::frame::{ControlChord, Frame};
-use super::{Chat, ChatState, bottom, chord_guide, input, reader, slot, title};
+use super::frame::Frame;
+use super::{Chat, ChatMsg, ChatState, Presentation, bottom, input, reader, send, slot, title};
 
 /// The window height under which the chat draws nothing.
 const HIDDEN_BELOW_ROWS: i32 = 4;
@@ -31,6 +37,8 @@ pub(super) fn view(state: &ChatState, w: &Chat, cx: &mut Cx<'_, ChatState>) -> A
         && AppBinding::maybe_of(cx).is_some_and(|binding| binding.mode() == ScreenMode::Inline);
     let transcript = reader::pane(state, w, &frame, inline_draft);
     let slot = slot::slot(state, w, cx, &frame);
+    let composer_active =
+        !frame.forking && frame.provider.is_none() && !frame.thread.read_only() && !slot.editing;
     let body = bottom::body(state, w, cx, &frame, slot);
     let titles = if w.presentation.focused() {
         title::titles(cx, &frame)
@@ -40,28 +48,40 @@ pub(super) fn view(state: &ChatState, w: &Chat, cx: &mut Cx<'_, ChatState>) -> A
     // the one owner of the effort ignition: the status line, the composer's aura and its prompt
     // are played by its clock
     let body = Effort::over(cx, bottom::with_titles(&frame, body, titles).into());
-    let guide = chord_guide::guide(w.ui.draft.clone(), frame.keymap.clone());
-    let page = page(
-        transcript,
-        body.into(),
-        inline_draft,
-        guide,
-        pet(state, w, &frame),
+    let page = crate::pages::session::composer::slash_options::dismiss_scope(
+        w.ui.clone(),
+        page(transcript, body.into(), inline_draft, pet(state, w, &frame)).into(),
     );
-    let focus = input::focus(state, cx, &frame, &w.ui, w.presentation, page);
-    // A directive can replace the keyed focus in the same flush as its input.
     let control = frame
         .session
         .cycle_label(&frame.thread, frame.drawn.offer)
         .is_some()
         && !w.ui.draft.searching();
-    let mut shown = Stack::new()
-        .fit(StackFit::Expand)
-        .child(focus)
-        .child(ControlChord {
-            live: control,
-            cell: state.control.clone(),
-        });
+    let leader = chords::leader_layer(
+        LeaderGates {
+            ui: w.ui.clone(),
+            keymap: frame.keymap.clone(),
+            control,
+            voice_controls: VoiceMute::enabled(cx),
+            workspace: w.presentation != Presentation::Solo,
+            focused: w.presentation.focused(),
+            provisional: send::provisional(cx),
+            composer_active,
+        },
+        cx.map(|target| match target {
+            LeaderTarget::ChangeHost => ChatMsg::Cycle,
+            LeaderTarget::SelectTranscript => ChatMsg::Action(keys::Action::Select),
+            LeaderTarget::OpenPresets => ChatMsg::Presets(PresetStep::Open),
+            LeaderTarget::VoiceMute => ChatMsg::Action(keys::Action::VoiceMute),
+            LeaderTarget::CloseTranscript => ChatMsg::Action(keys::Action::CloseTranscript),
+            LeaderTarget::OpenTranscript => ChatMsg::Browse(Browse::Details),
+            LeaderTarget::Workspace(msg) => ChatMsg::Workspace(msg),
+        }),
+        page,
+    );
+    let focus = input::focus(state, cx, &frame, w.presentation, leader);
+    // A directive can replace the keyed focus in the same flush as its input.
+    let mut shown = Stack::new().fit(StackFit::Expand).child(focus);
     if let Some(on_edge) = &state.edges {
         shown = shown.child(Listener {
             on_edge: on_edge.clone(),
@@ -76,7 +96,6 @@ pub(super) fn page(
     transcript: Stack,
     body: AnyWidget,
     inline_draft: bool,
-    guide: ChordGuide,
     pet: ambient::Pet,
 ) -> Stack {
     let page = ChatColumn {
@@ -96,7 +115,7 @@ pub(super) fn page(
         Stack::new()
             .fit(StackFit::Expand)
             .child(images::page_room(page.into()))
-            .child(guide)
+            .child(ChordReveal)
             .child(blank)
             .into(),
     ))

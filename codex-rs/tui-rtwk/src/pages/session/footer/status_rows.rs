@@ -21,7 +21,6 @@ use rtwk::{AnyWidget, Cx, LayoutBuilder, StatelessWidget, impl_widget};
 
 use crate::widgets::measure;
 
-use super::Footer;
 use super::effort::{self, StatusLine};
 
 /// Cells the line starts in (`inset_footer_hint_area`).
@@ -36,9 +35,6 @@ const SURFACE_ROWS: i32 = 2;
 pub struct StatusRows {
     pub spans: Vec<Span>,
     pub composer: TextEditingController,
-    /// Not read: the footer asks for its own rows now. Its callers (`session/bottom.rs`,
-    /// `composer/alone.rs`) outside this task's area still pass it.
-    pub hints: Option<Footer>,
     /// The footer under the line: it asks for its rows (one, or two) in the room that is
     /// kept for it. None: the caller puts a one-row footer below the line.
     pub footer: Option<AnyWidget>,

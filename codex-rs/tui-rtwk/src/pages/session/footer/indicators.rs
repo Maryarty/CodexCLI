@@ -8,7 +8,7 @@
 use std::rc::Rc;
 
 use rtwk::controls::KeyHintsBar;
-use rtwk::foundation::ListenableBuilder;
+use rtwk::foundation::{Listenable, ListenableBuilder};
 use rtwk::layout::{MainAxisSize, Row, SizedBox};
 use rtwk::provider::{Provider, select};
 use rtwk::style::{Attrs, Span, Style};
@@ -34,7 +34,7 @@ use crate::widgets::page_keys;
 use crate::widgets::status_line::SEPARATOR;
 use crate::widgets::thread_ui::ThreadUi;
 
-use super::{compat, strings};
+use super::strings;
 
 fn none() -> AnyWidget {
     SizedBox::shrink().into()
@@ -44,10 +44,17 @@ fn plain(text: impl Into<String>, style: Style) -> AnyWidget {
     Text::rich_line(vec![Span::styled(text.into(), style)]).into()
 }
 
-pub(super) fn key_hint(hint: (&'static str, &'static str), tokens: &Tokens) -> AnyWidget {
+fn key_hint(hint: (&'static str, &'static str), tokens: &Tokens) -> AnyWidget {
     page_keys::footer_with([hint], tokens.bold(), tokens.dim(), SEPARATOR)
         .pressable(true)
         .into()
+}
+
+fn draft_and_text(ui: &ThreadUi) -> Rc<impl Listenable + 'static> {
+    Rc::new(<dyn Listenable>::merge([
+        Some(ui.draft.listenable() as Rc<dyn Listenable>),
+        Some(ui.composer.listenable() as Rc<dyn Listenable>),
+    ]))
 }
 
 fn is_running(cx: &mut Cx<'_>) -> bool {
@@ -88,9 +95,9 @@ macro_rules! ui_leaf {
 
 ui_leaf!(Agents);
 impl StatelessWidget for Agents {
-    fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
+    fn build(&self, _: &mut Cx<'_>) -> AnyWidget {
         let ui = self.0.clone();
-        let listenable = compat::draft_listenable(cx, &ui);
+        let listenable = draft_and_text(&ui);
         ListenableBuilder::new(listenable, move |cx, _| {
             let empty = !ui.draft.shell() && ui.composer.text().is_empty();
             let startup = Provider::<SessionSlice>::maybe_of(cx, false).is_some()
@@ -122,9 +129,9 @@ impl StatelessWidget for Agents {
 
 ui_leaf!(Shortcuts);
 impl StatelessWidget for Shortcuts {
-    fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
+    fn build(&self, _: &mut Cx<'_>) -> AnyWidget {
         let ui = self.0.clone();
-        let listenable = compat::draft_listenable(cx, &ui);
+        let listenable = draft_and_text(&ui);
         ListenableBuilder::new(listenable, move |cx, _| {
             if ui.draft.shell() || !ui.composer.text().is_empty() {
                 return none();
@@ -149,9 +156,9 @@ impl StatelessWidget for Shortcuts {
 
 ui_leaf!(Queue);
 impl StatelessWidget for Queue {
-    fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
+    fn build(&self, _: &mut Cx<'_>) -> AnyWidget {
         let ui = self.0.clone();
-        let listenable = compat::draft_listenable(cx, &ui);
+        let listenable = draft_and_text(&ui);
         ListenableBuilder::new(listenable, move |cx, _| {
             if ui.draft.shell() || ui.composer.text().is_empty() || !is_running(cx) {
                 return none();
@@ -178,9 +185,9 @@ impl StatelessWidget for Queue {
 
 ui_leaf!(Shell);
 impl StatelessWidget for Shell {
-    fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
+    fn build(&self, _: &mut Cx<'_>) -> AnyWidget {
         let ui = self.0.clone();
-        let listenable = compat::draft_listenable(cx, &ui);
+        let listenable = ui.draft.listenable();
         ListenableBuilder::new(listenable, move |cx, _| {
             if !ui.draft.shell() {
                 return none();
@@ -205,9 +212,9 @@ impl StatelessWidget for Shell {
 
 ui_leaf!(Vim);
 impl StatelessWidget for Vim {
-    fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
+    fn build(&self, _: &mut Cx<'_>) -> AnyWidget {
         let ui = self.0.clone();
-        let listenable = compat::draft_listenable(cx, &ui);
+        let listenable = ui.draft.listenable();
         ListenableBuilder::new(listenable, move |cx, _| {
             let Some(mode) = ui
                 .draft
@@ -245,9 +252,9 @@ enum Meter {
 
 ui_leaf!(Context);
 impl StatelessWidget for Context {
-    fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
+    fn build(&self, _: &mut Cx<'_>) -> AnyWidget {
         let ui = self.0.clone();
-        let listenable = compat::draft_listenable(cx, &ui);
+        let listenable = ui.draft.listenable();
         ListenableBuilder::new(listenable, move |cx, _| {
             let free = !ui.draft.shell()
                 && select::<ScreenStates, bool, _>(cx, |s| {
@@ -291,9 +298,9 @@ impl StatelessWidget for Context {
 
 ui_leaf!(Warnings);
 impl StatelessWidget for Warnings {
-    fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
+    fn build(&self, _: &mut Cx<'_>) -> AnyWidget {
         let ui = self.0.clone();
-        let listenable = compat::draft_listenable(cx, &ui);
+        let listenable = draft_and_text(&ui);
         ListenableBuilder::new(listenable, move |cx, _| {
             let count =
                 select::<ScreenStates, usize, _>(cx, |states| states.dialogs.retained.len());

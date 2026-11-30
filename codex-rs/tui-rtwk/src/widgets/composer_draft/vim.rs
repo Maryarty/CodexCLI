@@ -77,11 +77,14 @@ impl ComposerDraft {
     /// Turns modal editing on (Normal mode) or off (Insert), forgetting
     /// what the old mode recorded.
     pub fn set_vim_enabled(&self, on: bool) {
-        let mut inner = self.0.borrow_mut();
-        inner.vim.vim.set_enabled(on);
-        inner.vim.history.reset();
-        inner.vim.chord = None;
-        inner.vim.query.clear();
+        {
+            let mut inner = self.0.borrow_mut();
+            inner.vim.vim.set_enabled(on);
+            inner.vim.history.reset();
+            inner.vim.chord = None;
+            inner.vim.query.clear();
+        }
+        self.notify_draft();
     }
 
     /// Vim on with text entry going on: Insert mode, not Normal
@@ -95,8 +98,13 @@ impl ComposerDraft {
     /// host edits the draft), so a callback must not ask the draft for it.
     pub fn with_vim<R>(&self, f: impl FnOnce(&mut Vim) -> R) -> R {
         let mut vim = std::mem::take(&mut self.0.borrow_mut().vim.vim);
+        let before = (vim.is_enabled(), vim.mode(), vim.searching());
         let out = f(&mut vim);
+        let changed = (vim.is_enabled(), vim.mode(), vim.searching()) != before;
         self.0.borrow_mut().vim.vim = vim;
+        if changed {
+            self.notify_draft();
+        }
         out
     }
 

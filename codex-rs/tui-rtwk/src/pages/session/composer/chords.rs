@@ -31,10 +31,9 @@ use codex_tui_core::keymap::{ActionId, Binding, Keymap, Stroke};
 
 use crate::keymap::{combo_of, first_of_each, name_of_binding, stroke_label};
 use crate::pages::session::side_pane;
-use crate::pages::session::transcript::{activity_focus, select as caret};
 use crate::widgets::composer_draft::{ComposerDraft, KEY_CHORD_TIMEOUT};
-use crate::widgets::finder::{Finder, Mode as FindMode};
-use crate::widgets::thread_ui::{Input, Modes, TextSelection};
+use crate::widgets::finder::Mode as FindMode;
+use crate::widgets::thread_ui::{Input, ThreadUi};
 
 use super::editing::{EDITS, Edit};
 use super::vim;
@@ -150,10 +149,7 @@ impl Action<CancelEditorChordIntent> for CancelEditorChordAction {
 /// Live gates checked by [`LeaderChordAction`] and [`CancelLeaderChordAction`].
 #[derive(Clone)]
 pub struct LeaderGates {
-    pub draft: ComposerDraft,
-    pub modes: Modes,
-    pub selection: TextSelection,
-    pub find: Finder,
+    pub ui: Rc<ThreadUi>,
     pub keymap: Rc<Keymap>,
     /// Backend control (`Local  ⌃x b to cycle`) is visible (`ChangeHost` enabled).
     pub control: bool,
@@ -171,18 +167,19 @@ pub struct LeaderGates {
 
 impl LeaderGates {
     fn blocked(&self) -> bool {
-        self.draft.searching() || self.find.mode() == FindMode::Editing
+        self.ui.draft.searching() || self.ui.find.mode() == FindMode::Editing
     }
 
     fn may_close(&self) -> bool {
-        self.modes.detailed()
-            && !self.modes.browsing()
-            && !self.find.active()
-            && self.modes.input() == Input::Plain
-            && !self.selection.held()
-            && !caret::of(&self.find).active()
-            && !caret::of(&self.find).extending()
-            && !activity_focus::of(&self.find).focused()
+        self.ui.modes.detailed()
+            && !self.ui.modes.browsing()
+            && !self.ui.find.active()
+            && self.ui.modes.input() == Input::Plain
+            && !self.ui.selection.held()
+            && !self.ui.select.active()
+            && !self.ui.select.extending()
+            && !self.ui.activity.focused()
+            && !self.ui.copy.active()
     }
 
     fn target_enabled(&self, target: &LeaderTarget) -> bool {
@@ -196,7 +193,7 @@ impl LeaderGates {
             }
             LeaderTarget::VoiceMute => self.voice_controls && !self.provisional,
             LeaderTarget::CloseTranscript => self.may_close() && !self.provisional,
-            LeaderTarget::OpenTranscript => self.modes.browsing() && !self.provisional,
+            LeaderTarget::OpenTranscript => self.ui.modes.browsing() && !self.provisional,
             LeaderTarget::Workspace(_) => self.workspace && self.focused && !self.provisional,
         }
     }
@@ -207,7 +204,7 @@ impl LeaderGates {
             return false;
         }
         let editor_ready = self.composer_active && {
-            let mode = vim::mode(&self.draft);
+            let mode = vim::mode(&self.ui.draft);
             !mode.normal && !mode.searching
         };
         if editor_ready
@@ -453,13 +450,16 @@ fn leader_shortcut_pairs(keymap: &Keymap, workspace: bool) -> Vec<(String, AnyIn
         }
     }
     // Esc or pressing the leader prefix a second time cancels the held leader sequence.
+    let esc_names = fixed_escape_names();
     for (prefix_combo, prefix_name) in cancel_prefixes {
-        pairs.push((
-            format!("{prefix_name} escape"),
-            AnyIntent::new(CancelLeaderChordIntent {
-                prefix: prefix_combo,
-            }),
-        ));
+        for esc in &esc_names {
+            pairs.push((
+                format!("{prefix_name} {esc}"),
+                AnyIntent::new(CancelLeaderChordIntent {
+                    prefix: prefix_combo,
+                }),
+            ));
+        }
         pairs.push((
             format!("{prefix_name} {prefix_name}"),
             AnyIntent::new(CancelLeaderChordIntent {
@@ -506,13 +506,24 @@ fn timed_editor_shortcut_pairs(keymap: &Keymap, workspace: bool) -> Vec<(String,
     }
     // Esc cancels a held editor chord; pressing a non-leader prefix again is NOT bound so
     // `UnmatchedKeys::Replay` drops the old prefix and starts anew.
+    let esc_names = fixed_escape_names();
     for (_, prefix_name) in cancel_prefixes {
-        pairs.push((
-            format!("{prefix_name} escape"),
-            AnyIntent::new(CancelEditorChordIntent),
-        ));
+        for esc in &esc_names {
+            pairs.push((
+                format!("{prefix_name} {esc}"),
+                AnyIntent::new(CancelEditorChordIntent),
+            ));
+        }
     }
     first_of_each(pairs)
+}
+
+fn fixed_escape_names() -> Vec<String> {
+    codex_tui_core::keymap::fixed::bindings_of(codex_tui_core::keymap::fixed::ESCAPE)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|b| name_of_binding(&Binding::Single(Stroke::new(b.key, b.mods.pressed()))))
+        .collect()
 }
 
 fn action_chords(keymap: &Keymap, id: ActionId) -> Vec<(KeyCombo, KeyCombo)> {

@@ -67,15 +67,18 @@ impl ComposerDraft {
     /// walk of Up and Down over (`begin_history_search`).
     pub fn search_begin(&self, c: &TextEditingController) {
         let original = self.snapshot(c);
-        let mut inner = self.0.borrow_mut();
-        let vim_history = std::mem::take(&mut inner.vim.history);
-        inner.prompts.reset_search();
-        inner.search_rev += 1;
-        inner.search = Some(Session {
-            search: HistorySearch::new(),
-            original,
-            vim_history,
-        });
+        {
+            let mut inner = self.0.borrow_mut();
+            let vim_history = std::mem::take(&mut inner.vim.history);
+            inner.prompts.reset_search();
+            inner.search_rev += 1;
+            inner.search = Some(Session {
+                search: HistorySearch::new(),
+                original,
+                vim_history,
+            });
+        }
+        self.notify_draft();
     }
 
     /// The query edited by `edit` and the search restarted from the newest
@@ -129,6 +132,7 @@ impl ComposerDraft {
             inner.prompts.reset_search();
         }
         self.rest_at_end(c);
+        self.notify_draft();
         true
     }
 
@@ -141,9 +145,12 @@ impl ComposerDraft {
         };
         self.0.borrow_mut().search_rev += 1;
         self.restore(c, &session.original);
-        let mut inner = self.0.borrow_mut();
-        inner.vim.history = session.vim_history;
-        inner.prompts.reset_navigation();
+        {
+            let mut inner = self.0.borrow_mut();
+            inner.vim.history = session.vim_history;
+            inner.prompts.reset_navigation();
+        }
+        self.notify_draft();
         true
     }
 
@@ -194,6 +201,7 @@ impl ComposerDraft {
             (preview, original)
         };
         self.show(c, shown.0, &shown.1);
+        self.notify_draft();
     }
 
     /// A read the search waited for came in (`apply_history_search_result`
@@ -210,6 +218,7 @@ impl ComposerDraft {
             (preview, original)
         };
         self.show(c, shown.0, &shown.1);
+        self.notify_draft();
     }
 
     fn show(&self, c: &TextEditingController, preview: SearchPreview, original: &Snapshot) {
