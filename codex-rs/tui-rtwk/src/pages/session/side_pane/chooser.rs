@@ -67,35 +67,59 @@ impl ChooserControls {
     }
 
     pub(super) fn view(&self, w: &Dock, cx: &mut Cx<'_, DockState>) -> AnyWidget {
-        let words = crate::pages::session::strings::of(cx);
-        if !w.parent.model.has_turn_history() {
-            let tell = cx.local_sender();
-            let guard = rtwk::provider::read::<PaneActivationGuard, _>(cx);
-            let cancel =
-                Button::new(words.side_close_cancel).on_pressed(cx.map(|()| Msg::DismissChooser));
-            let notice = Column::new()
-                .child(Text::line(words.side_saved_title))
-                .child(Text::new(words.side_saved_wait_for_first))
-                .child(cancel);
-            return Focus::new(notice)
-                .focus_node(self.focus.clone())
-                .autofocus()
-                .on_key_event(move |_, key| match PaneActivationKey::of_press(&key) {
+        let content = if w.parent.model.has_turn_history() {
+            self.rows(w, cx)
+        } else {
+            self.notice(cx)
+        };
+        let tell = cx.local_sender();
+        let guard = rtwk::provider::read::<PaneActivationGuard, _>(cx);
+        let has_live = w.child().is_some();
+        Focus::new(content)
+            .can_request_focus(false)
+            .on_key_event(move |_, key| {
+                match PaneActivationKey::of_press(&key) {
                     Some(activation @ PaneActivationKey::Escape) => {
                         guard.arm(activation);
                         tell(Msg::DismissChooser);
-                        KeyEventResult::Handled
+                    }
+                    Some(activation @ (PaneActivationKey::Left | PaneActivationKey::Right))
+                        if has_live =>
+                    {
+                        guard.arm(activation);
+                        tell(Msg::DismissChooser);
                     }
                     Some(activation @ PaneActivationKey::CtrlC) => {
                         guard.arm(activation);
                         tell(Msg::Hide);
-                        KeyEventResult::Handled
                     }
-                    Some(PaneActivationKey::Enter) => KeyEventResult::Handled,
-                    _ => KeyEventResult::Ignored,
-                })
-                .into();
-        }
+                    // The notice has nothing to press, and the rows take their own Enter.
+                    Some(PaneActivationKey::Enter) => {}
+                    _ => return KeyEventResult::Ignored,
+                }
+                KeyEventResult::Handled
+            })
+            .into()
+    }
+
+    /// A conversation with no turn yet has nothing to fork.
+    fn notice(&self, cx: &mut Cx<'_, DockState>) -> AnyWidget {
+        let words = crate::pages::session::strings::of(cx);
+        let cancel =
+            Button::new(words.side_close_cancel).on_pressed(cx.map(|()| Msg::DismissChooser));
+        let notice = Column::new()
+            .child(Text::line(words.side_saved_title))
+            .child(Text::new(words.side_saved_wait_for_first))
+            .child(cancel);
+        Focus::new(notice)
+            .focus_node(self.focus.clone())
+            .autofocus()
+            .into()
+    }
+
+    /// New, the open side chats, the saved ones and the files of the conversation.
+    fn rows(&self, w: &Dock, cx: &mut Cx<'_, DockState>) -> AnyWidget {
+        let words = crate::pages::session::strings::of(cx);
         let mut rows = vec![Row::new(
             cx,
             SideChoice::Create,
@@ -181,33 +205,7 @@ impl ChooserControls {
         .focus_node(self.focus.clone())
         .autofocus(true)
         .on_submitted(cx.map(|choice| Msg::Choose(choice, true)));
-        let tell = cx.local_sender();
-        let guard = rtwk::provider::read::<PaneActivationGuard, _>(cx);
-        let has_live = w.child().is_some();
-        let content = title.child(Expanded::new(1, list));
-        Focus::new(content)
-            .can_request_focus(false)
-            .on_key_event(move |_, key| {
-                match PaneActivationKey::of_press(&key) {
-                    Some(activation @ PaneActivationKey::Escape) => {
-                        guard.arm(activation);
-                        tell(Msg::DismissChooser);
-                    }
-                    Some(activation @ (PaneActivationKey::Left | PaneActivationKey::Right))
-                        if has_live =>
-                    {
-                        guard.arm(activation);
-                        tell(Msg::DismissChooser);
-                    }
-                    Some(activation @ PaneActivationKey::CtrlC) => {
-                        guard.arm(activation);
-                        tell(Msg::Hide);
-                    }
-                    _ => return KeyEventResult::Ignored,
-                }
-                KeyEventResult::Handled
-            })
-            .into()
+        title.child(Expanded::new(1, list)).into()
     }
 }
 

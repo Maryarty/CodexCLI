@@ -242,7 +242,7 @@ pub enum Msg {
     StepTab(i32),
     StepFocusedTab(i32),
     CloseSelected,
-    CloseDecision(ThreadId, bool),
+    CloseDecided(ThreadId, bool),
     Step(i32),
     Nudge(i32),
     Share(u8),
@@ -288,7 +288,7 @@ struct PendingClose {
     archive: bool,
     /// What the dialog said would be lost.
     losses: Vec<&'static str>,
-    dialog: DialogHandle<()>,
+    dialog: DialogHandle<bool>,
 }
 
 const ACTIONS: &[(ActionId, Msg)] = &[
@@ -554,22 +554,23 @@ impl DockState {
             Self::commit_close(cx, w, thread, archive);
             return;
         }
-        let dialog = ConfirmClose {
+        let confirm = ConfirmClose {
             name: w.name(&thread),
             losses: losses.clone(),
             archive,
-            on_decision: {
-                let thread = thread.clone();
-                cx.map(move |accepted| Msg::CloseDecision(thread.clone(), accepted))
-            },
         };
-        let dialog = show_dialog(cx, move |_| dialog.clone().into(), DialogOptions::default());
+        let dialog = show_dialog::<bool, _>(
+            cx,
+            move |_| confirm.clone().into(),
+            DialogOptions::default(),
+        );
         self.close_pending = Some(PendingClose {
-            thread,
+            thread: thread.clone(),
             archive,
             losses,
             dialog: dialog.handle(),
         });
+        cx.spawn(async move { Some(Msg::CloseDecided(thread, dialog.await == Some(true))) });
     }
 
     fn commit_close(cx: &mut Cx<'_, Self>, w: &Dock, thread: ThreadId, archive: bool) {
@@ -783,7 +784,7 @@ impl State for DockState {
             Msg::CloseSelected if w.on_child() => {
                 self.close_chat(cx, w, w.active.clone(), false);
             }
-            Msg::CloseDecision(thread, accepted)
+            Msg::CloseDecided(thread, accepted)
                 if self
                     .close_pending
                     .as_ref()
@@ -1054,18 +1055,17 @@ impl State for DockState {
     }
 }
 
+/// The question before a side chat is closed or archived: Cancel (first) and the verb. It
+/// closes with the answer; Escape and a click outside answer none, which is no.
 #[derive(Clone, PartialEq)]
 struct ConfirmClose {
     name: Option<Str>,
     losses: Vec<&'static str>,
     archive: bool,
-    on_decision: Handler<bool>,
 }
 
 struct ConfirmCloseState {
-    on_decision: Option<Handler<bool>>,
-    cancel: FocusNode,
-    close: FocusNode,
+    buttons: FocusNode,
 }
 
 impl StatefulWidget for ConfirmClose {
@@ -1073,9 +1073,7 @@ impl StatefulWidget for ConfirmClose {
 
     fn create_state(&self) -> Self::State {
         ConfirmCloseState {
-            on_decision: Some(self.on_decision.clone()),
-            cancel: FocusNode::new(),
-            close: FocusNode::new(),
+            buttons: FocusNode::new(),
         }
     }
 }
@@ -1083,16 +1081,9 @@ impl StatefulWidget for ConfirmClose {
 impl_widget!(stateful eq ConfirmClose);
 
 impl ConfirmCloseState {
-    fn button(
-        cx: &mut Cx<'_, Self>,
-        label: &'static str,
-        node: &FocusNode,
-        other: &FocusNode,
-        close: bool,
-    ) -> AnyWidget {
+    fn button(cx: &mut Cx<'_, Self>, label: &'static str, close: bool) -> AnyWidget {
         let guard = read::<PaneActivationGuard, _>(cx);
         let decide = cx.local_sender();
-        let other = other.clone();
         let button = Pressable::new(move |cx, focused| {
             let theme = Theme::of(cx);
             let style = if focused {
@@ -1105,13 +1096,16 @@ impl ConfirmCloseState {
                 .child(Text::line(label).style(style.clone()))
                 .into()
         })
-        .focus_node(Some(node.clone()))
         .autofocus(!close)
         .behavior(HitTestBehavior::Opaque)
         .on_tap(cx.map(move |_| close))
-        .on_key_event(move |_, press| {
-            if horizontal_focus(&press).is_some() {
-                other.request_focus();
+        .on_key_event(move |node, press| {
+            if let Some(right) = horizontal_focus(&press) {
+                if right {
+                    node.next_focus();
+                } else {
+                    node.previous_focus();
+                }
                 return KeyEventResult::Handled;
             }
             let Some(key @ (PaneActivationKey::Enter | PaneActivationKey::Escape)) =
@@ -1135,43 +1129,29 @@ impl State for ConfirmCloseState {
     type Msg = bool;
 
     fn update(&mut self, close: bool, _: &ConfirmClose, cx: &mut Cx<'_, Self>) -> Rebuild {
-        if let Some(on_decision) = self.on_decision.take() {
-            cx.emit(&on_decision, close);
-            close_dialog(cx, None::<()>);
-        }
+        close_dialog(cx, Some(close));
         Rebuild::No
     }
 
-    fn dispose_with(&mut self, cx: &mut Cx<'_, Self>) {
-        self.cancel.dispose();
-        self.close.dispose();
-        if let Some(on_decision) = self.on_decision.take() {
-            cx.emit(&on_decision, false);
-        }
+    fn dispose(&mut self) {
+        self.buttons.dispose();
     }
 
     fn build(&self, w: &ConfirmClose, cx: &mut Cx<'_, Self>) -> AnyWidget {
         let words = super::strings::of(cx);
-        let actions = Row::new()
-            .main_axis_size(MainAxisSize::Min)
-            .child(Self::button(
-                cx,
-                words.side_close_cancel,
-                &self.cancel,
-                &self.close,
-                false,
-            ))
-            .child(Self::button(
-                cx,
-                if w.archive {
-                    words.side_archive
-                } else {
-                    words.side_close
-                },
-                &self.close,
-                &self.cancel,
-                true,
-            ));
+        let verb = if w.archive {
+            words.side_archive
+        } else {
+            words.side_close
+        };
+        let actions = Focus::new(
+            Row::new()
+                .main_axis_size(MainAxisSize::Min)
+                .child(Self::button(cx, words.side_close_cancel, false))
+                .child(Self::button(cx, verb, true)),
+        )
+        .focus_node(self.buttons.clone())
+        .skip_traversal(true);
         let mut body = Column::new()
             .main_axis_size(MainAxisSize::Min)
             .cross_axis_alignment(CrossAxisAlignment::Start);
@@ -1187,12 +1167,10 @@ impl State for ConfirmCloseState {
             words.side_close_title
         };
         let dialog = Dialog::new(body.child(actions)).title(title);
-        let cancel = self.cancel.clone();
-        let close = self.close.clone();
+        let buttons = self.buttons.clone();
         InputListener::with_raw_key_repeats(dialog, move |event| {
             matches!(event, InputEvent::Key(key)
-                if (cancel.has_primary_focus() || close.has_primary_focus())
-                    && PaneActivationKey::repeats(key))
+                if buttons.has_focus() && PaneActivationKey::repeats(key))
         })
         .into()
     }
