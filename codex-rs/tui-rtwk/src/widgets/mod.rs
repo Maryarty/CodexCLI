@@ -1,5 +1,6 @@
 //! The shared widgets: values and controls more than one page uses.
 
+pub mod adaptive_row;
 pub mod age;
 pub mod composer_draft;
 pub mod composer_sparkle;
