@@ -3,7 +3,7 @@
 //! slice, `feeds/<f>.rs`, which names that slice's types and no other's; `in_process.rs` names no
 //! slice, it tells `run` what happened (an [`Event`]) and delivers what comes back.
 //!
-//! The list is `host_feed_list!`: a slice that has a host half is a line of it, and its file has
+//! A slice that has a host half is a `mod` and a call in `run`, and its file has
 //! one function, `feed(event, cx, out)`, which says what it wants to tell at which event (a
 //! `match` on the events it follows; the others are no business of it). A fact is told at once, a
 //! job is a read of the app server whose answer is told when it is there.
@@ -68,26 +68,24 @@ impl Feed {
     }
 }
 
-/// The slices that have a host half: a `mod` and a call each.
-macro_rules! host_feed_list {
-    ($($feed:ident;)*) => {
-        $(mod $feed;)*
+mod daemon;
+mod feedback;
+mod plugins;
+mod security_setup;
+mod settings;
+mod small_cmds;
+mod windows_sandbox;
 
-        /// What every slice's feed tells at `event`, in the list's order.
-        pub(crate) fn run(event: &Event<'_>, cx: &FeedCx<'_>) -> Vec<Feed> {
-            let mut out = Vec::new();
-            $($feed::feed(event, cx, &mut out);)*
-            out
-        }
-    };
-}
-
-host_feed_list! {
-    plugins;
-    settings;
-    feedback;
-    small_cmds;
-    security_setup;
-    windows_sandbox;
-    daemon;
+/// What every slice's feed tells at `event`, in this order: a slice that has a host half is a
+/// `mod` above and a call here.
+pub(crate) fn run(event: &Event<'_>, cx: &FeedCx<'_>) -> Vec<Feed> {
+    let mut out = Vec::new();
+    plugins::feed(event, cx, &mut out);
+    settings::feed(event, cx, &mut out);
+    feedback::feed(event, cx, &mut out);
+    small_cmds::feed(event, cx, &mut out);
+    security_setup::feed(event, cx, &mut out);
+    windows_sandbox::feed(event, cx, &mut out);
+    daemon::feed(event, cx, &mut out);
+    out
 }
