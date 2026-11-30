@@ -1,16 +1,19 @@
-//! `transcript`: the view half of the slot of S10 (transcript view), the `mock-chat` task's to fill. It
-//! holds the empty form the skeleton registers: a screen widget, its opener
-//! and the debug-menu entries. Its model part, events, intents and RPCs are
-//! core's `codex_tui_core::screens::transcript`. Nothing outside these two
-//! directories (bar their test files) needs an edit when it grows.
+//! `transcript`: the view half of the slot of S10 (transcript view): the modes of the transcript
+//! (the static pager, the sheet, select, copy), the empty slot widget and the debug-menu entries.
+//! Core's `codex_tui_core::screens::transcript` is a plain module (the pager's document, `/diff`).
 
 use rtwk::widgets::Text;
 use rtwk::{AnyWidget, Cx, State, StatefulWidget, impl_widget};
 
-use codex_tui_core::screens::transcript::{ID, NAME};
+use codex_tui_core::screens::Kind;
 
 use crate::app::debug::DebugEntry;
 use crate::app::debug::DebugOpen;
+
+/// The slot of the transcript in the debug menu.
+pub const NAME: &str = "transcript";
+pub const ID: &str = "S10";
+pub const KIND: Kind = Kind::Part;
 
 pub mod activity_focus;
 pub mod browsing;

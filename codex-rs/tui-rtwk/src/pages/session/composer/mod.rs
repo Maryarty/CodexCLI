@@ -34,7 +34,7 @@ use codex_tui_core::ids::BackendId;
 use codex_tui_core::kit::paste_burst::PasteBurst;
 use codex_tui_core::screens::composer;
 use codex_tui_core::screens::composer::restricted::Restricted;
-use codex_tui_core::screens::{ScreenIntent, ScreenStates, chat, popovers};
+use codex_tui_core::screens::{Kind, ScreenIntent, ScreenStates, chat, popovers};
 use codex_tui_core::threads::{Note, NoteKey, ThreadModel, Toggle};
 
 use crate::app::debug::seeded::Seeded;
@@ -63,6 +63,11 @@ pub mod vim;
 
 use burst::BurstEnv;
 use editing::{BeforeSearch, KeyData};
+
+/// The slot of the composer in the debug menu.
+pub const NAME: &str = "composer";
+pub const ID: &str = "S10";
+pub const KIND: Kind = Kind::Part;
 
 /// What the debug menu lists for the composer: the bare text area (the
 /// oracle's `textarea.rs` tests draw it so) and the composer with its footer

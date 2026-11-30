@@ -35,10 +35,11 @@ use codex_tui_core::screens::transcript::{PagerAction, PagerDoc};
 
 use super::TranscriptMode;
 use super::strings::{self, Strings};
+use crate::app::debug::seeded::Seeded;
 use crate::app::debug::{DebugEntry, EntryOpen};
 
-/// The static pager over `doc`: a dialog the size of the screen (`/diff`: the presenter shows
-/// the directive's document over the chat) or a page of a route (a debug entry).
+/// The static pager over `doc`: a dialog the size of the screen (`/diff`, the full-screen
+/// approvals, the provider details) or a page of a route (a debug entry).
 #[derive(Clone, Debug, PartialEq)]
 pub struct StaticPager {
     doc: PagerDoc,
@@ -433,55 +434,73 @@ impl TranscriptMode for Mode {
     const NAME: &'static str = "pager";
 
     fn debug_entries() -> Vec<DebugEntry> {
-        [
-            (
+        vec![
+            entry(
                 "pager_basic",
                 "the static pager, three short lines",
-                include_str!("fixtures/pager_basic.jsonl"),
+                |_| demo("S T A T I C", "one\ntwo\nthree".into(), None),
             ),
-            (
+            entry(
                 "pager_wraps_long_lines",
                 "the static pager, one long line wrapped",
-                include_str!("fixtures/pager_wraps_long_lines.jsonl"),
+                |_| {
+                    demo(
+                        "S T A T I C",
+                        "a very long line that should wrap when rendered within a narrow pager overlay width".into(),
+                        None,
+                    )
+                },
             ),
-            (
-                "pager_long",
-                "the static pager, forty numbered lines",
-                include_str!("fixtures/pager_long.jsonl"),
-            ),
-            (
+            entry("pager_long", "the static pager, forty numbered lines", |_| {
+                let lines: Vec<_> = (0..40).map(|n| format!("line {n:02}")).collect();
+                demo("LONG", lines.join("\n"), None)
+            }),
+            entry(
                 "pager_colors",
                 "the static pager, the colours of a diff and a blank line",
-                include_str!("fixtures/pager_colors.jsonl"),
+                |_| {
+                    demo(
+                        "D I F F",
+                        "\u{1b}[31m-removed\u{1b}[0m\n\u{1b}[32m+added\u{1b}[0m\n\nplain".into(),
+                        None,
+                    )
+                },
             ),
-            (
+            entry(
                 "pager_action",
                 "the static pager with an action on Enter",
-                include_str!("fixtures/pager_action.jsonl"),
+                |_| {
+                    demo(
+                        "P R O V I D E R",
+                        "name: demo\nbase url: https://example.invalid".into(),
+                        Some(PagerAction::EditConfiguration),
+                    )
+                },
             ),
         ]
-        .into_iter()
-        .map(|(name, description, script)| DebugEntry {
-            name,
-            description,
-            script,
-            open: EntryOpen::Route(|seeded| {
-                // the document the script's event queued: nobody presents it in a debug page
-                let doc = seeded
-                    .core
-                    .screens()
-                    .transcript
-                    .pending()
-                    .last()
-                    .map(|directive| directive.value.clone())
-                    .unwrap_or(PagerDoc {
-                        title: String::new(),
-                        text: String::new(),
-                        action: None,
-                    });
-                StaticPager::page(doc).into()
-            }),
-        })
-        .collect()
     }
+}
+
+/// A debug entry of the static pager: the session of `fixtures/pager.jsonl`, the pager over a
+/// document made in place.
+fn entry(
+    name: &'static str,
+    description: &'static str,
+    open: fn(&Seeded<'_>) -> AnyWidget,
+) -> DebugEntry {
+    DebugEntry {
+        name,
+        description,
+        script: include_str!("fixtures/pager.jsonl"),
+        open: EntryOpen::Route(open),
+    }
+}
+
+fn demo(title: &str, text: String, action: Option<PagerAction>) -> AnyWidget {
+    StaticPager::page(PagerDoc {
+        title: title.to_owned(),
+        text,
+        action,
+    })
+    .into()
 }

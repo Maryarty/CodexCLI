@@ -71,6 +71,22 @@ macro_rules! entry {
     };
 }
 
+/// Makes the registry entry of a slot whose core half is a plain module, not an entry of core's
+/// `screen_list!` (`composer`, `transcript`, `pets`): the view module `$view` spells its own
+/// `NAME`, `ID` and `KIND`.
+macro_rules! plain_entry {
+    ($($view:tt)+) => {
+        Dir {
+            name: $($view)+::NAME,
+            id: $($view)+::ID,
+            kind: $($view)+::KIND,
+            title: $($view)+::strings::title,
+            debug_entries: $($view)+::debug_entries,
+            open_empty: $($view)+::open_empty,
+        }
+    };
+}
+
 /// Every slot the debug menu lists, in screen-map order: a hand-written list
 /// (a feature may feed a page, a sheet or a cell; core's `screen_list!` is the
 /// model side only).
@@ -91,9 +107,9 @@ pub fn dirs() -> Vec<Dir> {
     dirs.extend([
         entry!(chat, session),
         entry!(cells, session::cells),
-        entry!(composer, session::composer),
+        plain_entry!(session::composer),
         entry!(popovers, session::popovers),
-        entry!(transcript, session::transcript),
+        plain_entry!(session::transcript),
         entry!(select, sheets::select),
         entry!(approvals, sheets::approvals),
     ]);
@@ -105,7 +121,7 @@ pub fn dirs() -> Vec<Dir> {
         entry!(usage, pages::usage),
         entry!(agents, pages::agents),
         entry!(dialogs, sheets::dialogs),
-        entry!(pets, sheets::pets),
+        plain_entry!(sheets::pets),
         entry!(voice, sheets::voice),
         entry!(onboarding, startup::onboarding),
         entry!(startup, startup::prompts),

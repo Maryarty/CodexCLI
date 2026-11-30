@@ -214,13 +214,6 @@ pub fn open_settings<S: 'static>(cx: &mut Cx<'_, S>, command: SlashCommand, args
     );
 }
 
-/// Enter on a pet of the `/pets` picker: `[tui].pet` is written (the settings own the config
-/// writes, and the words of a refusal; `Edit::PetSelected`).
-pub fn pick_pet<S: 'static>(cx: &mut Cx<'_, S>, selector: String) {
-    use codex_tui_core::features::settings::{Edit, Intent};
-    verb(cx, Intent::Request(Edit::PetSelected(selector)));
-}
-
 /// "Don't remind me again" of the rate limit prompt: `notice.hide_rate_limit_model_nudge` is
 /// written (the settings own the config writes, and the words of a refusal;
 /// `Edit::RateLimitPromptHidden`); the host's next read of the config tells the app

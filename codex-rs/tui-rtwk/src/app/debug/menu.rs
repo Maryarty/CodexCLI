@@ -73,7 +73,7 @@ fn rows(lang: Lang) -> Vec<Row> {
                     entry.open,
                     entry.script,
                     if dir.id == codex_tui_core::screens::approvals::ID
-                        || dir.id == codex_tui_core::screens::pets::ID
+                        || dir.id == crate::sheets::pets::ID
                         || matches!(entry.open, EntryOpen::Pane(_))
                     {
                         sheets::sheet_options()

@@ -9,7 +9,6 @@ ratchet adr013_core_intents_name_no_gesture core/src/screens/agents/mod.rs:Inten
 ratchet adr013_core_intents_name_no_gesture core/src/screens/agents/mod.rs:Intent::DismissFailure 1
 ratchet adr013_core_intents_name_no_gesture core/src/screens/agents/mod.rs:Intent::TogglePin 1
 ratchet adr013_core_intents_name_no_gesture core/src/screens/chat.rs:ThreadIntent::CycleMode 1
-ratchet adr013_core_intents_name_no_gesture core/src/screens/pets.rs:Intent::ReleasePreview 1
 ratchet adr013_core_intents_name_no_gesture core/src/screens/popovers.rs:Intent::PasteImage 1
 ratchet adr013_core_intents_name_no_gesture core/src/screens/resume.rs:Intent::Change 1
 ratchet adr013_core_intents_name_no_gesture core/src/screens/resume.rs:Intent::ClearQuery 1

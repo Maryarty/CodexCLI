@@ -1,9 +1,9 @@
 //! The core half of the screen slots. One entry per screen directory in
 //! `screen_list!`: `core_dirs!` (here) makes the module `screens/<dir>.rs`,
 //! the model part, the root `ScreenEv`, `ScreenIntent` and the RPC enums with
-//! their dispatch. The UI crate invokes the same `screen_list!` with its own
-//! macro for the view half (`src/screens/<dir>/`), so the two lists cannot
-//! differ. A slice edits only its own two directories.
+//! their dispatch. A directory with no model, no events and no RPCs of its own
+//! is no entry: it is a plain module declared below (`composer`, `pets`,
+//! `transcript`: pure rules and vocabulary the view and the host share).
 
 use codex_app_server_protocol::ClientRequest;
 use codex_app_server_protocol::RequestId;
@@ -94,17 +94,14 @@ pub enum SeedError {
 }
 
 /// The list of the screen directories, in screen-map order, handed to
-/// `callback` as `dir => Variant;` entries. The UI crate calls it with its
-/// own macro.
+/// `callback` as `dir => Variant;` entries.
 #[macro_export]
 macro_rules! screen_list {
     ($callback:ident) => {
         $callback! {
         chat => Chat;
         cells => Cells;
-        composer => Composer;
         popovers => Popovers;
-        transcript => Transcript;
         select => Select;
         approvals => Approvals;
         backtrack => Backtrack;
@@ -113,7 +110,6 @@ macro_rules! screen_list {
         usage => Usage;
         agents => Agents;
         dialogs => Dialogs;
-        pets => Pets;
         voice => Voice;
         onboarding => Onboarding;
         startup => Startup;
@@ -325,7 +321,10 @@ macro_rules! core_dirs {
     };
 }
 
+pub mod composer;
+pub mod pets;
 pub mod tips;
+pub mod transcript;
 
 screen_list!(core_dirs);
 
