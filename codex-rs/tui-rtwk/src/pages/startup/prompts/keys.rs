@@ -75,7 +75,7 @@ pub fn bindings(prompt: &Prompt) -> Vec<(String, Cmd)> {
         Prompt::GovCloud => {}
         Prompt::Cwd(_) => {
             keys.extend(quit(Answer::CwdExit));
-            keys.extend(up_down.clone());
+            keys.extend(up_down);
             keys.extend(digits(1..=4));
             keys.extend(enter(Cmd::TakeCursor));
             keys.extend(esc(Cmd::Answer(Answer::Cwd(CwdSelection::Session))));
@@ -98,7 +98,7 @@ pub fn bindings(prompt: &Prompt) -> Vec<(String, Cmd)> {
             if prompt.rows().iter().all(|row| row.disabled) {
                 return keys;
             }
-            keys.extend(up_down.clone());
+            keys.extend(up_down);
             keys.extend(digits(1..=9));
             keys.extend(enter(Cmd::TakeCursor));
             keys.extend(esc(Cmd::Answer(Answer::Hooks(HooksChoice::Skip))));
@@ -124,7 +124,7 @@ pub fn bindings(prompt: &Prompt) -> Vec<(String, Cmd)> {
         }
         Prompt::Daemon(_) => {
             keys.extend(quit(Answer::DaemonQuit));
-            keys.extend(up_down.clone());
+            keys.extend(up_down);
             keys.extend(digits(1..=9));
             keys.extend(enter(Cmd::TakeCursor));
             keys.extend(esc(Cmd::Take(2)));
