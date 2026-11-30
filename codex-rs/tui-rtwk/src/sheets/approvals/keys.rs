@@ -12,7 +12,7 @@ use codex_tui_core::keymap::actions::{
     CHAT_INTERRUPT_TURN, LIST_ACCEPT, LIST_MOVE_DOWN, LIST_MOVE_LEFT, LIST_MOVE_RIGHT, LIST_MOVE_UP,
 };
 
-use crate::keymap::{bindings, first_of_each};
+use crate::keymap::{bindings, first_of_each, with_c0_ctrl_h};
 
 /// What a key press asks of a question dialog.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -71,5 +71,5 @@ pub fn table(keymap: &Keymap) -> Vec<(String, Press)> {
     keys.extend(own(&["tab"], Press::Tab));
     keys.extend(bindings(keymap, LIST_ACCEPT, &Press::Accept));
     keys.extend((1..=9).map(|digit| (digit.to_string(), Press::Digit(digit))));
-    first_of_each(keys)
+    first_of_each(with_c0_ctrl_h(keys))
 }

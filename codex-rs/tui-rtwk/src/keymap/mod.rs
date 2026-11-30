@@ -170,6 +170,18 @@ pub fn first_of_each<T>(pairs: Vec<(String, T)>) -> Vec<(String, T)> {
         .collect()
 }
 
+/// `pairs` with a key named `ctrl+h` also named as a terminal without the kitty protocol sends it:
+/// Backspace holding Ctrl (the C0 byte), which the oracle's backend reads as `Ctrl+h`.
+pub fn with_c0_ctrl_h<T: Clone>(mut pairs: Vec<(String, T)>) -> Vec<(String, T)> {
+    let c0: Vec<_> = pairs
+        .iter()
+        .filter(|(name, _)| name == "ctrl+h")
+        .map(|(_, value)| ("ctrl+backspace".to_owned(), value.clone()))
+        .collect();
+    pairs.extend(c0);
+    pairs
+}
+
 /// `names` of an action, each paired with `handler`.
 pub fn bindings<H: Clone>(keymap: &Keymap, id: ActionId, handler: &H) -> Vec<(String, H)> {
     names(keymap, id)
