@@ -661,7 +661,6 @@ impl Select {
                     offset: last.start,
                 };
             }
-            data.reveal = true;
         }
         // rows that changed under the caret: it stays on a place that is still there
         let cursor = data.cursor;

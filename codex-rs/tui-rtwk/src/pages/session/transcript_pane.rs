@@ -16,7 +16,7 @@ use rtwk::navigation::Route;
 use rtwk::provider::{read, select, watch};
 use rtwk::scroll::{
     ItemTexts, ListView, OverscrollNotification, ScrollBehavior, ScrollConfiguration,
-    ScrollController, ScrollNotification,
+    ScrollController, ScrollNotification, SelectableList,
 };
 use rtwk::style::{Attrs, Style};
 use rtwk::text::segmenter_of;
@@ -357,20 +357,6 @@ pub(super) fn change_details(cx: &mut Cx<'_, ChatState>, ui: &ThreadUi, action: 
     }
 }
 
-/// How many frames after a swap of the list the reader is put back again (the first lands on
-/// estimates of the rows not laid out yet).
-const KEEPS: u8 = 3;
-
-/// A row the list was put at the top for (`ListController::jump_to_index_rows`), and where the
-/// list settled with it, to tell that the reader has not moved since.
-#[derive(Clone, Copy)]
-struct Placed {
-    index: usize,
-    blank: usize,
-    moves: u64,
-    pixels: Option<i64>,
-}
-
 pub(super) struct ViewportState {
     layout: RefCell<Option<RowLayout>>,
     held_layout: RefCell<Option<RowLayout>>,
@@ -412,18 +398,10 @@ pub(super) struct ViewportState {
     /// area was asked to select stays named by the same model.
     texts: RefCell<Option<Rc<RowTexts>>>,
     row_text_cache: RefCell<RowTextCache>,
-    /// The list was built as one that reads its rows as text: another widget than the plain list,
-    /// so a list that comes in its place starts at the end.
-    texted: Cell<bool>,
     /// The number of rows the list was last built with: a list takes the count of its items when
     /// it is updated, so a jump to an item asked for while the count changes names the wrong
     /// child (the reverse list counts its children from the top).
     counted: Cell<usize>,
-    /// The row the list was last put at its top for, when older rows joined above the reader at
-    /// the start of the transcript: kept while the reader does not move, to put the list there
-    /// again where a pixel offset is no longer the place (another list is built with other
-    /// extents of the rows above).
-    anchor: Cell<Option<Placed>>,
     list_keys: [GlobalKey; 2],
     list_rows: RefCell<Option<Rc<ListRows>>>,
     /// What copy mode can copy of those rows, kept while the rows are the same ones (it parses the
@@ -524,18 +502,9 @@ pub(super) enum Msg {
     Find,
     /// Find closed and the list built again: the reader goes back.
     Restore,
-    /// The list became another widget under a reader who was away from the last row: the new
-    /// list starts at the end, and the reader goes back to where they were. The rows it has not
-    /// measured yet are estimates, so the move is made again (the count) once they are.
-    Keep(i64, u8),
     /// The match Find found is scrolled to once the list has the rows it was found in: the index
     /// of its row in the list (`ListController`'s, a reverse list counts from its bottom).
     Reveal(usize),
-    /// The list settled at the row `keep_first` put it at.
-    Anchored,
-    /// The list is put at its anchor again, as many more times as the count says (the rows above
-    /// it are measured as they are built).
-    KeepRow(usize, usize, u8),
     RestorePresentation(Follow, u64, bool, Bookmark),
     AlignPresentation(Follow, u64, bool, Key, usize),
 }
@@ -889,36 +858,34 @@ impl ViewportState {
         lead: usize,
         reverse: bool,
         widget: &Pane,
-    ) -> bool {
+    ) {
         let transcript = thread.transcript();
         let first = rows
             .first()
             .and_then(|row| transcript.get(row.range.start))
             .map(|(key, _)| (thread.id().clone(), key.clone()));
-        let before = self.first.replace(first.clone());
-        let (Some(before), Some(now)) = (before, first) else {
-            return false;
+        let (Some(before), Some(now)) = (self.first.replace(first.clone()), first) else {
+            return;
         };
         if before.0 != now.0 || before.1 == now.1 {
-            return false;
+            return;
         }
-        if !reverse {
-            widget.follow.shifted();
+        if reverse {
+            return;
         }
+        widget.follow.shifted();
+        let at_start = !widget.follow.at_tail()
+            && widget
+                .follow
+                .scroll()
+                .as_scroll_controller()
+                .try_position()
+                .is_ok_and(|position| position.pixels() <= 0);
         let moved = rows.iter().position(|row| {
             transcript
                 .get(row.range.start)
                 .is_some_and(|(key, _)| *key == before.1)
         });
-        if reverse || widget.follow.at_tail() {
-            return false;
-        }
-        let at_start = widget
-            .follow
-            .scroll()
-            .as_scroll_controller()
-            .try_position()
-            .is_ok_and(|position| position.pixels() <= 0);
         if let (true, Some(row)) = (at_start, moved) {
             // the cell has a blank row above it now that something comes before it (`cell`'s
             // `below`), which the reader never saw: the list starts under it
@@ -932,15 +899,7 @@ impl ViewportState {
             let user = matches!(transcript.get(index), Some((_, Item::User(_))));
             let blank = usize::from(!(user && joins));
             widget.follow.scroll().jump_to_index_rows(row + lead, blank);
-            self.anchor.set(Some(Placed {
-                index: row + lead,
-                blank,
-                moves: widget.follow.moves(),
-                pixels: None,
-            }));
-            return true;
         }
-        false
     }
 }
 
@@ -1059,9 +1018,7 @@ impl StatefulWidget for Pane {
             marked: RefCell::default(),
             texts: RefCell::default(),
             row_text_cache: RefCell::default(),
-            texted: Cell::new(false),
             counted: Cell::new(0),
-            anchor: Cell::new(None),
             list_keys: [GlobalKey::new(), GlobalKey::new()],
             list_rows: RefCell::default(),
             targets: RefCell::default(),
@@ -1164,59 +1121,11 @@ impl State for ViewportState {
             }
             Msg::Find => Rebuild::Yes,
             Msg::Restore => {
-                if let Some(pixels) = widget.find.go_back()
-                    && let Some(binding) = AppBinding::maybe_of(cx)
-                {
-                    binding.add_post_frame_callback(
-                        cx.map(move |_: Duration| Msg::Keep(pixels, KEEPS - 1)),
-                    );
-                }
-                Rebuild::No
-            }
-            Msg::Anchored => {
-                let pixels = widget
-                    .follow
-                    .scroll()
-                    .as_scroll_controller()
-                    .try_position()
-                    .map(|position| position.pixels())
-                    .ok();
-                if let Some(mut anchor) = self.anchor.get() {
-                    anchor.pixels = pixels;
-                    self.anchor.set(Some(anchor));
-                }
-                Rebuild::No
-            }
-            Msg::KeepRow(index, blank, again) => {
-                widget.follow.scroll().jump_to_index_rows(index, blank);
-                if again > 0
-                    && let Some(binding) = AppBinding::maybe_of(cx)
-                {
-                    binding.add_post_frame_callback(
-                        cx.map(move |_: Duration| Msg::KeepRow(index, blank, again - 1)),
-                    );
-                }
+                widget.find.go_back();
                 Rebuild::No
             }
             Msg::Reveal(index) => {
                 widget.follow.scroll().ensure_index_visible(index);
-                Rebuild::No
-            }
-            Msg::Keep(pixels, again) => {
-                let controller = widget.follow.scroll().as_scroll_controller().clone();
-                let moved = controller
-                    .try_position()
-                    .is_ok_and(|position| position.pixels() != pixels);
-                if moved {
-                    controller.jump_to(pixels);
-                }
-                if again > 0
-                    && let Some(binding) = AppBinding::maybe_of(cx)
-                {
-                    binding.add_post_frame_callback(
-                        cx.map(move |_: Duration| Msg::Keep(pixels, again - 1)),
-                    );
-                }
                 Rebuild::No
             }
             Msg::RestorePresentation(follow, moves, detailed, bookmark) => {
@@ -1700,46 +1609,17 @@ impl State for ViewportState {
             .and_then(|nth| nth_user(thread.transcript(), nth))
             .map(|(key, _)| key.clone());
         self.show(&marked, &thread, &rows, header.is_some(), reverse, widget);
-        if self.keep_first(
+        self.keep_first(
             &thread,
             &rows,
             usize::from(header.is_some()),
             reverse,
             widget,
-        ) && let Some(binding) = AppBinding::maybe_of(cx)
-        {
-            binding.add_post_frame_callback(cx.map(|_: Duration| Msg::Anchored));
-        }
+        );
         let folds = transcript_strings::of(cx);
         self.listen(&search, cx.local_sender());
         self.listen_moves(&widget.follow, cx.local_sender());
 
-        // The list reads its rows as text while Find is open, select mode is on or copy mode is:
-        // the widget of that is not the plain list, and the one that takes the place of the other
-        // starts at the end. A reader who was away from the last row is put back after the frame
-        // that swaps them (before the move Find's own close asks for).
-        if reads != self.texted.replace(reads)
-            && !widget.follow.at_tail()
-            && self.restoring.is_none()
-            && !search.going_back()
-            && let Ok(position) = widget.follow.scroll().as_scroll_controller().try_position()
-            && let Some(binding) = AppBinding::maybe_of(cx)
-        {
-            let pixels = position.pixels();
-            match self.anchor.take() {
-                // the reader is where the list was put for a row: the list that takes the place
-                // is put at the row again, not at the offset the other list measured
-                Some(anchor)
-                    if anchor.pixels == Some(pixels) && anchor.moves == widget.follow.moves() =>
-                {
-                    binding.add_post_frame_callback(
-                        cx.map(move |_: Duration| Msg::KeepRow(anchor.index, anchor.blank, KEEPS)),
-                    );
-                }
-                _ => binding
-                    .add_post_frame_callback(cx.map(move |_: Duration| Msg::Keep(pixels, KEEPS))),
-            }
-        }
         // Find closed: the list builds again and takes no move made in the frame that does, so the
         // reader is put back after it
         if search.going_back()
@@ -2114,11 +1994,18 @@ impl State for ViewportState {
         // The terminal sizes its inline region from the widget tree. A
         // forward list contributes no height unless it shrink-wraps too.
         .shrink_wrap(reverse || inline_region);
+        // The list's element is kept by its global key (Flutter's `GlobalKey` reparenting) while
+        // what is above it changes: it reads its rows as text for Find, select mode and copy
+        // mode, and the reader stays where they were.
+        let list = AnyWidget::from(list).with_key(&self.list_keys[usize::from(reverse)]);
         let list: AnyWidget = match &texts {
-            Some(texts) => list
-                .selection_text(texts.clone() as Rc<dyn ItemTexts>)
-                .into(),
-            None => list.into(),
+            Some(texts) => SelectableList::new(
+                texts.clone() as Rc<dyn ItemTexts>,
+                widget.follow.scroll().into(),
+                list,
+            )
+            .into(),
+            None => list,
         };
         // A short reverse list reports its measured height to Align. Its live rows can
         // grow during layout without rebuilding the list widget.
@@ -2127,11 +2014,7 @@ impl State for ViewportState {
         } else {
             list
         };
-        let list = AnyWidget::from(WheelPolicy {
-            child: list,
-            list_key: self.list_keys[usize::from(reverse)].clone(),
-        })
-        .with_key(Key::value(reverse));
+        let list = AnyWidget::from(WheelPolicy { child: list }).with_key(Key::value(reverse));
         let send = cx.local_sender();
         let follow = widget.follow.clone();
         // every thread owns its reader (#57499; Flutter's `PageStorageKey` per list): the list of
@@ -2263,18 +2146,16 @@ impl State for ViewportState {
 
 impl_widget!(stateful eq Pane);
 
-/// A list in one thread scope and direction keeps its position when an optional
-/// native wheel policy is inserted or removed.
+/// The optional native wheel policy of the list.
 #[derive(Clone, PartialEq)]
 struct WheelPolicy {
     child: AnyWidget,
-    list_key: GlobalKey,
 }
 
 impl StatelessWidget for WheelPolicy {
     fn build(&self, cx: &mut BuildCx<'_>) -> AnyWidget {
         let step = select::<TuiSettings, _, _>(cx, |settings| settings.wheel_rows_per_event);
-        let list = self.child.clone().with_key(&self.list_key);
+        let list = self.child.clone();
         match step {
             Some(step) => {
                 // Keep positive speeds representable and each native delta within i32, even
