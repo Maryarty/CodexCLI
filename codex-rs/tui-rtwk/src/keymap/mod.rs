@@ -193,7 +193,9 @@ pub fn bindings<H: Clone>(keymap: &Keymap, id: ActionId, handler: &H) -> Vec<(St
 /// What a door before a text field reads from the table `KeyBindings` binds (`EditingKeys`, a
 /// node's key callback: the field would take the key itself, so a layer above it never hears it):
 /// the value of the first single key of `table` that accepts the press, by rtwk's own matching.
-pub fn taken<T: Clone + 'static>(table: &[(String, T)]) -> impl Fn(&KeyPress) -> Option<T> + 'static {
+pub fn taken<T: Clone + 'static>(
+    table: &[(String, T)],
+) -> impl Fn(&KeyPress) -> Option<T> + 'static + use<T> {
     let combos: Vec<(KeyCombo, T)> = table
         .iter()
         .filter_map(|(name, value)| Some((KeyCombo::parse(name).ok()?, value.clone())))

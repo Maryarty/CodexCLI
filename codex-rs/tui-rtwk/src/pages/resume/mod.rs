@@ -968,11 +968,7 @@ impl State for ScreenState {
                 ..
             })
         );
-        let data_keys = keys::KeyData {
-            tell: tell.clone(),
-            loading,
-            keymap: crate::keymap::keymap(cx),
-        };
+        let door = keys::door(&crate::keymap::keymap(cx), loading, tell.clone());
         let field = TextField::new()
             .controller(self.query.clone())
             .placeholder(strings.search_hint)
@@ -995,11 +991,7 @@ impl State for ScreenState {
                     true
                 }
             });
-        let field = EditingKeys::new(
-            crate::keymap::press::yielding(move |_, key, kcx| keys::take(&data_keys, key, kcx)),
-            field,
-        )
-        .controller(self.query.clone());
+        let field = EditingKeys::new(door, field).controller(self.query.clone());
         let frame = Frame {
             rows: Rows {
                 look: look.clone(),
