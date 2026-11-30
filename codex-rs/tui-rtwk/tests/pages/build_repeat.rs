@@ -161,8 +161,8 @@ fn the_first_launch_builds_the_same_again() {
     s.assert_rebuild_changes_nothing(ROUNDS);
 }
 
-/// The keymap reaches the page's key handler, which reads it between builds (told by
-/// `did_change_dependencies`, not by a build): the leader chord of `/presets` is the user's.
+/// The keymap reaches the page's key handler as a prop of the widget that owns it (`FieldKeys`),
+/// not by a write of a build: the leader chord of `/presets` is the user's.
 #[test]
 fn a_rebound_leader_chord_reaches_the_page_key_handler() {
     const MENU: &str = "n · new   s · from settings   e · edit   d · delete   esc · close";

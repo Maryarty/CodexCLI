@@ -13,11 +13,10 @@
 #            cache): to go to `init_state`, `did_update_widget` or a computed value (R7); the
 #            slice that owns the file does it, none is in the effort/sparkle slice.
 # The scan is a DIAGNOSTIC, not the guarantee (person 2026-11-30): it does not see a write behind a
-# method the build calls (`bottom::body` sets `banner_blocked`; `ChordGuide::build` cancels and
-# starts its timer) or one of another name. The guarantee is tests/pages/build_repeat.rs, which
+# method the build calls (`ChordGuide::build` cancels and starts its timer) or one of another name. The guarantee is tests/pages/build_repeat.rs, which
 # builds the screens again with no input and no time. `ChatState::tell` and `Sparkle::verdict`
-# are gone: the keymap is told by `did_change_dependencies`, the control's chord by the leaf
-# `ControlChord`, the sparkle's verdict by `SparkleState::judge`.
+# are gone: the keymap, the control's chord and the banner's gate reach the page's keys as the
+# props of `FieldKeys`, the sparkle's verdict by `SparkleState::judge`.
 
 # handler: the focus event of the terminal
 ratchet build_purity src/app/terminal_effects.rs 1

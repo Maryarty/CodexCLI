@@ -49,7 +49,7 @@ A feature is not considered successfully ported merely because its oracle tests 
 ### How it is measured
 - Main metric: the cost of adding a function. An indicator = a widget + a subscription; a
   shortcut = a binding + an Action; a new transcript mode = a change of interaction policy. If an
-  indicator needs ChatState, ChatMsg, Frame, update(), input.rs, the footer and the rules
+  indicator needs ChatState, ChatMsg, Frame, update(), bindings.rs, the footer and the rules
   changed, the framework gave no gain.
 - UI production code: a guide of about 25 % of the oracle's (a guide, not a quota; LOC alone is
   not enough). Today without tests and comments the port is 87 % of the oracle (204k vs 235k).
@@ -1186,8 +1186,7 @@ crate's) writes every registration list from the files, with one scanner, `test-
 directory `core/src/features/<f>/` with a `mod.rs` that holds `impl Feature for <Marker>`: the `pub mod`
 line, `feature_list!` (by name: no hook of the slices depends on the order, the two that look at it,
 `on_resumed` and `on_shown`, are one slice each), the UI's `src/features/<f>` module line and
-`sheet_list!` (the slices whose `const OPENS` is `Some`) follow. A key action is a file of
-`key_actions/` (`impl KeyAction for <Marker>`); a transcript mode is a file of `transcript/` with
+`sheet_list!` (the slices whose `const OPENS` is `Some`) follow. A transcript mode is a file of `transcript/` with
 `impl TranscriptMode for Mode`; a cell is a file (or directory) of `cells/` whose head holds the
 line `// cell: <Item pattern>`, e.g. `// cell: Item::Error { .. } | Item::HighLoad`: that line is
 the `cell_list!` entry, the file name its module. `core/tests/all.rs` is `core_all!` (every file and

@@ -1,5 +1,5 @@
 //! What one build of the chat page reads before it draws, shared by its sections (`reader`,
-//! `slot`, `bottom`, `title`, `input`): the providers' values and what follows from them for the
+//! `slot`, `bottom`, `title`, `bindings`): the providers' values and what follows from them for the
 //! whole build. Reading them here, in the order the build always did, keeps what the page
 //! depends on in one place.
 
