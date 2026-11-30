@@ -73,8 +73,16 @@ pub(super) fn view(
     let tabs = chats
         .iter()
         .enumerate()
-        .map(|(index, pane)| (TabId::Chat(pane.model.id().clone()), chat_label(index, pane)))
-        .chain(docs.iter().map(|tab| (TabId::Doc(tab.id), tab.name.clone())));
+        .map(|(index, pane)| {
+            (
+                TabId::Chat(pane.model.id().clone()),
+                chat_label(index, pane),
+            )
+        })
+        .chain(
+            docs.iter()
+                .map(|tab| (TabId::Doc(tab.id), tab.name.clone())),
+        );
     let mut items = Row::new().main_axis_size(MainAxisSize::Min);
     for (id, label) in tabs {
         let current = selected.as_ref() == Some(&id);

@@ -521,7 +521,8 @@ impl DockState {
             &self.docs[at]
         } else {
             self.doc_next += 1;
-            self.docs.push(features::DocumentTab::new(self.doc_next, open));
+            self.docs
+                .push(features::DocumentTab::new(self.doc_next, open));
             &self.docs[self.docs.len() - 1]
         };
         let (id, focus) = (tab.id, tab.focus.clone());
@@ -558,6 +559,10 @@ impl DockState {
             name: w.name(&thread),
             losses: losses.clone(),
             archive,
+            on_decision: {
+                let thread = thread.clone();
+                cx.map(move |accepted| Msg::CloseDecided(thread.clone(), accepted))
+            },
         };
         let dialog = show_dialog::<bool, _>(
             cx,
@@ -565,12 +570,11 @@ impl DockState {
             DialogOptions::default(),
         );
         self.close_pending = Some(PendingClose {
-            thread: thread.clone(),
+            thread,
             archive,
             losses,
             dialog: dialog.handle(),
         });
-        cx.spawn(async move { Some(Msg::CloseDecided(thread, dialog.await == Some(true))) });
     }
 
     fn commit_close(cx: &mut Cx<'_, Self>, w: &Dock, thread: ThreadId, archive: bool) {
@@ -594,7 +598,11 @@ impl DockState {
             (at + 1) % count
         };
         if next != at {
-            features::select_side(cx, w.parent.model.id().clone(), w.tabs[next].model.id().clone());
+            features::select_side(
+                cx,
+                w.parent.model.id().clone(),
+                w.tabs[next].model.id().clone(),
+            );
         }
         Rebuild::Yes
     }
@@ -796,7 +804,9 @@ impl State for DockState {
                 // A rejected send can bring input back while the dialog owns the keys: the
                 // chat closes only for what the dialog said it would lose.
                 if accepted
-                    && let Some(pane) = w.tab(&thread).filter(|pane| closable(pane, pending.archive))
+                    && let Some(pane) = w
+                        .tab(&thread)
+                        .filter(|pane| closable(pane, pending.archive))
                     && losses(pane, pending.archive, cx)
                         .iter()
                         .all(|loss| pending.losses.contains(loss))
@@ -1062,9 +1072,11 @@ struct ConfirmClose {
     name: Option<Str>,
     losses: Vec<&'static str>,
     archive: bool,
+    on_decision: Handler<bool>,
 }
 
 struct ConfirmCloseState {
+    on_decision: Option<Handler<bool>>,
     buttons: FocusNode,
 }
 
@@ -1073,6 +1085,7 @@ impl StatefulWidget for ConfirmClose {
 
     fn create_state(&self) -> Self::State {
         ConfirmCloseState {
+            on_decision: Some(self.on_decision.clone()),
             buttons: FocusNode::new(),
         }
     }
@@ -1081,6 +1094,12 @@ impl StatefulWidget for ConfirmClose {
 impl_widget!(stateful eq ConfirmClose);
 
 impl ConfirmCloseState {
+    fn decide(&mut self, cx: &mut Cx<'_, Self>, close: bool) {
+        if let Some(on_decision) = self.on_decision.take() {
+            cx.emit(&on_decision, close);
+        }
+    }
+
     fn button(cx: &mut Cx<'_, Self>, label: &'static str, close: bool) -> AnyWidget {
         let guard = read::<PaneActivationGuard, _>(cx);
         let decide = cx.local_sender();
@@ -1129,12 +1148,15 @@ impl State for ConfirmCloseState {
     type Msg = bool;
 
     fn update(&mut self, close: bool, _: &ConfirmClose, cx: &mut Cx<'_, Self>) -> Rebuild {
+        self.decide(cx, close);
         close_dialog(cx, Some(close));
         Rebuild::No
     }
 
-    fn dispose(&mut self) {
+    /// Escape and a click outside end the dialog without an answer, which is no.
+    fn dispose_with(&mut self, cx: &mut Cx<'_, Self>) {
         self.buttons.dispose();
+        self.decide(cx, false);
     }
 
     fn build(&self, w: &ConfirmClose, cx: &mut Cx<'_, Self>) -> AnyWidget {
