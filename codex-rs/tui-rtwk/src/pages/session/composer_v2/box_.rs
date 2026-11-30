@@ -15,14 +15,15 @@
 use std::rc::Rc;
 
 use rtwk::editing::{EditingKeys, TakeKey, TextArea, TextEditingController};
-use rtwk::focus::AnyIntent;
+use rtwk::focus::{Actions, AnyIntent};
 use rtwk::foundation::ListenableBuilder;
 use rtwk::gestures::IgnorePointer;
 use rtwk::layout::{
-    BoxWidget, Column, CrossAxisAlignment, EdgeInsets, Expanded, Flexible, MainAxisSize, Row, SizedBox,
+    BoxWidget, Column, CrossAxisAlignment, EdgeInsets, Expanded, Flexible, MainAxisSize, Row,
+    SizedBox,
 };
 use rtwk::style::{Attrs, Style};
-use rtwk::{AnyWidget, Cx, Key, StatelessWidget, impl_widget};
+use rtwk::{AnyWidget, Cx, Key, Rebuild, State, StatefulWidget, StatelessWidget, impl_widget};
 use rtwk_core::presenter::CursorShape;
 
 use codex_tui_core::ids::ThreadId;
@@ -36,12 +37,14 @@ use crate::pages::session::composer::strings;
 use crate::pages::session::footer::{Aura, Prompt};
 use crate::pages::session::strings as chat_strings;
 use crate::sheets::pets::ambient;
-use codex_tui_core::keymap::actions::{EDITOR_MOVE_DOWN, EDITOR_MOVE_UP, VIM_NORMAL_MOVE_DOWN, VIM_NORMAL_MOVE_UP};
+use codex_tui_core::keymap::actions::{
+    EDITOR_MOVE_DOWN, EDITOR_MOVE_UP, VIM_NORMAL_MOVE_DOWN, VIM_NORMAL_MOVE_UP,
+};
 
-use super::controllers::ComposerControllers;
-use super::edit_keys::{DraftKeys, EditKeys, Gate, GlobalKeys};
 use super::chords::EditorChords;
+use super::controllers::ComposerControllers;
 use super::draft::What;
+use super::edit_keys::{DraftKeys, EditKeys, Gate, GlobalKeys};
 use super::history::HistoryKeys;
 use super::images::{AttachmentThumbnails, RemoteImageKeys, RemoteImagesBar, Thumb};
 use super::paste::{BurstHost, BurstKeys};
@@ -52,7 +55,7 @@ use super::vim::VimKeys;
 // ------------------------------------------------------------------------- the field --
 
 /// The one `TextArea`'s configuration.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct Field {
     /// What the empty draft says (the chat's when none); shell mode shows none.
     pub placeholder: Option<&'static str>,
@@ -74,7 +77,7 @@ impl Default for Field {
 }
 
 /// Which layers a variant mounts around its field.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub struct Layers {
     pub global: bool,
     pub remote: bool,
@@ -177,7 +180,29 @@ pub struct Keys {
     pub owner: Option<TakeKey>,
 }
 
-impl_widget!(stateless Keys);
+/// Whether two closures are the same one (a page makes them once; a new one is a change).
+fn same<T: ?Sized>(a: &Option<Rc<T>>, b: &Option<Rc<T>>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => Rc::ptr_eq(a, b),
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+/// Equal when it is the same composer with the same wishes. `tell` is the box's own, not a prop.
+impl PartialEq for Keys {
+    fn eq(&self, other: &Keys) -> bool {
+        self.c == other.c
+            && self.thread == other.thread
+            && same(&self.submit, &other.submit)
+            && self.gate == other.gate
+            && self.field == other.field
+            && self.layers == other.layers
+            && same(&self.owner, &other.owner)
+    }
+}
+
+impl_widget!(stateless eq Keys);
 
 impl StatelessWidget for Keys {
     fn build(&self, _cx: &mut Cx<'_>) -> AnyWidget {
@@ -236,7 +261,10 @@ impl Keys {
         if let Some(words) = self.field.placeholder.filter(|_| !c.draft.shell()) {
             area = area.placeholder(words);
         }
-        let area: AnyWidget = IgnorePointer::new().ignoring(self.field.passive).child(area).into();
+        let area: AnyWidget = IgnorePointer::new()
+            .ignoring(self.field.passive)
+            .child(area)
+            .into();
         area.with_key(c.field.key())
     }
 
@@ -338,14 +366,14 @@ impl Keys {
 // ----------------------------------------------------------------------- the composer --
 
 /// The prompt, the remote image rows, the thumbnails and the field.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct ChatComposer {
     pub keys: Keys,
     /// Input is off: the draft stays and is not drawn, the words stand in its place.
     pub off: Option<&'static str>,
 }
 
-impl_widget!(stateless ChatComposer);
+impl_widget!(stateless eq ChatComposer);
 
 impl StatelessWidget for ChatComposer {
     fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
@@ -368,11 +396,9 @@ impl StatelessWidget for ChatComposer {
         // shell mode shows its `!` and no placeholder: the field is built again as it changes
         let (draft, remote) = (c.draft.clone(), c.remote.clone());
         let history = c.history.clone();
-        let shell_field = keys.clone();
-        let field: AnyWidget = ListenableBuilder::new(Rc::new(draft.clone()), move |_, _| {
-            shell_field.clone().into()
-        })
-        .into();
+        let shell_field = keys;
+        let field: AnyWidget =
+            ListenableBuilder::new(Rc::new(draft), move |_, _| shell_field.clone().into()).into();
         let draft = c.draft.clone();
         let mark = ListenableBuilder::new(Rc::new(draft.clone()), move |_, _| {
             if draft.shell() {
@@ -392,8 +418,8 @@ impl StatelessWidget for ChatComposer {
             .child(Expanded::new(1, field));
         // the thumbnails of the local images stand while the history search is not over the draft
         let thumbnails = {
-            let (draft, history) = (c.draft.clone(), history.clone());
-            ListenableBuilder::new(Rc::new(c.draft.clone()), move |_, _| {
+            let (draft, history) = (c.draft.clone(), history);
+            ListenableBuilder::new(Rc::new(c.draft), move |_, _| {
                 let images: Vec<Thumb> = draft
                     .all()
                     .into_iter()
@@ -426,8 +452,13 @@ impl StatelessWidget for ChatComposer {
 // ----------------------------------------------------------------------------- the box --
 
 /// The composer in the session page's bottom pane: the options views of the `@`, `$` and `/`
-/// popups (in the layout, above the prompt surface; at most one is open), the voice strip, and
-/// the prompt surface around the composer, which the page may wrap (the sparkle).
+/// popups (in the layout, above the prompt surface, each in the flex-1000 loose slot of its own
+/// view; at most one is open), the voice strip, and the prompt surface around the composer, which
+/// the page may wrap (the sparkle).
+///
+/// The box is where the composer's keys and popups reach the page: every intent they raise
+/// (`PickIntent`, `QueueDraftIntent`, the draft keys') comes to its state and is asked of the
+/// `Actions` above it (`intents::raise`), so `chat.keys.tell` is the box's and the page gives none.
 #[derive(Clone)]
 pub struct ComposerBox {
     pub chat: ChatComposer,
@@ -436,7 +467,13 @@ pub struct ComposerBox {
     pub around: Option<Rc<dyn Fn(AnyWidget) -> AnyWidget>>,
 }
 
-impl_widget!(stateless ComposerBox);
+impl PartialEq for ComposerBox {
+    fn eq(&self, other: &ComposerBox) -> bool {
+        self.chat == other.chat && self.voice == other.voice && same(&self.around, &other.around)
+    }
+}
+
+impl_widget!(stateful eq ComposerBox);
 
 impl ComposerBox {
     /// Mounts this box as a column child. It is inflexible, so it asks for the whole axis: an open
@@ -447,15 +484,42 @@ impl ComposerBox {
     }
 }
 
-impl StatelessWidget for ComposerBox {
-    fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
+/// Nothing to keep: the state only turns what the keys raise into the page's `Actions`.
+pub struct BoxState;
+
+impl StatefulWidget for ComposerBox {
+    type State = BoxState;
+
+    fn create_state(&self) -> BoxState {
+        BoxState
+    }
+}
+
+impl State for BoxState {
+    type Widget = ComposerBox;
+    type Msg = AnyIntent;
+
+    fn update(&mut self, intent: AnyIntent, _: &ComposerBox, cx: &mut Cx<'_, Self>) -> Rebuild {
+        Actions::maybe_invoke(cx, &intent);
+        Rebuild::No
+    }
+
+    fn build(&self, w: &ComposerBox, cx: &mut Cx<'_, Self>) -> AnyWidget {
         let tokens = Tokens::of(cx);
-        let keys = &self.chat.keys;
+        let tell: Rc<dyn Fn(AnyIntent)> = cx.local_sender();
+        let mut chat = w.chat.clone();
+        chat.keys.tell = tell.clone();
+        let keys = &chat.keys;
+        let (mentions, slash, passive) = (
+            keys.c.mentions.clone(),
+            keys.c.slash.clone(),
+            keys.field.passive,
+        );
         let surface = BoxWidget::new()
             .style(tokens.prompt_surface(cx, false))
             .padding(EdgeInsets::only(0, 1, 1, 1))
-            .child(ambient::reserve(self.chat.clone()));
-        let surface: AnyWidget = match &self.around {
+            .child(ambient::reserve(chat));
+        let surface: AnyWidget = match &w.around {
             Some(around) => around(surface.into()),
             None => surface.into(),
         };
@@ -463,25 +527,14 @@ impl StatelessWidget for ComposerBox {
             .main_axis_size(MainAxisSize::Min)
             .cross_axis_alignment(CrossAxisAlignment::Start)
             .overflow_intended(true);
-        if !keys.field.passive {
+        if !passive {
             column = column
-                .child(
-                    MentionOptions {
-                        mentions: keys.c.mentions.clone(),
-                    }
-                    .widget(),
-                )
-                .child(
-                    SlashOptions {
-                        slash: keys.c.slash.clone(),
-                        tell: keys.tell.clone(),
-                    }
-                    .widget(),
-                );
+                .child(MentionOptions { mentions }.widget())
+                .child(SlashOptions { slash, tell }.widget());
         }
         column
-            .child(self.voice.clone())
-            .child(AnyWidget::from(surface).with_key(Key::value("composer")))
+            .child(w.voice.clone())
+            .child(surface.with_key(Key::value("composer")))
             .into()
     }
 }

@@ -21,7 +21,6 @@ use std::rc::Rc;
 use rtwk::binding::{AppBinding, InputListener};
 use rtwk::editing::EditingKeys;
 use rtwk::focus::{AnyIntent, KeyPress};
-use rtwk::prelude::KeyCode;
 use rtwk::provider::Provider;
 use rtwk::{AnyWidget, Cx, StatelessWidget, impl_widget};
 use rtwk_core::input::{InputEvent, KeyKind};
@@ -29,19 +28,21 @@ use rtwk_core::input::{InputEvent, KeyKind};
 use codex_tui_core::ids::ThreadId;
 use codex_tui_core::keymap::actions::*;
 use codex_tui_core::keymap::fixed::{
-    CLEAR_FOR_CTRL_C, DISMISS, ENTER, OPEN_AGENTS_FROM_LEFT, OPEN_SHORTCUTS, PASTE_IMAGE, QUIT_ON_EMPTY, TAB,
-    TRANSCRIPT_LATEST, TRANSCRIPT_LATEST_ALT, TRANSCRIPT_PAGE_DOWN, TRANSCRIPT_PAGE_UP, TRANSCRIPT_TOP,
-    TRANSCRIPT_TOP_ALT,
+    CLEAR_FOR_CTRL_C, DISMISS, ENTER, FIELD_DOWN, FIELD_UP, OPEN_AGENTS_FROM_LEFT, OPEN_SHORTCUTS,
+    PASTE_IMAGE, QUIT_ON_EMPTY, TAB, TRANSCRIPT_LATEST, TRANSCRIPT_LATEST_ALT,
+    TRANSCRIPT_PAGE_DOWN, TRANSCRIPT_PAGE_UP, TRANSCRIPT_TOP, TRANSCRIPT_TOP_ALT,
 };
 use codex_tui_core::keymap::{ActionId, Keymap};
 use codex_tui_core::kit::vim::{EditorAction, VimMode, VimPending};
 
 use crate::keymap::press::{PaneActivationGuard, yielding};
-use crate::keymap::{event_is_fixed, holds_ctrl_or_alt, keymap, press_for, pressed, pressed_fixed, unmodified};
+use crate::keymap::{
+    event_is_fixed, holds_ctrl_or_alt, keymap, press_for, pressed, pressed_fixed, unmodified,
+};
 use crate::pages::session::banners::BannerGate;
 use crate::pages::session::intents::{
-    AgentsIntent, Banner, BannerIntent, EditQueuedIntent, QueueDraftIntent, QuitIntent, Scroll, ScrollIntent,
-    ShortcutsIntent, VimToggledIntent,
+    AgentsIntent, Banner, BannerIntent, EditQueuedIntent, QueueDraftIntent, QuitIntent, Scroll,
+    ScrollIntent, ShortcutsIntent, VimToggledIntent,
 };
 use crate::widgets::thread_ui::{Overlay, OverlayController};
 
@@ -76,16 +77,17 @@ const EDITOR: &[(ActionId, EditorAction)] = &[
 /// to the line above, Ctrl+E at its end to the line below (the oracle's `textarea`); Home and End
 /// stay on their line.
 pub fn editor_action(keymap: &Keymap, key: &KeyPress) -> Option<EditorAction> {
-    let ctrl = key.mods == rtwk::prelude::Mods::CTRL;
+    // Home and End carry no Ctrl or Alt: only the emacs keys cross a line's edge
+    let across = holds_ctrl_or_alt(key);
     EDITOR
         .iter()
         .find(|(id, _)| pressed(keymap, *id, key))
         .map(|(_, action)| match action {
             EditorAction::MoveLineStart { .. } => EditorAction::MoveLineStart {
-                move_up_at_bol: ctrl && key.ch == Some('a'),
+                move_up_at_bol: across,
             },
             EditorAction::MoveLineEnd { .. } => EditorAction::MoveLineEnd {
-                move_down_at_eol: ctrl && key.ch == Some('e'),
+                move_down_at_eol: across,
             },
             other => *other,
         })
@@ -128,7 +130,11 @@ impl StatelessWidget for GlobalKeys {
                 if here.read_only {
                     return false;
                 }
-                let now = || binding.as_ref().map_or(std::time::Duration::ZERO, |b| b.clock().now());
+                let now = || {
+                    binding
+                        .as_ref()
+                        .map_or(std::time::Duration::ZERO, |b| b.clock().now())
+                };
                 global_key(&c, thread.as_ref(), &km, key, now, &*tell)
             }),
             self.child.clone(),
@@ -200,7 +206,9 @@ impl StatelessWidget for EditKeys {
         let km = keymap(cx);
         let (c, submit, tell) = (self.c.clone(), self.submit.clone(), self.tell.clone());
         EditingKeys::new(
-            yielding(move |_, key, here| !here.read_only && edit_key(&c, &km, key, submit.as_deref(), &*tell)),
+            yielding(move |_, key, here| {
+                !here.read_only && edit_key(&c, &km, key, submit.as_deref(), &*tell)
+            }),
             self.child.clone(),
         )
         .controller(self.c.text.clone())
@@ -236,7 +244,7 @@ fn edit_key(
     if let Some(action) = editor_action(km, key) {
         // a plain Up or Down is the field's: it knows where the wrapped rows are
         if matches!(action, EditorAction::MoveUp | EditorAction::MoveDown)
-            && matches!(key.code, KeyCode::Up | KeyCode::Down)
+            && (pressed_fixed(FIELD_UP, key) || pressed_fixed(FIELD_DOWN, key))
         {
             return false;
         }
@@ -247,11 +255,7 @@ fn edit_key(
         return true;
     }
     // a key the user took away from an editor action is nothing now, not the field's default
-    DEFAULTS.with(|defaults| {
-        EDITOR
-            .iter()
-            .any(|(id, _)| pressed(defaults, *id, key))
-    })
+    DEFAULTS.with(|defaults| EDITOR.iter().any(|(id, _)| pressed(defaults, *id, key)))
 }
 
 /// The Composer-context actions a key may be: Enter and Tab are the field's and the page's own, so
@@ -301,6 +305,18 @@ pub struct Gate {
     pub scrolled_away: Option<Rc<dyn Fn() -> bool>>,
 }
 
+impl PartialEq for Gate {
+    fn eq(&self, other: &Gate) -> bool {
+        self.running == other.running
+            && self.edit_queued == other.edit_queued
+            && match (&self.scrolled_away, &other.scrolled_away) {
+                (Some(a), Some(b)) => Rc::ptr_eq(a, b),
+                (None, None) => true,
+                _ => false,
+            }
+    }
+}
+
 /// The page's keys of a draft (`DraftKeys`, mod.rs): the intents are raised through `tell`, to
 /// the page's `Actions`.
 #[derive(Clone)]
@@ -321,8 +337,13 @@ impl StatelessWidget for DraftKeys {
         let activation = Provider::<PaneActivationGuard>::maybe_of(cx, false);
         let (c, gate, tell) = (self.c.clone(), self.gate.clone(), self.tell.clone());
         let keys = {
-            let (c, gate, km, overlay, activation) =
-                (c.clone(), gate.clone(), km.clone(), overlay.clone(), activation.clone());
+            let (c, gate, km, overlay, activation) = (
+                c.clone(),
+                gate.clone(),
+                km.clone(),
+                overlay.clone(),
+                activation.clone(),
+            );
             yielding(move |_, key, here| {
                 if let Some(guard) = &activation {
                     guard.fresh(key);
@@ -334,7 +355,8 @@ impl StatelessWidget for DraftKeys {
             })
         };
         let layer = EditingKeys::new(keys, self.child.clone()).controller(c.text.clone());
-        let submit_on_enter = press_for(ENTER).is_some_and(|key| pressed(&km, COMPOSER_SUBMIT, &key));
+        let submit_on_enter =
+            press_for(ENTER).is_some_and(|key| pressed(&km, COMPOSER_SUBMIT, &key));
         let node = c.node.clone();
         // rtwk's `KeyPress` erases the repeat of a key, so the repeats are filtered here, beside
         // the layer, on the raw events
@@ -342,7 +364,11 @@ impl StatelessWidget for DraftKeys {
             let InputEvent::Key(key) = event else {
                 return false;
             };
-            if activation.as_ref().is_some_and(|guard| guard.suppresses(key)) && node.has_primary_focus() {
+            if activation
+                .as_ref()
+                .is_some_and(|guard| guard.suppresses(key))
+                && node.has_primary_focus()
+            {
                 return true;
             }
             key.kind == KeyKind::Repeat
@@ -405,7 +431,8 @@ fn page_key(
         && !gate.running
     {
         let keys = banner.keys.get();
-        if pressed_fixed(DISMISS, key) && keys.dismissible && overlay.value() != Overlay::Shortcuts {
+        if pressed_fixed(DISMISS, key) && keys.dismissible && overlay.value() != Overlay::Shortcuts
+        {
             tell(AnyIntent::new(BannerIntent(Banner::Dismiss)));
             return true;
         }
@@ -459,9 +486,14 @@ fn wants_search_key(c: &ComposerControllers, km: &Keymap, key: &KeyPress) -> boo
     c.vim.enabled()
         && c.vim.mode() == VimMode::Normal
         && matches!(c.vim.pending(), VimPending::None | VimPending::Operator(_))
-        && [VIM_SEARCH_FORWARD, VIM_SEARCH_BACKWARD, VIM_SEARCH_NEXT, VIM_SEARCH_PREVIOUS]
-            .into_iter()
-            .any(|id| pressed(km, id, key))
+        && [
+            VIM_SEARCH_FORWARD,
+            VIM_SEARCH_BACKWARD,
+            VIM_SEARCH_NEXT,
+            VIM_SEARCH_PREVIOUS,
+        ]
+        .into_iter()
+        .any(|id| pressed(km, id, key))
 }
 
 /// Whether `←` is the agents shortcut's here: it is the draft's `move_left` (the editor's, or

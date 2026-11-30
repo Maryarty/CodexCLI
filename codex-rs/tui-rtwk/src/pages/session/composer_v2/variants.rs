@@ -7,11 +7,13 @@ use std::rc::Rc;
 
 use rtwk::editing::TakeKey;
 use rtwk::focus::AnyIntent;
-use rtwk::layout::{BoxWidget, Column, CrossAxisAlignment, EdgeInsets, Expanded, MainAxisSize, Row};
+use rtwk::layout::{
+    BoxWidget, Column, CrossAxisAlignment, EdgeInsets, Expanded, MainAxisSize, Row,
+};
 use rtwk::style::Style;
 use rtwk::{AnyWidget, Cx, StatelessWidget, impl_widget};
 
-use codex_tui_core::screens::composer::MAX_INPUT_CHARS;
+use codex_tui_core::screens::composer::too_large;
 
 use crate::app::theme::Tokens;
 use crate::l10n::strings as l10n;
@@ -73,15 +75,20 @@ impl StatelessWidget for PlainComposer {
     fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
         let tokens = Tokens::of(cx);
         let label = chat_strings::of(cx).prompt;
-        let placeholder = self.look.placeholder.unwrap_or(l10n::of(cx).chat.placeholder);
-        let (draft, send, too_long) = (self.c.draft.clone(), self.on_submit.clone(), self.on_too_long.clone());
-        let submit: Rc<dyn Fn()> = Rc::new(move || {
-            let size = draft.sent_text().chars().count();
-            match &too_long {
-                Some(refuse) if size > MAX_INPUT_CHARS => refuse(size),
+        let placeholder = self
+            .look
+            .placeholder
+            .unwrap_or(l10n::of(cx).chat.placeholder);
+        let (draft, send, too_long) = (
+            self.c.draft.clone(),
+            self.on_submit.clone(),
+            self.on_too_long.clone(),
+        );
+        let submit: Rc<dyn Fn()> =
+            Rc::new(move || match (&too_long, too_large(&draft.sent_text())) {
+                (Some(refuse), Some(size)) => refuse(size),
                 _ => send(),
-            }
-        });
+            });
         let keys: AnyWidget = Keys {
             c: self.c.clone(),
             thread: None,

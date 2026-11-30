@@ -33,6 +33,13 @@ pub struct ComposerControllers {
     pub field: GlobalKey,
 }
 
+/// Equal when it is the same set: the controllers are made together.
+impl PartialEq for ComposerControllers {
+    fn eq(&self, other: &ComposerControllers) -> bool {
+        self.text == other.text && self.node == other.node && self.field == other.field
+    }
+}
+
 impl ComposerControllers {
     /// The controllers of an empty draft, the placeholders worded in `lang`.
     pub fn new(lang: Lang) -> ComposerControllers {

@@ -84,7 +84,7 @@ impl StatelessWidget for HistorySearchFooter {
                 .controller(history.query().clone())
                 .focus_node(history.field().clone())
                 .style(info.clone())
-                .focused_style(info.clone())
+                .focused_style(info)
                 .key_hints(false)
                 .autofocus(true)
                 .on_paste(move |text| {

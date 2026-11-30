@@ -73,7 +73,7 @@ pub struct Element {
     pub label: Rc<str>,
     pub what: What,
     /// When it was attached: the images are numbered in this order.
-    pub seq: u64,
+    pub born: u64,
 }
 
 impl Element {
@@ -86,7 +86,8 @@ impl Element {
     }
 
     fn moved(&self, by: isize) -> Element {
-        let range = self.range.start.saturating_add_signed(by)..self.range.end.saturating_add_signed(by);
+        let range =
+            self.range.start.saturating_add_signed(by)..self.range.end.saturating_add_signed(by);
         Element {
             range,
             ..self.clone()
@@ -236,7 +237,11 @@ impl DraftController {
             }
         };
         let mut shell = false;
-        if moved && !i.plain && !i.st.borrow().shell && now.len() > 0 && &*now.substring(0, 1) == "!"
+        if moved
+            && !i.plain
+            && !i.st.borrow().shell
+            && !now.is_empty()
+            && &*now.substring(0, 1) == "!"
         {
             shell = true;
             self.absorb_shell();
@@ -274,7 +279,13 @@ impl DraftController {
             .elements
             .iter()
             .filter(|e| e.range.end <= start || e.range.start >= old_end)
-            .map(|e| if e.range.start >= old_end { e.moved(by) } else { e.clone() })
+            .map(|e| {
+                if e.range.start >= old_end {
+                    e.moved(by)
+                } else {
+                    e.clone()
+                }
+            })
             .filter(|e| text.get(e.range.clone()) == Some(&*e.label))
             .collect();
         Self::remember(st, text);
@@ -295,7 +306,11 @@ impl DraftController {
 
     /// Our own change of the text: the listener leaves it, the elements are set by the caller
     /// (`after`) against the new text.
-    fn write(&self, edit: impl FnOnce(&TextEditingController), after: impl FnOnce(&mut Vec<Element>)) {
+    fn write(
+        &self,
+        edit: impl FnOnce(&TextEditingController),
+        after: impl FnOnce(&mut Vec<Element>),
+    ) {
         let i = &self.0;
         // the elements as the edit leaves them, then ours
         self.sync();
@@ -316,7 +331,13 @@ impl DraftController {
                     .elements
                     .iter()
                     .filter(|e| e.range.end <= start || e.range.start >= old_end)
-                    .map(|e| if e.range.start >= old_end { e.moved(by) } else { e.clone() })
+                    .map(|e| {
+                        if e.range.start >= old_end {
+                            e.moved(by)
+                        } else {
+                            e.clone()
+                        }
+                    })
                     .filter(|e| text.get(e.range.clone()) == Some(&*e.label))
                     .collect();
             }
@@ -403,13 +424,19 @@ impl DraftController {
     /// The element that ends at `offset`.
     pub fn ending_at(&self, offset: usize) -> Option<Range<usize>> {
         let st = self.0.st.borrow();
-        st.elements.iter().find(|e| e.range.end == offset).map(|e| e.range.clone())
+        st.elements
+            .iter()
+            .find(|e| e.range.end == offset)
+            .map(|e| e.range.clone())
     }
 
     /// The element that starts at `offset`.
     pub fn starting_at(&self, offset: usize) -> Option<Range<usize>> {
         let st = self.0.st.borrow();
-        st.elements.iter().find(|e| e.range.start == offset).map(|e| e.range.clone())
+        st.elements
+            .iter()
+            .find(|e| e.range.start == offset)
+            .map(|e| e.range.clone())
     }
 
     /// `range` grown to hold the elements it cuts.
@@ -427,7 +454,7 @@ impl DraftController {
 
     fn put_at(&self, range: Range<usize>, label: &str, what: What) {
         let label: Rc<str> = Rc::from(label);
-        let seq = {
+        let stamp = {
             let mut st = self.0.st.borrow_mut();
             st.next_seq += 1;
             st.next_seq
@@ -437,7 +464,7 @@ impl DraftController {
             range: start..start + label.len(),
             label: label.clone(),
             what,
-            seq,
+            born: stamp,
         };
         self.write(
             |text| text.replace(range.start, range.end, &label),
@@ -462,13 +489,21 @@ impl DraftController {
             })
             .max()
             .unwrap_or(0);
-        if top == 0 { base } else { format!("{base} #{}", top + 1) }
+        if top == 0 {
+            base
+        } else {
+            format!("{base} #{}", top + 1)
+        }
     }
 
     /// The image file `path` as the next `[Image #n]` at the selection.
     pub fn attach_image(&self, path: PathBuf) {
         let n = self.0.remote.len()
-            + self.all().iter().filter(|e| matches!(e.what, What::Image(_))).count()
+            + self
+                .all()
+                .iter()
+                .filter(|e| matches!(e.what, What::Image(_)))
+                .count()
             + 1;
         let label = self.strings().image(n);
         self.put(&label, What::Image(Rc::new(path)));
@@ -482,7 +517,7 @@ impl DraftController {
         let mut order: Vec<usize> = (0..elements.len())
             .filter(|&k| matches!(elements[k].what, What::Image(_)))
             .collect();
-        order.sort_by_key(|&k| elements[k].seq);
+        order.sort_by_key(|&k| elements[k].born);
         let remote = i.remote.len();
         let mut want: Vec<Option<String>> = vec![None; elements.len()];
         for (rank, &k) in order.iter().enumerate() {
@@ -498,7 +533,8 @@ impl DraftController {
         i.busy.set(true);
         for (k, label) in want.iter().enumerate().rev() {
             if let Some(label) = label {
-                i.text.replace(elements[k].range.start, elements[k].range.end, label);
+                i.text
+                    .replace(elements[k].range.start, elements[k].range.end, label);
             }
         }
         // where each element and the caret stand after the labels changed
@@ -517,10 +553,17 @@ impl DraftController {
             });
         }
         let after = |offset: usize| {
-            let by = shifts.iter().rev().find(|(end, _)| *end <= offset).map_or(0, |(_, d)| *d);
+            let by = shifts
+                .iter()
+                .rev()
+                .find(|(end, _)| *end <= offset)
+                .map_or(0, |(_, d)| *d);
             offset.saturating_add_signed(by)
         };
-        i.text.set_selection(TextSelection::new(after(selection.base_offset), after(selection.extent_offset)));
+        i.text.set_selection(TextSelection::new(
+            after(selection.base_offset),
+            after(selection.extent_offset),
+        ));
         i.busy.set(false);
         let now = i.text.buffer();
         let mut st = i.st.borrow_mut();
@@ -542,7 +585,11 @@ impl DraftController {
             .then(|| {
                 let at = i.text.selection().start();
                 let before = i.text.text();
-                let line = before[..at].rsplit('\n').next().unwrap_or_default().to_owned();
+                let line = before[..at]
+                    .rsplit('\n')
+                    .next()
+                    .unwrap_or_default()
+                    .to_owned();
                 blockquote_paste(&line, &clean)
             })
             .flatten();
@@ -595,7 +642,11 @@ impl DraftController {
             .filter(|e| range.start <= e.range.start && e.range.end <= range.end)
             .map(|e| e.moved(-(range.start as isize)))
             .collect();
-        self.0.st.borrow_mut().kill = Kill { text, elements, kind };
+        self.0.st.borrow_mut().kill = Kill {
+            text,
+            elements,
+            kind,
+        };
     }
 
     /// Takes `range` (grown to hold the elements) out of the text into the kill.
@@ -623,7 +674,7 @@ impl DraftController {
     fn insert_kill(&self, kill: &Kill, range: Range<usize>) {
         let start = range.start;
         let (text, held) = (kill.text.clone(), kill.elements.clone());
-        let seq = {
+        let stamp = {
             let mut st = self.0.st.borrow_mut();
             let first = st.next_seq + 1;
             st.next_seq += held.len() as u64;
@@ -633,7 +684,7 @@ impl DraftController {
             |t| t.replace(range.start, range.end, &text),
             |elements| {
                 elements.extend(held.iter().enumerate().map(|(n, e)| Element {
-                    seq: seq + n as u64,
+                    born: stamp + n as u64,
                     ..e.moved(start as isize)
                 }));
             },
@@ -664,11 +715,12 @@ impl DraftController {
         let at = selection.extent_offset;
         let (line, len) = (buffer.line_of(at), buffer.len());
         let (bol, eol) = (buffer.line_start(line), buffer.line_end(line));
-        let characters = |from: usize, forward: bool| match (forward, self.inside_or_edge(from, forward)) {
-            (_, Some(to)) => to,
-            (true, None) => buffer.character_end_after(from),
-            (false, None) => buffer.character_start_before(from),
-        };
+        let characters =
+            |from: usize, forward: bool| match (forward, self.inside_or_edge(from, forward)) {
+                (_, Some(to)) => to,
+                (true, None) => buffer.character_end_after(from),
+                (false, None) => buffer.character_start_before(from),
+            };
         let delete = |range: Range<usize>| {
             let range = self.grown(range);
             if range.start < range.end {
@@ -680,7 +732,9 @@ impl DraftController {
         };
         let kind = RegisterKind::default();
         match action {
-            EditorAction::DeleteBackward | EditorAction::DeleteForward if !selection.is_collapsed() => {
+            EditorAction::DeleteBackward | EditorAction::DeleteForward
+                if !selection.is_collapsed() =>
+            {
                 delete(selection.start()..selection.end())
             }
             EditorAction::DeleteBackward if at == 0 => self.set_shell(false),
@@ -716,11 +770,19 @@ impl DraftController {
             }
             EditorAction::Yank => self.yank(),
             EditorAction::MoveLeft => {
-                self.go(if selection.is_collapsed() { characters(at, false) } else { selection.start() });
+                self.go(if selection.is_collapsed() {
+                    characters(at, false)
+                } else {
+                    selection.start()
+                });
                 true
             }
             EditorAction::MoveRight => {
-                self.go(if selection.is_collapsed() { characters(at, true) } else { selection.end() });
+                self.go(if selection.is_collapsed() {
+                    characters(at, true)
+                } else {
+                    selection.end()
+                });
                 true
             }
             EditorAction::MoveWordLeft => {
@@ -737,17 +799,22 @@ impl DraftController {
                     return false;
                 }
                 let target = if up { line - 1 } else { line + 1 };
-                let column = buffer.text()[bol..at].chars().count();
+                // the same number of characters from the start of the other line, or its end
+                let column =
+                    std::iter::successors(Some(bol), |&p| Some(buffer.character_end_after(p)))
+                        .take_while(|&p| p < at)
+                        .count();
                 let (start, end) = (buffer.line_start(target), buffer.line_end(target));
-                let to = buffer.text()[start..end]
-                    .char_indices()
-                    .nth(column)
-                    .map_or(end, |(n, _)| start + n);
+                let to = (0..column).fold(start, |p, _| buffer.character_end_after(p).min(end));
                 self.go(to);
                 true
             }
             EditorAction::MoveLineStart { move_up_at_bol } => {
-                let to = if at == bol && move_up_at_bol && line > 0 { buffer.line_start(line - 1) } else { bol };
+                let to = if at == bol && move_up_at_bol && line > 0 {
+                    buffer.line_start(line - 1)
+                } else {
+                    bol
+                };
                 self.go(to);
                 true
             }
@@ -838,7 +905,12 @@ impl DraftController {
     }
 
     pub fn confirmed_provisional(&self) -> bool {
-        self.0.st.borrow().confirmed.as_ref().is_some_and(|c| c.provisional)
+        self.0
+            .st
+            .borrow()
+            .confirmed
+            .as_ref()
+            .is_some_and(|c| c.provisional)
     }
 
     /// The confirmation is withdrawn (`cancel_startup_submission`); whether there was one.
@@ -930,7 +1002,13 @@ impl DraftController {
         let mut images: Vec<(u64, LocalImage)> = placed
             .iter()
             .filter_map(|(range, e)| match &e.what {
-                What::Image(path) => Some((e.seq, LocalImage { path: (**path).clone(), range: range.clone() })),
+                What::Image(path) => Some((
+                    e.born,
+                    LocalImage {
+                        path: (**path).clone(),
+                        range: range.clone(),
+                    },
+                )),
                 _ => None,
             })
             .collect();
@@ -1016,7 +1094,7 @@ impl DraftController {
             let mut st = i.st.borrow_mut();
             for e in &mut elements {
                 st.next_seq += 1;
-                e.seq = st.next_seq;
+                e.born = st.next_seq;
             }
             elements.sort_by_key(|e| e.range.start);
             st.elements = elements;
@@ -1037,7 +1115,11 @@ impl DraftController {
     pub fn entry(&self) -> HistoryEntry {
         let skip = usize::from(self.shell());
         let text = self.0.text.text();
-        let mut entry = HistoryEntry::new(if skip == 1 { format!("!{text}") } else { text.to_string() });
+        let mut entry = HistoryEntry::new(if skip == 1 {
+            format!("!{text}")
+        } else {
+            text.to_string()
+        });
         for e in self.all() {
             entry.text_elements.push(TextElement {
                 start: e.range.start + skip,
@@ -1048,7 +1130,9 @@ impl DraftController {
                 What::Image(path) => entry.local_image_paths.push((**path).clone()),
                 What::Mention(Some(b)) => entry.mention_bindings.push(binding_of(b)),
                 What::Mention(None) => {}
-                What::Paste(payload) => entry.pending_pastes.push((e.label.to_string(), payload.to_string())),
+                What::Paste(payload) => entry
+                    .pending_pastes
+                    .push((e.label.to_string(), payload.to_string())),
             }
         }
         entry.remote_image_urls = self.0.remote.urls();
@@ -1099,14 +1183,15 @@ impl VimDraft for DraftController {
         let kill = self.0.st.borrow().kill.clone();
         let text = self.0.text.text();
         let free = |range: &Range<usize>, all: &[Element]| {
-            all.iter().all(|o| o.range.end <= range.start || o.range.start >= range.end)
+            all.iter()
+                .all(|o| o.range.end <= range.start || o.range.start >= range.end)
         };
         let mut st = self.0.st.borrow_mut();
         for e in kill.elements.iter().map(|e| e.moved(start as isize)) {
             if text.get(e.range.clone()) == Some(&*e.label) && free(&e.range, &st.elements) {
                 st.next_seq += 1;
-                let seq = st.next_seq;
-                st.elements.push(Element { seq, ..e });
+                let stamp = st.next_seq;
+                st.elements.push(Element { born: stamp, ..e });
             }
         }
         st.elements.sort_by_key(|e| e.range.start);
@@ -1210,7 +1295,8 @@ impl MentionHost for DraftController {
         if let Some(path) = &pick.usage {
             self.0.used.borrow_mut().push(path.clone());
         }
-        let skill = matches!(&pick.action, PickAction::Element { text, .. } if text.starts_with('$'));
+        let skill =
+            matches!(&pick.action, PickAction::Element { text, .. } if text.starts_with('$'));
         self.keep_skill_space(space.filter(|_| skill));
     }
 
@@ -1231,7 +1317,11 @@ fn binding_of(b: &ComposerBinding) -> MentionBinding {
 
 /// The edge of `e` nearer to `offset` (the start on a tie).
 fn nearer(e: &Range<usize>, offset: usize) -> usize {
-    if offset - e.start <= e.end - offset { e.start } else { e.end }
+    if offset - e.start <= e.end - offset {
+        e.start
+    } else {
+        e.end
+    }
 }
 
 /// The part of `a` that is not `b`'s: `(start, end in a, end in b)`.
@@ -1285,7 +1375,7 @@ fn entry_elements(entry: &HistoryEntry, text: &str, skip: usize) -> Vec<Element>
             range: start..end,
             label: Rc::from(label),
             what,
-            seq: 0,
+            born: 0,
         });
     }
     bind_mentions(text, entry, skip, &mut elements);
@@ -1309,7 +1399,9 @@ fn bind_mentions(text: &str, entry: &HistoryEntry, skip: usize, elements: &mut V
             find_next_mention_token_range(text, &token, from)
         };
         let Some(range) = range else { continue };
-        let taken = elements.iter().any(|e| e.range.start < range.end && range.start < e.range.end);
+        let taken = elements
+            .iter()
+            .any(|e| e.range.start < range.end && range.start < e.range.end);
         if !taken {
             elements.push(Element {
                 range: range.clone(),
@@ -1319,7 +1411,7 @@ fn bind_mentions(text: &str, entry: &HistoryEntry, skip: usize, elements: &mut V
                     mention: b.mention.clone(),
                     path: b.path.clone(),
                 })),
-                seq: 0,
+                born: 0,
             });
         }
         from = range.end;
