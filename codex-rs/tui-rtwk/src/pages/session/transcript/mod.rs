@@ -1,6 +1,5 @@
-//! `transcript`: the view half of the slot of S10 (transcript view): the modes of the transcript
-//! (the static pager, the sheet, select, copy), the empty slot widget and the debug-menu entries.
-//! Core's `codex_tui_core::screens::transcript` is a plain module (the pager's document, `/diff`).
+//! `transcript`: the transcript viewport node (`view`), its reading modes (`pager`, `select`,
+//! `copy`), Find, activity focus, pinned prompt header, inline history and debug-menu entries.
 
 use rtwk::widgets::Text;
 use rtwk::{AnyWidget, Cx, State, StatefulWidget, impl_widget};
@@ -22,12 +21,15 @@ pub mod find;
 pub mod find_footer;
 pub mod follow;
 pub mod history;
+pub(super) mod inline_history;
 pub mod item_text;
 pub mod markdown_copy;
 pub mod markdown_text;
+pub mod prompt_header;
 pub(super) mod row_text;
 pub mod strings;
 pub mod turn_details;
+pub mod view;
 
 /// A mode of the transcript: the marker type `Mode` of a file of this directory; `build.rs` lists
 /// it in `mode_list!` and declares its module from the file. The state a mode keeps is its own (its

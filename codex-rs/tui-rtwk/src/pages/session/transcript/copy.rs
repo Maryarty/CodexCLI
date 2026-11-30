@@ -10,15 +10,12 @@
 //! becomes the feedback. The oracle's rule that a second copy refused as busy leaves the copy
 //! under way showing is kept here (`show_copy_feedback`).
 
-use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use rtwk::Cx;
-use rtwk::focus::{KeyCombo, KeyPress};
-use rtwk::foundation::ValueNotifier;
+use rtwk::focus::KeyPress;
 use rtwk::gestures::{SelectionPoint, SelectionTarget};
 use rtwk::layout::{CellPainter, CustomPaint};
 use rtwk::navigation::Route;
@@ -35,38 +32,18 @@ use codex_tui_core::threads::{Item, ItemKey, ThreadModel};
 use super::TranscriptMode;
 use super::find::{Finder, RowTexts};
 use super::item_text::{Reading, drawn_blocks};
-use super::markdown_copy::{self, Marks};
 use super::markdown_text::{self, Kind};
-use super::select;
 use super::strings::Strings;
 use crate::pages::session::cells::text::Part;
 use crate::widgets::thread_ui::{Follow, Input, SelectionIdentity, TextSelection, ThreadUi};
+use crate::widgets::transcript_ui::{CopyCursor as Cursor, CopyData as Data, PieceId, Select};
+pub use crate::widgets::transcript_ui::{
+    CopyMode, CopyPayload as Payload, Cutter, Fill, Piece, Target, Targets,
+};
 
 /// The bit of the request numbers of the copies the transcript asks (the other bits are listed
 /// in `core/src/app/effects.rs`: `1 << 58` is the features', `1 << 59` to `1 << 62` the screens').
 pub const REQUEST_BIT: u64 = 1 << 57;
-
-/// A block written in the Markdown source of a message, as the copy feature cuts it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Piece {
-    Code(String),
-    /// A quote: its source lines without the `>` marks, and what a copy of it answers with (its
-    /// directive lines left out).
-    Quote {
-        source: String,
-        copied: String,
-    },
-}
-
-/// What the mode reads of a message's source: handed in by the feature that begins it (a page does
-/// not name a feature).
-#[derive(Clone, Copy)]
-pub struct Cutter {
-    /// The code blocks and quotes of a source, in the order they stand in it.
-    pub pieces: fn(&str) -> Vec<Piece>,
-    /// The Markdown a copy of the whole response answers with (`None` where there is none).
-    pub whole: fn(&str, &str) -> Option<String>,
-}
 
 /// How many sent copies are remembered: the host answers them in order and the app keeps as
 /// many answers.
@@ -93,6 +70,7 @@ impl CopyOrigin {
         selection: &TextSelection,
         follow: &Follow,
         find: &Finder,
+        select: &Select,
         cx: &mut Cx<'_, S>,
     ) -> Option<Self> {
         if !Route::is_current_of(cx)
@@ -112,7 +90,7 @@ impl CopyOrigin {
                 text: controller.text(),
             }),
             navigation: follow.moves(),
-            keyboard: select::of(find).listenable().value(),
+            keyboard: select.ticks().value(),
             search: find.listenable().value(),
         })
     }
@@ -323,53 +301,6 @@ impl CopyLog {
 //
 // The oracle finds the blocks in the rendered layout; this reads them from the blocks the cell
 // draws (`markdown_text::found`) and from a prompt's source lines.
-
-/// What a cell fills for the copy target it holds.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Fill {
-    /// A prompt as a whole: its surface, padding rows included.
-    Row,
-    /// The top-level block `n` of a message.
-    Block(usize),
-}
-
-/// One piece the reader can copy: a range of a row's text, what it is called, and what is copied
-/// when it is not what is drawn there.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Target {
-    /// The row of the list, oldest first.
-    pub row: usize,
-    /// What the cell of the row fills while the piece is the target (the oracle paints every cell
-    /// of the rows of a block, blank ones too), where the cell can: none for the rest, whose
-    /// glyphs the selection reverses.
-    pub fill: Option<Fill>,
-    /// The bytes of the row's text (gutters included, as the area counts them).
-    pub range: Range<usize>,
-    pub label: &'static str,
-    pub payload: Option<String>,
-}
-
-/// The originating transcript item and the piece's order within that item.
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct PieceId {
-    item: ItemKey,
-    ordinal: usize,
-}
-
-impl Target {
-    fn same_source(&self, other: &Self) -> bool {
-        std::ptr::eq(self, other) || self.label == other.label && self.payload == other.payload
-    }
-}
-
-/// What the pane read of the transcript for the mode.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Targets {
-    /// The pieces in the order of the transcript.
-    list: Vec<(PieceId, Rc<Target>)>,
-    /// The last response as a whole: its payload is the Markdown the copy answers with.
-    response: Option<(ItemKey, Rc<Target>)>,
-}
 
 impl Targets {
     /// Adds what row `row` (the item `item`, mounted as `parts`) holds: a prompt and the blocks
@@ -751,72 +682,20 @@ enum Do {
 
 /// The keys of the mode (`handle_copy_mode_key`): the vim pairs map onto the arrows; every other
 /// key is the mode's and does nothing, so no text reaches the composer.
-const KEYS: &[(&str, Do)] = &[
-    ("up", Do::Up),
-    ("k", Do::Up),
-    ("down", Do::Down),
-    ("j", Do::Down),
-    ("home", Do::Home),
-    ("g", Do::Home),
-    ("end", Do::End),
-    ("shift+g", Do::End),
-    ("G", Do::End),
-    ("esc", Do::Exit),
-    ("enter", Do::Copy),
-    ("ctrl+c", Do::Copy),
-    ("super+c", Do::Copy),
-    ("ctrl+shift+c", Do::Copy),
-    ("ctrl+insert", Do::Copy),
-    ("pageup", Do::Page(-1)),
-    ("pagedown", Do::Page(1)),
+const KEYS: &[(&[&str], Do)] = &[
+    (&["up", "k"], Do::Up),
+    (&["down", "j"], Do::Down),
+    (&["home", "g"], Do::Home),
+    (&["end", "shift+g", "G"], Do::End),
+    (&["esc"], Do::Exit),
+    (&["enter"], Do::Copy),
+    (crate::keymap::COPY_KEYS, Do::Copy),
+    (&["pageup"], Do::Page(-1)),
+    (&["pagedown"], Do::Page(1)),
 ];
 
 fn what(key: &KeyPress) -> Do {
-    KEYS.iter()
-        .find_map(|(spec, what)| {
-            KeyCombo::parse(spec)
-                .ok()
-                .filter(|combo| combo.accepts_press(key))
-                .map(|_| *what)
-        })
-        .unwrap_or(Do::Other)
-}
-
-/// What a copy of the target answers with where it is not what the area selects.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Payload {
-    pub text: String,
-    pub format: CopyFormat,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum Cursor {
-    Response,
-    Piece {
-        id: PieceId,
-        source: Rc<Target>,
-        /// Current paint location, absent when the displayed bytes have changed.
-        at: Option<usize>,
-    },
-}
-
-struct Data {
-    active: bool,
-    /// The first target is chosen with the first targets the pane reads.
-    placed: bool,
-    at: Cursor,
-    /// The whole response as it was on entry, even after navigating to a block.
-    response: Option<(ItemKey, Rc<Target>)>,
-    targets: Rc<Targets>,
-    follow: Option<Follow>,
-    /// What the feature reads of a source, handed in when it began the mode.
-    cutter: Option<Cutter>,
-    /// What the area was last asked to select: the row, the range and the revision of the rows.
-    shown: Option<(usize, Range<usize>, u64)>,
-    /// The target moved: the pane scrolls it into view.
-    reveal: bool,
-    /// What Enter chose to copy, for the copy that the page sends next.
-    pending: Option<Payload>,
+    crate::keymap::meaning(KEYS, key).unwrap_or(Do::Other)
 }
 
 impl Data {
@@ -844,55 +723,13 @@ impl Data {
     }
 }
 
-struct Inner {
-    data: RefCell<Data>,
-    /// The Markdown bodies a selection that no mode made is copied with (`markdown_copy`).
-    marks: Marks,
-    /// The select mode's: the pane and the footer listen to the one notifier.
-    ticks: Rc<ValueNotifier<u32>>,
-}
-
-/// The copy mode of one thread's transcript: a handle that is equal to its clones.
-#[derive(Clone)]
-pub struct CopyMode(Rc<Inner>);
-
-impl PartialEq for CopyMode {
-    fn eq(&self, other: &CopyMode) -> bool {
-        Rc::ptr_eq(&self.0, &other.0)
-    }
-}
-
-/// The copy mode of the thread whose finder this is (made on first ask, held with the thread's
-/// controllers: `ThreadUi::held`).
-pub fn mode_of(finder: &Finder) -> CopyMode {
-    let marks = markdown_copy::of(finder);
-    finder.held(|| {
-        CopyMode(Rc::new(Inner {
-            data: RefCell::new(Data {
-                active: false,
-                placed: false,
-                at: Cursor::Response,
-                response: None,
-                targets: Rc::default(),
-                follow: None,
-                cutter: None,
-                shown: None,
-                reveal: false,
-                pending: None,
-            }),
-            marks,
-            ticks: select::of(finder).listenable(),
-        }))
-    })
-}
-
 /// `/copy` over the transcript of `ui`: the mode begins at the last row, on the last response.
 /// Refused (false) while Find or another mode of input holds the keys.
 pub fn enter(ui: &ThreadUi, cutter: Cutter) -> bool {
     if ui.input() != Input::Plain {
         return false;
     }
-    mode_of(&ui.find).begin(&ui.follow, cutter);
+    ui.copy.begin(&ui.follow, cutter);
     ui.modes.hold(Input::Copy);
     true
 }

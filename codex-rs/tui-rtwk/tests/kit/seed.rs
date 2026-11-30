@@ -41,6 +41,8 @@ pub(super) enum Seed {
     /// A screen directory's own row of the debug menu: its live opening, no fixture.
     Dir(&'static str),
     Script(&'static str),
+    /// A standalone test-only transcript sheet fixture (formerly `entry("transcript", "sheet_*")`).
+    SheetFixture(&'static str),
 }
 
 /// A screen test's start: who owns the screen, the terminal size, the seed.
@@ -181,6 +183,12 @@ impl Open {
     /// A screen directory's debug entry.
     pub fn entry(mut self, dir: &'static str, entry: &'static str) -> Open {
         self.seed = Seed::Entry { dir, entry };
+        self
+    }
+
+    /// A standalone test-only transcript sheet over one of `tests/kit/fixtures/sheet_*.jsonl`.
+    pub fn sheet_fixture(mut self, name: &'static str) -> Open {
+        self.seed = Seed::SheetFixture(name);
         self
     }
 
@@ -332,6 +340,7 @@ impl Open {
             Seed::Entry { dir, entry } => self.open_entry(dir, Some(entry)),
             Seed::Dir(dir) => self.open_entry(dir, None),
             Seed::Script(text) => self.open_script(text),
+            Seed::SheetFixture(name) => self.open_sheet_fixture(name),
         };
         screen.gutter = gutter;
         if side {
@@ -519,6 +528,21 @@ impl Open {
         let mut h = self.live_harness();
         feed(&mut h, text);
         Screen::from(h)
+    }
+
+    fn open_sheet_fixture(self, name: &'static str) -> Screen {
+        let mut h = self.driven(false);
+        if self.keymap.is_some() || self.env.needs_app() {
+            h.connect();
+            self.env.deliver(&mut h);
+            self.set_keymap(&mut h);
+        }
+        super::view::mount_sheet_fixture(&mut h, name);
+        h.advance(200);
+        Screen {
+            entry: true,
+            ..Screen::from(h)
+        }
     }
 }
 

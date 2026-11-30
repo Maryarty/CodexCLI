@@ -36,6 +36,7 @@ mod rebuild;
 mod replies;
 mod seed;
 mod settings;
+mod sheet;
 mod side;
 mod sparkle;
 mod startup;

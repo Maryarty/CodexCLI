@@ -13,14 +13,13 @@
 //! in the frame the query changed: the rows are in memory and a literal scan of them is the
 //! cost of laying out one screen.
 
-use std::any::{Any, TypeId};
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::ops::Range;
 use std::rc::Rc;
 
 use rtwk::editing::{TextBuffer, TextEditingController, TextSelection as Caret};
-use rtwk::focus::{FocusNode, KeyCombo, KeyPress};
+use rtwk::focus::{FocusNode, KeyPress};
 use rtwk::foundation::ValueNotifier;
 
 use super::thread_ui::{Follow, TextSelection};
@@ -178,8 +177,6 @@ struct Inner {
     seen: RefCell<String>,
     ticks: Rc<ValueNotifier<u32>>,
     tell: Cell<bool>,
-    /// The controllers of the thread that keep pace with Find's input (`Finder::held`).
-    held: RefCell<Vec<(TypeId, Box<dyn Any>)>>,
 }
 
 /// The finder of one thread's transcript: a handle that is equal to its clones.
@@ -238,29 +235,7 @@ impl Finder {
             seen: RefCell::default(),
             ticks: Rc::new(ValueNotifier::new(0)),
             tell: Cell::new(true),
-            held: RefCell::default(),
         }))
-    }
-
-    /// A controller of this thread's transcript that begins and ends with Find's input (the
-    /// select and copy modes), made by `make` on the first ask and held as long as the finder is,
-    /// which is as long as the thread's `ThreadUi` (`ThreadUi::held`): no registry outside it.
-    pub fn held<T: Clone + 'static>(&self, make: impl FnOnce() -> T) -> T {
-        let id = TypeId::of::<T>();
-        let found = self
-            .0
-            .held
-            .borrow()
-            .iter()
-            .find(|(held, _)| *held == id)
-            .and_then(|(_, held)| held.downcast_ref::<T>().cloned());
-        if let Some(found) = found {
-            return found;
-        }
-        // `make` may ask for another controller: the borrow is over
-        let made = make();
-        self.0.held.borrow_mut().push((id, Box::new(made.clone())));
-        made
     }
 
     /// Ticks when anything the footer or the pane shows changes.
@@ -987,31 +962,23 @@ pub enum Key {
     Newer,
 }
 
-const CHORDS: [(&str, Key); 4] = [
-    ("enter", Key::Accept),
-    ("ctrl+c", Key::Cancel),
-    ("ctrl+p", Key::Older),
-    ("ctrl+n", Key::Newer),
-];
-
 /// What `key` does to a Find in `mode`, if it does anything.
 pub fn key(mode: Mode, key: &KeyPress) -> Option<Key> {
-    if mode == Mode::Closed {
-        return None;
-    }
-    if KeyCombo::parse("esc").is_ok_and(|combo| combo.accepts_press(key)) {
-        return Some(if mode == Mode::Reading {
-            Key::Latest
-        } else {
-            Key::Cancel
-        });
-    }
-    CHORDS.iter().find_map(|(spec, step)| {
-        KeyCombo::parse(spec)
-            .ok()
-            .filter(|combo| combo.accepts_press(key))
-            .map(|_| *step)
-    })
+    let esc = match mode {
+        Mode::Closed => return None,
+        Mode::Reading => Key::Latest,
+        Mode::Editing => Key::Cancel,
+    };
+    crate::keymap::meaning(
+        &[
+            (&["esc"], esc),
+            (&["enter"], Key::Accept),
+            (&["ctrl+c"], Key::Cancel),
+            (&["ctrl+p"], Key::Older),
+            (&["ctrl+n"], Key::Newer),
+        ],
+        key,
+    )
 }
 
 impl Finder {

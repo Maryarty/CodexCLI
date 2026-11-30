@@ -10,7 +10,6 @@ use codex_tui_core::keymap::actions::GLOBAL_FOCUS_ACTIVITY;
 
 use super::{KeyAction, Keyed};
 use crate::pages::session::session_page::ChatState;
-use crate::pages::session::transcript::activity_focus;
 
 pub struct FocusActivity;
 
@@ -22,10 +21,9 @@ impl KeyAction for FocusActivity {
         if keyed.ui.modes.detailed() {
             return;
         }
-        let activity = activity_focus::of(&keyed.ui.find);
-        if !activity.focused() {
+        if !keyed.ui.activity.focused() {
             keyed.ui.selection.controller().clear();
         }
-        activity.begin();
+        keyed.ui.activity.begin();
     }
 }

@@ -9,12 +9,12 @@
 //! The selection is drawn state: it lives in the area and its controller, which the thread's
 //! `ThreadUi` keeps so that the page's keys can read it too (`key`).
 
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use rtwk::binding::InputListener;
-use rtwk::focus::{KeyCombo, KeyPress};
+use rtwk::focus::KeyPress;
 use rtwk::foundation::{Listenable, ListenableBuilder};
 use rtwk::gestures::{Listener, MouseTracker, PointerEvent, RenderExcludeSelection, SelectionArea};
 use rtwk::navigation::Route;
@@ -35,30 +35,18 @@ use codex_tui_core::ids::ThreadId;
 use codex_tui_core::threads::ThreadModel;
 
 use super::TranscriptMode;
-use super::copy::{self, CopyJob, CopyOrigin, Shown};
+use super::copy::{CopyJob, CopyMode, CopyOrigin, Shown};
+use super::select::Select;
 use crate::app::view::Hs;
 use crate::widgets::finder::Finder;
 use crate::widgets::markdown::LinkTaps;
 use crate::widgets::thread_ui::{Follow, TextSelection};
+pub(in crate::pages::session) use crate::widgets::transcript_ui::SelectedRevision;
 
 /// The button a right click is in a `PointerEvent`.
 const RIGHT_BUTTON: u8 = 2;
 
-/// The selected reading revision belongs to the same thread as its native range.
-#[derive(Clone, Default)]
-pub(in crate::pages::session) struct SelectedRevision(Rc<RefCell<ReadingRevision>>);
-
-#[derive(Default)]
-struct ReadingRevision {
-    range: Option<u64>,
-    held: Option<Rc<ThreadModel>>,
-}
-
 impl SelectedRevision {
-    pub(in crate::pages::session) fn of(finder: &Finder) -> Self {
-        finder.held(Self::default)
-    }
-
     pub(in crate::pages::session) fn read(
         &self,
         live: &Rc<ThreadModel>,
@@ -121,6 +109,8 @@ pub(in crate::pages::session) struct SelectionHost {
     /// The thread's Find: while it reads a match, Esc is Find's (back to the latest row), not the
     /// area's (let the match go).
     pub find: Finder,
+    pub select: Select,
+    pub copy: CopyMode,
 }
 
 /// What a key does while something is selected (oracle `handle_selection_key`): the keys are
@@ -135,25 +125,16 @@ pub enum Key {
     Clear,
 }
 
-/// The chords of a selection (oracle `handle_selection_key`, `text_selection::is_copy_key`): Kitty
-/// reports Cmd+C as Super+C, and Windows Terminal forwards Ctrl+Insert for its copy action.
-const CHORDS: [(&str, Key); 6] = [
-    ("ctrl+c", Key::Copy),
-    ("super+c", Key::Copy),
-    ("ctrl+shift+c", Key::Copy),
-    ("ctrl+insert", Key::Copy),
-    ("enter", Key::CopyAndFollow),
-    ("esc", Key::Clear),
-];
-
-/// The selection's meaning of `key`, if it has one.
-pub(in crate::pages::session) fn key(key: &KeyPress) -> Option<Key> {
-    CHORDS.iter().find_map(|(spec, step)| {
-        KeyCombo::parse(spec)
-            .ok()
-            .filter(|combo| combo.accepts_press(key))
-            .map(|_| *step)
-    })
+/// The selection's meaning of `key`, if it has one (oracle `handle_selection_key`).
+pub fn key(key: &KeyPress) -> Option<Key> {
+    crate::keymap::meaning(
+        &[
+            (crate::keymap::COPY_KEYS, Key::Copy),
+            (&["enter"], Key::CopyAndFollow),
+            (&["esc"], Key::Clear),
+        ],
+        key,
+    )
 }
 
 pub(in crate::pages::session) enum Msg {
@@ -203,7 +184,7 @@ impl PrimarySelection {
         let changes = <dyn Listenable>::merge([
             Some(w.selection.listenable()),
             Some(w.find.listenable()),
-            Some(super::select::of(&w.find).listenable()),
+            Some(w.select.listenable()),
         ]);
         changes.add_listener(invalidate.clone());
         (
@@ -314,7 +295,7 @@ impl State for HostState {
         }
         if completion.clear {
             w.selection.revise_copy_surface(cx.id());
-            super::select::of(&w.find).end_extension();
+            w.select.end_extension();
             w.selection.controller().clear();
         }
         if completion.follow {
@@ -348,7 +329,7 @@ impl State for HostState {
                 w.copy_origin(cx),
             ),
             Msg::Press(press) => {
-                super::select::of(&w.find).end_extension();
+                w.select.end_extension();
                 if press.button == 0 {
                     // Only the primary press can start the reader's own selection.
                     w.find.pressed();
@@ -428,7 +409,7 @@ impl State for HostState {
         let job = if matches!(job.destination, CopyDestination::Primary(_)) {
             job
         } else {
-            copy::mode_of(&w.find).marked(job)
+            w.copy.marked(job)
         };
         cx.emit(&handlers.copy, job);
         Rebuild::No
@@ -471,7 +452,7 @@ impl State for HostState {
         // the area clears what is selected on Esc where the keys reach it with no focus to start
         // from (the sheet has no composer): the match Find shows is selected, and Esc is Find's
         // while it is read and select mode's while the mode is on (it clears the mark)
-        let caret = super::select::of(&w.find);
+        let caret = w.select.clone();
         let changes = <dyn Listenable>::merge([
             Some(w.find.listenable() as Rc<dyn Listenable>),
             Some(caret.listenable() as Rc<dyn Listenable>),
@@ -579,17 +560,16 @@ impl SelectionHost {
 
     fn copy_origin(&self, cx: &mut Cx<'_, HostState>) -> Option<CopyOrigin> {
         let surface = cx.id();
-        CopyOrigin::capture(&self.selection, &self.follow, &self.find, cx)
+        CopyOrigin::capture(&self.selection, &self.follow, &self.find, &self.select, cx)
             .filter(|origin| origin.selection.belongs_to(surface))
     }
 
     fn links_enabled(&self, cx: &mut Cx<'_, HostState>) -> bool {
-        let select = super::select::of(&self.find);
         self.pointer_route_current(cx, false)
             && !self.find.active()
-            && !select.active()
-            && !select.extending()
-            && !copy::mode_of(&self.find).active()
+            && !self.select.active()
+            && !self.select.extending()
+            && !self.copy.active()
     }
 
     fn point_enabled(&self, cx: &mut Cx<'_, HostState>) -> bool {

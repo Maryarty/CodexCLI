@@ -1,0 +1,43 @@
+{"scenario":"transcript","mock":"long-transcript","size":[100,30],"oracle_args":["-c","analytics.enabled=false","-c","tui.disable_paste_burst=true"],"rtwk_args":["--no-daemon"],"timeout_ms":30000}
+{"check":"startup","until":"← for agents"}
+{"send":"Run all the checks."}
+{"sleep_ms":300}
+{"key":"enter"}
+{"check":"answered","until":"END-long-transcript"}
+{"key":"pageup"}
+{"sleep_ms":300}
+{"key":"pageup"}
+{"sleep_ms":300}
+{"check":"scrolled-up"}
+{"resize":[80,24]}
+{"sleep_ms":300}
+{"check":"resized"}
+{"resize":[100,30]}
+{"sleep_ms":300}
+{"key":"ctrl-t"}
+{"sleep_ms":400}
+{"check":"detailed"}
+{"key":"pageup"}
+{"sleep_ms":300}
+{"check":"detailed-scrolled"}
+{"key":"ctrl-t"}
+{"sleep_ms":400}
+{"check":"back-compact"}
+{"send":"\u001bOR"}
+{"sleep_ms":300}
+{"send":"step 12"}
+{"sleep_ms":400}
+{"check":"find"}
+{"key":"esc"}
+{"sleep_ms":400}
+{"check":"find-closed"}
+{"key":"alt-<"}
+{"sleep_ms":400}
+{"check":"top-header"}
+{"key":"alt->"}
+{"sleep_ms":400}
+{"check":"back-latest"}
+{"send":"/quit"}
+{"sleep_ms":300}
+{"key":"enter"}
+{"wait_exit":true}

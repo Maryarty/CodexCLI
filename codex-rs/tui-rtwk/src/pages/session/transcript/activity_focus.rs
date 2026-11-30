@@ -13,11 +13,10 @@
 //! tells which stops its rows have (`set_folds`, oldest first) and scrolls to the one the
 //! controller asks to be shown (`take_reveal`).
 
-use std::cell::{Cell, LazyCell, RefCell};
 use std::rc::{Rc, Weak};
 
 use rtwk::focus::KeyPress;
-use rtwk::foundation::{Listenable, ValueNotifier};
+use rtwk::foundation::ValueNotifier;
 
 use codex_tui_core::keymap::actions::{
     GLOBAL_FOCUS_ACTIVITY, LIST_ACCEPT, LIST_CANCEL, LIST_JUMP_BOTTOM, LIST_JUMP_TOP,
@@ -29,8 +28,9 @@ use codex_tui_core::threads::ItemKey;
 use super::strings::Strings;
 use super::turn_details::Unfolded;
 use crate::keymap::{names, pressed};
-use crate::widgets::finder::Finder;
 use crate::widgets::thread_ui::Disclosed;
+pub(crate) use crate::widgets::transcript_ui::Walk;
+pub use crate::widgets::transcript_ui::{Activity, Stop};
 
 /// How many folds a page moves (oracle: `steps` of `PageUp`/`PageDown`).
 const PAGE: usize = 5;
@@ -44,106 +44,7 @@ pub enum Step {
     Left,
 }
 
-/// A stop of the walk: a fold of the turn details (the ids of the items it hides) or a cell that
-/// discloses its details (the key of its first item).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Stop {
-    pub ids: Vec<ItemKey>,
-    pub cell: bool,
-}
-
-impl Stop {
-    /// The fold of `ids`.
-    pub fn fold(ids: Vec<ItemKey>) -> Stop {
-        Stop { ids, cell: false }
-    }
-
-    /// The cell of `key`.
-    pub fn cell(key: ItemKey) -> Stop {
-        Stop {
-            ids: vec![key],
-            cell: true,
-        }
-    }
-
-    fn overlaps(&self, ids: &[ItemKey]) -> bool {
-        ids.iter().any(|id| self.ids.contains(id))
-    }
-}
-
-type Stops = Vec<(usize, Stop)>;
-
-/// The printed rows that F4 can visit. Prepare them on the first navigation request.
-pub(crate) struct Walk(LazyCell<Stops, Box<dyn FnOnce() -> Stops>>);
-
-impl Walk {
-    pub(crate) fn new(collect: impl FnOnce() -> Stops + 'static) -> Self {
-        Self(LazyCell::new(Box::new(collect)))
-    }
-
-    fn stops(&self) -> &[(usize, Stop)] {
-        &self.0
-    }
-
-    pub(crate) fn row(&self, ids: &[ItemKey]) -> Option<usize> {
-        self.stops()
-            .iter()
-            .find_map(|(row, stop)| stop.overlaps(ids).then_some(*row))
-    }
-}
-
-/// The folds and the cells that disclose in the thread's transcript: which are open, which has
-/// the focus.
-#[derive(Clone)]
-pub struct Activity(Rc<Shared>);
-
-struct Shared {
-    /// The stop in focus.
-    focused: RefCell<Option<Stop>>,
-    /// Mounted panes publish their stops, with the most recently built pane last.
-    folds: RefCell<Vec<Weak<Walk>>>,
-    /// The cells that disclose and which of them are open (Find opens one for its match).
-    disclosed: Disclosed,
-    open: RefCell<Unfolded>,
-    /// The revision of what is open, for the list's cache of its rows.
-    revision: Cell<u64>,
-    /// The fold in focus is to be scrolled to.
-    reveal: Cell<bool>,
-    ticks: Rc<ValueNotifier<u32>>,
-}
-
-impl PartialEq for Activity {
-    fn eq(&self, other: &Activity) -> bool {
-        Rc::ptr_eq(&self.0, &other.0)
-    }
-}
-
-/// The activity of the thread whose transcript `finder` serves, made on the first ask.
-pub fn of(finder: &Finder) -> Activity {
-    let disclosed = finder.held(Disclosed::default);
-    finder.held(move || Activity::new(disclosed))
-}
-
 impl Activity {
-    /// The activity over the cells `disclosed` holds: a cell opening or closing is heard by whoever
-    /// listens here.
-    pub fn new(disclosed: Disclosed) -> Activity {
-        let ticks = Rc::new(ValueNotifier::new(0u32));
-        let heard = ticks.clone();
-        disclosed.listenable().add_listener(Rc::new(move || {
-            heard.set_value(heard.value().wrapping_add(1));
-        }));
-        Activity(Rc::new(Shared {
-            focused: RefCell::default(),
-            folds: RefCell::default(),
-            disclosed,
-            open: RefCell::default(),
-            revision: Cell::new(0),
-            reveal: Cell::new(false),
-            ticks,
-        }))
-    }
-
     /// The cells that disclose, shared with Find and the tap on a control.
     pub fn disclosed(&self) -> Disclosed {
         self.0.disclosed.clone()

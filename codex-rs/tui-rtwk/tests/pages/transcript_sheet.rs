@@ -16,7 +16,7 @@ use crate::kit::{Owner, Screen};
 fn sheet() -> Screen {
     Screen::build(Owner::ChatLive)
         .size(60, 12)
-        .entry("transcript", "sheet_basic")
+        .sheet_fixture("sheet_basic")
         .open()
 }
 
@@ -111,7 +111,7 @@ fn q_and_ctrl_c_close_the_sheet() {
 fn prompts(width: u16) -> Screen {
     Screen::build(Owner::ChatLive)
         .size(width, 12)
-        .entry("transcript", "sheet_prompts")
+        .sheet_fixture("sheet_prompts")
         .open()
 }
 
@@ -193,7 +193,7 @@ fn q_closes_the_sheet_while_browsing_and_forgets_the_mode() {
 fn tall() -> Screen {
     Screen::build(Owner::ChatLive)
         .size(100, 30)
-        .entry("transcript", "sheet_prompts")
+        .sheet_fixture("sheet_prompts")
         .open()
 }
 
@@ -243,7 +243,7 @@ fn a_marked_prompt_out_of_view_is_scrolled_into_view() {
 fn owned() -> Screen {
     Screen::build(Owner::ChatLive)
         .size(60, 12)
-        .entry("transcript", "sheet_owned")
+        .sheet_fixture("sheet_owned")
         .open()
 }
 

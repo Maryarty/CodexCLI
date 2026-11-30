@@ -219,7 +219,7 @@ fn actions(has_action: bool) -> impl Iterator<Item = (ActionId, Msg)> {
     .chain(has_action.then_some((fixed::ENTER, Msg::Action)))
 }
 
-pub(super) fn chords(keymap: &Keymap) -> impl Iterator<Item = (String, Msg)> + '_ {
+pub fn chords(keymap: &Keymap) -> impl Iterator<Item = (String, Msg)> + '_ {
     actions(false).flat_map(move |(id, msg)| {
         crate::keymap::bindings(keymap, id, &msg)
             .into_iter()
@@ -229,10 +229,7 @@ pub(super) fn chords(keymap: &Keymap) -> impl Iterator<Item = (String, Msg)> + '
 
 /// The pager's keys (`PagerKeymap`: the keymap's `pager` actions, the oracle's defaults unless
 /// rebound), then the action's Enter. A key two actions name is the first one's.
-pub(in crate::pages::session) fn bindings(
-    keymap: &Keymap,
-    has_action: bool,
-) -> Vec<(KeyPress, Msg)> {
+pub fn bindings(keymap: &Keymap, has_action: bool) -> Vec<(KeyPress, Msg)> {
     let mut keys: Vec<(KeyPress, Msg)> = Vec::new();
     for (id, msg) in actions(has_action) {
         for key in crate::keymap::presses(keymap, id) {
@@ -246,7 +243,7 @@ pub(in crate::pages::session) fn bindings(
 
 /// `/ ` over the row, the title over its start (`render_header`): the run
 /// of the table clipped by the row, the title in a `Stack` over it.
-pub(super) fn header(title: &str, table: &'static Strings, style: Style) -> AnyWidget {
+pub fn header(title: &str, table: &'static Strings, style: Style) -> AnyWidget {
     let title = format!("{}{title}", table.pager_title_lead);
     SizedBox::new(
         None,
@@ -327,9 +324,9 @@ fn rule(scroll: ScrollController, table: &'static Strings, style: Style) -> AnyW
 }
 
 /// The keys of a pair and what they do (`render_key_hints`).
-pub(super) type Pair = (Vec<String>, &'static str);
+pub type Pair = (Vec<String>, &'static str);
 
-pub(super) fn hint(keymap: &Keymap, action: ActionId, default: &str) -> Option<String> {
+pub fn hint(keymap: &Keymap, action: ActionId, default: &str) -> Option<String> {
     if keymap.is_configured(action) {
         crate::keymap::primary_label(keymap, action)
     } else {
@@ -338,7 +335,7 @@ pub(super) fn hint(keymap: &Keymap, action: ActionId, default: &str) -> Option<S
 }
 
 /// The navigation pairs (`render_navigation_hints`): scroll, page, jump.
-pub(super) fn navigation(keymap: &Keymap, table: &'static Strings) -> Vec<Pair> {
+pub fn navigation(keymap: &Keymap, table: &'static Strings) -> Vec<Pair> {
     [
         (
             [
@@ -375,7 +372,7 @@ pub(super) fn navigation(keymap: &Keymap, table: &'static Strings) -> Vec<Pair> 
 
 /// One row of key hints: a blank, then the pairs joined by `hint_joiner`
 /// (`render_key_hints`).
-pub(super) fn hint_row(pairs: &[Pair], table: &'static Strings, style: Style) -> AnyWidget {
+pub fn hint_row(pairs: &[Pair], table: &'static Strings, style: Style) -> AnyWidget {
     let mut spans = vec![Span::new(table.hint_gap)];
     for (i, (keys, what)) in pairs.iter().enumerate() {
         if i > 0 {

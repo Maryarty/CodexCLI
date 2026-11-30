@@ -23,19 +23,15 @@
 //! in the frame the query changed: the rows are in memory and a literal scan of them is the
 //! cost of laying out one screen.
 
-use std::borrow::Cow;
-use std::cell::RefCell;
 use std::rc::Rc;
 
-use codex_tui_core::threads::{ItemKey, ThreadModel};
-use rtwk::gestures::SelectionPoint;
-use rtwk::render::RenderId;
-use rtwk::scroll::ItemTexts;
+use codex_tui_core::threads::ThreadModel;
 
-use super::row_text::RowText;
 use crate::widgets::finder::search;
 pub use crate::widgets::finder::{Direction, Finder, Hit, Key, Mode, QUERY_BYTES, Rows, fold, key};
 use crate::widgets::thread_ui::ThreadUi;
+pub(in crate::pages::session) use crate::widgets::transcript_ui::SelectedTool;
+pub use crate::widgets::transcript_ui::{Flat, HeldFind as Held, RowTexts};
 
 /// The next match of `query` (folded, as the finder holds it: `finder::fold`) from `from`, a row
 /// and a byte of its text, in `direction`, never wrapping: select mode's `n` and `N` look from the
@@ -50,24 +46,7 @@ pub fn repeat(
     search(rows, query, from, direction)
 }
 
-/// The thread as it was when Find landed on a match in its live tail (oracle `held_reading`: the
-/// view keeps the snapshot of the cells the match was found in, so the live match stays displayed
-/// while the answer grows, commits or is replaced). The pane draws and reads this thread in place
-/// of the live one until the reader steps to another match, the query changes or Find closes.
-/// The model is shared (`Rc`), so the snapshot costs what the model's `make_mut` copies. Held by
-/// the thread's finder (`Finder::held`).
-#[derive(Clone, Default)]
-pub struct Held(Rc<RefCell<Option<Snapshot>>>);
-
-/// The held thread, and how many times the reader had moved the view when it was taken.
-type Snapshot = (Rc<ThreadModel>, u64);
-
 impl Held {
-    /// The thread's, held by its finder.
-    pub fn of(finder: &Finder) -> Held {
-        finder.held(Held::default)
-    }
-
     /// The thread as it was matched, if a live match is held.
     pub fn thread(&self) -> Option<Rc<ThreadModel>> {
         self.0.borrow().as_ref().map(|(thread, _)| thread.clone())
@@ -94,15 +73,7 @@ impl Held {
     }
 }
 
-/// A mutable tool's revision is held while keyboard selection reads it.
-#[derive(Clone, Default)]
-pub(in crate::pages::session) struct SelectedTool(Rc<RefCell<Option<Rc<ThreadModel>>>>);
-
 impl SelectedTool {
-    pub(in crate::pages::session) fn of(finder: &Finder) -> Self {
-        finder.held(Self::default)
-    }
-
     pub(in crate::pages::session) fn read(
         &self,
         live: &Rc<ThreadModel>,
@@ -145,144 +116,4 @@ pub fn finder(ui: &ThreadUi) -> Finder {
 /// (`Ctrl+P`, `Ctrl+N`, Esc) are its while it does.
 pub fn reading(ui: &ThreadUi) -> Option<Finder> {
     ui.find.reading().then(|| ui.find.clone())
-}
-
-/// The rows of a transcript as the list shows them: what the list's `ItemTexts` model reads (the
-/// selection area counts the items of a reverse list by the render list's children, from the top:
-/// oldest first) and the scan runs over.
-pub struct RowTexts {
-    /// The text and gutters of each row, oldest first.
-    rows: Vec<Rc<RowText>>,
-    /// The first item's key is the row identity used by the list. The session header has no item.
-    keys: Vec<Option<ItemKey>>,
-    /// Where each row starts in the text of the list (the rows are joined by a line break).
-    starts: Vec<usize>,
-    reverse: bool,
-    hide_gutters: bool,
-    revision: u64,
-}
-
-impl RowTexts {
-    pub(super) fn new(
-        rows: Vec<Rc<RowText>>,
-        keys: Vec<Option<ItemKey>>,
-        reverse: bool,
-        hide_gutters: bool,
-        revision: u64,
-    ) -> RowTexts {
-        let mut at = 0;
-        let starts = rows
-            .iter()
-            .map(|row| {
-                let start = at;
-                at += row.text.len() + 1;
-                start
-            })
-            .collect();
-        RowTexts {
-            rows,
-            keys,
-            starts,
-            reverse,
-            hide_gutters,
-            revision,
-        }
-    }
-
-    /// How many rows there are.
-    pub fn row_count(&self) -> usize {
-        self.rows.len()
-    }
-
-    /// The text of row `row` (oldest first): empty past the last.
-    pub fn row_text(&self, row: usize) -> &str {
-        self.rows.get(row).map_or("", |row| row.text.as_str())
-    }
-
-    pub(in crate::pages::session) fn scan_text(&self, row: usize) -> Cow<'_, str> {
-        let Some(row) = self.rows.get(row) else {
-            return Cow::Borrowed("");
-        };
-        if self.hide_gutters {
-            row.without_gutters()
-        } else {
-            Cow::Borrowed(&row.text)
-        }
-    }
-
-    /// The transcript item whose row this is, if the row has one.
-    pub(super) fn item_key(&self, row: usize) -> Option<&ItemKey> {
-        self.keys.get(row)?.as_ref()
-    }
-
-    /// The current logical row of this item, following any older history that joined.
-    pub(super) fn row_of_item(&self, key: &ItemKey) -> Option<usize> {
-        self.keys.iter().position(|item| item.as_ref() == Some(key))
-    }
-
-    /// Whether line `line` of row `row` is a gutter.
-    pub fn is_gutter(&self, row: usize, line: usize) -> bool {
-        self.rows
-            .get(row)
-            .and_then(|row| row.gutters.get(line))
-            .copied()
-            .unwrap_or(false)
-    }
-
-    /// The revision of the transcript the rows were read from.
-    pub fn revision_of(&self) -> u64 {
-        self.revision
-    }
-
-    /// The place in the list's text of the byte `offset` of row `row`, as the selection area
-    /// names it: `list` is the render object of the list (`SelectionAreaController::start`).
-    pub fn point(&self, list: RenderId, row: usize, offset: usize) -> SelectionPoint {
-        SelectionPoint {
-            object: list,
-            offset: self.starts.get(row).copied().unwrap_or(0) + offset,
-        }
-    }
-
-    /// The `ListController`'s index of row `row` (oldest first): a reverse list counts from its
-    /// bottom.
-    pub fn index_of(&self, row: usize) -> usize {
-        if self.reverse {
-            self.rows.len() - 1 - row
-        } else {
-            row
-        }
-    }
-}
-
-impl PartialEq for RowTexts {
-    fn eq(&self, other: &RowTexts) -> bool {
-        self.reverse == other.reverse
-            && self.hide_gutters == other.hide_gutters
-            && self.rows == other.rows
-            && self.keys == other.keys
-    }
-}
-
-impl Rows for RowTexts {
-    fn count(&self) -> usize {
-        self.rows.len()
-    }
-
-    fn text(&self, row: usize) -> Cow<'_, str> {
-        self.scan_text(row)
-    }
-}
-
-impl ItemTexts for RowTexts {
-    fn count(&self) -> usize {
-        self.rows.len()
-    }
-
-    fn text(&self, index: usize) -> Cow<'_, str> {
-        self.scan_text(index)
-    }
-
-    fn revision(&self) -> u64 {
-        self.revision
-    }
 }

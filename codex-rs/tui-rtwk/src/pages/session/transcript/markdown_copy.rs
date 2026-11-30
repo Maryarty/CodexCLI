@@ -15,53 +15,16 @@
 //! and no more, so the node is found by its text). A selection that runs over more than one
 //! message, or over a table, is left plain.
 
-use std::cell::RefCell;
 use std::ops::Range;
 use std::rc::Rc;
-use std::sync::Arc;
 
 use rtwk::gestures::SelectionAreaController;
 
 use super::markdown_text::Node;
-use crate::widgets::finder::Finder;
+pub use crate::widgets::transcript_ui::{Inline, Line, Marks};
 
 /// Bounds a retained inline stack independently of how deeply the source nests.
 const MAX_DEPTH: usize = 64;
-
-/// What a run of a node's text is wrapped in, outermost first (a fixed, deduplicated order gives
-/// each nested wrapper a distinct delimiter family).
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Inline {
-    /// One link around its formatted label, not a destination per style.
-    Link(Arc<str>),
-    Delimiter(&'static str),
-    Code,
-    /// Balances a link whose label has no copied wrapper (a destination that is not the web's).
-    Ignored,
-}
-
-/// The semantic annotations of one node, in byte offsets of the node's text.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Line {
-    /// What the node's first line starts with where it is nested: the markers of the list items
-    /// it opens and the `> ` of the quotes around it, the spaces of the items it continues.
-    pub prefix: String,
-    /// What each later line of the node starts with.
-    pub continuation: String,
-    /// The prefix with the marker of the item the node is in, for a selection that starts in the
-    /// item's later paragraph.
-    pub item_prefix: String,
-    /// A code block: copied as it is, fenced when selected with prose.
-    pub code: bool,
-    /// A table cell: no Markdown is written for it yet.
-    pub table: bool,
-    /// How many bytes of the node's start are the `#`s of a heading, copied as they are.
-    pub heading: usize,
-    /// The offsets of the line breaks that are hard breaks.
-    pub hard_breaks: Vec<usize>,
-    runs: Vec<(Range<usize>, Vec<Inline>)>,
-    literal: Vec<Range<usize>>,
-}
 
 impl Line {
     /// A code block.
@@ -530,30 +493,6 @@ pub fn web(destination: &str) -> bool {
 }
 
 // ------------------------------------------------------------------ the thread's marks --
-
-/// The Markdown bodies of the transcript's rows and the selection area that reads them: what the
-/// thread's copies ask of a selection that no mode made. Held with the thread's finder
-/// ([`of`]); the pane fills it while something is selected.
-#[derive(Clone, Default)]
-pub struct Marks(Rc<Shared>);
-
-#[derive(Default)]
-struct Shared {
-    /// The nodes of the Markdown body of each row, none for a row that has none.
-    rows: RefCell<Vec<Rc<[Node]>>>,
-    area: RefCell<Option<SelectionAreaController>>,
-}
-
-impl PartialEq for Marks {
-    fn eq(&self, other: &Marks) -> bool {
-        Rc::ptr_eq(&self.0, &other.0)
-    }
-}
-
-/// The marks of the thread whose finder this is (made on the first ask).
-pub fn of(finder: &Finder) -> Marks {
-    finder.held(Marks::default)
-}
 
 impl Marks {
     /// The area the rows are selected in.

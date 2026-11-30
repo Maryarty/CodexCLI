@@ -35,10 +35,6 @@ ratchet build_purity src/pages/session/cells/citation.rs 1
 ratchet build_purity src/pages/session/composer/alone.rs 3
 # handler: the scroll notification cancels a link press
 ratchet build_purity src/pages/session/transcript/selection.rs 1
-# handler: the key handler of the transcript sheet keeps the focus it gives back
-ratchet build_purity src/pages/session/transcript/sheet.rs 1
-# memo: the pane's row-text, layout and search caches, the rows the sheet reads, the bookmark's pane id
-ratchet build_purity src/pages/session/transcript_pane.rs 17
 # layout: the marked row, set in the sign-in form's builder
 ratchet build_purity src/pages/startup/onboarding/signin/provider/bedrock.rs 1
 # layout: "more below" follows the search in a ListenableBuilder; handler: the scroll notification

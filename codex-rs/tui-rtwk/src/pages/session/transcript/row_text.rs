@@ -1,6 +1,5 @@
 //! Shared row text for the search model and the visible selection model.
 
-use std::borrow::Cow;
 use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::{Rc, Weak};
@@ -15,18 +14,11 @@ use super::turn_details::{Kind, Row};
 use crate::pages::session::cells::text::Part;
 use crate::widgets::measure::Measure;
 use crate::widgets::thread_ui::Disclosed;
+pub(super) use crate::widgets::transcript_ui::RowText;
 
 // Whole-output search may materialize a large row but must not keep it in this cache across frames.
 const ROW_TEXT_LIMIT: usize = 64 * 1024;
 const RETAINED_TEXT_LIMIT: usize = 8 * 1024 * 1024;
-
-/// The row's visible text, with ranges that can be masked for Find.
-#[derive(PartialEq, Eq)]
-pub(super) struct RowText {
-    pub(super) text: String,
-    pub(super) gutters: Vec<bool>,
-    hidden: Vec<Range<usize>>,
-}
 
 impl RowText {
     fn from_parts(parts: Vec<Part>) -> Self {
@@ -54,22 +46,6 @@ impl RowText {
         self.text.capacity()
             + self.gutters.capacity()
             + self.hidden.capacity() * std::mem::size_of::<Range<usize>>()
-    }
-
-    /// Search cannot match a gutter. Keep its byte offsets without storing a second row.
-    pub(super) fn without_gutters(&self) -> Cow<'_, str> {
-        if self.hidden.is_empty() {
-            return Cow::Borrowed(&self.text);
-        }
-        let mut masked = String::with_capacity(self.text.len());
-        let mut written = 0;
-        for range in &self.hidden {
-            masked.push_str(&self.text[written..range.start]);
-            masked.extend(std::iter::repeat_n('\0', range.len()));
-            written = range.end;
-        }
-        masked.push_str(&self.text[written..]);
-        Cow::Owned(masked)
     }
 }
 

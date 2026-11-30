@@ -2,7 +2,6 @@
 //! field: browsing the prompts, the selection's keys, the `change_host` chord, the banner's
 //! numbers, `?` and `←`) and the bindings the page's focus and its footer's hints carry.
 
-use std::cell::Cell;
 use std::rc::Rc;
 
 use rtwk::binding::{AppBinding, InputListener};
@@ -27,35 +26,30 @@ use crate::keymap::press::PaneActivationGuard;
 use crate::keymap::{chords_of, holds_ctrl_or_alt, pressed_fixed, unmodified};
 use crate::pages::session::composer::editing::completes_editor_chord;
 use crate::pages::session::composer::vim;
+use crate::pages::session::key_actions::KeyAction;
+use crate::pages::session::key_actions::voice_mute::VoiceMute;
 use crate::pages::session::keys;
 use crate::pages::session::live::browse::{self, Browse};
 use crate::pages::session::live::provider_error;
-use crate::pages::session::transcript::activity_focus::{self, Step as ActivityStep};
-use crate::pages::session::transcript::copy::{self as copying, Step as CopyStep};
-use crate::pages::session::transcript::select::{self as caret, Step};
+use crate::pages::session::transcript::activity_focus::Step as ActivityStep;
+use crate::pages::session::transcript::copy::Step as CopyStep;
+use crate::pages::session::transcript::select::Step;
 use crate::pages::session::transcript::selection::Key as SelectionKey;
 use crate::pages::session::transcript::{self, find};
 use crate::sheets::select::hud::Step as PresetStep;
-use crate::widgets::finder::{Finder, Mode as FindMode};
+use crate::widgets::finder::Mode as FindMode;
 use crate::widgets::thread_ui::{Input, ThreadUi};
 
 use super::frame::Frame;
 use super::{ChatMsg, ChatState, Presentation};
-
-#[derive(Clone, Default)]
-struct VoiceKeys(Rc<Cell<bool>>);
-
-fn voice_keys(state: &ChatState) -> Rc<Cell<bool>> {
-    state.find.borrow().held(VoiceKeys::default).0
-}
 
 pub(super) fn may_close_transcript(ui: &ThreadUi) -> bool {
     ui.modes.detailed()
         && !ui.modes.browsing()
         && ui.input() == Input::Plain
         && !ui.selection.held()
-        && !caret::of(&ui.find).extending()
-        && !activity_focus::of(&ui.find).focused()
+        && !ui.select.extending()
+        && !ui.activity.focused()
 }
 
 /// `?` (the shortcut overlay, `footer_shortcuts_default`) and `←` (the agents page,
@@ -63,14 +57,10 @@ pub(super) fn may_close_transcript(ui: &ThreadUi) -> bool {
 /// the field.
 pub(super) fn install(state: &mut ChatState, workspace: bool, cx: &mut Cx<'_, ChatState>) {
     let send = cx.local_sender();
-    let composer = state.composer.clone();
-    let draft = state.draft.clone();
-    let modes = state.modes.clone();
-    let selection = state.selection.clone();
+    let thread_ui = state.ui.clone();
     let mouse = MouseTracker::of(cx);
-    let finder = state.find.clone();
     let control = state.control.clone();
-    let voice_controls = voice_keys(state);
+    let voice_controls = state.voice_controls.clone();
     let clock = AppBinding::maybe_of(cx).map(|binding| binding.clock());
     let (banner, blocked) = (state.banner.clone(), state.banner_blocked.clone());
     let keymap = state.keymap.clone();
@@ -94,13 +84,15 @@ pub(super) fn install(state: &mut ChatState, workspace: bool, cx: &mut Cx<'_, Ch
         }
         // a match being read (Find accepted): `Ctrl+P`, `Ctrl+N`, Enter (swallowed), Esc and
         // `Ctrl+C` are Find's (`handle_search_key`), whatever the composer holds
-        let finder = finder.borrow().clone();
-        let activity = activity_focus::of(&finder);
+        let ui = thread_ui.borrow().clone();
+        let (finder, activity, copier, caret) = (&ui.find, &ui.activity, &ui.copy, &ui.select);
+        let (composer, draft, modes, selection) =
+            (&ui.composer, &ui.draft, &ui.modes, &ui.selection);
         // a fold or a cell of the transcript in focus (F4): the keys of a list, any other key lets
         // go of it and goes on to the field (`handle_disclosure_key`). They come before Find's
         // while a match is read, and not while its query is edited.
         if finder.mode() != FindMode::Editing
-            && !modes.borrow().detailed()
+            && !modes.detailed()
             && let Some(step) = activity.key(&keymap.borrow(), &key)
         {
             return match step {
@@ -108,7 +100,7 @@ pub(super) fn install(state: &mut ChatState, workspace: bool, cx: &mut Cx<'_, Ch
                 ActivityStep::Left => KeyEventResult::Ignored,
             };
         }
-        if let Some(step) = find_selection_key(&finder, &key) {
+        if let Some(step) = find_selection_key(&ui, &key) {
             send(ChatMsg::Selection(step));
             return KeyEventResult::Handled;
         }
@@ -120,7 +112,6 @@ pub(super) fn install(state: &mut ChatState, workspace: bool, cx: &mut Cx<'_, Ch
         }
         // copy mode (`/copy`): its keys are the only ones there are, whatever the composer holds
         // (`handle_copy_mode_key`: a key that is none of its own does nothing)
-        let copier = copying::mode_of(&finder);
         if copier.active()
             && !finder.active()
             && let Some(step) = copier.key(&key)
@@ -132,14 +123,14 @@ pub(super) fn install(state: &mut ChatState, workspace: bool, cx: &mut Cx<'_, Ch
                     // own source where it has one (`copying` keeps it for that copy)
                     copier.copying();
                     send(ChatMsg::Selection(SelectionKey::CopyAndFollow));
-                    modes.borrow().hold(Input::Plain);
+                    modes.hold(Input::Plain);
                 }
                 CopyStep::Exit => {
-                    copier.end(&selection.borrow());
+                    copier.end(selection);
                     if let Some(follow) = copier.reader() {
                         follow.jump_to_latest();
                     }
-                    modes.borrow().hold(Input::Plain);
+                    modes.hold(Input::Plain);
                 }
                 CopyStep::Page(pages) => send(ChatMsg::Page(pages)),
             }
@@ -147,19 +138,18 @@ pub(super) fn install(state: &mut ChatState, workspace: bool, cx: &mut Cx<'_, Ch
         }
         // select mode: the caret's keys come before the field's, while Find is not asking
         // (`handle_select_mode_key`); a key of the mode ends here, one that is not goes on
-        let caret = caret::of(&finder);
         if caret.take(
             &keymap.borrow(),
             &key,
-            &selection.borrow(),
-            &finder,
+            selection,
+            finder,
             &|step| match step {
                 Step::Copy => send(ChatMsg::Selection(SelectionKey::Copy)),
                 Step::CopyAndFollow => {
                     send(ChatMsg::Selection(SelectionKey::CopyAndFollow));
-                    modes.borrow().hold(Input::Plain);
+                    modes.hold(Input::Plain);
                 }
-                Step::Exit => modes.borrow().hold(Input::Plain),
+                Step::Exit => modes.hold(Input::Plain),
                 Step::Moved | Step::Find => {}
             },
         ) {
@@ -169,9 +159,9 @@ pub(super) fn install(state: &mut ChatState, workspace: bool, cx: &mut Cx<'_, Ch
         // and goes on to the field
         // (a chord of `open_transcript` shows the details with browsing going on: its keys are
         // the leader chords' below)
-        if modes.borrow().browsing() {
+        if modes.browsing() {
             let opens = chords_of(&keymap.borrow(), GLOBAL_OPEN_TRANSCRIPT);
-            let chord = draft.borrow().chord_is_leader()
+            let chord = draft.chord_is_leader()
                 || opens.iter().any(|(prefix, _)| prefix.accepts_press(&key));
             if !chord {
                 match browse::key(&keymap.borrow(), &key) {
@@ -184,22 +174,22 @@ pub(super) fn install(state: &mut ChatState, workspace: bool, cx: &mut Cx<'_, Ch
             }
         }
         // The mouse range owns arrows as well as its copy and clear keys while it is held.
-        if !finder.active() && caret.extend(&key, &selection.borrow()) {
+        if !finder.active() && caret.extend(&key, selection) {
             return KeyEventResult::Handled;
         }
         if !caret.active()
-            && (selection.borrow().held() || caret.extending())
+            && (selection.held() || caret.extending())
             && let Some(step) = transcript::selection::key(&key)
         {
             send(ChatMsg::Selection(step));
             return KeyEventResult::Handled;
         }
         if let Some(mouse) = &mouse
-            && selection.borrow().owns_pointer_point(mouse.presses())
+            && selection.owns_pointer_point(mouse.presses())
         {
             let step = transcript::selection::key(&key);
             if step != Some(SelectionKey::CopyAndFollow) {
-                selection.borrow().clear_pointer_point();
+                selection.clear_pointer_point();
             }
             if matches!(
                 step,
@@ -210,17 +200,14 @@ pub(super) fn install(state: &mut ChatState, workspace: bool, cx: &mut Cx<'_, Ch
         }
         // A detailed reader's close belongs to it before ordinary chat shortcuts. Plain Esc
         // still goes through the editor and the page's Escape ladder.
-        let may_close = {
-            let modes = modes.borrow();
-            modes.detailed()
-                && !modes.browsing()
-                && !finder.active()
-                && !copier.active()
-                && !caret.active()
-                && !caret.extending()
-                && !selection.borrow().held()
-                && !activity.focused()
-        };
+        let may_close = modes.detailed()
+            && !modes.browsing()
+            && !finder.active()
+            && !copier.active()
+            && !caret.active()
+            && !caret.extending()
+            && !selection.held()
+            && !activity.focused();
         let close_action = ChatMsg::Action(keys::Action::CloseTranscript);
         if may_close
             && !pressed_fixed(fixed::ESCAPE, &key)
@@ -263,7 +250,7 @@ pub(super) fn install(state: &mut ChatState, workspace: bool, cx: &mut Cx<'_, Ch
                 } else {
                     Vec::new()
                 },
-                if modes.borrow().browsing() {
+                if modes.browsing() {
                     chords_of(&keymap, GLOBAL_OPEN_TRANSCRIPT)
                 } else {
                     Vec::new()
@@ -276,7 +263,7 @@ pub(super) fn install(state: &mut ChatState, workspace: bool, cx: &mut Cx<'_, Ch
         // cancels, a completion of an editor chord of that prefix is the field's, any other key
         // is an ordinary one.
         let now = clock.as_ref().map(|clock| clock.now()).unwrap_or_default();
-        let draft_now = draft.borrow().clone();
+        let draft_now = draft.clone();
         let held = if draft_now.chord_is_leader() {
             draft_now.chord().map(|(first, _)| first)
         } else {
@@ -376,7 +363,7 @@ pub(super) fn install(state: &mut ChatState, workspace: bool, cx: &mut Cx<'_, Ch
             draft_now.set_leader_chord(Some((key, now)));
             return KeyEventResult::Handled;
         }
-        if let Some(pages) = transcript::follow::pager_key(&key, &composer.borrow()) {
+        if let Some(pages) = transcript::follow::pager_key(&key, composer) {
             send(ChatMsg::Page(pages));
             return KeyEventResult::Handled;
         }
@@ -386,15 +373,15 @@ pub(super) fn install(state: &mut ChatState, workspace: bool, cx: &mut Cx<'_, Ch
             send(jump);
             return KeyEventResult::Handled;
         }
-        if !finder.active() && !caret.active() && (selection.borrow().held() || caret.extending()) {
+        if !finder.active() && !caret.active() && (selection.held() || caret.extending()) {
             caret.end_extension();
-            selection.borrow().controller().clear();
+            selection.controller().clear();
         }
         // The banner's numbers and Esc: only on an empty composer, off a
         // paste, with no turn running and no modifier
         // (`handle_inline_banner_key`; a popup needs text in the field).
-        if composer.borrow().text().is_empty()
-            && !draft.borrow().in_burst()
+        if composer.text().is_empty()
+            && !draft.in_burst()
             && unmodified(&key)
             && let Some(shown) = banner.keys.get().backend
             && !blocked.get().running
@@ -417,7 +404,7 @@ pub(super) fn install(state: &mut ChatState, workspace: bool, cx: &mut Cx<'_, Ch
         // the edit-queued key goes to the questions or the queue before the field's own keys
         // (`handle_question_key`, the queue's pop)
         if blocked.get().edit
-            && !draft.borrow().in_burst()
+            && !draft.in_burst()
             && crate::keymap::pressed(
                 &keymap.borrow(),
                 codex_tui_core::keymap::actions::CHAT_EDIT_QUEUED_MESSAGE,
@@ -429,8 +416,8 @@ pub(super) fn install(state: &mut ChatState, workspace: bool, cx: &mut Cx<'_, Ch
         }
         // Ctrl+D on an empty composer quits (`on_ctrl_d`); the field would take it for
         // delete-forward, which is nothing here
-        if composer.borrow().text().is_empty()
-            && !draft.borrow().in_burst()
+        if composer.text().is_empty()
+            && !draft.in_burst()
             && pressed_fixed(fixed::QUIT_ON_EMPTY, &key)
         {
             send(ChatMsg::CtrlD);
@@ -438,14 +425,11 @@ pub(super) fn install(state: &mut ChatState, workspace: bool, cx: &mut Cx<'_, Ch
         }
         // keys held as a paste are the paste's, not the shortcuts'
         // (`is_in_paste_burst`)
-        if !composer.borrow().text().is_empty()
-            || draft.borrow().in_burst()
-            || holds_ctrl_or_alt(&key)
-        {
+        if !composer.text().is_empty() || draft.in_burst() || holds_ctrl_or_alt(&key) {
             return KeyEventResult::Ignored;
         }
         // Normal mode's search keys come first (`wants_vim_search_key`: `?` searches backward)
-        if vim::wants_search_key(&draft.borrow(), &keymap.borrow(), &key) {
+        if vim::wants_search_key(draft, &keymap.borrow(), &key) {
             return KeyEventResult::Ignored;
         }
         if pressed_fixed(fixed::OPEN_SHORTCUTS, &key) {
@@ -454,7 +438,7 @@ pub(super) fn install(state: &mut ChatState, workspace: bool, cx: &mut Cx<'_, Ch
             // the plain Left only (`key_hint::plain(KeyCode::Left)`): Shift+Left is the edit-queued
             // key when it is bound, and nothing when it is not
             && unmodified(&key)
-            && vim::agents_key_available(&draft.borrow(), &keymap.borrow())
+            && vim::agents_key_available(draft, &keymap.borrow())
             && !crate::keymap::pressed(
                 &keymap.borrow(),
                 codex_tui_core::keymap::actions::CHAT_EDIT_QUEUED_MESSAGE,
@@ -469,8 +453,8 @@ pub(super) fn install(state: &mut ChatState, workspace: bool, cx: &mut Cx<'_, Ch
     })));
 }
 
-fn find_selection_key(finder: &Finder, key: &KeyPress) -> Option<SelectionKey> {
-    if finder.paused() && !caret::of(finder).active() {
+fn find_selection_key(ui: &ThreadUi, key: &KeyPress) -> Option<SelectionKey> {
+    if ui.find.paused() && !ui.select.active() {
         transcript::selection::key(key)
     } else {
         None
@@ -503,16 +487,16 @@ pub(super) fn focus(
     page: Stack,
 ) -> AnyWidget {
     let (thread, keymap) = (&frame.thread, &frame.keymap);
-    let finder = state.find.clone();
+    let thread_ui = state.ui.clone();
     let find_keymap = keymap.clone();
     let send = cx.local_sender();
     // The Find field is a sibling of the composer. Its selection keys reach this common ancestor.
     let mut focus = Focus::new(page).on_key_event(move |_, key| {
-        let finder = finder.borrow();
-        if let Some(step) = find_selection_key(&finder, &key) {
+        let ui = thread_ui.borrow();
+        if let Some(step) = find_selection_key(&ui, &key) {
             send(ChatMsg::Selection(step));
             KeyEventResult::Handled
-        } else if finder.mode() == FindMode::Editing
+        } else if ui.find.mode() == FindMode::Editing
             && crate::keymap::pressed(&find_keymap, PAGER_CLOSE_TRANSCRIPT, &key)
         {
             // The query has first use of the key, including an editor binding or typed text.
@@ -579,11 +563,8 @@ pub(super) fn focus(
             focus = focus.bind(key, cx.send(msg));
         }
     }
-    let voice_controls =
-        rtwk::provider::select::<codex_tui_core::screens::ScreenStates, bool, _>(cx, |screens| {
-            screens.voice.has_control_owner()
-        });
-    voice_keys(state).set(voice_controls);
+    let voice_controls = VoiceMute::enabled(cx);
+    state.voice_controls.set(voice_controls);
     for (action, key) in keys::presses(keymap) {
         if presentation != Presentation::Solo && super::super::side_pane::claims_key(keymap, &key) {
             continue;
@@ -636,7 +617,7 @@ pub(super) fn focus(
             && ui.input() == Input::Plain
             && !ui.modes.browsing()
             && !ui.selection.held()
-            && !activity_focus::of(&ui.find).focused()
+            && !ui.activity.focused()
             && !menu.get()
             && ui.composer.text().is_empty()
             && !ui.draft.shell()

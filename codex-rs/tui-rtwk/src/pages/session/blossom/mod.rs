@@ -28,9 +28,9 @@ use self::sequence::{
 const FRAME_MS: u64 = 50;
 const SETTLED_PHASE: f64 = 0.5;
 
-pub(super) use self::policy::startup_only;
+pub(in crate::pages::session) use self::policy::startup_only;
 
-pub(super) fn welcome() -> AnyWidget {
+pub(in crate::pages::session) fn welcome() -> AnyWidget {
     LayoutBuilder::new(|_, constraints| {
         let width = (constraints.max_width - 4).clamp(0, i32::from(MAX_COLUMNS));
         let height = width * 21 / i32::from(MAX_COLUMNS);

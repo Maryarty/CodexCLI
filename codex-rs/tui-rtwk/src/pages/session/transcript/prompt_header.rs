@@ -17,13 +17,14 @@ use rtwk::{AnyWidget, Cx, Eid, GlobalKey, Key, Rebuild, State, StatefulWidget, i
 use rtwk_render::objects::list::ListParentData;
 use rtwk_render::objects::stack::StackFit;
 
-use super::{
-    Finder, ListRows, Modes, Row, TextSelection, activity_focus, copying, select, with_render_list,
-};
+use super::turn_details::Row;
+use super::view::{ListRows, with_render_list};
 use crate::app::theme::Tokens;
 use crate::pages::session::cells::user;
 use crate::pages::session::strings;
-use crate::widgets::thread_ui::{Follow, Input};
+use crate::widgets::finder::Finder;
+use crate::widgets::thread_ui::{Follow, Input, Modes, TextSelection};
+use crate::widgets::transcript_ui::{Activity, CopyMode, Select};
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub(super) struct Target {
@@ -47,31 +48,32 @@ pub(super) struct Held {
     pub selection: TextSelection,
     pub find: Finder,
     pub modes: Modes,
+    pub select: Select,
+    pub copy: CopyMode,
+    pub activity: Activity,
 }
 
 impl Held {
     /// Lets go of all of it, and tells whether anything was held: the list then builds again
     /// before the jump (the live rows in place of a retained revision, Find's footer gone).
     fn release(&self) -> bool {
-        let (copier, caret) = (copying::mode_of(&self.find), select::of(&self.find));
-        let activity = activity_focus::of(&self.find);
         let held = self.find.active()
             || self.selection.held()
-            || copier.active()
-            || caret.extending()
-            || activity.focused();
+            || self.copy.active()
+            || self.select.extending()
+            || self.activity.focused();
         // Find closes where the reader is: the jump below is the only move, no way back
         // (`cancel_search` restores a position that `jump_to_entry` replaces at once).
         self.find.accepted();
-        if copier.active() {
-            copier.leave();
+        if self.copy.active() {
+            self.copy.leave();
             self.modes.hold(Input::Plain);
         }
-        caret.end_extension();
-        if !caret.active() {
+        self.select.end_extension();
+        if !self.select.active() {
             self.selection.controller().clear();
         }
-        activity.leave();
+        self.activity.leave();
         held
     }
 }
@@ -148,9 +150,7 @@ impl ReaderState {
         };
         w.follow.cancel_beginning();
         w.follow.scroll().jump_to_index(w.rows.list_index(logical));
-        if w.rows.reverse
-            && let Some(binding) = AppBinding::maybe_of(cx)
-        {
+        if let Some(binding) = AppBinding::maybe_of(cx) {
             let (target, moves) = (target.clone(), w.follow.moves());
             binding.add_post_frame_callback(
                 cx.map(move |_: Duration| Msg::Align(target.clone(), moves)),
@@ -388,7 +388,7 @@ fn visible_prompt(
                 .rev()
                 .find_map(|&index| prompt_at(index))
         };
-        if reserved && rows.reverse {
+        if reserved {
             preceding(first(-1)?)?;
         }
         let (key, prompt) = preceding(first(0)?)?;

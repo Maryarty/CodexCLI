@@ -9,7 +9,6 @@
 //! Flutter: an `ExpansionTile` per run, the expanded set held by the list's state
 //! (`ExpansionTileController`) and keyed by item, so a group that grows keeps its state.
 
-use std::collections::HashSet;
 use std::ops::Range;
 use std::path::Path;
 
@@ -24,6 +23,8 @@ use rtwk::{AnyWidget, Cx, LayoutBuilder, Rebuild, State, StatefulWidget, impl_wi
 use codex_tui_core::threads::{
     ExplorationAction, Item, ItemKey, MessagePhase, ToolKind, ToolStatus, Transcript, WebActivity,
 };
+
+pub use crate::widgets::transcript_ui::Unfolded;
 
 use super::super::cells::exec::command_text;
 use super::super::cells::strings::Strings as Cells;
@@ -74,30 +75,6 @@ struct Entry {
 #[derive(Clone, Debug, Default)]
 pub struct Plan {
     entries: Vec<Entry>,
-}
-
-/// Which folds the reader opened: a fold is open when any of its keys is in the set (a group of
-/// calls that gains a call stays open).
-#[derive(Clone, Debug, Default)]
-pub struct Unfolded {
-    keys: HashSet<ItemKey>,
-}
-
-impl Unfolded {
-    pub fn is_open(&self, ids: &[ItemKey]) -> bool {
-        ids.iter().any(|id| self.keys.contains(id))
-    }
-
-    /// Opens a closed fold, closes an open one.
-    pub fn toggle(&mut self, ids: &[ItemKey]) {
-        if self.is_open(ids) {
-            for id in ids {
-                self.keys.remove(id);
-            }
-        } else {
-            self.keys.extend(ids.iter().cloned());
-        }
-    }
 }
 
 /// How a row of the list is drawn.

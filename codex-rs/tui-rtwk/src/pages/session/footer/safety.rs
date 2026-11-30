@@ -1,7 +1,7 @@
 //! Session-owned menus for a live safety check and a stopped conversation.
 
 use std::borrow::Cow;
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::rc::Rc;
 
 use rtwk::binding::AppBinding;
@@ -26,6 +26,7 @@ use codex_tui_core::threads::safety::{Domain, Offer, RetryOffer, Review, ReviewI
 use crate::app::{theme::Tokens, view::Hs};
 use crate::pages::session::{open::open, transcript::pager};
 use crate::widgets::options::{OptionStyles, Options, RichRow};
+use crate::widgets::transcript_ui::DismissedRefusal;
 
 use super::{Chat, ChatState};
 
@@ -156,7 +157,7 @@ pub(super) fn slot(
 ) -> AnyWidget {
     // The first thread inherits the provisional composer's controllers.
     let key = Key::object(&w.ui);
-    let dismissed_refusal = w.ui.held(DismissedRefusal::default);
+    let dismissed_refusal = w.ui.refusal.clone();
     let w = w.clone();
     let on_stop = cx.callback(move |state, ()| {
         w.ui.draft.discard(&w.ui.composer);
@@ -178,16 +179,6 @@ struct Slot {
     on_stop: Handler<()>,
     composer_focus: FocusNode,
     dismissed_refusal: DismissedRefusal,
-}
-
-/// A dismissal travels with the thread's UI when the chat page is remounted.
-#[derive(Clone, Default)]
-struct DismissedRefusal(Rc<RefCell<Option<TurnId>>>);
-
-impl PartialEq for DismissedRefusal {
-    fn eq(&self, other: &Self) -> bool {
-        Rc::ptr_eq(&self.0, &other.0)
-    }
 }
 
 #[derive(Default)]

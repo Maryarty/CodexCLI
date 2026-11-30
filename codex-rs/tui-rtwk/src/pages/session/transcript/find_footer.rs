@@ -22,18 +22,18 @@ use rtwk::style::{Span, Style};
 use rtwk::text::{Text, TextOverflow, TextWrap, segmenter_of};
 use rtwk::{AnyWidget, Cx, LayoutBuilder, Rebuild, State, StatefulWidget, impl_widget};
 
-use super::activity_focus::{self, Activity};
+use super::activity_focus::Activity;
 use super::copy;
 use super::find::{self, Finder, Mode};
 use super::follow;
 use super::history;
-use super::select;
+use super::select::{self, Select};
 use super::selection;
 use super::strings::{self, Strings};
 use crate::app::theme::Tokens;
 use crate::pages::session::composer::editing::edit_query;
 pub use crate::widgets::finder::{Progress, Status};
-use crate::widgets::thread_ui::TextSelection;
+use crate::widgets::thread_ui::ThreadUi;
 use codex_tui_core::threads::{HistoryState, ThreadModel};
 
 /// The spellings of the status row, the widest first (`status_line`).
@@ -147,21 +147,39 @@ pub fn navigation_spans(table: &Strings, line: &str, key: &Style, dim: &Style) -
     spans
 }
 
-/// The status row: the first spelling that fits the width, clipped, empty when none does.
-pub fn status_row(table: &'static Strings, status: Status, key: Style, dim: Style) -> AnyWidget {
+/// A row that takes, as it is laid out, the first of `spellings` that fits its width, clipped:
+/// the last one when none does and `last_resort`, empty otherwise. `spellings` is given what
+/// fits, for the ones that shorten themselves.
+fn fitted(
+    last_resort: bool,
+    spellings: impl Fn(&dyn Fn(&[Span]) -> bool) -> Vec<Vec<Span>> + 'static,
+) -> AnyWidget {
     LayoutBuilder::new(move |cx, constraints| {
         let segmenter = segmenter_of(cx);
-        let line = candidates(table, &status)
-            .into_iter()
-            .find(|line| {
-                i32::try_from(segmenter.width(line)).unwrap_or(i32::MAX) <= constraints.max_width
-            })
-            .unwrap_or_default();
-        Text::rich_line(navigation_spans(table, &line, &key, &dim))
+        let fits = |spans: &[Span]| {
+            let cells: usize = spans.iter().map(|span| segmenter.width(&span.text)).sum();
+            i32::try_from(cells).unwrap_or(i32::MAX) <= constraints.max_width
+        };
+        let mut all = spellings(&fits);
+        let chosen = all
+            .iter()
+            .position(|spans| fits(spans))
+            .or(last_resort.then(|| all.len().checked_sub(1)).flatten());
+        Text::rich_line(chosen.map(|at| all.swap_remove(at)).unwrap_or_default())
             .overflow(TextOverflow::Clip)
             .into()
     })
     .into()
+}
+
+/// The status row: the first spelling that fits the width, empty when none does.
+pub fn status_row(table: &'static Strings, status: Status, key: Style, dim: Style) -> AnyWidget {
+    fitted(false, move |_| {
+        candidates(table, &status)
+            .iter()
+            .map(|line| navigation_spans(table, line, &key, &dim))
+            .collect()
+    })
 }
 
 /// The status row of a reader who has accepted a match while the history loads or failed: the
@@ -178,29 +196,19 @@ fn pending_row(
         dim: dim.clone(),
         key: key.clone(),
     };
-    LayoutBuilder::new(move |cx, constraints| {
-        let segmenter = segmenter_of(cx);
+    fitted(false, move |fits| {
         let navigation = vec![
             Span::styled(table.key_esc, key.clone()),
             Span::styled(table.latest_action, dim.clone()),
         ];
-        let fits = |spans: &[Span]| {
-            let cells: usize = spans.iter().map(|span| segmenter.width(&span.text)).sum();
-            i32::try_from(cells).unwrap_or(i32::MAX) <= constraints.max_width
-        };
         let say = history::Say {
             history: state,
             news: false,
             navigation: &navigation,
             selected: false,
         };
-        let chosen = history::candidates(table, &look, &say, &fits)
-            .into_iter()
-            .find(|spans| fits(spans))
-            .unwrap_or_default();
-        Text::rich_line(chosen).overflow(TextOverflow::Clip).into()
+        history::candidates(table, &look, &say, fits)
     })
-    .into()
 }
 
 /// The query row: the dim label and the editor after it, which takes the rest.
@@ -220,13 +228,8 @@ pub fn query_row(table: &'static Strings, label: Style, editor: AnyWidget) -> An
 /// row, two cells in, in the place of `normal`, the footer the page would draw; while select mode
 /// is on and Find is not, its hint row (`select_hints`) (Flutter: a `ListenableBuilder` on the
 /// finder and on the select mode). One call from the page's footer slot.
-pub fn slot<S: 'static>(
-    cx: &mut Cx<'_, S>,
-    finder: &Finder,
-    selection: &TextSelection,
-    normal: AnyWidget,
-) -> AnyWidget {
-    slot_in(cx, finder, selection, normal, COMPOSER_MARGIN)
+pub fn slot<S: 'static>(cx: &mut Cx<'_, S>, ui: &ThreadUi, normal: AnyWidget) -> AnyWidget {
+    slot_in(cx, ui, normal, COMPOSER_MARGIN)
 }
 
 /// The cells the composer's footer rows start in from the left.
@@ -237,28 +240,21 @@ const COMPOSER_MARGIN: i32 = 2;
 /// status row's `x`).
 pub fn slot_in<S: 'static>(
     cx: &mut Cx<'_, S>,
-    finder: &Finder,
-    selection: &TextSelection,
+    ui: &ThreadUi,
     normal: AnyWidget,
     margin: i32,
 ) -> AnyWidget {
     let table = strings::of(cx);
     let tokens = Tokens::of(cx);
     let (dim, bold) = (history::plain_dim(), tokens.bold());
-    let finder = finder.clone();
+    let finder = ui.find.clone();
+    let caret = ui.select.clone();
     let keymap = crate::keymap::keymap(cx);
-    let normal = select_hints(
-        table,
-        &select::of(&finder),
-        normal,
-        bold.clone(),
-        dim.clone(),
-        margin,
-    );
+    let normal = select_hints(table, &caret, normal, bold.clone(), dim.clone(), margin);
     let normal = copy_footer(
         table,
-        &copy::mode_of(&finder),
-        &select::of(&finder),
+        &ui.copy,
+        &caret,
         normal,
         bold.clone(),
         dim.clone(),
@@ -269,10 +265,10 @@ pub fn slot_in<S: 'static>(
     // (`footer`: `pending` keeps a read result from the `Find · …` row)
     let state = select_state::<ThreadModel, _, _>(cx, ThreadModel::history_state);
     let accent = tokens.accent();
-    let activity = activity_focus::of(&finder);
+    let activity = ui.activity.clone();
     let listenable = <dyn Listenable>::merge([
         Some(finder.listenable() as Rc<dyn Listenable>),
-        Some(selection.listenable()),
+        Some(ui.selection.listenable()),
     ]);
     let shown: AnyWidget = ListenableBuilder::new(Rc::new(listenable), move |_, _| {
         let (dim, bold) = (shown_dim.clone(), shown_key.clone());
@@ -286,7 +282,7 @@ pub fn slot_in<S: 'static>(
         if mode == Mode::Editing {
             rows = rows.child(row(
                 margin,
-                QueryField::new(&finder, table, dim.clone()).into(),
+                QueryField::new(&finder, &caret, table, dim.clone()).into(),
             ));
         }
         if finder.paused() {
@@ -325,16 +321,17 @@ pub fn slot_in<S: 'static>(
 /// alone has no bottom pane, and its `begin_search`, `paste_search` and keys still edit the
 /// query): the field of the footer, mounted while the query is edited and given no row, so it
 /// holds the focus and takes the typing, the paste and the keys of Find without drawing.
-pub fn unseen_query<S: 'static>(cx: &mut Cx<'_, S>, finder: &Finder) -> AnyWidget {
+pub fn unseen_query<S: 'static>(cx: &mut Cx<'_, S>, ui: &ThreadUi) -> AnyWidget {
     let table = strings::of(cx);
     let dim = history::plain_dim();
-    let finder = finder.clone();
+    let finder = ui.find.clone();
+    let caret = ui.select.clone();
     ListenableBuilder::new(finder.listenable(), move |_, _| {
         if finder.mode() == Mode::Editing {
             SizedBox::new(
                 None,
                 Some(0),
-                Some(QueryField::new(&finder, table, dim.clone()).into()),
+                Some(QueryField::new(&finder, &caret, table, dim.clone()).into()),
             )
             .into()
         } else {
@@ -364,34 +361,22 @@ fn activity_hints(
         let (key, dim) = (key.clone(), dim.clone());
         row(
             margin,
-            LayoutBuilder::new(move |cx, constraints| {
-                let segmenter = segmenter_of(cx);
-                let spans = |from: usize| {
-                    let mut spans = Vec::new();
-                    for (index, (name, label)) in hints[from..].iter().enumerate() {
-                        if index > 0 {
-                            spans.push(Span::styled(table.hint_joiner, dim.clone()));
+            fitted(true, move |_| {
+                (0..hints.len())
+                    .map(|from| {
+                        let mut spans = Vec::new();
+                        for (index, (name, label)) in hints[from..].iter().enumerate() {
+                            if index > 0 {
+                                spans.push(Span::styled(table.hint_joiner, dim.clone()));
+                            }
+                            spans.push(Span::styled(name.clone(), key.clone()));
+                            // the key, a space, what it does
+                            spans.push(Span::styled([" ", *label].concat(), dim.clone()));
                         }
-                        spans.push(Span::styled(name.clone(), key.clone()));
-                        // the key, a space, what it does
-                        let said = [" ", *label].concat();
-                        spans.push(Span::styled(said, dim.clone()));
-                    }
-                    spans
-                };
-                let width = |spans: &[Span]| -> i32 {
-                    spans
-                        .iter()
-                        .map(|span| i32::try_from(segmenter.width(&span.text)).unwrap_or(i32::MAX))
-                        .sum()
-                };
-                let fitting = (0..hints.len())
-                    .map(spans)
-                    .find(|spans| width(spans) <= constraints.max_width)
-                    .unwrap_or_else(|| spans(hints.len().saturating_sub(1)));
-                Text::rich_line(fitting).overflow(TextOverflow::Clip).into()
-            })
-            .into(),
+                        spans
+                    })
+                    .collect()
+            }),
         )
     })
     .into()
@@ -422,25 +407,15 @@ fn select_hints(
             .map(|spelling| spelling.replace("{copy}", "⌃c"))
             .collect();
         let (key, dim) = (key.clone(), dim.clone());
-        LayoutBuilder::new(move |cx, constraints| {
-            let segmenter = segmenter_of(cx);
-            let fits = |text: &&String| {
-                i32::try_from(segmenter.width(text)).unwrap_or(i32::MAX) <= constraints.max_width
-            };
-            let text = spellings
-                .iter()
-                .find(fits)
-                .or(spellings.last())
-                .cloned()
-                .unwrap_or_default();
-            row(
-                margin,
-                Text::rich_line(navigation_spans(table, &text, &key, &dim))
-                    .overflow(TextOverflow::Clip)
-                    .into(),
-            )
-        })
-        .into()
+        row(
+            margin,
+            fitted(true, move |_| {
+                spellings
+                    .iter()
+                    .map(|text| navigation_spans(table, text, &key, &dim))
+                    .collect()
+            }),
+        )
     })
     .into()
 }
@@ -464,36 +439,26 @@ fn copy_footer(
         let label = mode.label().unwrap_or(table.copy_whole);
         let title = table.copy_title.replace("{target}", label);
         let (key, dim) = (key.clone(), dim.clone());
-        LayoutBuilder::new(move |cx, constraints| {
-            let segmenter = segmenter_of(cx);
-            let fits = |text: &&&str| {
-                i32::try_from(segmenter.width(text)).unwrap_or(i32::MAX) <= constraints.max_width
-            };
-            let hints = table
-                .copy_hints
-                .iter()
-                .find(fits)
-                .or(table.copy_hints.last())
-                .copied()
-                .unwrap_or_default();
-            Column::new()
-                .main_axis_size(MainAxisSize::Min)
-                .cross_axis_alignment(CrossAxisAlignment::Stretch)
-                .child(row(
-                    margin,
-                    Text::rich_line(vec![Span::styled(title.clone(), key.clone())])
-                        .overflow(TextOverflow::Clip)
-                        .into(),
-                ))
-                .child(row(
-                    margin,
-                    Text::rich_line(navigation_spans(table, hints, &key, &dim))
-                        .overflow(TextOverflow::Clip)
-                        .into(),
-                ))
-                .into()
-        })
-        .into()
+        Column::new()
+            .main_axis_size(MainAxisSize::Min)
+            .cross_axis_alignment(CrossAxisAlignment::Stretch)
+            .child(row(
+                margin,
+                Text::rich_line(vec![Span::styled(title, key.clone())])
+                    .overflow(TextOverflow::Clip)
+                    .into(),
+            ))
+            .child(row(
+                margin,
+                fitted(true, move |_| {
+                    table
+                        .copy_hints
+                        .iter()
+                        .map(|hints| navigation_spans(table, hints, &key, &dim))
+                        .collect()
+                }),
+            ))
+            .into()
     })
     .into()
 }
@@ -512,14 +477,16 @@ fn row(margin: i32, child: AnyWidget) -> AnyWidget {
 #[derive(Clone)]
 struct QueryField {
     finder: Finder,
+    select: Select,
     table: &'static Strings,
     label: Style,
 }
 
 impl QueryField {
-    fn new(finder: &Finder, table: &'static Strings, label: Style) -> QueryField {
+    fn new(finder: &Finder, select: &Select, table: &'static Strings, label: Style) -> QueryField {
         QueryField {
             finder: finder.clone(),
+            select: select.clone(),
             table,
             label,
         }
@@ -528,7 +495,7 @@ impl QueryField {
 
 impl PartialEq for QueryField {
     fn eq(&self, other: &QueryField) -> bool {
-        self.finder == other.finder && self.label == other.label
+        self.finder == other.finder && self.select == other.select && self.label == other.label
     }
 }
 
@@ -601,7 +568,7 @@ impl State for QueryState {
                 }
             });
         let keys = finder.clone();
-        let caret = select::of(&finder);
+        let caret = w.select.clone();
         let keymap = crate::keymap::keymap(cx);
         let chord = self.chord.clone();
         let field = EditingKeys::new(
