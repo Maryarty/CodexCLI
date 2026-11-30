@@ -25,6 +25,7 @@ pub(super) mod inline_history;
 pub mod item_text;
 pub mod markdown_copy;
 pub mod markdown_text;
+pub mod mode_keys;
 pub mod prompt_header;
 pub(super) mod row_text;
 pub mod strings;

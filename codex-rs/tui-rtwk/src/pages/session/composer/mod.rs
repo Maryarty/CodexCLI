@@ -337,6 +337,8 @@ pub struct Composer {
     /// Draft-level keys (`DraftKeys`: `?`, `←`, `Ctrl+D`, banner digits/Esc, `EditQueued`,
     /// PageUp/Down, Ctrl+Home/End, Enter repeat), mounted in the session page.
     draft_keys: Option<draft_keys::DraftKeysConfig>,
+    /// The transcript's mode layers (`transcript::mode_keys`), mounted nearest the field.
+    mode_keys: Option<crate::pages::session::transcript::mode_keys::ModeKeysConfig>,
     /// Whether this composer sits inside a docked workspace (so editor-chord partitioning knows
     /// workspace leader prefixes).
     workspace: bool,
@@ -389,6 +391,7 @@ impl PartialEq for Composer {
             && self.passive == other.passive
             && self.off == other.off
             && self.draft_keys == other.draft_keys
+            && self.mode_keys == other.mode_keys
             && self.workspace == other.workspace
     }
 }
@@ -414,6 +417,7 @@ impl Composer {
             passive: false,
             off: None,
             draft_keys: None,
+            mode_keys: None,
             workspace: false,
         }
     }
@@ -438,6 +442,7 @@ impl Composer {
             passive: false,
             off: None,
             draft_keys: None,
+            mode_keys: None,
             workspace: false,
         }
     }
@@ -518,6 +523,16 @@ impl Composer {
     #[must_use]
     pub(crate) fn draft_keys(mut self, config: draft_keys::DraftKeysConfig) -> Composer {
         self.draft_keys = Some(config);
+        self
+    }
+
+    /// Mounts the transcript's mode layers nearest to `TextArea` (they come before the draft's keys).
+    #[must_use]
+    pub(crate) fn mode_keys(
+        mut self,
+        config: crate::pages::session::transcript::mode_keys::ModeKeysConfig,
+    ) -> Composer {
+        self.mode_keys = Some(config);
         self
     }
 
@@ -605,6 +620,8 @@ pub enum ComposerMsg {
     EditorChord(editing::Edit),
     /// A draft-level key action raised by `DraftKeys`.
     Draft(draft_keys::DraftAction),
+    /// A key of a transcript mode that needs the page.
+    Mode(crate::pages::session::transcript::mode_keys::ModeOut),
     /// A global editing shortcut also handled by the history query field.
     BeforeSearch(BeforeSearch),
     /// A key changed the Vim mode: the page's footer names it.
@@ -1032,6 +1049,11 @@ impl State for ComposerState {
                     cx.emit(&config.on_action, action);
                 }
             }
+            ComposerMsg::Mode(out) => {
+                if let Some(config) = &w.mode_keys {
+                    cx.emit(&config.on_out, out);
+                }
+            }
             ComposerMsg::Redraw => {
                 // a Vim `/` query may have opened: no mention popup meanwhile
                 let states = read::<ScreenStates, _>(cx);
@@ -1304,6 +1326,19 @@ impl State for ComposerState {
         let wrap_keys = |cx: &mut Cx<'_, Self>, child: AnyWidget| -> AnyWidget {
             // Order of `EditingKeys` is nearest-first: `DraftKeys` sits innermost so draft keys
             // run before Codex editing and the field, then Codex editing, then timed editor chords.
+            let child = match &w.mode_keys {
+                Some(config) => {
+                    let forward = tell_draft.clone();
+                    crate::pages::session::transcript::mode_keys::install(
+                        &w.ui,
+                        &keymap,
+                        config.presets.clone(),
+                        Rc::new(move |out| forward(ComposerMsg::Mode(out))),
+                        child,
+                    )
+                }
+                None => child,
+            };
             let inner = match (&w.draft_keys, &w.node) {
                 (Some(config), Some(node)) => {
                     let forward = tell_draft.clone();

@@ -123,6 +123,17 @@ impl ThreadUi {
             self.modes.input()
         }
     }
+
+    /// The detailed transcript (Ctrl+T) is open with no other mode of the reader on it: its close
+    /// key (and Esc) closes it.
+    pub fn may_close_transcript(&self) -> bool {
+        self.modes.detailed()
+            && !self.modes.browsing()
+            && self.input() == Input::Plain
+            && !self.selection.held()
+            && !self.select.extending()
+            && !self.activity.focused()
+    }
 }
 
 /// The activity cells of a transcript that disclose details and which of them are open (Flutter:
