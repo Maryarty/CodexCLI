@@ -9,13 +9,13 @@
 
 use codex_app_server_protocol::Thread;
 use codex_tui_core::app::{AppEv, AppFx, CodexApp, Command, Intent, apply_app};
-use codex_tui_core::commands::SlashCommand;
-use codex_tui_core::features::processes::{Intent as PsIntent, Note as PsNote};
-use codex_tui_core::features::{self, FeatureIntent, FeatureNote, FeatureTarget};
+use codex_tui_core::commands::{SessionIntent, SlashCommand};
+use codex_tui_core::features::processes::Note as PsNote;
+use codex_tui_core::features::{self, FeatureNote};
 use codex_tui_core::fixtures::sandbox::Sandbox;
 use codex_tui_core::ids::{ThreadId, Ticket};
 use codex_tui_core::rpc::{Reply, RpcError};
-use codex_tui_core::screens::{ScreenCommand, ScreenEv, ScreenReply, agents, chat};
+use codex_tui_core::screens::{ScreenCommand, ScreenEv, ScreenIntent, ScreenReply, agents, chat};
 use codex_tui_core::threads::{Item, Listed, Note, NoteKey, Notice};
 use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
@@ -89,21 +89,23 @@ fn interactions(sandbox: &Sandbox) -> Vec<(Option<String>, String)> {
         .collect()
 }
 
-/// What the UI half's `open` says for `/ps`: the verb, for the thread in use.
+/// `/ps` typed in the thread in use, as the dispatcher hands it over (`SessionIntent::Feature`).
 fn ps(sandbox: &mut Sandbox) {
-    sandbox.send(AppEv::Intent(Intent::Feature(FeatureIntent::Processes(
-        PsIntent::Show {
-            source: Some(ThreadId::new(T)),
+    sandbox.send(AppEv::Intent(Intent::Screen(ScreenIntent::Chat(
+        chat::Intent::Session {
+            thread: Some(ThreadId::new(T)),
+            command: SlashCommand::Ps,
+            intent: SessionIntent::Feature {
+                args: String::new(),
+            },
         },
     ))));
 }
 
 #[test]
-fn the_slash_command_is_the_features_through_opens() {
-    assert!(matches!(
-        features::target_of(SlashCommand::Ps),
-        Some(FeatureTarget::Processes(_))
-    ));
+fn the_slash_command_is_a_verb_of_the_feature_and_opens_no_sheet() {
+    assert!(features::runs_of(SlashCommand::Ps));
+    assert!(features::target_of(SlashCommand::Ps).is_none());
 }
 
 fn ps_notes(sandbox: &Sandbox) -> Vec<PsNote> {

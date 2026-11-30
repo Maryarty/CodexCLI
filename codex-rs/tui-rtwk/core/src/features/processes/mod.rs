@@ -7,10 +7,9 @@
 //! to the width, the `... and N more running` line) and its words are the UI's
 //! (`src/features/processes/`). `/stop` stays the thread's own intent.
 
-use super::{AppCx, ThreadView};
+use super::{AppCx, Slash, ThreadView};
 use crate::commands::SlashCommand;
-use crate::ids::ThreadId;
-use crate::threads::{Terminal, Tone};
+use crate::threads::Terminal;
 
 /// The marker type of the feature.
 pub struct Processes;
@@ -18,19 +17,6 @@ pub struct Processes;
 /// The thread's background terminals (unified-exec sessions still running), oldest first.
 pub fn terminals<'a>(thread: ThreadView<'a>) -> &'a [Terminal] {
     thread.core().terminals()
-}
-
-/// What `/ps` names (`FeatureTarget`): the command runs the feature through its UI half's `open`,
-/// which says the verb below for the thread in use (no sheet is drawn).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Sheet;
-
-/// What the user asks of `/ps`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Intent {
-    /// `/ps`, typed in the thread `source` (none before the session has started: no
-    /// terminals).
-    Show { source: Option<ThreadId> },
 }
 
 /// What `/ps` says in the transcript.
@@ -44,23 +30,19 @@ pub struct Note {
 feature! {
     impl Feature for Processes {
         const NAME: &'static str = "processes";
-        const OPENS: Option<(SlashCommand, Sheet)> = Some((SlashCommand::Ps, Sheet));
-        type Target = Sheet;
-        type Intent = Intent;
+        const RUNS: &'static [SlashCommand] = &[SlashCommand::Ps];
         type Note = Note;
         {
-            fn intent(_state: &mut (), intent: Intent, cx: &mut AppCx<'_>) {
-                let Intent::Show { source } = intent;
+            /// `/ps`, typed in the thread `slash.source` (none before the session has started:
+            /// no terminals). A verb, no sheet: the queue goes on past it, as the oracle's does.
+            fn slash(_state: &mut (), slash: Slash, cx: &mut AppCx<'_>) {
+                let source = slash.source;
                 let terminals = source
                     .as_ref()
                     .and_then(|id| cx.view().thread(id))
                     .map(|thread| terminals(thread).to_vec())
                     .unwrap_or_default();
                 cx.note(source, Note { terminals });
-            }
-
-            fn note_tone(_note: &Note) -> Tone {
-                Tone::Info
             }
         }
     }
