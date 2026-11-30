@@ -125,10 +125,6 @@ pub struct SessionSlice {
     /// chat is empty again and the command center takes its place
     /// (`return_to_agents_after_removal`).
     pub removed: u32,
-    /// How many forks of each thread the server refused (`/fork` on a thread another process
-    /// writes): the page of that thread, which waits on its copy, stops waiting; another thread's
-    /// page does not hear of it.
-    pub fork_failed: BTreeMap<ThreadId, u32>,
     /// The threads whose fork was asked of the server and is not answered yet (set when the ask
     /// leaves, cleared by its reply of any kind, a lost connection included): the page of such a
     /// thread shows the wait in the place of its composer (`fork_pending`).
@@ -1030,7 +1026,6 @@ impl CodexApp {
                 switched_from: None,
                 cloud_switch: None,
                 removed: 0,
-                fork_failed: BTreeMap::new(),
                 forking: BTreeSet::new(),
                 rate_limits: BTreeMap::new(),
                 rate_snapshots: BTreeMap::new(),
@@ -4509,13 +4504,6 @@ fn screen_answer(
         agents::attach_loaded(&mut Rc::make_mut(&mut app.screens).agents, thread.as_str());
         show_held_thread(app, thread.clone(), fx);
         return;
-    }
-    if let (agents::Ctx::Fork { thread }, Err(_)) = (&ctx, &result) {
-        let session = Rc::make_mut(&mut app.session);
-        *session
-            .fork_failed
-            .entry(ThreadId::new(thread))
-            .or_default() += 1;
     }
     if let agents::Ctx::History {
         thread,

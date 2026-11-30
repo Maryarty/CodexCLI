@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use rtwk::binding::{AppBinding, ScreenMode};
 use rtwk::focus::{AnyIntent, KeyCombo, KeyPress, Shortcuts};
-use rtwk::foundation::{Listenable, ListenableBuilder};
+use rtwk::foundation::ListenableBuilder;
 use rtwk::layout::{Alignment, Stack, StackFit};
 use rtwk::provider::{Provider, read};
 use rtwk::{AnyWidget, Cx, Handler, Key, Rebuild, State, StatefulWidget, impl_widget};
@@ -27,7 +27,7 @@ use codex_tui_core::screens::select::reasoning::Direction;
 use crate::pages::session::composer::{chords, edges};
 use crate::pages::session::transcript::view::Transcript;
 use crate::widgets::directives::{Edge, Listener};
-use crate::widgets::thread_ui::{Overlay, OverlayController, ThreadUi};
+use crate::widgets::thread_ui::{Overlay, OverlayController, ThreadUi, merged};
 
 use super::banners::BannerGate;
 use super::bottom_pane::{self, BottomPane};
@@ -81,7 +81,7 @@ impl StatefulWidget for SessionPage {
     fn create_state(&self) -> SessionPageScope {
         SessionPageScope {
             banner: BannerGate::new(),
-            overlay: self.ui.overlay.clone(),
+            overlay: OverlayController::default(),
             ui: self.ui.clone(),
             presentation_focused: self.presentation.focused(),
             edges: None,
@@ -107,16 +107,19 @@ impl State for SessionPageScope {
         }
         self.edges = Some(cx.callback_with(|s: &mut St, edge: Edge, cx| {
             match edge {
-                Edge::Due(due) => act::due(&s.ui, cx, &due),
+                Edge::Due(due) => act::due(s, cx, &due),
                 Edge::Front => act::front(&s.ui, cx),
                 Edge::TurnEnded(thread, end) => composer_slot::turn_ended(&s.ui, cx, thread, end),
                 Edge::Plan => s.plan_prompt(cx),
                 Edge::Removed => crate::pages::session::open::open(cx, Target::Agents),
-                // the draft's edges (a restore, a submit, a replay, readiness, ...): the page lives
-                // while the composer comes and goes under a notice, so none is a first look
-                edge => {
-                    edges::take(&s.ui, edge, cx);
-                }
+                // the draft's edges: the page lives while the composer comes and goes under a
+                // notice, so none is a first look
+                Edge::Submitted => edges::submitted(&s.ui),
+                Edge::Restore(restored) => edges::restored(&s.ui, cx, &restored),
+                Edge::Replayed => edges::replayed(&s.ui, cx),
+                Edge::Recorded(message) => edges::recorded(&s.ui, &message),
+                Edge::Draft(message) => edges::draft(&s.ui, cx, &message),
+                Edge::Ready => edges::ready(&s.ui, cx),
             }
             Rebuild::No
         }));
@@ -185,10 +188,7 @@ impl SessionPageScope {
 /// The transcript with its startup header; the welcome blossom shows over an empty draft, so the
 /// transcript listens to the draft and the overlay itself.
 fn transcript(ui: &Rc<ThreadUi>, overlay: &OverlayController, inline_draft: bool) -> Stack {
-    let listen = Rc::new(<dyn Listenable>::merge([
-        Some(overlay.listenable()),
-        Some(ui.draft.listenable() as Rc<dyn Listenable>),
-    ]));
+    let listen = merged([overlay.listenable(), ui.draft.flags()]);
     let (ui, overlay) = (ui.clone(), overlay.clone());
     let live = ListenableBuilder::new(listen, move |_, _| {
         let blossom = ui.composer.text().is_empty()

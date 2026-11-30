@@ -1,11 +1,11 @@
 //! What the model's edges do to the composer's draft (tree §2 "edges": Submitted, Restore, Draft,
-//! Replayed, Recorded, Ready). The composer's own `directives::Listener` hands each edge to
-//! [`take`]; the draft lives in `ThreadUi` (`composer`, `draft`), so these are plain functions
-//! over it. The other edges (a due command, the page in front, a turn's end, a plan, a removal, a
-//! failed fork) are not the draft's.
+//! Replayed, Recorded, Ready). The page's `directives::Listener` handler calls one function per
+//! edge (the composer unmounts under a notice while the page lives, so the draft, which lives in
+//! `ThreadUi` (`composer`, `draft`), is carried out here as plain functions over it). The other
+//! edges (a due command, the page in front, a turn's end, a plan, a removal) are not the draft's.
 
 use rtwk::provider::read;
-use rtwk::{Cx, Rebuild, State};
+use rtwk::{Cx, State};
 
 use codex_tui_core::screens::ScreenStates;
 use codex_tui_core::threads::{Restore, ThreadModel, UserMessage};
@@ -13,38 +13,31 @@ use codex_tui_core::threads::{Restore, ThreadModel, UserMessage};
 use crate::app::view::Hs;
 use crate::pages::session::composer_slot::send;
 use crate::pages::session::live::{put_back, recalled_entry, seed_history};
-use crate::widgets::directives::Edge;
+use crate::widgets::directives::Restored;
 use crate::widgets::thread_ui::ThreadUi;
 
 use super::{burst, clear_sent, strings};
 
-/// What the composer does of an edge of its thread; whether it rebuilds. The edges that are not the
-/// draft's it leaves alone.
-pub fn take<S: State>(ui: &ThreadUi, edge: Edge, cx: &mut Cx<'_, S>) -> Rebuild {
-    match edge {
-        Edge::Submitted => submitted(ui),
-        Edge::Restore {
-            thread,
-            restore: held,
-            rejected_start,
-        } => {
-            if read::<ThreadModel, _>(cx).id() != &thread
-                || rejected_start.is_some_and(|seq| !ui.draft.accept_rejected_restore(seq))
-            {
-                return Rebuild::No;
-            }
-            restore(ui, cx, &held, rejected_start.is_some());
-        }
-        Edge::Replayed => replayed(ui, cx),
-        Edge::Recorded(message) => recorded(ui, &message),
-        Edge::Draft(message) => draft(ui, cx, &message),
-        Edge::Ready => {
-            let hs = read::<Hs, _>(cx);
-            send::startup_ready(ui, cx, &hs);
-        }
-        _ => return Rebuild::No,
+/// A restore of this thread: the guard (another thread's, or a rejected start already taken)
+/// and the draft's edit.
+pub fn restored<S: 'static>(ui: &ThreadUi, cx: &mut Cx<'_, S>, held: &Restored) {
+    let Restored {
+        thread,
+        restore: held,
+        rejected_start,
+    } = held;
+    if read::<ThreadModel, _>(cx).id() != thread
+        || rejected_start.is_some_and(|seq| !ui.draft.accept_rejected_restore(seq))
+    {
+        return;
     }
-    Rebuild::Yes
+    restore(ui, cx, held, rejected_start.is_some());
+}
+
+/// The session is ready: a startup draft the user confirmed goes.
+pub fn ready<S: State>(ui: &ThreadUi, cx: &mut Cx<'_, S>) {
+    let hs = read::<Hs, _>(cx);
+    send::startup_ready(ui, cx, &hs);
 }
 
 /// The model accepted a submit: the draft that went out clears and the reader goes back to the

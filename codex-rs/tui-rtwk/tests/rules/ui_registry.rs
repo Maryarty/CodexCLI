@@ -619,3 +619,88 @@ fn a_key_action_is_matched_only_in_its_own_action() {
     }
     assert_clean("a key action matched outside its own action", fails);
 }
+
+/// The text of every `callback_with(..)`, `CallbackAction::new(..)` and `.action(..)` call of
+/// `code` (what an `Actions` handler or a callback is made of), argument parentheses balanced.
+fn callback_regions(code: &str) -> Vec<(usize, &str)> {
+    let mut regions = Vec::new();
+    for opener in ["callback_with", "CallbackAction::new(", ".action("] {
+        for (at, _) in code.match_indices(opener) {
+            let Some(open) = code[at..].find('(').map(|i| at + i) else {
+                continue;
+            };
+            let mut depth = 0usize;
+            for (i, c) in code[open..].char_indices() {
+                match c {
+                    '(' => depth += 1,
+                    ')' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            regions.push((open, &code[open..open + i]));
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    regions
+}
+
+/// An arm on a variant of an enum named `*Key` or `*Intent` (`LockKey::New =>`, `A | B =>`).
+fn key_arm(region: &str) -> Option<String> {
+    for (found, _) in region.match_indices("::") {
+        let name: String = region[..found]
+            .chars()
+            .rev()
+            .take_while(|c| c.is_alphanumeric() || *c == '_')
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect();
+        if !(name.ends_with("Key") || name.ends_with("Intent")) || name == "Key" {
+            continue;
+        }
+        let rest = region[found + 2..]
+            .trim_start_matches(|c: char| c.is_alphanumeric() || " _(),|&.".contains(c));
+        if rest.starts_with("=>") {
+            return Some(name);
+        }
+    }
+    None
+}
+
+/// What an `Actions` handler or a callback does is its own: a `match` over an enum named
+/// `*Key` or `*Intent` inside one is a dispatcher (one intent for every action, run by a match),
+/// whatever the enum is called. Structural: found by where the arm stands, not by a list of
+/// names.
+#[test]
+fn no_callback_of_the_session_matches_an_intent_or_key_enum() {
+    let mut fails = Vec::new();
+    for (name, lines) in ui_sources(|name| !name.starts_with("src/pages/session/")) {
+        let code = lines.join("\n");
+        for (open, region) in callback_regions(&code) {
+            if let Some(enum_name) = key_arm(region) {
+                let line = code[..open].matches('\n').count() + 1;
+                fails.push(format!(
+                    "{name}:~{line}: a callback matches on `{enum_name}`: one intent type per action"
+                ));
+            }
+        }
+    }
+    assert_clean("a callback is a dispatcher", fails);
+}
+
+#[test]
+fn the_callback_rule_sees_a_dispatcher_and_passes_a_plain_callback() {
+    let bad = "fn f(cx: &mut Cx) { cx.callback_with(move |s, i: FooIntent, cx| match i.0 { FooKey::A | FooKey::B => go(), _ => {} }); }";
+    let plain = "fn f(cx: &mut Cx) { cx.callback_with(move |s, i: FooIntent, cx| { go(i.0) }); match x { LockKey::A => 1 } }";
+    let seen = |code: &str| {
+        callback_regions(code)
+            .iter()
+            .any(|(_, r)| key_arm(r).is_some())
+    };
+    assert!(seen(bad));
+    assert!(!seen(plain));
+}

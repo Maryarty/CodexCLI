@@ -21,6 +21,7 @@ use crate::app::view::Hs;
 use crate::features;
 use crate::pages::session::composer::clear_sent;
 use crate::pages::session::composer::queue::{self, DeferredLine, Delivery};
+use crate::pages::session::intents::{PresetsIntent, raise};
 use crate::pages::session::open::{note_opened, open, open_warnings};
 use crate::sheets::select::hud::Step;
 use crate::widgets::thread_ui::ThreadUi;
@@ -318,9 +319,10 @@ pub(super) fn run<S: rtwk::State>(
                 crate::sheets::pets::command(cx, &opened.args);
                 note_opened(opened.target);
             } else if opened.command == SlashCommand::Presets {
-                // the menu opens where presets can be used (`open_quick_dial_menu`); an action of
-                // the page (the queue's due command) has no `Actions` above it to ask
-                super::page_actions::presets(ui, &ui.overlay, cx, Step::Open);
+                // typed: the page above opens its menu; the queue's is opened by `page_actions::due`
+                if !drained {
+                    raise(cx, PresetsIntent(Step::Open));
+                }
             } else if shown_by_presenter {
                 note_opened(opened.target);
             } else {

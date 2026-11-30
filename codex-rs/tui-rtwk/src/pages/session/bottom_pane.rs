@@ -51,7 +51,7 @@ use crate::sheets::dialogs::{Panel, shortcut_panel};
 use crate::sheets::pets::ambient;
 use crate::sheets::select::hud;
 use crate::widgets::status_line::{SEPARATOR, status_spans, thread_color};
-use crate::widgets::thread_ui::{Overlay, OverlayController, ThreadUi};
+use crate::widgets::thread_ui::{Overlay, OverlayController, ThreadUi, merged};
 
 mod page;
 
@@ -59,15 +59,6 @@ pub(super) use page::page;
 
 use super::Presentation;
 use super::composer_slot::{self, ComposerSlot, Stand, StandFooter};
-
-/// What a leaf listens to: the overlay, the editor of the questions and the draft's flags.
-pub(super) fn watching<S: 'static>(cx: &mut Cx<'_, S>, ui: &ThreadUi) -> Rc<Rc<dyn Listenable>> {
-    Rc::new(<dyn Listenable>::merge([
-        Some(OverlayController::of(cx).listenable()),
-        Some(ui.questions.listenable()),
-        Some(ui.draft.listenable() as Rc<dyn Listenable>),
-    ]))
-}
 
 /// A widget of one thread's pane: equal when it shows the same controllers.
 macro_rules! leaf {
@@ -172,7 +163,8 @@ leaf!(Body, presentation: Presentation);
 impl StatelessWidget for Body {
     fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
         let (ui, presentation) = (self.ui.clone(), self.presentation);
-        let listen = watching(cx, &ui);
+        // the overlay and the questions' editor choose the shape
+        let listen = merged([OverlayController::listen(cx), ui.questions.listenable()]);
         ListenableBuilder::new(listen, move |cx, _| {
             let stand = Stand::of(cx, &ui, true);
             let owned =
@@ -239,7 +231,12 @@ leaf!(BottomOverlay, show: Overlay);
 impl StatelessWidget for BottomOverlay {
     fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
         let (ui, show) = (self.ui.clone(), self.show);
-        let listen = watching(cx, &ui);
+        // the panel over the composer gives way to a history search
+        let draft = (show == Overlay::Shortcuts).then(|| ui.draft.flags());
+        let listen = Rc::new(<dyn Listenable>::merge([
+            Some(OverlayController::listen(cx)),
+            draft,
+        ]));
         ListenableBuilder::new(listen, move |cx, _| {
             let shown = OverlayController::of(cx).value() == show;
             match show {
@@ -345,7 +342,7 @@ leaf!(BackendControl,);
 impl StatelessWidget for BackendControl {
     fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
         let ui = self.ui.clone();
-        let listen = watching(cx, &ui);
+        let listen = merged([OverlayController::listen(cx), ui.draft.flags()]);
         ListenableBuilder::new(listen, move |cx, _| {
             let thread = watch::<ThreadModel, _>(cx);
             let offer =
@@ -403,9 +400,10 @@ impl StatelessWidget for ComposerGap {
     fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
         let ui = self.ui.clone();
         let session = watch::<SessionSlice, _>(cx);
-        let thread = watch::<ThreadModel, _>(cx);
+        let (id, chat_model) = select::<ThreadModel, (ThreadId, Option<String>), _>(cx, |t| {
+            (t.id().clone(), t.screen_slots().chat.model.clone())
+        });
         let (words, tokens) = (chat_strings::of(cx), Tokens::of(cx));
-        let id = thread.id().clone();
         let (owner, status_model) =
             select::<ScreenStates, (BackendId, Option<String>), _>(cx, move |s| {
                 (s.agents.owner_of(id.as_str()), s.chat.status.model.clone())
@@ -419,8 +417,7 @@ impl StatelessWidget for ComposerGap {
             .style(tokens.dim())
             .into(),
             _ => {
-                let chat_model = thread.screen_slots().chat.model.as_deref();
-                let model = chat_model.or(status_model.as_deref());
+                let model = chat_model.as_deref().or(status_model.as_deref());
                 let notice = limits::notice_of(&session, owner, model).map(AnyWidget::from);
                 let run = select::<ThreadModel, Run, _>(cx, Run::of);
                 let reconnecting =
@@ -606,7 +603,7 @@ impl_widget!(stateless eq AmbientPet);
 impl StatelessWidget for AmbientPet {
     fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
         let (ui, presentation, child) = (self.ui.clone(), self.presentation, self.child.clone());
-        let listen = watching(cx, &ui);
+        let listen = ui.stand_listenable(cx);
         ListenableBuilder::new(listen, move |cx, _| {
             let thread = read::<ThreadModel, _>(cx).id().clone();
             let asking = composer_slot::asking(cx, &thread);

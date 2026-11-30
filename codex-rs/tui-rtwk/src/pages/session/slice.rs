@@ -5,14 +5,17 @@
 use std::rc::Rc;
 
 use rtwk::Cx;
-use rtwk::provider::select;
+use rtwk::provider::{read, select};
 
 use codex_tui_core::app::BackendLabel;
+use codex_tui_core::app::facts::TuiSettings;
 use codex_tui_core::commands::{CommandFlags, ServiceTierCommand};
 use codex_tui_core::ids::{BackendId, ThreadId};
 use codex_tui_core::screens::ScreenStates;
 use codex_tui_core::screens::chat::{Facts, StatusFacts};
 use codex_tui_core::screens::select::models::Catalog;
+use codex_tui_core::threads::ThreadModel;
+use codex_tui_core::threads::composer::{ComposerState, composer_state};
 
 /// The fields of the screens' states the chat's build reads.
 #[derive(Clone, PartialEq)]
@@ -45,5 +48,27 @@ pub(super) fn drawn<S: 'static>(cx: &mut Cx<'_, S>, thread: &ThreadId) -> Drawn 
         facts: states.chat.facts.clone(),
         raw_output: states.chat.raw_output,
         warnings: states.dialogs.retained.len(),
+    })
+}
+
+/// What the composer's box reads of its thread (a streamed delta is none of it).
+#[derive(Clone, PartialEq)]
+pub(super) struct Composing {
+    pub state: ComposerState,
+    pub running: bool,
+    pub model: Option<String>,
+    pub eligible: bool,
+    pub daybreak: super::popup::Thread,
+}
+
+pub(super) fn composing<S: 'static>(cx: &mut Cx<'_, S>, status: &Rc<StatusFacts>) -> Composing {
+    let closing = select::<ScreenStates, bool, _>(cx, |states| states.chat.facts.shutting_down);
+    let (status, tui) = (status.clone(), *read::<TuiSettings, _>(cx));
+    select::<ThreadModel, Composing, _>(cx, move |t| Composing {
+        state: composer_state(t, closing),
+        running: t.task_running(),
+        model: t.screen_slots().chat.model.clone(),
+        eligible: t.screen_slots().chat.sparkle_eligible(&status),
+        daybreak: super::popup::Thread::of(t, &tui),
     })
 }

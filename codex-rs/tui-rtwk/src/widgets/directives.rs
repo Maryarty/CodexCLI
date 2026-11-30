@@ -40,11 +40,7 @@ pub enum Edge {
     Recorded(UserMessage),
     /// The messages the model gave back to the composer (an interrupt, a failed steer, the
     /// edit-queued key).
-    Restore {
-        thread: ThreadId,
-        restore: Restore,
-        rejected_start: Option<u64>,
-    },
+    Restore(Restored),
     /// The turn's async questions ended, after any queued messages were restored.
     TurnEnded(ThreadId, LiveTurnEnd),
     /// The prompt an edit of the backtrack gives back to the composer.
@@ -62,8 +58,15 @@ pub enum Edge {
     Ready,
     /// A thread was archived or deleted and the page is in front.
     Removed,
-    /// The server refused a fork (the copy never opens): the page stops waiting on it.
-    ForkFailed,
+}
+
+/// What the model gave back to the composer of `thread` (`rejected_start`: the seq of a start the
+/// server refused, whose message goes in front of the draft).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Restored {
+    pub thread: ThreadId,
+    pub restore: Restore,
+    pub rejected_start: Option<u64>,
 }
 
 /// The thread's delivered question ends while core still holds their acknowledgement open.
@@ -106,7 +109,6 @@ struct Counters {
 struct Deps {
     counters: Counters,
     removed: u32,
-    fork_failed: u32,
     /// The page is the route in front: a removal waits until it is.
     current: bool,
     /// Only the selected pane can open a global surface.
@@ -133,23 +135,18 @@ fn deps<S: 'static>(cx: &mut Cx<'_, S>) -> Deps {
         }
     });
     let removed = select::<SessionSlice, u32, _>(cx, |session| session.removed);
-    let thread = counters.thread.clone();
-    let addressed = thread.clone();
+    let addressed = counters.thread.clone();
     let focused = select::<SessionSlice, bool, _>(cx, move |session| {
         session.active.as_ref().map_or_else(
             || addressed.as_str().is_empty(),
             |active| active == &addressed,
         )
     });
-    let fork_failed = select::<SessionSlice, u32, _>(cx, move |session| {
-        session.fork_failed.get(&thread).copied().unwrap_or(0)
-    });
     let idle = select::<ThreadModel, bool, _>(cx, startup::thread_idle);
     let started = select::<SessionSlice, bool, _>(cx, |session| session.status == Session::Ready);
     Deps {
         counters,
         removed,
-        fork_failed,
         current: focused && Route::is_current_of(cx),
         focused,
         ready: idle && started,
@@ -167,7 +164,6 @@ pub struct Listener {
 #[derive(Default)]
 pub struct ListenerState {
     seen: Option<Counters>,
-    fork_failed: Option<u32>,
     removed: Option<u32>,
     /// Whether the page was in front at the last look.
     front: bool,
@@ -209,7 +205,6 @@ impl State for ListenerState {
         let Deps {
             counters: now,
             removed,
-            fork_failed,
             current,
             focused,
             ready,
@@ -238,10 +233,12 @@ impl State for ListenerState {
                 read::<ThreadModel, _>(cx)
                     .restore()
                     .filter(|restore| restore_changed || restore.preserves_editing())
-                    .map(|restore| Edge::Restore {
-                        thread: now.thread.clone(),
-                        restore: restore.clone(),
-                        rejected_start: restore.preserves_editing().then(|| restore.seq()),
+                    .map(|restore| {
+                        Edge::Restore(Restored {
+                            thread: now.thread.clone(),
+                            restore: restore.clone(),
+                            rejected_start: restore.preserves_editing().then(|| restore.seq()),
+                        })
                     })
             })
             .flatten();
@@ -313,17 +310,6 @@ impl State for ListenerState {
                 cx.emit(&w.on_edge, Edge::Removed);
             }
             Some(_) => {}
-        }
-        // the count is of this page's thread: a switch of thread only takes note of the new one
-        let same_thread = before
-            .as_ref()
-            .is_some_and(|before| before.thread == now.thread);
-        if self
-            .fork_failed
-            .replace(fork_failed)
-            .is_some_and(|seen| same_thread && seen < fork_failed)
-        {
-            cx.emit(&w.on_edge, Edge::ForkFailed);
         }
     }
 

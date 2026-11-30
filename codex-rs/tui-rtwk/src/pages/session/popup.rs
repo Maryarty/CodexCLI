@@ -5,7 +5,7 @@
 
 use rtwk::Cx;
 use rtwk::editing::Suggestion;
-use rtwk::provider::{read, select};
+use rtwk::provider::select;
 
 use codex_tui_core::app::facts::TuiSettings;
 use codex_tui_core::commands::{
@@ -55,8 +55,7 @@ impl Thread {
 
 /// What the `/daybreak` entry offers `thread`, derived from the screens as the popup derives it:
 /// the entry the composer's sparkle needs to tell `/daybreak` from a message while it is typed.
-pub fn daybreak_row<S: 'static>(cx: &mut Cx<'_, S>, thread: &ThreadModel) -> Option<Row> {
-    let thread = Thread::of(thread, &read::<TuiSettings, _>(cx));
+pub fn daybreak_row<S: 'static>(cx: &mut Cx<'_, S>, thread: Thread) -> Option<Row> {
     select::<ScreenStates, Option<Row>, _>(cx, move |states| {
         DaybreakSetting::new(thread.saved, thread.provider.clone(), states, &thread.tui)
             .row(&states.chat.access)

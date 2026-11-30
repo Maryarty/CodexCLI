@@ -72,9 +72,6 @@ pub struct ThreadUi {
     pub selected_tool: SelectedTool,
     /// Retained thread snapshot while a native selection holds the live tail.
     pub selected_revision: SelectedRevision,
-    /// What the bottom pane shows over the composer: the page provides it to its widgets, and a
-    /// command that opens the menu (typed, or run from the queue) sets it without a widget above.
-    pub overlay: OverlayController,
 }
 
 /// What the bottom pane shows over the composer (`FooterMode::ShortcutOverlay`, `quick_dial_menu`).
@@ -110,6 +107,11 @@ impl OverlayController {
             .map_or_else(OverlayController::default, |overlay| (*overlay).clone())
     }
 
+    /// What a leaf listens to for the page's overlay to change.
+    pub fn listen<S: 'static>(cx: &mut rtwk::Cx<'_, S>) -> Rc<dyn Listenable> {
+        Self::of(cx).listenable()
+    }
+
     /// What stands over the composer now.
     pub fn value(&self) -> Overlay {
         self.0.value()
@@ -124,6 +126,11 @@ impl OverlayController {
     pub fn listenable(&self) -> Rc<dyn Listenable> {
         self.0.clone()
     }
+}
+
+/// What a leaf listens to: the parts it reads, each leaf its own set.
+pub fn merged<const N: usize>(parts: [Rc<dyn Listenable>; N]) -> Rc<Rc<dyn Listenable>> {
+    Rc::new(<dyn Listenable>::merge(parts.map(Some)))
 }
 
 impl Default for ThreadUi {
@@ -154,12 +161,21 @@ impl Default for ThreadUi {
             held_find: HeldFind::default(),
             selected_tool: SelectedTool::default(),
             selected_revision: SelectedRevision::default(),
-            overlay: OverlayController::default(),
         }
     }
 }
 
 impl ThreadUi {
+    /// What the leaves that draw the composer's place listen to (what stands there, the overlay
+    /// over it, a history search): the overlay, the questions' editor and the draft's flags.
+    pub fn stand_listenable<S: 'static>(&self, cx: &mut rtwk::Cx<'_, S>) -> Rc<Rc<dyn Listenable>> {
+        merged([
+            OverlayController::listen(cx),
+            self.questions.listenable(),
+            self.draft.flags(),
+        ])
+    }
+
     /// The cells of this thread's transcript that disclose details and which of them the reader
     /// opened (`+ Show details`): the controller a tap on a cell's control and a key (F4) both
     /// go through.

@@ -178,10 +178,8 @@ struct SlotState {
     dismissed: Option<Check>,
     confirming: Option<RetryOffer>,
     viewed: Option<ReviewId>,
-    stopped: Cell<bool>,
+    stopped: bool,
     showing_menu: Cell<bool>,
-    /// What a stop does to the draft and the editor: told from the frame after the stop.
-    on_stop: Option<Handler<()>>,
 }
 
 impl StatefulWidget for Slot {
@@ -441,19 +439,27 @@ impl State for SlotState {
         Rebuild::Yes
     }
 
-    fn init_state(&mut self, w: &Slot, cx: &mut Cx<'_, Self>) {
-        let ui = w.ui.clone();
-        self.on_stop = Some(cx.callback_with(move |_, (): (), _| {
-            ui.draft.discard(&ui.composer);
-            ui.questions.set_open(false);
-            Rebuild::No
-        }));
+    /// A stop (the thread gains a violation): the draft is discarded and the questions' editor
+    /// closes, from the frame after, once the old editor has left the tree.
+    fn did_change_dependencies(&mut self, w: &Slot, cx: &mut Cx<'_, Self>) {
+        let stopped = select::<ThreadModel, bool, _>(cx, |t| t.safety().violation().is_some());
+        if stopped
+            && !std::mem::replace(&mut self.stopped, stopped)
+            && let Some(binding) = AppBinding::maybe_of(cx)
+        {
+            let ui = w.ui.clone();
+            binding.add_post_frame_callback(cx.callback_with(move |_, _, _| {
+                ui.draft.discard(&ui.composer);
+                ui.questions.set_open(false);
+                Rebuild::No
+            }));
+        }
+        self.stopped = stopped;
     }
 
     fn build(&self, w: &Slot, cx: &mut Cx<'_, Self>) -> AnyWidget {
         let current = select::<ThreadModel, _, _>(cx, Facts::of);
         let owner = current.thread.clone();
-        let stopped = current.precaution.is_some();
         let can_offer =
             (current.retry.is_some() || current.recourse.is_some() || current.daybreak.is_some())
                 && select::<ScreenStates, _, _>(cx, {
@@ -463,17 +469,6 @@ impl State for SlotState {
         let can_give_feedback = current.recourse.is_some()
             && select::<FeatureStates, _, _>(cx, |features| features.feedback.can_upload());
         let surface = self.surface(w, current, can_offer, can_give_feedback);
-        // Edit controllers and focus only after the old editor has left the tree.
-        let first_stop = !self.stopped.replace(stopped) && stopped;
-        if first_stop
-            && let Some(binding) = AppBinding::maybe_of(cx)
-            && let Some(on_stop) = self.on_stop.clone()
-        {
-            binding.add_post_frame_callback(cx.callback_with(move |_, _, cx| {
-                cx.emit(&on_stop, ());
-                Rebuild::No
-            }));
-        }
         if self.showing_menu.replace(surface.is_some())
             && surface.is_none()
             && let Some(binding) = AppBinding::maybe_of(cx)

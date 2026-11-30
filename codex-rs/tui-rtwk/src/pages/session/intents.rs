@@ -93,6 +93,11 @@ intents! {
     PickIntent(Rc<str>);
 }
 
+/// Asks the page's `Actions` above `cx` to do `intent` (nothing happens where none is enabled).
+pub fn raise<S: 'static>(cx: &mut rtwk::Cx<'_, S>, intent: impl Intent + PartialEq) {
+    rtwk::focus::Actions::maybe_invoke(cx, &rtwk::focus::AnyIntent::new(intent));
+}
+
 /// Where the transcript goes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scroll {

@@ -11,7 +11,7 @@ use rtwk::focus::Focus;
 use rtwk::foundation::ListenableBuilder;
 use rtwk::gestures::PointerEvent;
 use rtwk::layout::{EdgeInsets, Padding, SizedBox};
-use rtwk::provider::{read, select, watch};
+use rtwk::provider::{read, select};
 use rtwk::{AnyWidget, Cx, Handler, Rebuild, State, StatefulWidget, impl_widget};
 
 use codex_tui_core::app::CloudSwitch;
@@ -27,7 +27,6 @@ use codex_tui_core::threads::composer::{ComposerState, composer_state};
 
 use crate::app::theme::Tokens;
 use crate::app::view::Hs;
-use crate::pages::session::bottom_pane::watching;
 use crate::pages::session::composer::box_widget::ComposerBox;
 use crate::pages::session::composer::{Composer, Placeholder, strings as composer_strings};
 use crate::pages::session::external_writer;
@@ -207,7 +206,7 @@ impl State for ComposerSlotState {
             return SizedBox::shrink().into();
         };
         let (ui, presentation) = (w.ui.clone(), w.presentation);
-        let listen = watching(cx, &ui);
+        let listen = ui.stand_listenable(cx);
         ListenableBuilder::new(listen, move |cx, _| standing(cx, &ui, presentation, &sends)).into()
     }
 }
@@ -246,32 +245,32 @@ fn composer(
     presentation: Presentation,
     sends: &Sends,
 ) -> AnyWidget {
-    let thread = watch::<ThreadModel, _>(cx);
+    let id = read::<ThreadModel, _>(cx).id().clone();
     let shortcuts = OverlayController::of(cx).value() == Overlay::Shortcuts;
     let focused = presentation.focused();
     let searching = ui.draft.search_state();
-    let drawn = slice::drawn(cx, thread.id());
+    let drawn = slice::drawn(cx, &id);
+    let held = slice::composing(cx, &drawn.status);
     // a pane beside the chat asks the features for its side flag; the chat has it in the screens
     let side = if focused {
         drawn.flags.side_conversation_active
     } else {
-        let id = thread.id().clone();
+        let id = id.clone();
         select::<FeatureStates, _, _>(cx, move |features| features.side.is_side(&id))
     };
     let mut placeholder = crate::l10n::strings::of(cx).chat.placeholder;
     let mut composer = Composer::new(ui.clone(), ui.composer_node.clone())
         .passive(!focused)
         .workspace(presentation != Presentation::Solo)
-        .queueing(thread.task_running())
+        .queueing(held.running)
         .on_changed(sends.changed.clone())
         .on_submitted(sends.submitted.clone())
         .on_picked(sends.picked.clone())
         .on_queue(sends.queue.clone());
-    let closing = select::<ScreenStates, bool, _>(cx, |states| states.chat.facts.shutting_down);
     let setting_up =
         select::<FeatureStates, bool, _>(cx, |features| features.windows_sandbox.setting_up());
-    let held = composer_state(&thread, closing);
-    match held {
+    let held_state = held.state;
+    match held_state {
         ComposerState::ParentOwned => composer = composer.worded(Placeholder::ParentOwned),
         ComposerState::ShuttingDown => composer = composer.disabled(Placeholder::ShuttingDown),
         ComposerState::Unavailable => composer = composer.restricted(Restricted::UnavailableThread),
@@ -285,17 +284,17 @@ fn composer(
         ComposerState::ReadOnly | ComposerState::Disabled | ComposerState::Open => {}
     }
     let session = read::<SessionSlice, _>(cx);
-    if held == ComposerState::Open && session.cloud_switch == Some(CloudSwitch::Connecting) {
+    if held_state == ComposerState::Open && session.cloud_switch == Some(CloudSwitch::Connecting) {
         composer = composer.restricted(Restricted::DraftHandoff);
     }
-    if held != ComposerState::ShuttingDown && searching.is_some() {
+    if held_state != ComposerState::ShuttingDown && searching.is_some() {
         composer = composer.with_history_field(true);
     }
     let composer = AnyWidget::from(composer);
     let composer = if presentation == Presentation::Solo {
         composer
     } else {
-        thread_scope(thread.id(), composer)
+        thread_scope(&id, composer)
     };
     if !focused {
         return composer;
@@ -304,23 +303,24 @@ fn composer(
     // commands and the tiers the model adds
     let tiers = chat::facts::tier_commands(
         &drawn.status,
-        thread.screen_slots().chat.model.as_deref(),
+        held.model.as_deref(),
         &drawn.catalog,
         &drawn.tiers,
     );
     let mut flags = drawn.flags;
     flags.service_tier_commands_enabled = !tiers.is_empty();
     flags.daybreak_command_description =
-        crate::pages::session::popup::daybreak_row(cx, &thread).map(crate::features::daybreak_row);
+        crate::pages::session::popup::daybreak_row(cx, held.daybreak)
+            .map(crate::features::daybreak_row);
     ComposerBox {
         ui: ui.clone(),
         focus: ui.composer_node.clone(),
         flags,
         tiers,
         shell: ui.draft.shell(),
-        eligible: thread.screen_slots().chat.sparkle_eligible(&drawn.status),
+        eligible: held.eligible,
         // the footer's overlay and search row, and a turn that runs, take the stage
-        hidden: shortcuts || thread.task_running() || searching.is_some(),
+        hidden: shortcuts || held.running || searching.is_some(),
         placeholder,
         passive: false,
         composer,
@@ -376,7 +376,7 @@ impl State for StandFooterState {
     fn build(&self, w: &StandFooter, cx: &mut Cx<'_, Self>) -> AnyWidget {
         let (ui, presentation) = (w.ui.clone(), w.presentation);
         let changed = self.changed.clone();
-        let listen = watching(cx, &ui);
+        let listen = ui.stand_listenable(cx);
         ListenableBuilder::new(listen, move |cx, _| {
             footer(cx, &ui, presentation, changed.clone())
         })

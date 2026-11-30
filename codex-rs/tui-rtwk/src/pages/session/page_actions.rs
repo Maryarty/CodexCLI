@@ -10,7 +10,7 @@ use rtwk::provider::read;
 use rtwk::{Cx, State};
 
 use codex_tui_core::app::{Intent as AppIntent, Session, SessionSlice};
-use codex_tui_core::commands::Target;
+use codex_tui_core::commands::{SlashCommand, Target};
 use codex_tui_core::keymap::actions::{CHAT_INTERRUPT_TURN, PAGER_CLOSE_TRANSCRIPT};
 use codex_tui_core::keymap::fixed;
 use codex_tui_core::screens::backtrack::{EscStep, Targets};
@@ -34,6 +34,7 @@ use crate::pages::session::composer_slot::{self, send};
 use crate::pages::session::intents::{Banner, Scroll};
 use crate::pages::session::live::browse::Browse;
 use crate::pages::session::open::open;
+use crate::pages::session::session_page::St;
 use crate::pages::session::side_pane;
 use crate::pages::session::transcript::mode_keys;
 use crate::pages::session::transcript::selection::Key as SelectionKey;
@@ -308,12 +309,9 @@ pub(super) fn presets<S: State>(
 ) {
     let hs = hs(cx);
     let gate = gate_of(cx);
+    let dial = |open| ScreenIntent::Select(SelectIntent::Quick { gate, open });
     if key == PresetStep::Open {
-        let intent = SelectIntent::Quick {
-            gate,
-            open: Open::Menu,
-        };
-        cx.emit(&hs.screen, ScreenIntent::Select(intent));
+        cx.emit(&hs.screen, dial(Open::Menu));
         if gate == Gate::Ready {
             overlay.set_value(Overlay::Presets);
         }
@@ -331,11 +329,7 @@ pub(super) fn presets<S: State>(
             ui.follow.jump_to_latest();
             recall(&input, ui, cx, &hs);
         } else {
-            let intent = SelectIntent::Quick {
-                gate,
-                open: Open::Menu,
-            };
-            cx.emit(&hs.screen, ScreenIntent::Select(intent));
+            cx.emit(&hs.screen, dial(Open::Menu));
         }
         return;
     }
@@ -416,12 +410,18 @@ fn recall<S: State>(input: &str, ui: &ThreadUi, cx: &mut Cx<'_, S>, hs: &Hs) {
 
 /// A command the queue waits for runs through the dispatch a typed line does, and the thread is
 /// told what it opened (`Edge::Due`, once, in the page that is in front).
-pub(super) fn due<S: State>(ui: &ThreadUi, cx: &mut Cx<'_, S>, due: &DueCommand) {
+pub(super) fn due(s: &St, cx: &mut Cx<'_, St>, due: &DueCommand) {
+    let ui = &s.ui;
     let hs = hs(cx);
     if read::<ThreadModel, _>(cx).due_command() != Some(due) {
         return;
     }
     if let Some(ran) = crate::pages::session::composer::queue::run_due(due, ui, cx, &hs) {
+        // `/presets` from the queue opens the menu in the page's own overlay (a typed one asks
+        // the page's `Actions`, which a handler of the page has no ancestor of)
+        if matches!(&ran, Ran::Dispatched(d) if d.command == Some(SlashCommand::Presets)) {
+            presets(ui, &s.overlay, cx, PresetStep::Open);
+        }
         let intent = ScreenThreadIntent::Chat(chat::ThreadIntent::QueueEvent(due.report(ran)));
         cx.emit(
             &hs.thread_screen,

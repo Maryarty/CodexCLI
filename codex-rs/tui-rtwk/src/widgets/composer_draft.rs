@@ -439,6 +439,11 @@ impl ComposerDraft {
         self.0.borrow().slash.clone()
     }
 
+    /// [`listenable`](Self::listenable) as a part of `merged`.
+    pub fn flags(&self) -> Rc<dyn Listenable> {
+        self.listenable()
+    }
+
     /// Notifies when draft-level flags observed by the footer or page change: shell mode, Vim
     /// enabled/mode/search query, Ctrl+R reverse history search, or startup confirmation.
     pub fn listenable(&self) -> Rc<impl Listenable + 'static> {

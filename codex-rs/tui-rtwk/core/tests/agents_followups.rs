@@ -258,9 +258,37 @@ fn a_failed_fork_of_one_thread_leaves_the_forking_of_another_alone() {
     run(&mut app, AppEv::Reply(of_b, Reply::failed("refused")));
     assert!(pending(&app, &a), "A's fork is still in flight");
     assert!(!pending(&app, &b), "the refusal of B's fork ends its wait");
-    let failed = &app.session().fork_failed;
-    assert_eq!(failed.get(&ThreadId::new(&b)), Some(&1));
-    assert_eq!(failed.get(&ThreadId::new(&a)), None, "A's fork still waits");
+}
+
+/// A connection lost while a fork is asked fails the ask: the wait of its thread ends, as a
+/// refusal ends it (the page would otherwise show the wait for ever).
+#[test]
+fn a_connection_lost_during_a_fork_ends_the_wait() {
+    use codex_tui_core::fixtures::script::build;
+    use codex_tui_core::ids::ThreadId;
+    use codex_tui_core::screens::{ScreenIntent, agents};
+
+    let mut app = build(include_str!(
+        "../../src/pages/agents/fixtures/overview.jsonl"
+    ))
+    .expect("plays")
+    .app;
+    let a = app.screens().agents.center(&app.agents_threads()).rows[0]
+        .id()
+        .to_owned();
+    let fx = run(
+        &mut app,
+        AppEv::Intent(Intent::Screen(ScreenIntent::Agents(agents::Intent::Fork(
+            a.clone(),
+        )))),
+    );
+    assert!(matches!(fx.commands(), [Command::Screen { .. }]));
+    assert!(app.session().fork_pending(&ThreadId::new(&a)), "in flight");
+    run(&mut app, AppEv::Disconnected);
+    assert!(
+        !app.session().fork_pending(&ThreadId::new(&a)),
+        "the lost connection ends the wait"
+    );
 }
 
 /// A reply that is a failure is an error, never an account.
