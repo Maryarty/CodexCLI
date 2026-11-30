@@ -231,3 +231,12 @@ the files above deleted (`git rm`).
 4. Editor chords and leader chords in one `Shortcuts` layer. Today editor chords time out
    (1 s) and the leader never does. If one prefix carries both, slice 3 checks the oracle and
    opens a gap row if rtwk's one `sequence_timeout` per layer cannot keep both.
+
+## 8. Decisions of the person (2026-11-30) — override §2/§7 where they differ
+1. Transcript modes = existing `EditingKeys` layers + Focus + composition; the composer keeps focus and caret. The central mode routing is deleted; no new dispatcher (no `ModeDispatcher` in place of `input.rs`). Check precedence of Esc, global shortcuts, text input, mode combinations and key repeat.
+2. `ThreadUi` gets only state that must survive unmount or a thread switch by requirement: unfinished answers to the model's questions — yes (questions controller); draft, scroll, selection where restore is needed — already there. Shortcut overlay and presets menu: local `State` by default (move to `ThreadUi` only if the oracle restores them after a thread switch). A shared visual slot is not a shared owner. `ThreadUi` must not become a new ChatState.
+3. "Forking conversation…" display = `ReadOnlyNotice` `State`; the operation, its correlation and guard against a second start stay in existing core. No second source of truth; check unmount and thread switch during a fork (the notice must re-derive from core, not lose the operation).
+4. `transcript/sheet.rs` deleted only after unreachability is confirmed, including debug routes, test fixtures and cfg paths.
+5. `reverse` ListView in every case if existing rtwk keeps position; then delete `Follow.shifting`/`settled` whole, after checking: prepend of older items, streaming append, a cell's height change, read-only threads, session header, thread switch, position during find and selection, terminal resize.
+6. rtwk and ADR-003 unchanged.
+7. After parity, replaced infrastructure is deleted whole, never left parallel to the native one.
