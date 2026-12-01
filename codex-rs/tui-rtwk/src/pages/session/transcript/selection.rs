@@ -73,6 +73,8 @@ pub enum Msg {
     Press(PointerEvent),
     Drag(PointerEvent),
     Release(PointerEvent),
+    /// Pointer release after `SelectionArea` has finished processing `MouseKind::Up`.
+    AfterRelease(PointerEvent),
     /// The wheel, or a scroll of any kind: a press waiting to end where it began, or to open a
     /// link, is let go.
     Scrolled,
@@ -84,7 +86,9 @@ pub enum Msg {
     /// Disclosures, folded-run reveals, or retained snapshots changed: rebuild `ListView`'s
     /// `region_text` so cached item lengths stay in sync.
     TextChanged,
-    /// The terminal resized: measure the transcript surface after layout and update `modes.width`.
+    /// The terminal lost focus: drop any held clicked point.
+    FocusLost,
+    /// The terminal resized: drop any held clicked point and measure the transcript width.
     Resized,
 }
 
@@ -124,6 +128,8 @@ pub struct SelectableState {
     text_gen: u64,
     scrolled: Rc<ChangeNotifier>,
     scrolled_listening: Option<Listening>,
+    focus_lost: Rc<ChangeNotifier>,
+    focus_lost_listening: Option<Listening>,
     resized: Rc<ChangeNotifier>,
     resized_listening: Option<Listening>,
 }
@@ -143,6 +149,8 @@ impl State for SelectableState {
     fn init_state(&mut self, w: &Selectable, cx: &mut Cx<'_, Self>) {
         self.watch(w, cx);
         self.scrolled_listening = Some(Listening::new(cx, self.scrolled.clone(), Msg::Scrolled));
+        self.focus_lost_listening =
+            Some(Listening::new(cx, self.focus_lost.clone(), Msg::FocusLost));
         self.resized_listening = Some(Listening::new(cx, self.resized.clone(), Msg::Resized));
         measure_width(w, cx);
     }
@@ -157,6 +165,9 @@ impl State for SelectableState {
     fn dispose(&mut self) {
         self.unwatch();
         if let Some(listening) = self.scrolled_listening.take() {
+            listening.cancel();
+        }
+        if let Some(listening) = self.focus_lost_listening.take() {
             listening.cancel();
         }
         if let Some(listening) = self.resized_listening.take() {
@@ -223,6 +234,16 @@ impl State for SelectableState {
                 }
             }
             Msg::Release(release) => self.released(w, cx, &release),
+            Msg::AfterRelease(release) => {
+                if release.button == 0
+                    && std::mem::take(&mut self.shift_select_click)
+                    && w.modes.mode.value() == Mode::Select
+                {
+                    w.modes
+                        .select
+                        .fix_shift_click(&w.modes.area, &w.ui.follow.list());
+                }
+            }
             Msg::Scrolled => {
                 if let Some(listening) = &self.scrolled_listening {
                     listening.handled();
@@ -256,13 +277,6 @@ impl State for SelectableState {
             Msg::Changed => {
                 if let Some(listening) = &self.watching {
                     listening.handled();
-                }
-                if std::mem::take(&mut self.shift_select_click)
-                    && w.modes.mode.value() == Mode::Select
-                {
-                    w.modes
-                        .select
-                        .fix_shift_click(&w.modes.area, &w.ui.follow.list());
                 }
                 if !w.modes.area.has_selection() {
                     w.modes.find.manual_selection.set_value(false);
@@ -306,10 +320,17 @@ impl State for SelectableState {
                 );
                 return Rebuild::Yes;
             }
+            Msg::FocusLost => {
+                if let Some(listening) = &self.focus_lost_listening {
+                    listening.handled();
+                }
+                w.modes.point.set_value(None);
+            }
             Msg::Resized => {
                 if let Some(listening) = &self.resized_listening {
                     listening.handled();
                 }
+                w.modes.point.set_value(None);
                 measure_width(w, cx);
             }
         }
@@ -365,17 +386,17 @@ impl State for SelectableState {
         let reader = Listener::new()
             .on_pointer_down(map_static!(cx, PointerEvent => Msg, Msg::Press))
             .on_pointer_move(map_static!(cx, PointerEvent => Msg, Msg::Drag))
+            .on_pointer_up(map_static!(cx, PointerEvent => Msg, Msg::AfterRelease))
             .child(area);
         // a clicked point does not outlast the window's focus or a resize
-        let point = w.modes.point.clone();
+        let focus_lost = self.focus_lost.clone();
         let resized = self.resized.clone();
         let reader: AnyWidget = InputListener::new(reader, move |event| {
             match event {
                 InputEvent::Focus(false) => {
-                    point.set_value(None);
+                    focus_lost.notify_listeners();
                 }
                 InputEvent::Resize { .. } => {
-                    point.set_value(None);
                     resized.notify_listeners();
                 }
                 _ => {}
@@ -407,7 +428,7 @@ impl SelectableState {
         self.watching = Some(Listening::new(cx, sources, Msg::Changed));
         let text_sources: Rc<dyn Listenable> = Rc::new(<dyn Listenable>::merge([
             Some(w.modes.open.clone() as Rc<dyn Listenable>),
-            Some(w.modes.find_member.clone() as Rc<dyn Listenable>),
+            Some(w.modes.find.disclosed_member.clone() as Rc<dyn Listenable>),
             Some(w.modes.retained.clone() as Rc<dyn Listenable>),
         ]));
         self.text_listening = Some(Listening::new(cx, text_sources, Msg::TextChanged));
@@ -461,8 +482,8 @@ impl SelectableState {
         };
         self.click_at = Some(cell);
         self.click_time = Some(now);
-        w.modes.mouse_unit.set(self.click_count);
-        w.modes.arrow_goal.set(None);
+        w.modes.select.mouse_unit.set_value(self.click_count);
+        w.modes.select.arrow_goal.set_value(None);
         self.find_left_press = (w.modes.mode.value() == Mode::Find)
             .then(|| MouseTracker::of(cx).map(|m| m.presses()))
             .flatten();
@@ -509,11 +530,6 @@ impl SelectableState {
             && at_origin
             && link_modifiers(release.modifiers)
             && self.reading(w, cx);
-        if std::mem::take(&mut self.shift_select_click) && w.modes.mode.value() == Mode::Select {
-            w.modes
-                .select
-                .fix_shift_click(&w.modes.area, &w.ui.follow.list());
-        }
         // a click selected nothing: only a range a drag made is let go (a clear asked of an area
         // that has none would drop the press it is about to tell `on_press` of)
         if at_origin && w.modes.area.has_selection() {

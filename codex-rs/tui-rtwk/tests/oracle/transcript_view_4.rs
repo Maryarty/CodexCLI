@@ -1558,9 +1558,6 @@ fn shift_click_replaces_the_cell_mark_at_the_same_endpoint() {
 // ORACLE transcript_view/select_mode_tests.rs:1065 keyboard_cell_text_crosses_wraps_without_selecting_neighbors kind=ui owner=chat-live
 #[test]
 fn keyboard_cell_text_crosses_wraps_without_selecting_neighbors() {
-    use codex_tui_core::app::Command;
-    use codex_tui_core::app::effects::{Ask, CopyFormat};
-
     const TABLE: &str = concat!(
         r#"{"step":"seed","seed":"session","thread":"thread-1"}"#,
         "\n",
@@ -1580,60 +1577,21 @@ fn keyboard_cell_text_crosses_wraps_without_selecting_neighbors() {
         s.keys("v");
         s.keys("y");
         s.assert_copies_asked(&["界"]);
-        let last_copy = |s: &kit::Screen| -> Option<String> {
-            s.commands().into_iter().rev().find_map(|cmd| match cmd {
-                Command::Effect {
-                    ask: Ask::Copy { text, .. },
-                    ..
-                } => Some(text),
-                _ => None,
-            })
-        };
         s.keys("down");
         s.keys("y");
-        let after_down = last_copy(&s).unwrap_or_default();
-        assert!(
-            after_down.starts_with("界 beta") && !after_down.contains("123") && !after_down.contains("following"),
-            "width {width}: got {after_down:?}"
-        );
+        s.assert_last_copy_matches("界 beta", &["123", "following"]);
         s.keys("up w");
         s.keys("y");
-        assert_eq!(
-            last_copy(&s).as_deref(),
-            Some("界 b"),
-            "width {width}"
-        );
+        s.assert_last_copy_asked("界 b");
         s.keys("end right");
         s.keys("y");
-        let text = "界 beta gamma delta omega";
-        assert_eq!(
-            last_copy(&s).as_deref(),
-            Some(text),
-            "width {width}"
+        s.assert_last_copy_markdown(
+            "界 beta gamma delta omega",
+            "**界 beta gamma delta** omega",
         );
-        let last_md = s.commands().into_iter().rev().find_map(|cmd| match cmd {
-            Command::Effect {
-                ask: Ask::Copy { text: t, format, .. },
-                ..
-            } => Some((t, format)),
-            _ => None,
-        });
-        assert_eq!(
-            last_md,
-            Some((
-                text.to_owned(),
-                CopyFormat::MarkdownSelection("**界 beta gamma delta** omega".into()),
-            )),
-            "width {width}"
-        );
-
         s.keys("o home left");
         s.keys("y");
-        assert_eq!(
-            last_copy(&s).as_deref(),
-            Some("alpha 界 beta gamma delta omega"),
-            "width {width}"
-        );
+        s.assert_last_copy_asked("alpha 界 beta gamma delta omega");
     }
 }
 

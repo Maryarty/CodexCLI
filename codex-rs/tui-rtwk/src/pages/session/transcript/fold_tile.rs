@@ -106,9 +106,7 @@ impl State for FoldState {
         // instead of an offscreen ghost cell.
         for row in w.rows.iter() {
             for at in row.items() {
-                if let Some(node) = modes.take_cell_node(&at.key) {
-                    self.activity.detach(&node);
-                }
+                self.activity.detach_what(&Opened::Cell(at.key.clone()));
             }
         }
         self.listening = Some(Listening::new(cx, w.open.clone(), ()));
@@ -173,7 +171,7 @@ impl State for FoldState {
                     calls::labels(t.transcript(), &rows, cells)
                 });
                 let modes = read::<TranscriptModes, _>(cx);
-                let find_member = modes.find_member.clone();
+                let find_member = modes.find.disclosed_member.clone();
                 let head = w.head.clone();
                 let hidden = w.rows.clone();
                 let open = w.open.clone();
@@ -239,17 +237,17 @@ impl State for FoldState {
             Tokens::of(cx).accent().attrs(Attrs::BOLD),
         );
         let (controller, room, kind) = (self.controller.clone(), w.room, w.kind);
-        let width_modes = read::<TranscriptModes, _>(cx).as_ref().clone();
+        let width_notifier = read::<TranscriptModes, _>(cx).width.clone();
         let tile_listen = Rc::new(<dyn Listenable>::merge([
             Some(Rc::new(node.clone()) as Rc<dyn Listenable>),
             Some(w.open.clone() as Rc<dyn Listenable>),
-            Some(width_modes.resized.clone() as Rc<dyn Listenable>),
+            Some(width_notifier.clone() as Rc<dyn Listenable>),
         ]));
         let tile = ListenableBuilder::new(tile_listen, move |_, _| {
             let (title, body) = (title.clone(), body.clone());
             let (controller, node, accent) = (controller.clone(), node.clone(), accent.clone());
             let changed = changed.clone();
-            let width = room.map_or_else(|| width_modes.width.get(), |r| r.width);
+            let width = room.map_or_else(|| width_notifier.value(), |r| r.width);
             // the calls' control stands a quarter of the width in, at most four columns; an
             // open run's lines are six columns in, a prompt's fold is under a blank row
             let (left, top) = match kind {
@@ -325,8 +323,6 @@ impl PartialEq for DisclosureTile {
 pub struct DisclosureState {
     node: FocusNode,
     activity: ActivityController,
-    modes: Option<TranscriptModes>,
-    key: Option<ItemKey>,
     /// The focus a step gives this tile.
     wanting: Option<Listening>,
 }
@@ -338,8 +334,6 @@ impl StatefulWidget for DisclosureTile {
         DisclosureState {
             node: FocusNode::new(),
             activity: ActivityController::default(),
-            modes: None,
-            key: None,
             wanting: None,
         }
     }
@@ -352,11 +346,7 @@ impl State for DisclosureState {
     type Msg = ();
 
     fn init_state(&mut self, w: &DisclosureTile, cx: &mut Cx<'_, Self>) {
-        let modes = read::<TranscriptModes, _>(cx).as_ref().clone();
-        self.activity = modes.activity.clone();
-        modes.register_cell_node(w.key.clone(), self.node.clone());
-        self.modes = Some(modes);
-        self.key = Some(w.key.clone());
+        self.activity = read::<TranscriptModes, _>(cx).activity.clone();
         self.wanting = Some(Listening::new(cx, self.activity.wanted_changes(), ()));
         // a step that landed here before the cell was built tells it: the focus comes in `update`
         self.activity
@@ -366,9 +356,6 @@ impl State for DisclosureState {
     fn dispose(&mut self) {
         if let Some(wanting) = self.wanting.take() {
             wanting.cancel();
-        }
-        if let (Some(modes), Some(key)) = (&self.modes, &self.key) {
-            modes.unregister_cell_node(key, &self.node);
         }
         self.activity.detach(&self.node);
         self.node.dispose();

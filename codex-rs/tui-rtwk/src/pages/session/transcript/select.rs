@@ -13,12 +13,14 @@ use rtwk::foundation::{Listenable, ValueNotifier, VoidCallback};
 use rtwk::gestures::{
     CaretMove, CaretSelection, SelectionAreaController, SelectionDecoration, SelectionPoint,
 };
-use rtwk::render::Pen;
+use rtwk::render::{Pen, break_lines};
 use rtwk::scroll::ListController;
 use rtwk::style::Attrs;
+use rtwk::text::TextWrap;
 
 use super::markdown_copy;
 use super::markdown_text;
+use crate::widgets::measure::Measure;
 
 /// One parsed cell of a Markdown table row, with its byte range in `doc.text(row)` and its
 /// `markdown_text::Node` for in-cell rich Markdown copy serialization.
@@ -38,6 +40,8 @@ pub struct TableGrid {
     pub cells: Vec<Vec<TableCellInfo>>,
     /// Visual wrap width in columns for each column at the current viewport width.
     pub col_widths: Vec<usize>,
+    /// Text segmenter from the view's `segmenter_of(cx)`.
+    pub seg: Measure,
 }
 
 impl TableGrid {
@@ -252,8 +256,12 @@ pub struct SelectController {
     pub table_mark: Rc<ValueNotifier<Option<TableMark>>>,
     /// True when the unmarked caret sits inside a Markdown table cell, watched by `SelectFooter`.
     pub on_table: Rc<ValueNotifier<bool>>,
-    /// True after a leader prefix (`ctrl+x`) was pressed in select mode awaiting `v` (`MarkTable`).
-    pub leader_pending: Rc<Cell<bool>>,
+    /// Click multiplicity of the most recent left-button mouse selection (1 = char/drag, 2 = word,
+    /// 3 = line) so entering Select mode preserves word/line units.
+    pub mouse_unit: Rc<ValueNotifier<u8>>,
+    /// Preserved display column for vertical arrow extension of a mouse selection across short
+    /// lines (since `ListView` rehome resets rtwk's internal caret goal each frame).
+    pub arrow_goal: Rc<ValueNotifier<Option<usize>>>,
     /// Current mark mode: `None` unmarked, `Some(false)` inclusive (`v`), `Some(true)` lines (`V`).
     marked: Rc<Cell<Option<bool>>>,
     /// Byte right after the mark anchor's grapheme cluster (for backward Shift+click extension).
@@ -292,7 +300,8 @@ impl Default for SelectController {
             mark: Rc::new(ValueNotifier::new(None)),
             table_mark: Rc::new(ValueNotifier::new(None)),
             on_table: Rc::new(ValueNotifier::new(false)),
-            leader_pending: Rc::new(Cell::new(false)),
+            mouse_unit: Rc::new(ValueNotifier::new(1)),
+            arrow_goal: Rc::new(ValueNotifier::new(None)),
             marked: Rc::new(Cell::new(None)),
             anchor_end: Rc::new(Cell::new(0)),
             table_grid: Rc::new(RefCell::new(None)),
@@ -499,7 +508,6 @@ impl SelectController {
         *self.vertical.borrow_mut() = None;
         *self.find_return.borrow_mut() = None;
         self.last_query.borrow_mut().clear();
-        self.leader_pending.set(false);
         self.marked.set(None);
         self.mark.set_value(None);
         self.table_mark.set_value(None);
@@ -534,7 +542,6 @@ impl SelectController {
     pub fn enter_find(&self, doc: &Doc) {
         self.cancel_pending_end();
         self.pending_land.set(None);
-        self.leader_pending.set(false);
         *self.vertical.borrow_mut() = None;
         let caret = self.current_caret(doc);
         let mark = self.mark.value();
@@ -640,19 +647,12 @@ impl SelectController {
                 let anchor_local = anchor_byte.saturating_sub(cell.range.start);
                 let anchor_end_byte =
                     cell.range.start + next_cluster_byte(&cell.text, anchor_local);
-                let raw_end = area.end();
-                let raw_start = area.start();
-                area.set_caret_selection(CaretSelection::Exclusive);
                 if clicked >= anchor {
-                    let to = raw_end.unwrap_or(caret_pt);
                     if let Some(from) = list.selection_point(tm.row, anchor_byte) {
-                        area.select_between(from, to);
+                        area.select_between(from, caret_pt);
                     }
-                } else {
-                    let to = raw_start.unwrap_or(caret_pt);
-                    if let Some(end) = list.selection_point(tm.row, anchor_end_byte) {
-                        area.select_between(end, to);
-                    }
+                } else if let Some(end) = list.selection_point(tm.row, anchor_end_byte) {
+                    area.select_between(end, caret_pt);
                 }
                 return;
             }
@@ -731,7 +731,6 @@ impl SelectController {
     /// Clears the active mark while staying in keyboard mode at the current caret.
     pub fn clear_mark(&self, area: &SelectionAreaController) {
         *self.vertical.borrow_mut() = None;
-        self.leader_pending.set(false);
         self.in_cell_goal.set(None);
         self.marked.set(None);
         self.mark.set_value(None);
@@ -1023,7 +1022,12 @@ impl SelectController {
                 .copied()
                 .unwrap_or(16)
                 .max(1);
-            let lines = wrap_cell_lines(&cell.text, col_width);
+            let lines = break_lines(
+                &grid.seg,
+                &cell.text,
+                i32::try_from(col_width).unwrap_or(i32::MAX),
+                TextWrap::Word,
+            );
             if lines.len() <= 1 {
                 return;
             }
@@ -1032,7 +1036,7 @@ impl SelectController {
                 .rposition(|&(start, _)| start <= local)
                 .unwrap_or(0);
             let (l_start, _) = lines[line_idx];
-            let cur_col = display_width(&cell.text[l_start..local]);
+            let cur_col = grid.seg.width(&cell.text[l_start..local]);
             let goal = self.in_cell_goal.get().unwrap_or(cur_col);
             self.in_cell_goal.set(Some(goal));
             let target_idx = if motion == Motion::Up {
@@ -1046,7 +1050,8 @@ impl SelectController {
                 return;
             };
             let (t_start, t_end) = lines[target_idx];
-            let next_local = t_start + byte_at_display_col(&cell.text[t_start..t_end], goal);
+            let next_local =
+                t_start + byte_at_display_col(&cell.text[t_start..t_end], goal, grid.seg);
             self.in_cell_active
                 .set(cell.range.start + next_local.min(max_start));
             self.sync_in_cell(doc, tm);
@@ -1790,61 +1795,8 @@ fn next_cluster_byte(text: &str, byte: usize) -> usize {
     }
 }
 
-/// Terminal display width of `text` in cells.
-fn display_width(text: &str) -> usize {
-    rtwk::render::TextSegmenter::default().width(text)
-}
-
-/// Word-wraps `text` into visual lines `(start_byte, end_byte)` within `width` display columns.
-fn wrap_cell_lines(text: &str, width: usize) -> Vec<(usize, usize)> {
-    let width = width.max(1);
-    let buf = TextBuffer::new(text);
-    let mut lines = Vec::new();
-    let mut line_start = 0usize;
-    let mut cur_w = 0usize;
-    let mut last_space: Option<(usize, usize)> = None;
-    let mut i = 0usize;
-    while i < text.len() {
-        let next = buf.character_end_after(i);
-        if next <= i {
-            break;
-        }
-        let cluster = &text[i..next];
-        if cluster == "\n" {
-            lines.push((line_start, i));
-            i = next;
-            line_start = i;
-            cur_w = 0;
-            last_space = None;
-            continue;
-        }
-        let cw = display_width(cluster);
-        if cur_w > 0 && cur_w + cw > width {
-            if let Some((sp_start, sp_end)) = last_space.take() {
-                lines.push((line_start, sp_start));
-                line_start = sp_end;
-                cur_w = display_width(&text[line_start..i]) + cw;
-            } else {
-                lines.push((line_start, i));
-                line_start = i;
-                cur_w = cw;
-            }
-        } else {
-            cur_w += cw;
-        }
-        if cluster.chars().all(char::is_whitespace) {
-            last_space = Some((i, next));
-        }
-        i = next;
-    }
-    if line_start <= text.len() {
-        lines.push((line_start, text.len()));
-    }
-    lines
-}
-
 /// Byte offset of the grapheme in `line` at display column `goal` (clamped to the last cluster).
-fn byte_at_display_col(line: &str, goal: usize) -> usize {
+fn byte_at_display_col(line: &str, goal: usize, seg: Measure) -> usize {
     if line.is_empty() {
         return 0;
     }
@@ -1860,7 +1812,7 @@ fn byte_at_display_col(line: &str, goal: usize) -> usize {
         if next <= offset {
             break;
         }
-        let cw = display_width(&line[offset..next]);
+        let cw = seg.width(&line[offset..next]);
         if col + cw > goal {
             return offset.min(max_start);
         }

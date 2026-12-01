@@ -177,6 +177,9 @@ pub struct Strings {
     /// `{copy}` is the copy chord's label.
     pub select_hints: [&'static str; 4],
     pub select_marked_hints: [&'static str; 4],
+    pub select_table_cell_hints: [&'static str; 4],
+    pub select_table_cells_marked_hints: [&'static str; 4],
+    pub select_table_text_marked_hints: [&'static str; 4],
     /// Copy mode's footer (`transcript_view/footer.rs`): the first row (`{target}` is what the
     /// cursor is on, one of the four that follow, as the oracle lowercases them) and the keys.
     pub copy_title: &'static str,
@@ -350,6 +353,24 @@ pub const EN: Strings = Strings {
         "arrows/hjkl move · o swap · y/{copy} copy · enter copy & latest · esc clear · q close",
         "y/{copy} copy · enter copy & latest · esc clear · q close",
         "enter copy · q close",
+    ],
+    select_table_cell_hints: [
+        "arrows/hjkl move · v mark text · V mark lines · ⌃x v mark cell · / find · q close",
+        "arrows move · ⌃x v mark cell · v mark text",
+        "⌃x v mark cell · q close",
+        "⌃x v mark cell",
+    ],
+    select_table_cells_marked_hints: [
+        "arrows/hjkl extend cells · v mark text · o swap · y copy · esc clear",
+        "arrows move · v mark text · y copy",
+        "v mark text · y copy",
+        "esc clear",
+    ],
+    select_table_text_marked_hints: [
+        "arrows/hjkl move in cell · o swap · y copy · v/esc clear",
+        "arrows move · y copy · esc clear",
+        "y copy · esc clear",
+        "esc clear",
     ],
     copy_title: "Copy {target}",
     copy_user: "user message",

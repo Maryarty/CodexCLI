@@ -6,7 +6,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use codex_app_server_protocol::ServerNotification;
-use codex_tui_core::app::effects::{Ask as Effect, CopyDestination, Done};
+use codex_tui_core::app::effects::{Ask as Effect, CopyDestination, CopyFormat, Done};
 use codex_tui_core::app::{AppEv, BackendEv, Command};
 use codex_tui_core::data::mention::ToolMention;
 use codex_tui_core::screens::select::review::Commit;
@@ -847,6 +847,59 @@ impl Screen {
             })
             .collect();
         pretty_assertions::assert_eq!(copies, expected);
+    }
+
+    /// The latest clipboard copy asked equals `expected`.
+    pub fn assert_last_copy_asked(&self, expected: &str) {
+        let actual = self.commands().into_iter().rev().find_map(|command| match command {
+            Command::Effect {
+                ask: Effect::Copy { text, .. },
+                ..
+            } => Some(text),
+            _ => None,
+        });
+        pretty_assertions::assert_eq!(actual.as_deref(), Some(expected));
+    }
+
+    /// The latest clipboard copy starts with `prefix` and contains none of `absent`.
+    pub fn assert_last_copy_matches(&self, prefix: &str, absent: &[&str]) {
+        let actual = self
+            .commands()
+            .into_iter()
+            .rev()
+            .find_map(|command| match command {
+                Command::Effect {
+                    ask: Effect::Copy { text, .. },
+                    ..
+                } => Some(text),
+                _ => None,
+            })
+            .expect("a copy was asked");
+        assert!(
+            actual.starts_with(prefix),
+            "expected copy starting with {prefix:?}, got {actual:?}"
+        );
+        for forbidden in absent {
+            assert!(
+                !actual.contains(forbidden),
+                "expected copy without {forbidden:?}, got {actual:?}"
+            );
+        }
+    }
+
+    /// The latest clipboard copy carries `plain` text and `CopyFormat::MarkdownSelection(markdown)`.
+    pub fn assert_last_copy_markdown(&self, plain: &str, markdown: &str) {
+        let actual = self.commands().into_iter().rev().find_map(|command| match command {
+            Command::Effect {
+                ask: Effect::Copy { text, format, .. },
+                ..
+            } => Some((text, format)),
+            _ => None,
+        });
+        pretty_assertions::assert_eq!(
+            actual,
+            Some((plain.to_owned(), CopyFormat::MarkdownSelection(markdown.into())))
+        );
     }
 
     /// The exact plain text sent to PRIMARY, with whether each ask also copies to the clipboard.

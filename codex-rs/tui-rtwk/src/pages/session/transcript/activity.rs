@@ -152,6 +152,12 @@ impl ActivityController {
         self.stops.update(|stops| stops.retain(|s| s.node != *node));
     }
 
+    /// Detaches any stop for `what` (used when a `FoldTile` shadows previously uncollapsed
+    /// `Opened::Cell` stops that may still sit in `ListView::kept`).
+    pub fn detach_what(&self, what: &Opened) {
+        self.stops.update(|stops| stops.retain(|s| s.what != *what));
+    }
+
     /// `child` as the list of disclosures of `plan`'s rows: the walking keys move the focus
     /// while a tile is in focus. The list is built inside it, `list` is the one it scrolls by, and
     /// the layer is below the `PlanScope`.

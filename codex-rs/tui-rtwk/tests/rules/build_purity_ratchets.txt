@@ -25,8 +25,6 @@ ratchet build_purity src/app/terminal_effects.rs 1
 ratchet build_purity src/features/feedback/note.rs 3
 # handler: the scroll notification of the setup list
 ratchet build_purity src/features/settings/setup.rs 1
-# handler: the scroll notification cancels a link press
-ratchet build_purity src/pages/session/transcript/selection.rs 1
 # layout: the marked row, set in the sign-in form's builder
 ratchet build_purity src/pages/startup/onboarding/signin/provider/bedrock.rs 1
 # layout: "more below" follows the search in a ListenableBuilder; handler: the scroll notification

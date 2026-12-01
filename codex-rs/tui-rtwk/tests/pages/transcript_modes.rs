@@ -376,7 +376,7 @@ mod select {
                         clock,
                         open: &open,
                         modes: &modes,
-                        width: modes.width.get(),
+                        width: modes.width.value(),
                     };
                     let row = |r| text_of(&thread, r, &reading);
                     plan.rows.iter().map(row).collect()
@@ -1047,7 +1047,7 @@ mod find {
                         clock,
                         open: &open,
                         modes: &modes,
-                        width: modes.width.get(),
+                        width: modes.width.value(),
                     };
                     let row = |r| (text_of(&thread, r, &reading), r.key());
                     plan.rows.iter().map(row).collect()

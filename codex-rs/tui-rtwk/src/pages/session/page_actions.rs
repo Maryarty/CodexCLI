@@ -259,6 +259,10 @@ pub(super) fn debug_menu<S: 'static>(cx: &mut Cx<'_, S>) {
 }
 
 pub(super) fn scroll<S: 'static>(ui: &ThreadUi, cx: &mut Cx<'_, S>, to: Scroll) {
+    if ui.reader.mode.value() == crate::pages::session::transcript::Mode::Find {
+        ui.reader.clear_retained();
+        ui.follow.release();
+    }
     match to {
         Scroll::Page(pages) => ui.follow.page(i64::from(pages)),
         Scroll::Top => crate::pages::session::transcript::history::to_beginning(cx, &ui.follow),
@@ -373,6 +377,15 @@ pub(super) fn pager<S: 'static>(
     msg: &crate::pages::session::transcript::pager::Msg,
 ) {
     use crate::pages::session::transcript::pager::Msg;
+    if ui.reader.mode.value() == crate::pages::session::transcript::Mode::Find
+        && matches!(
+            msg,
+            Msg::HalfPages(_) | Msg::Rows(_) | Msg::Top | Msg::Bottom
+        )
+    {
+        ui.reader.clear_retained();
+        ui.follow.release();
+    }
     match msg {
         // the ends are the chat's Ctrl+Home and Ctrl+End: older pages are waited for
         Msg::Top => scroll(ui, cx, Scroll::Top),

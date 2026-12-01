@@ -1,7 +1,6 @@
 //! The rows the transcript's modes put above the composer: Find's query and status, browsing's
 //! hint, the follow gap. Each a widget listening to its controller; spellings via `footer_fit`.
 
-use std::cell::RefCell;
 use std::rc::Rc;
 
 use rtwk::editing::{EditingKeys, TextEditingController, TextField};
@@ -13,8 +12,8 @@ use rtwk::style::{Attrs, Span, Style};
 use rtwk::text::{Text, TextOverflow, segmenter_of};
 use rtwk::{AnyWidget, Cx, LayoutBuilder, StatelessWidget, impl_widget};
 
-use codex_tui_core::keymap::ActionId;
 use codex_tui_core::keymap::actions::*;
+use codex_tui_core::keymap::{ActionId, Keymap};
 use codex_tui_core::threads::{HistoryState, ThreadModel};
 
 use super::activity::ActivityFooter;
@@ -23,9 +22,9 @@ use super::history;
 use super::modes::{Held, Mode, TranscriptModes};
 use crate::app::theme::Tokens;
 use crate::keymap::press::yielding;
-use crate::keymap::{c0_ctrl_h, keymap, pressed};
+use crate::keymap::{c0_ctrl_h, pressed};
 use crate::oracle_strings::transcript as words;
-use crate::pages::session::composer::chords::{ChordHost, EditorChords};
+use crate::pages::session::composer::chords::{ChordHost, EditorChord, EditorChords};
 use crate::pages::session::reading::{At, ModeKeys};
 use crate::pages::session::thread_ui::ThreadUi;
 use crate::pages::session::transcript::strings::{self, Strings};
@@ -139,76 +138,11 @@ const FIND_EDITOR_ACTIONS: &[ActionId] = &[
     EDITOR_MOVE_LINE_END,
 ];
 
-struct FindChordHost {
-    query: TextEditingController,
-    kill_ring: RefCell<String>,
-}
-
-impl FindChordHost {
-    fn apply(&self, action: ActionId) {
-        let q = &self.query;
-        let buf = q.buffer();
-        let cursor = q.selection().extent_offset.min(buf.len());
-        match action {
-            EDITOR_MOVE_LEFT => q.move_caret(buf.character_start_before(cursor), false),
-            EDITOR_MOVE_RIGHT => q.move_caret(buf.character_end_after(cursor), false),
-            EDITOR_MOVE_WORD_LEFT => q.move_caret(buf.word_start_before(cursor, false), false),
-            EDITOR_MOVE_WORD_RIGHT => q.move_caret(buf.word_end_after(cursor, false), false),
-            EDITOR_MOVE_LINE_START => q.move_caret(0, false),
-            EDITOR_MOVE_LINE_END => q.move_caret(buf.len(), false),
-            EDITOR_DELETE_BACKWARD => q.delete_to(buf.character_start_before(cursor)),
-            EDITOR_DELETE_FORWARD => q.delete_to(buf.character_end_after(cursor)),
-            EDITOR_DELETE_BACKWARD_WORD => {
-                let target = buf.word_start_before(cursor, false);
-                if target < cursor {
-                    let text = q.text().to_string();
-                    *self.kill_ring.borrow_mut() = text[target..cursor].to_owned();
-                    q.delete_to(target);
-                }
-            }
-            EDITOR_DELETE_FORWARD_WORD => {
-                let target = buf.word_end_after(cursor, false);
-                if target > cursor {
-                    let text = q.text().to_string();
-                    *self.kill_ring.borrow_mut() = text[cursor..target].to_owned();
-                    q.delete_to(target);
-                }
-            }
-            EDITOR_KILL_LINE_START => {
-                if cursor > 0 {
-                    let text = q.text().to_string();
-                    *self.kill_ring.borrow_mut() = text[..cursor].to_owned();
-                    q.delete_to(0);
-                }
-            }
-            EDITOR_KILL_WHOLE_LINE => {
-                let text = q.text().to_string();
-                if !text.is_empty() {
-                    *self.kill_ring.borrow_mut() = text;
-                    q.clear();
-                }
-            }
-            EDITOR_KILL_LINE_END => {
-                if cursor < buf.len() {
-                    let text = q.text().to_string();
-                    *self.kill_ring.borrow_mut() = text[cursor..].to_owned();
-                    q.delete_to(buf.len());
-                }
-            }
-            EDITOR_YANK => {
-                let yanked = self.kill_ring.borrow().clone();
-                if !yanked.is_empty() {
-                    q.insert(&yanked);
-                }
-            }
-            _ => {}
-        }
-    }
-}
+struct FindChordHost(FindController);
 
 impl ChordHost for FindChordHost {
     fn run(&self, action: ActionId) {
-        self.apply(action);
+        self.0.apply_editor_action(action);
     }
 }
 
@@ -242,32 +176,30 @@ fn query_field<S: 'static>(
         .into(),
         None => field,
     };
-    let host = Rc::new(FindChordHost {
-        query: find.query.clone(),
-        kill_ring: RefCell::new(String::new()),
-    });
-    let km = keymap(cx);
-    let edit_host = host.clone();
-    let field: AnyWidget = EditingKeys::new(
-        yielding(move |_: &TextEditingController, key: &KeyPress, _| {
-            let c0 = c0_ctrl_h(key);
-            let Some(&action) = FIND_EDITOR_ACTIONS.iter().find(|&&id| {
-                pressed(&km, id, key) || c0.as_ref().is_some_and(|c0| pressed(&km, id, c0))
-            }) else {
-                return false;
-            };
-            edit_host.apply(action);
-            true
-        }),
-        field,
-    )
-    .controller(find.query.clone())
-    .into();
-    let field: AnyWidget = EditorChords {
-        host,
-        child: field,
-    }
-    .into();
+    let field: AnyWidget = if let Some(km) = Provider::<Keymap>::maybe_of(cx, false) {
+        let field: AnyWidget = EditingKeys::new(
+            yielding(move |_: &TextEditingController, key: &KeyPress, kcx| {
+                let c0 = c0_ctrl_h(key);
+                let Some(&action) = FIND_EDITOR_ACTIONS.iter().find(|&&id| {
+                    pressed(&km, id, key) || c0.as_ref().is_some_and(|c0| pressed(&km, id, c0))
+                }) else {
+                    return false;
+                };
+                kcx.invoke(EditorChord(action));
+                true
+            }),
+            field,
+        )
+        .controller(find.query.clone())
+        .into();
+        EditorChords {
+            host: Rc::new(FindChordHost(find.clone())),
+            child: field,
+        }
+        .into()
+    } else {
+        field
+    };
     FocusScope::new(field).into()
 }
 
@@ -582,27 +514,6 @@ fn hint_row(table: &'static Strings, lines: Vec<String>, key: Style, dim: Style)
         .into()
 }
 
-const TABLE_ON_CELL_HINTS: [&str; 4] = [
-    "arrows/hjkl move · v mark text · V mark lines · ⌃x v mark cell · / find · q close",
-    "arrows move · ⌃x v mark cell · v mark text",
-    "⌃x v mark cell · q close",
-    "⌃x v mark cell",
-];
-
-const TABLE_CELLS_MARKED_HINTS: [&str; 4] = [
-    "arrows/hjkl extend cells · v mark text · o swap · y copy · esc clear",
-    "arrows move · v mark text · y copy",
-    "v mark text · y copy",
-    "esc clear",
-];
-
-const TABLE_TEXT_MARKED_HINTS: [&str; 4] = [
-    "arrows/hjkl move in cell · o swap · y copy · v/esc clear",
-    "arrows move · y copy · esc clear",
-    "y copy · esc clear",
-    "esc clear",
-];
-
 /// Select mode's hint row: the keys with nothing marked, with a table mark, or with a range marked
 /// (the copy chord is spelled `⌃c`).
 #[derive(Clone, PartialEq)]
@@ -618,10 +529,10 @@ impl StatelessWidget for SelectFooter {
     fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
         let (table, tokens) = (strings::of(cx), Tokens::of(cx));
         let spellings: &[&str] = match self.table_mark {
-            Some(super::select::TableMarkKind::Cells) => &TABLE_CELLS_MARKED_HINTS,
-            Some(super::select::TableMarkKind::Text) => &TABLE_TEXT_MARKED_HINTS,
+            Some(super::select::TableMarkKind::Cells) => &table.select_table_cells_marked_hints,
+            Some(super::select::TableMarkKind::Text) => &table.select_table_text_marked_hints,
             None if self.marked => &table.select_marked_hints,
-            None if self.on_table => &TABLE_ON_CELL_HINTS,
+            None if self.on_table => &table.select_table_cell_hints,
             None => &table.select_hints,
         };
         let lines = spellings

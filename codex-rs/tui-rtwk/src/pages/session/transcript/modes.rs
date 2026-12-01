@@ -1,7 +1,7 @@
 //! The transcript's modes: one controller each, one mode at a time. Owned by the SessionPage
 //! State, given down by `Provider<TranscriptModes>`.
 
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -75,29 +75,14 @@ pub struct TranscriptModes {
     /// What is open in the list (the union of manual disclosures and Find's temporary reveal).
     pub open: OpenSet,
     /// Disclosures opened manually by the reader (or pinned when accepting Find into Select).
-    manual_open: Rc<RefCell<HashSet<Opened>>>,
-    /// Disclosures opened temporarily by Find for the current match only.
-    find_open: Rc<RefCell<HashSet<Opened>>>,
-    /// For a folded tool run (`FoldKind::Calls`), the single member temporarily revealed by Find.
-    pub find_member: Rc<ValueNotifier<HashMap<ItemKey, ItemKey>>>,
+    manual_open: OpenSet,
     /// Snapshots of mutable/live items retained while Find or Select holds a revision.
     pub retained: Rc<ValueNotifier<HashMap<ItemKey, Item>>>,
     /// The latest known viewport width of the transcript list in columns.
-    pub width: Rc<Cell<i32>>,
-    /// Notifies listeners when the transcript viewport width changes.
-    pub resized: Rc<ChangeNotifier>,
+    pub width: Rc<ValueNotifier<i32>>,
     /// Notifies listeners after `Selectable` has rebuilt `Rows` and laid out updated disclosures,
     /// folded-run reveals, or retained snapshots.
     pub text_laid: Rc<ChangeNotifier>,
-    /// Live `DisclosureTile` focus nodes indexed by item key, so a `FoldTile` mounting over
-    /// previously-unfolded cells can detach any stale nodes still sitting in `ListView::kept`.
-    cell_nodes: Rc<RefCell<HashMap<ItemKey, FocusNode>>>,
-    /// Click multiplicity of the most recent left-button mouse selection (1 = char/drag, 2 = word,
-    /// 3 = line) so entering Select mode preserves word/line units.
-    pub mouse_unit: Rc<Cell<u8>>,
-    /// Preserved display column for vertical arrow extension of a mouse selection across short
-    /// lines (since `ListView` rehome resets rtwk's internal caret goal each frame).
-    pub arrow_goal: Rc<Cell<Option<usize>>>,
     /// The click on text that selected nothing, as the press (`MouseTracker::presses`) that
     /// made it: Enter keeps it (neither copied nor sent) until another press, a scroll or a
     /// key lets it go (rtwk's `SelectionArea::on_press`).
@@ -128,16 +113,10 @@ impl TranscriptModes {
             copy: CopyController::default(),
             activity: ActivityController::new(home),
             open: Rc::new(ValueNotifier::new(HashSet::new())),
-            manual_open: Rc::new(RefCell::new(HashSet::new())),
-            find_open: Rc::new(RefCell::new(HashSet::new())),
-            find_member: Rc::new(ValueNotifier::new(HashMap::new())),
+            manual_open: Rc::new(ValueNotifier::new(HashSet::new())),
             retained: Rc::new(ValueNotifier::new(HashMap::new())),
-            width: Rc::new(Cell::new(80)),
-            resized: Rc::new(ChangeNotifier::new()),
+            width: Rc::new(ValueNotifier::new(80)),
             text_laid: Rc::new(ChangeNotifier::new()),
-            cell_nodes: Rc::new(RefCell::new(HashMap::new())),
-            mouse_unit: Rc::new(Cell::new(1)),
-            arrow_goal: Rc::new(Cell::new(None)),
             point: Rc::new(ValueNotifier::new(None)),
             epoch: Rc::new(Cell::new(0)),
             retired: Rc::new(ChangeNotifier::new()),
@@ -156,8 +135,10 @@ impl TranscriptModes {
     }
 
     fn sync_open(&self) {
-        let mut effective = self.manual_open.borrow().clone();
-        effective.extend(self.find_open.borrow().iter().cloned());
+        let mut effective = self.manual_open.value();
+        self.find
+            .disclosed
+            .with(|found| effective.extend(found.iter().cloned()));
         if self.open.with(|current| *current != effective) {
             self.open.set_value(effective);
         }
@@ -167,17 +148,23 @@ impl TranscriptModes {
     /// Find-opened disclosures on that item.
     pub fn set_manual(&self, what: Opened, on: bool) {
         if on {
-            self.manual_open.borrow_mut().insert(what.clone());
+            self.manual_open.update(|set| {
+                set.insert(what.clone());
+            });
         } else {
-            self.manual_open.borrow_mut().remove(&what);
-            self.find_open.borrow_mut().remove(&what);
+            self.manual_open.update(|set| {
+                set.remove(&what);
+            });
+            self.find.disclosed.update(|set| {
+                set.remove(&what);
+            });
         }
         if let Opened::Fold(head) = &what
-            && self.find_member.with(|m| m.contains_key(head))
+            && self.find.disclosed_member.with(|m| m.contains_key(head))
         {
-            let mut members = self.find_member.value();
-            members.remove(head);
-            self.find_member.set_value(members);
+            self.find.disclosed_member.update(|members| {
+                members.remove(head);
+            });
         }
         self.sync_open();
     }
@@ -190,7 +177,7 @@ impl TranscriptModes {
 
     /// Whether `what` is currently opened manually by the reader.
     pub fn is_manual(&self, what: &Opened) -> bool {
-        self.manual_open.borrow().contains(what)
+        self.manual_open.with(|set| set.contains(what))
     }
 
     /// Replaces Find's temporary disclosures and folded tool-run member reveal.
@@ -199,35 +186,39 @@ impl TranscriptModes {
         open: HashSet<Opened>,
         member: HashMap<ItemKey, ItemKey>,
     ) {
-        *self.find_open.borrow_mut() = open;
-        if self.find_member.with(|current| *current != member) {
-            self.find_member.set_value(member);
+        if self.find.disclosed.with(|current| *current != open) {
+            self.find.disclosed.set_value(open);
+        }
+        if self.find.disclosed_member.with(|current| *current != member) {
+            self.find.disclosed_member.set_value(member);
         }
         self.sync_open();
     }
 
     /// Collapses everything Find opened temporarily, keeping manual disclosures untouched.
     pub fn clear_found_disclosure(&self) {
-        let had_open = !self.find_open.borrow().is_empty();
-        let had_member = self.find_member.with(|m| !m.is_empty());
+        let had_open = self.find.disclosed.with(|set| !set.is_empty());
+        let had_member = self.find.disclosed_member.with(|m| !m.is_empty());
         if !had_open && !had_member {
             return;
         }
-        self.find_open.borrow_mut().clear();
+        if had_open {
+            self.find.disclosed.set_value(HashSet::new());
+        }
         if had_member {
-            self.find_member.set_value(HashMap::new());
+            self.find.disclosed_member.set_value(HashMap::new());
         }
         self.sync_open();
     }
 
     /// Keeps Find's currently revealed cells/commentary open after accepting into Select mode.
     pub fn pin_found_disclosure(&self) {
-        let found: Vec<Opened> = self.find_open.borrow_mut().drain().collect();
+        let found = self.find.disclosed.value();
         if !found.is_empty() {
-            let mut manual = self.manual_open.borrow_mut();
-            for item in found {
-                manual.insert(item);
-            }
+            self.find.disclosed.set_value(HashSet::new());
+            self.manual_open.update(|manual| {
+                manual.extend(found);
+            });
         }
         self.sync_open();
     }
@@ -248,25 +239,9 @@ impl TranscriptModes {
 
     /// Records the transcript viewport's width and notifies listeners when it changed.
     pub fn set_width(&self, width: i32) {
-        if width > 0 && self.width.get() != width {
-            self.width.set(width);
-            self.resized.notify_listeners();
+        if width > 0 {
+            self.width.set_value(width);
         }
-    }
-
-    pub fn register_cell_node(&self, key: ItemKey, node: FocusNode) {
-        self.cell_nodes.borrow_mut().insert(key, node);
-    }
-
-    pub fn unregister_cell_node(&self, key: &ItemKey, node: &FocusNode) {
-        let mut map = self.cell_nodes.borrow_mut();
-        if map.get(key) == Some(node) {
-            map.remove(key);
-        }
-    }
-
-    pub fn take_cell_node(&self, key: &ItemKey) -> Option<FocusNode> {
-        self.cell_nodes.borrow_mut().remove(key)
     }
 
     /// The reading surface now: what a copy asked on it carries (`CopyJob::at`).
@@ -314,7 +289,7 @@ impl TranscriptModes {
 
     /// Nothing held: no range, no clicked point.
     pub fn let_go(&self) {
-        self.arrow_goal.set(None);
+        self.select.arrow_goal.set_value(None);
         self.area.clear();
         self.point.set_value(None);
         self.backwards_drag.set(false);
@@ -322,7 +297,7 @@ impl TranscriptModes {
 
     /// Nothing marked, nothing held, nothing in focus.
     fn clear(&self) {
-        self.arrow_goal.set(None);
+        self.select.arrow_goal.set_value(None);
         self.select.end(&self.area);
         self.clear_found_disclosure();
         self.clear_retained();

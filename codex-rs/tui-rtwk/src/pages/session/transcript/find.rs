@@ -12,7 +12,6 @@
 //! the history change; a key of the mode is looked up in [`KEYS`] ([`command_of`]) and run with
 //! [`run`](FindController::run), each with a [`Host`] that shows the rows as they are now.
 
-use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
@@ -24,6 +23,12 @@ use rtwk::foundation::ValueNotifier;
 use rtwk::gestures::{SelectionAreaController, SelectionPoint};
 
 use codex_tui_core::keymap::ActionId;
+use codex_tui_core::keymap::actions::{
+    EDITOR_DELETE_BACKWARD, EDITOR_DELETE_BACKWARD_WORD, EDITOR_DELETE_FORWARD,
+    EDITOR_DELETE_FORWARD_WORD, EDITOR_KILL_LINE_END, EDITOR_KILL_LINE_START,
+    EDITOR_KILL_WHOLE_LINE, EDITOR_MOVE_LEFT, EDITOR_MOVE_LINE_END, EDITOR_MOVE_LINE_START,
+    EDITOR_MOVE_RIGHT, EDITOR_MOVE_WORD_LEFT, EDITOR_MOVE_WORD_RIGHT, EDITOR_YANK,
+};
 use codex_tui_core::keymap::fixed::{FIND_NEWER, FIND_OLDER, SEARCH_ACCEPT, SEARCH_CANCEL};
 use codex_tui_core::threads::{HistoryState, ItemKey};
 
@@ -166,6 +171,9 @@ struct Shown {
     occurrence: usize,
     disclosure: Disclosure,
     asked: Option<(SelectionPoint, SelectionPoint)>,
+    /// The previous Find selection still in `area` on the frame `select_between` is queued, so
+    /// `paused()` does not misclassify an in-flight Find update as a manual selection.
+    prev_asked: Option<(SelectionPoint, SelectionPoint)>,
     needs_reapply: bool,
 }
 
@@ -187,9 +195,12 @@ pub struct FindController {
     /// True when Find should render a visible `FindFooter` in `ReaderBody` (opened via F3/global
     /// find or from Select mode; bare pager `/` uses `UnseenFindQuery`).
     pub show_footer: Rc<ValueNotifier<bool>>,
-    /// Set by bare pager `/` right before invoking `FindIntent` so `begin_find` keeps the unseen
-    /// query bar in `ReaderBody`.
-    pub bare_next: Rc<Cell<bool>>,
+    /// Disclosures opened temporarily by Find for the current match only.
+    pub disclosed: Rc<ValueNotifier<HashSet<Opened>>>,
+    /// For a folded tool run (`FoldKind::Calls`), the single member temporarily revealed by Find.
+    pub disclosed_member: Rc<ValueNotifier<HashMap<ItemKey, ItemKey>>>,
+    /// Kill ring for editor chords/actions inside Find's query field.
+    kill_ring: Rc<ValueNotifier<String>>,
     /// The last accepted value within `QUERY_BYTES`, restored if a typed edit exceeds it.
     last_value: Rc<ValueNotifier<TextEditingValue>>,
     /// The match on the screen, so it is found again when rows move under it (an older page
@@ -215,7 +226,9 @@ impl Default for FindController {
             limited: Rc::new(ValueNotifier::new(false)),
             manual_selection: Rc::new(ValueNotifier::new(false)),
             show_footer: Rc::new(ValueNotifier::new(false)),
-            bare_next: Rc::new(Cell::new(false)),
+            disclosed: Rc::new(ValueNotifier::new(HashSet::new())),
+            disclosed_member: Rc::new(ValueNotifier::new(HashMap::new())),
+            kill_ring: Rc::new(ValueNotifier::new(String::new())),
             last_value: Rc::new(ValueNotifier::new(TextEditingValue::default())),
             shown: Rc::new(ValueNotifier::new(None)),
             scanned: Rc::new(ValueNotifier::new(String::new())),
@@ -380,9 +393,24 @@ impl FindController {
 
     /// The reader selected something else: the selection owns the highlight until a step or edit.
     /// Manual mouse drags/clicks always pause Find even when the selected range matches Find's own
-    /// byte range or when the query is empty.
+    /// byte range or when the query is empty; programmatic selections (like `select_all`) pause
+    /// Find when the area's ends differ from the points Find asked for.
     pub fn paused(&self, area: &SelectionAreaController) -> bool {
-        area.has_selection() && self.manual_selection.value()
+        if !area.has_selection() {
+            return false;
+        }
+        if self.manual_selection.value() {
+            return true;
+        }
+        let held = area.start().zip(area.end());
+        self.shown.with(|shown| {
+            shown.as_ref().is_some_and(|s| {
+                !s.needs_reapply
+                    && s.asked.is_some()
+                    && held != s.asked
+                    && (s.prev_asked.is_none() || held != s.prev_asked)
+            })
+        })
     }
 
     /// Scans again (the query, the rows or the history changed): the match on the screen stays
@@ -565,6 +593,9 @@ impl FindController {
         if scroll {
             doc.list.ensure_index_visible(at.row);
         }
+        let prev_asked = (!self.paused(doc.area))
+            .then(|| doc.area.start().zip(doc.area.end()))
+            .flatten();
         let point = |byte| doc.list.selection_point(at.row, byte);
         let asked = if disclosure_changed {
             None
@@ -596,6 +627,7 @@ impl FindController {
             occurrence,
             disclosure: at.disclosure.clone(),
             asked,
+            prev_asked,
             needs_reapply: asked.is_none() || !visible || disclosure_changed,
         }));
     }
@@ -669,6 +701,68 @@ impl FindController {
             Verb::Newer => self.step(host, false),
         }
         Step::Stay
+    }
+
+    /// Runs an editor action or chord (`EDITOR_*`) on Find's query field with its own kill ring,
+    /// leaving the composer's draft and kill ring untouched.
+    pub fn apply_editor_action(&self, action: ActionId) {
+        let q = &self.query;
+        let buf = q.buffer();
+        let cursor = q.selection().extent_offset.min(buf.len());
+        match action {
+            EDITOR_MOVE_LEFT => q.move_caret(buf.character_start_before(cursor), false),
+            EDITOR_MOVE_RIGHT => q.move_caret(buf.character_end_after(cursor), false),
+            EDITOR_MOVE_WORD_LEFT => q.move_caret(buf.word_start_before(cursor, false), false),
+            EDITOR_MOVE_WORD_RIGHT => q.move_caret(buf.word_end_after(cursor, false), false),
+            EDITOR_MOVE_LINE_START => q.move_caret(0, false),
+            EDITOR_MOVE_LINE_END => q.move_caret(buf.len(), false),
+            EDITOR_DELETE_BACKWARD => q.delete_to(buf.character_start_before(cursor)),
+            EDITOR_DELETE_FORWARD => q.delete_to(buf.character_end_after(cursor)),
+            EDITOR_DELETE_BACKWARD_WORD => {
+                let target = buf.word_start_before(cursor, false);
+                if target < cursor {
+                    let text = q.text().to_string();
+                    self.kill_ring.set_value(text[target..cursor].to_owned());
+                    q.delete_to(target);
+                }
+            }
+            EDITOR_DELETE_FORWARD_WORD => {
+                let target = buf.word_end_after(cursor, false);
+                if target > cursor {
+                    let text = q.text().to_string();
+                    self.kill_ring.set_value(text[cursor..target].to_owned());
+                    q.delete_to(target);
+                }
+            }
+            EDITOR_KILL_LINE_START => {
+                if cursor > 0 {
+                    let text = q.text().to_string();
+                    self.kill_ring.set_value(text[..cursor].to_owned());
+                    q.delete_to(0);
+                }
+            }
+            EDITOR_KILL_WHOLE_LINE => {
+                let text = q.text().to_string();
+                if !text.is_empty() {
+                    self.kill_ring.set_value(text);
+                    q.clear();
+                }
+            }
+            EDITOR_KILL_LINE_END => {
+                if cursor < buf.len() {
+                    let text = q.text().to_string();
+                    self.kill_ring.set_value(text[cursor..].to_owned());
+                    q.delete_to(buf.len());
+                }
+            }
+            EDITOR_YANK => {
+                let yanked = self.kill_ring.value();
+                if !yanked.is_empty() {
+                    q.insert(&yanked);
+                }
+            }
+            _ => {}
+        }
     }
 }
 

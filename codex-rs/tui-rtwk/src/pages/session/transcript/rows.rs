@@ -375,7 +375,7 @@ pub fn region_text(
         let width = if width > 0 {
             width
         } else {
-            seen.modes.width.get()
+            seen.modes.width.value()
         };
         let Some(row) = plan.rows.get(i) else { return };
         let with = Reading {
@@ -490,7 +490,7 @@ pub fn text_of(t: &ThreadModel, row: &Row, with: &Reading<'_>) -> String {
             match kind {
                 FoldKind::Calls => {
                     if let Some(member_key) =
-                        with.modes.find_member.with(|m| m.get(head).cloned())
+                        with.modes.find.disclosed_member.with(|m| m.get(head).cloned())
                         && let Some(member_row) = hidden
                             .iter()
                             .find(|r| r.items().first().is_some_and(|a| a.key == member_key))
@@ -901,6 +901,7 @@ pub fn row_table(
     cells: &'static Strings,
     rendering: codex_tui_core::app::facts::Rendering,
     viewport_width: usize,
+    seg: crate::widgets::measure::Measure,
 ) -> Option<super::select::TableGrid> {
     let Row::Cell { at, .. } = row else {
         return None;
@@ -976,12 +977,13 @@ pub fn row_table(
         }
         grid_rows.push(row_cells);
     }
-    let col_widths = table_col_widths(&grid_rows, cols, viewport_width);
+    let col_widths = table_col_widths(&grid_rows, cols, viewport_width, seg);
     Some(super::select::TableGrid {
         row: row_idx,
         cols,
         cells: grid_rows,
         col_widths,
+        seg,
     })
 }
 
@@ -990,8 +992,8 @@ fn table_col_widths(
     rows: &[Vec<super::select::TableCellInfo>],
     cols: usize,
     viewport_width: usize,
+    seg: crate::widgets::measure::Measure,
 ) -> Vec<usize> {
-    let seg = rtwk::render::TextSegmenter::default();
     let avail = viewport_width.saturating_sub(2).max(4);
     let mut wants = vec![0usize; cols];
     let mut floors = vec![0usize; cols];

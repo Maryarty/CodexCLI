@@ -18,14 +18,17 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use rtwk::editing::{EditingKeys, KeyCx, TextArea, TextEditingController};
-use rtwk::focus::{Actions, CallbackAction, FocusManager, Intent, KeyPress, KeyRepeat};
+use rtwk::focus::{
+    Actions, AnyIntent, CallbackAction, FocusManager, Intent, KeyPress, KeyRepeat, Shortcuts,
+    UnmatchedKeys,
+};
 use rtwk::foundation::{Listenable, ListenableBuilder, Listening};
 use rtwk::gestures::{CaretMove, CaretSelection, MouseTracker};
 use rtwk::layout::{Column, CrossAxisAlignment, MainAxisSize, SizedBox};
 use rtwk::provider::{Provider, read, select, watch};
 use rtwk::{AnyWidget, Cx, Rebuild, State, StatefulWidget, StatelessWidget, impl_widget};
 
-use codex_tui_core::app::effects::CopyDestination;
+use codex_tui_core::app::effects::{CopyDestination, CopyFormat};
 use codex_tui_core::app::facts::TuiSettings;
 use codex_tui_core::app::{ConnectionState, SessionSlice};
 use codex_tui_core::keymap::Keymap;
@@ -132,7 +135,7 @@ impl Reader {
             clock: self.clock,
             open: &self.modes.open,
             modes: &self.modes,
-            width: self.modes.width.get(),
+            width: self.modes.width.value(),
         }
     }
 
@@ -415,7 +418,7 @@ impl State for ModeActionsState {
             self.mark = Some(Listening::new(cx, browsing, Heard::Mark));
             let laid = w.ui.follow.list().visible_items_listenable();
             self.laid = Some(Listening::new(cx, laid, Heard::Laid));
-            let resized: Rc<dyn Listenable> = reader.modes.resized.clone();
+            let resized: Rc<dyn Listenable> = reader.modes.width.clone();
             self.resized = Some(Listening::new(cx, resized, Heard::Resized));
             let text_laid: Rc<dyn Listenable> = reader.modes.text_laid.clone();
             self.text_laid = Some(Listening::new(cx, text_laid, Heard::TextLaid));
@@ -571,6 +574,19 @@ impl State for ModeActionsState {
                     Rebuild::No
                 },
             )))
+            .action(CallbackAction::new(cx.callback_with::<BareFindIntent>(
+                |s: &mut Self, _, cx| {
+                    if !cx.key_repeat().is_repeat()
+                        && let Some(reader) = s.reader(cx)
+                    {
+                        begin_find(&reader, cx, false);
+                        if reader.modes.find.needs_reapply() {
+                            s.schedule_reapply(cx, false);
+                        }
+                    }
+                    Rebuild::No
+                },
+            )))
             .action(CallbackAction::new(cx.callback_with::<FindVerbIntent>(
                 |s: &mut Self, intent, cx| {
                     let once = matches!(intent.0, find::Verb::Accept | find::Verb::Cancel);
@@ -687,9 +703,8 @@ fn refresh<S: 'static>(reader: &Reader, cx: &mut Cx<'_, S>) {
     }
 }
 
-/// F3: Find opens over the rows the reader sees; what was in focus lets go.
+/// F3 / `/`: Find opens over the rows the reader sees; what was in focus lets go.
 fn begin_find<S: 'static>(reader: &Reader, cx: &mut Cx<'_, S>, global: bool) {
-    let bare = reader.modes.find.bare_next.replace(false);
     let thread = read::<ThreadModel, _>(cx);
     if reader.modes.mode.value() == Mode::Select && !reader.modes.select.in_find() {
         reader.doc(&thread, |doc| reader.modes.select.enter_find(doc));
@@ -701,7 +716,7 @@ fn begin_find<S: 'static>(reader: &Reader, cx: &mut Cx<'_, S>, global: bool) {
     } else {
         reader.modes.mode.set_value(Mode::Find);
     }
-    if (global && !bare) || from_select {
+    if global || from_select {
         reader.modes.find.show_footer.set_value(true);
     } else if !reopening {
         reader.modes.find.show_footer.set_value(false);
@@ -717,14 +732,13 @@ fn begin_find<S: 'static>(reader: &Reader, cx: &mut Cx<'_, S>, global: bool) {
 /// Syncs the parsed Markdown table grid (if any) for Select mode's current caret row.
 fn sync_select_table<S: 'static>(reader: &Reader, thread: &ThreadModel, cx: &mut Cx<'_, S>) {
     let rendering = read::<TuiSettings, _>(cx).rendering;
-    let width = usize::try_from(reader.modes.width.get()).unwrap_or(80);
+    let width = usize::try_from(reader.modes.width.value()).unwrap_or(80);
+    let seg = rtwk::text::segmenter_of(cx);
     reader.doc(thread, |doc| {
         let row = reader.modes.select.current_caret(doc).row;
-        let grid = reader
-            .plan
-            .rows
-            .get(row)
-            .and_then(|plan_row| row_table(thread, row, plan_row, reader.cells, rendering, width));
+        let grid = reader.plan.rows.get(row).and_then(|plan_row| {
+            row_table(thread, row, plan_row, reader.cells, rendering, width, seg)
+        });
         reader.modes.select.sync_row_table(doc, grid);
     });
 }
@@ -815,7 +829,7 @@ fn begin_select<S: 'static>(reader: &Reader, cx: &mut Cx<'_, S>) {
         return;
     }
     let thread = read::<ThreadModel, _>(cx);
-    let unit = reader.modes.mouse_unit.get();
+    let unit = reader.modes.select.mouse_unit.value();
     reader.modes.enter(Mode::Select);
     if !reader.doc(&thread, |doc| reader.modes.select.begin_with_unit(doc, unit)) {
         reader.modes.leave();
@@ -1066,7 +1080,9 @@ pub(in crate::pages::session) fn copy<S: 'static>(
     job: CopyJob,
 ) {
     let job = job.at(modes.epoch());
-    let job = if matches!(job.destination, CopyDestination::Primary(_)) {
+    let job = if matches!(job.destination, CopyDestination::Primary(_))
+        || job.format != CopyFormat::PlainText
+    {
         job
     } else {
         crate::pages::session::transcript::markdown_copy::marked(cx, &modes.area, job)
@@ -1283,13 +1299,28 @@ impl State for ModeKeysState {
                 .iter()
                 .filter(|layer| (layer.on)(&env))
                 .fold(inside, |inner, layer| mount(&env, layer.take, inner));
-            match at {
+            let layered = match at {
                 // a page that only reads: the pager's own keys come after every mode's (a held
                 // selection copies on Ctrl+C, which closes a pager)
                 At::Reader => mount(&env, take_reader, layered),
                 At::Composer if workspace => mount(&env, take_workspace, layered),
                 At::Composer | At::Query => layered,
+            };
+            if at == At::Query {
+                return layered;
             }
+            let chords = if env.modes.mode.value() == Mode::Select {
+                select_chords(&env.keymap)
+            } else {
+                Vec::new()
+            };
+            let shortcuts = Shortcuts::new(chords, layered)
+                .sequence_timeout(None)
+                .unmatched(UnmatchedKeys::Drop)
+                .debug_label("select-leader-chords");
+            Actions::new(shortcuts)
+                .action(crate::pages::session::composer::chords::Cancel)
+                .into()
         })
         .child(field);
         stack.into()
@@ -1329,6 +1360,11 @@ fn first(env: &Env, key: &KeyPress, _: KeyCx<'_>) -> bool {
     }
     false
 }
+
+/// Local intent for bare pager `/` Find (keeps the unseen query bar in `ReaderBody`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct BareFindIntent;
+impl Intent for BareFindIntent {}
 
 /// Local intent for extending a held mouse selection or clicked point with plain/shifted arrows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1374,8 +1410,8 @@ fn extend_selection_arrow<S: 'static>(reader: &Reader, cx: &mut Cx<'_, S>, dir: 
             let (l_start, l_end) = lines[line_idx];
             let clamped = byte.clamp(l_start, l_end);
             let cur_col = segmenter.width(&text[l_start..clamped]);
-            let goal = reader.modes.arrow_goal.get().unwrap_or(cur_col);
-            reader.modes.arrow_goal.set(Some(goal));
+            let goal = reader.modes.select.arrow_goal.value().unwrap_or(cur_col);
+            reader.modes.select.arrow_goal.set_value(Some(goal));
             let target_idx = if dir == CaretMove::Up {
                 line_idx.checked_sub(1)?
             } else {
@@ -1391,14 +1427,14 @@ fn extend_selection_arrow<S: 'static>(reader: &Reader, cx: &mut Cx<'_, S>, dir: 
             return;
         }
     } else if !matches!(dir, CaretMove::Up | CaretMove::Down) {
-        reader.modes.arrow_goal.set(None);
+        reader.modes.select.arrow_goal.set_value(None);
     }
     area.move_caret(dir, true);
 }
 
 /// Byte offset within `line` at display column `goal` (snapped to grapheme boundary, clamped to
 /// `line.len()` when `line` is shorter than `goal`).
-fn byte_at_column(line: &str, goal: usize, segmenter: rtwk::render::TextSegmenter) -> usize {
+fn byte_at_column(line: &str, goal: usize, segmenter: crate::widgets::measure::Measure) -> usize {
     let buf = rtwk::editing::TextBuffer::new(line);
     let mut offset = 0;
     let mut col = 0;
@@ -1452,17 +1488,11 @@ fn take_reader(env: &Env, key: &KeyPress, kcx: KeyCx<'_>) -> bool {
     }
     if pressed(&env.keymap, PAGER_FIND, key) {
         if !env.focus.key_repeat().is_repeat() {
-            // Bare pager `/` uses the unseen query bar unless already showing a footer.
-            env.modes.find.bare_next.set(true);
-            kcx.invoke(FindIntent);
+            kcx.invoke(BareFindIntent);
         }
         return true;
     }
     if let Some(to) = jump_of(key) {
-        if env.modes.mode.value() == Mode::Find {
-            env.modes.clear_retained();
-            env.ui.follow.release();
-        }
         kcx.invoke(ScrollIntent(to));
         return true;
     }
@@ -1473,21 +1503,11 @@ fn take_reader(env: &Env, key: &KeyPress, kcx: KeyCx<'_>) -> bool {
     else {
         return false;
     };
-    if env.modes.mode.value() == Mode::Find {
-        if let pager::Msg::Pages(pages) = msg {
-            kcx.invoke(FindPageIntent(i32::try_from(pages).unwrap_or(0)));
-            return true;
-        }
-        if matches!(
-            msg,
-            pager::Msg::HalfPages(_)
-                | pager::Msg::Rows(_)
-                | pager::Msg::Top
-                | pager::Msg::Bottom
-        ) {
-            env.modes.clear_retained();
-            env.ui.follow.release();
-        }
+    if env.modes.mode.value() == Mode::Find
+        && let pager::Msg::Pages(pages) = msg
+    {
+        kcx.invoke(FindPageIntent(i32::try_from(pages).unwrap_or(0)));
+        return true;
     }
     let once = matches!(msg, pager::Msg::Close | pager::Msg::Action);
     if !once || !env.focus.key_repeat().is_repeat() {
@@ -1685,21 +1705,46 @@ const REPEAT_FIND: &[(&[&str], select::Verb)] = &[
     (&["shift+n"], select::Verb::RepeatFind(true)),
 ];
 
+/// Leader chord bindings active in Select mode (`leader v` marks table cells).
+fn select_chords(keymap: &Keymap) -> Vec<(String, AnyIntent)> {
+    let mut pairs = Vec::new();
+    let mut seen = Vec::new();
+    for binding in keymap.bindings(GLOBAL_SELECT_TRANSCRIPT) {
+        let codex_tui_core::keymap::Binding::Chord { prefix, .. } = binding else {
+            continue;
+        };
+        let Some(prefix_name) =
+            crate::keymap::name_of_binding(&codex_tui_core::keymap::Binding::Single(prefix))
+        else {
+            continue;
+        };
+        if seen.contains(&prefix_name) {
+            continue;
+        }
+        seen.push(prefix_name.clone());
+        let label = crate::keymap::stroke_label(&prefix);
+        pairs.push((
+            [prefix_name.as_str(), "v"].join(" "),
+            AnyIntent::new(SelectVerbIntent(select::Verb::MarkTable)),
+        ));
+        pairs.push((
+            [prefix_name.as_str(), "escape"].join(" "),
+            AnyIntent::new(crate::pages::session::composer::chords::CancelChord {
+                prefix_label: label.clone(),
+            }),
+        ));
+        pairs.push((
+            [prefix_name.as_str(), prefix_name.as_str()].join(" "),
+            AnyIntent::new(crate::pages::session::composer::chords::CancelChord {
+                prefix_label: label,
+            }),
+        ));
+    }
+    pairs
+}
+
 /// `leader [`: the caret over the transcript; a key of the mode ends here.
 fn take_select(env: &Env, key: &KeyPress, kcx: KeyCx<'_>) -> bool {
-    if env.modes.select.leader_pending.replace(false) {
-        if meaning(&[(&["v"], ())], key).is_some() {
-            kcx.invoke(SelectVerbIntent(select::Verb::MarkTable));
-        }
-        return true;
-    }
-    let is_leader = chords_of(&env.keymap, GLOBAL_SELECT_TRANSCRIPT)
-        .iter()
-        .any(|(prefix, _)| prefix.accepts_press(key));
-    if is_leader {
-        env.modes.select.leader_pending.set(true);
-        return true;
-    }
     let verb = meaning(select::KEYS, key)
         .or_else(|| meaning(REPEAT_FIND, key))
         .or_else(|| pager_select_verb(&env.keymap, key));
