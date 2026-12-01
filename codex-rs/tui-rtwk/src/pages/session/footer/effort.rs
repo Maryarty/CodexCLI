@@ -525,6 +525,12 @@ pub(crate) fn tints(
         .collect()
 }
 
+/// The cells the composer's surface has beyond the box the aura wraps: the
+/// padding `ComposerBox` gives the composer (left, top, right, bottom).
+/// Kept until `Aura` is wrapped outside `ComposerBox`'s padding like `Sparkle`
+/// (`composer/box_.rs` is out of area here).
+const SURFACE: (i32, i32, i32, i32) = (0, 1, 1, 1);
+
 /// The band over the composer's surface, painted under its text (the oracle
 /// blends backgrounds underneath the draft and lets glyphs land only in empty
 /// cells): the columns' tint, and the Ultra wave's spark.
@@ -536,6 +542,8 @@ struct IgnitionPaint {
     /// The surface colour the tint blends over (`user_message_bg_rgb`).
     band: Rgb,
     light: bool,
+    /// The surface's cells beyond the box painted in (left, top, right, bottom).
+    surface: (i32, i32, i32, i32),
 }
 
 impl std::fmt::Debug for IgnitionPaint {
@@ -557,7 +565,9 @@ impl CellPainter for IgnitionPaint {
         ) {
             return;
         }
-        let (Ok(columns), true) = (u16::try_from(width), height > 0) else {
+        let (left, top, right, bottom) = self.surface;
+        let (area_w, area_h) = (width + left + right, height + top + bottom);
+        let (Ok(columns), true) = (u16::try_from(area_w), area_h > 0) else {
             return;
         };
         let hues = self.tier.hues(self.light);
@@ -571,7 +581,7 @@ impl CellPainter for IgnitionPaint {
             }
             let color = blend(hue, self.band, alpha.clamp(0.0, 0.6));
             let pen = band_style(color).pen_in(canvas.styles_mut());
-            canvas.fill(column as i32, 0, 1, height, pen);
+            canvas.fill(column as i32 - left, -top, 1, area_h, pen);
         }
         if self.look == Look::Wave
             && self.tier == Grade::Ultra
@@ -579,7 +589,7 @@ impl CellPainter for IgnitionPaint {
         {
             let color = blend(hues[0], self.band, 1.0);
             let pen = spark_style(color).pen_in(canvas.styles_mut());
-            canvas.fill_char((width - 2).max(0), 0, 1, 1, pen, glyph);
+            canvas.fill_char((area_w - 2).max(0) - left, -top, 1, 1, pen, glyph);
         }
     }
 
@@ -616,6 +626,7 @@ impl StatelessWidget for Aura {
                         elapsed,
                         band,
                         light: is_light(band),
+                        surface: SURFACE,
                     })
                 }
                 _ => None,
@@ -937,6 +948,7 @@ fn ignition_block(band: Option<Rgb>, tier: Grade, look: Look, elapsed: Duration)
             elapsed,
             band,
             light: is_light(band),
+            surface: (0, 0, 0, 0),
         });
     }
     paint

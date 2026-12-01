@@ -5,10 +5,10 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use rtwk::focus::{Focus, FocusNode, FocusScope};
-use rtwk::foundation::{Listening, ValueNotifier};
+use rtwk::foundation::{ChangeNotifier, ValueNotifier};
 use rtwk::layout::{Column, CrossAxisAlignment, EdgeInsets, MainAxisSize, Padding, SizedBox};
 use rtwk::overlay::show_dialog;
-use rtwk::provider::{Provider, read, select};
+use rtwk::provider::{AsChangeNotifier, ChangeNotifierProvider, Provider, read, select};
 use rtwk::style::{Span, Style};
 use rtwk::text::{Text, TextWrap};
 use rtwk::{AnyWidget, Cx, Handler, Key, Rebuild, State, StatefulWidget, impl_widget};
@@ -165,17 +165,22 @@ impl StatefulWidget for RefusalScope {
 
     fn create_state(&self) -> RefusalScopeState {
         RefusalScopeState {
-            dismissals: RefusalDismissals::default(),
+            dismissals: Rc::new(RefusalDismissals::default()),
         }
     }
 }
 
-#[derive(Clone)]
-struct RefusalDismissals(Rc<ValueNotifier<HashMap<ThreadId, TurnId>>>);
+struct RefusalDismissals(ValueNotifier<HashMap<ThreadId, TurnId>>);
 
 impl Default for RefusalDismissals {
     fn default() -> Self {
-        Self(Rc::new(ValueNotifier::new(HashMap::new())))
+        Self(ValueNotifier::new(HashMap::new()))
+    }
+}
+
+impl AsChangeNotifier for RefusalDismissals {
+    fn change_notifier(&self) -> &ChangeNotifier {
+        self.0.notifier()
     }
 }
 
@@ -185,6 +190,9 @@ impl RefusalDismissals {
     }
 
     fn dismiss(&self, thread: ThreadId, turn: TurnId) {
+        if self.0.with(|map| map.get(&thread) == Some(&turn)) {
+            return;
+        }
         self.0.update(|map| {
             map.insert(thread, turn);
         });
@@ -195,14 +203,8 @@ impl RefusalDismissals {
     }
 }
 
-impl PartialEq for RefusalDismissals {
-    fn eq(&self, other: &Self) -> bool {
-        Rc::ptr_eq(&self.0, &other.0)
-    }
-}
-
 struct RefusalScopeState {
-    dismissals: RefusalDismissals,
+    dismissals: Rc<RefusalDismissals>,
 }
 
 impl State for RefusalScopeState {
@@ -214,8 +216,7 @@ impl State for RefusalScopeState {
     }
 
     fn build(&self, w: &RefusalScope, _cx: &mut Cx<'_, Self>) -> AnyWidget {
-        Provider::value(self.dismissals.clone())
-            .update_should_notify(|_, _| false)
+        ChangeNotifierProvider::value(self.dismissals.clone())
             .child(w.child.clone())
             .into()
     }
@@ -248,7 +249,6 @@ struct SlotState {
     confirming: Option<RetryOffer>,
     viewed: Option<ReviewId>,
     stopped: bool,
-    dismissals: Option<Listening>,
 }
 
 impl StatefulWidget for Slot {
@@ -380,7 +380,12 @@ impl SlotState {
     fn current_surface(&self, cx: &mut Cx<'_, Self>) -> (ThreadId, Option<Surface>) {
         let current = select::<ThreadModel, _, _>(cx, Facts::of);
         let owner = current.thread.clone();
-        let dismissed_refusal = self.dismissed_refusal(cx, &owner);
+        let dismissed_refusal = if Provider::<RefusalDismissals>::maybe_of(cx, false).is_some() {
+            let thread = owner.clone();
+            select::<RefusalDismissals, Option<TurnId>, _>(cx, move |scope| scope.get(&thread))
+        } else {
+            self.local_dismissed_refusal.clone()
+        };
         let can_offer =
             (current.retry.is_some() || current.recourse.is_some() || current.daybreak.is_some())
                 && select::<ScreenStates, _, _>(cx, {
@@ -400,39 +405,22 @@ impl SlotState {
 }
 
 #[derive(Clone, PartialEq)]
-enum SlotMsg {
-    DismissalsChanged,
-    Decision {
-        owner: ThreadId,
-        surface: Surface,
-        action: Action,
-    },
+struct Decision {
+    owner: ThreadId,
+    surface: Surface,
+    action: Action,
 }
 
 impl State for SlotState {
     type Widget = Slot;
-    type Msg = SlotMsg;
-
-    fn dispose(&mut self) {
-        if let Some(listening) = self.dismissals.take() {
-            listening.cancel();
-        }
-    }
+    type Msg = Decision;
 
     fn update(&mut self, msg: Self::Msg, _: &Slot, cx: &mut Cx<'_, Self>) -> Rebuild {
-        let (owner, surface, action) = match msg {
-            SlotMsg::DismissalsChanged => {
-                if let Some(listening) = &self.dismissals {
-                    listening.handled();
-                }
-                return Rebuild::Yes;
-            }
-            SlotMsg::Decision {
-                owner,
-                surface,
-                action,
-            } => (owner, surface, action),
-        };
+        let Decision {
+            owner,
+            surface,
+            action,
+        } = msg;
         let thread = read::<ThreadModel, _>(cx);
         let session = read::<SessionSlice, _>(cx);
         let states = read::<ScreenStates, _>(cx);
@@ -465,9 +453,9 @@ impl State for SlotState {
             ) => {
                 if let Some(scope) = Provider::<RefusalDismissals>::maybe_of(cx, false) {
                     scope.dismiss(owner, turn);
-                } else {
-                    self.local_dismissed_refusal = Some(turn);
+                    return Rebuild::No;
                 }
+                self.local_dismissed_refusal = Some(turn);
             }
             (
                 Surface::EnableDaybreak(turn)
@@ -478,12 +466,16 @@ impl State for SlotState {
                 },
                 Action::EnableDaybreak,
             ) => {
-                if let Some(scope) = Provider::<RefusalDismissals>::maybe_of(cx, false) {
+                let rebuild = if let Some(scope) = Provider::<RefusalDismissals>::maybe_of(cx, false)
+                {
                     scope.dismiss(owner.clone(), turn.clone());
+                    Rebuild::No
                 } else {
                     self.local_dismissed_refusal = Some(turn.clone());
-                }
+                    Rebuild::Yes
+                };
                 crate::features::enable_daybreak_for_refusal(cx, owner, turn);
+                return rebuild;
             }
             (Surface::Recourse { offer, .. }, Action::GiveFeedback) => {
                 crate::features::open_safety_feedback(cx, owner, offer.turn);
@@ -561,18 +553,6 @@ impl State for SlotState {
     /// A stop (the thread gains a violation): the draft is discarded and the questions' editor
     /// closes immediately as dependencies change.
     fn did_change_dependencies(&mut self, w: &Slot, cx: &mut Cx<'_, Self>) {
-        if let Some(scope) = Provider::<RefusalDismissals>::maybe_of(cx, false) {
-            let listenable: Rc<dyn rtwk::foundation::Listenable> = scope.0.clone();
-            match &mut self.dismissals {
-                Some(listening) => listening.set(&listenable),
-                None => {
-                    self.dismissals =
-                        Some(Listening::new(cx, listenable, SlotMsg::DismissalsChanged));
-                }
-            }
-        } else if let Some(listening) = self.dismissals.take() {
-            listening.cancel();
-        }
         let stopped = select::<ThreadModel, bool, _>(cx, |t| t.safety().violation().is_some());
         if stopped && !std::mem::replace(&mut self.stopped, stopped) {
             crate::pages::session::composer::edges::discard(&w.ui);
@@ -589,7 +569,7 @@ impl State for SlotState {
         };
         let on_action = {
             let surface = surface.clone();
-            cx.map(move |action| SlotMsg::Decision {
+            cx.map(move |action| Decision {
                 owner: owner.clone(),
                 surface: surface.clone(),
                 action,

@@ -5,6 +5,7 @@
 //! keys and Esc reach the page's `Actions` while the composer is empty
 //! (`handle_inline_banner_key`), told what is shown through a `BannerController`.
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use linkify::{LinkFinder, LinkKind};
@@ -152,7 +153,7 @@ impl ActiveChoice {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 struct KeysSlot {
     keys: BannerKeys,
     owner: u64,
@@ -163,32 +164,32 @@ struct KeysSlot {
 /// notifying layout), the options cursor (`options`), and the dismissed security reminder
 /// occurrence (`dismissed`, notifying `BackendBanners` via `ChangeNotifierProvider`).
 pub(crate) struct BannerController {
-    keys: ValueNotifier<KeysSlot>,
+    // Encapsulated non-notifying slot: written from BannerKeysHost lifecycle hooks inside
+    // LayoutBuilder and read synchronously by key handlers (never listened to by build).
+    keys: Cell<KeysSlot>,
     /// The newest occurrence of the security reminder the user dismissed (0: none): kept here, so
     /// the dismissal survives the usage banner's replacement and the thread switches.
     dismissed: ValueNotifier<u64>,
     pub(crate) options: Options,
-    notifier: ChangeNotifier,
 }
 
 impl AsChangeNotifier for BannerController {
     fn change_notifier(&self) -> &ChangeNotifier {
-        &self.notifier
+        self.dismissed.notifier()
     }
 }
 
 impl BannerController {
     pub(crate) fn new() -> Rc<Self> {
         Rc::new(Self {
-            keys: ValueNotifier::new(KeysSlot::default()),
+            keys: Cell::new(KeysSlot::default()),
             dismissed: ValueNotifier::new(0),
             options: Options::new(),
-            notifier: ChangeNotifier::new(),
         })
     }
 
     pub(crate) fn keys(&self) -> BannerKeys {
-        self.keys.with(|slot| slot.keys)
+        self.keys.get().keys
     }
 
     /// A banner stands that Esc dismisses: the draft is empty (no paste on its way) and no turn
@@ -208,44 +209,37 @@ impl BannerController {
     }
 
     fn claim_owner(&self) -> u64 {
-        let mut owner = 0;
-        self.keys.update(|slot| {
-            slot.next_owner += 1;
-            owner = slot.next_owner;
-        });
+        let mut slot = self.keys.get();
+        slot.next_owner += 1;
+        let owner = slot.next_owner;
+        self.keys.set(slot);
         owner
     }
 
     fn set_keys(&self, owner: u64, keys: BannerKeys) {
-        self.keys.update(|slot| {
-            slot.owner = owner;
-            slot.keys = keys;
-        });
+        let mut slot = self.keys.get();
+        slot.owner = owner;
+        slot.keys = keys;
+        self.keys.set(slot);
     }
 
     fn clear_keys(&self, owner: u64) {
-        self.keys.update(|slot| {
-            if slot.owner == owner {
-                slot.owner = 0;
-                slot.keys = BannerKeys::default();
-            }
-        });
+        let mut slot = self.keys.get();
+        if slot.owner == owner {
+            slot.owner = 0;
+            slot.keys = BannerKeys::default();
+            self.keys.set(slot);
+        }
     }
 
     fn dismiss_security(&self, occurrence: u64) {
-        let current = self.dismissed.value();
-        let next = current.max(occurrence);
-        if next != current {
-            self.dismissed.set_value(next);
-            self.notifier.notify_listeners();
-        }
+        let next = self.dismissed.value().max(occurrence);
+        self.dismissed.set_value(next);
     }
 
     pub(crate) fn dispose(&self) {
         self.options.dispose();
-        self.keys.dispose();
         self.dismissed.dispose();
-        self.notifier.dispose();
     }
 }
 
@@ -421,10 +415,9 @@ impl StatefulWidget for BannerKeysHost {
     type State = BannerKeysHostState;
 
     fn create_state(&self) -> BannerKeysHostState {
-        let owner = self.controller.claim_owner();
         BannerKeysHostState {
             controller: self.controller.clone(),
-            owner,
+            owner: 0,
         }
     }
 }
@@ -439,6 +432,7 @@ impl State for BannerKeysHostState {
     type Msg = ();
 
     fn init_state(&mut self, w: &BannerKeysHost, _cx: &mut Cx<'_, Self>) {
+        self.owner = self.controller.claim_owner();
         self.controller.set_keys(self.owner, w.keys);
     }
 
@@ -449,7 +443,9 @@ impl State for BannerKeysHostState {
         _cx: &mut Cx<'_, Self>,
     ) {
         if !Rc::ptr_eq(&old.controller, &w.controller) {
-            self.controller.clear_keys(self.owner);
+            if self.owner != 0 {
+                self.controller.clear_keys(self.owner);
+            }
             self.controller = w.controller.clone();
             self.owner = self.controller.claim_owner();
             self.controller.set_keys(self.owner, w.keys);
@@ -459,7 +455,9 @@ impl State for BannerKeysHostState {
     }
 
     fn dispose(&mut self) {
-        self.controller.clear_keys(self.owner);
+        if self.owner != 0 {
+            self.controller.clear_keys(self.owner);
+        }
     }
 
     fn build(&self, w: &BannerKeysHost, _cx: &mut Cx<'_, Self>) -> AnyWidget {

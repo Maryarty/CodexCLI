@@ -19,6 +19,7 @@
 //!   key does in Flutter, to the page's `Shortcuts` and `Actions` (`chat_keys.rs`,
 //!   `action_table.rs`), whose actions ask the draft themselves.
 
+use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::LazyLock;
 
@@ -39,7 +40,6 @@ use rtwk::focus::KeyPress;
 use rtwk::focus::KeyRepeat;
 use rtwk::foundation::Listenable;
 use rtwk::foundation::Listening;
-use rtwk::foundation::ValueNotifier;
 use rtwk::impl_widget;
 use rtwk::provider::Provider;
 
@@ -504,29 +504,28 @@ impl_widget!(stateful eq DraftKeys);
 
 /// Tracks whether focus returned to the composer from another view so held-key repeats from
 /// dismissing that view are swallowed until the first fresh press arrives.
+///
+/// Kept as an encapsulated internal `Cell<bool>` (read only inside the key callback, never
+/// listened to by `build`) until rtwk suppresses cross-focus `KeyKind::Repeat` in `EditingKeys`.
 #[derive(Clone)]
-struct FreshKeyGate(Rc<ValueNotifier<bool>>);
+struct FreshKeyGate(Rc<Cell<bool>>);
 
 impl FreshKeyGate {
     fn new(awaiting: bool) -> Self {
-        Self(Rc::new(ValueNotifier::new(awaiting)))
+        Self(Rc::new(Cell::new(awaiting)))
     }
 
     fn set_awaiting(&self, awaiting: bool) {
-        self.0.set_value(awaiting);
+        self.0.set(awaiting);
     }
 
     fn suppress(&self, repeat: KeyRepeat) -> bool {
         if repeat.is_repeat() {
-            self.0.value()
+            self.0.get()
         } else {
-            self.0.set_value(false);
+            self.0.set(false);
             false
         }
-    }
-
-    fn dispose(&self) {
-        self.0.dispose();
     }
 }
 
@@ -569,7 +568,6 @@ impl State for DraftKeysState {
         if let Some(listening) = self.focus.take() {
             listening.cancel();
         }
-        self.fresh.dispose();
     }
 
     fn update(&mut self, (): (), w: &DraftKeys, _: &mut Cx<'_, Self>) -> Rebuild {
