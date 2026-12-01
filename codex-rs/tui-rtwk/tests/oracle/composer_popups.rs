@@ -61,10 +61,6 @@ fn large_draft_search() -> Screen {
 
 // ---- oracle: bottom_pane/chat_composer/history_search.rs (16 screen-level tests here; 3 state tests left to chat-nav-pane)
 // ORACLE bottom_pane/chat_composer/history_search.rs:568 vim_normal_j_k_navigate_history_at_history_boundaries kind=ui owner=chat-nav-pane
-/// The match highlight of Ctrl+R (`history_search_highlight_ranges`): the matched cells reversed and bold.
-/// G-new-1: rtwk's `TextArea` paints no style per range of its text (a Flutter `TextEditingController.buildTextSpan`
-/// override), so the preview cannot mark the match.
-const MATCH_HIGHLIGHT: &str = "G-new-1: rtwk TextArea paints no per-range style, so the matched part of the previewed entry is not reversed and bold";
 
 #[test]
 fn vim_normal_j_k_navigate_history_at_history_boundaries() {
@@ -232,7 +228,6 @@ fn history_search_footer_action_hints_are_emphasized() {
 // ORACLE bottom_pane/chat_composer/history_search.rs:1001 history_search_highlights_matches_until_accepted kind=ui owner=chat-nav-pane
 #[test]
 fn history_search_highlights_matches_until_accepted() {
-    kit::pending(Owner::ChatNavPane, MATCH_HIGHLIGHT);
     let mut s = Screen::build(Owner::ChatNavPane)
         .size(60, 8)
         .script(include_str!("fixtures/composer_popups/h_git_cargo.jsonl"))

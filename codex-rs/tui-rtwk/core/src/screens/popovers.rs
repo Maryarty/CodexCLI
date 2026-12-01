@@ -382,6 +382,7 @@ pub struct Found {
     pub id: ThreadId,
     /// The first of the name, the preview and the id that is not blank.
     pub title: String,
+    pub cloud: bool,
     pub cwd: String,
     pub snippet: String,
     /// An ephemeral thread or an ambient suggestion: never a task to mention.
@@ -508,6 +509,7 @@ pub fn merge_tasks(
         .map(|thread| TaskMention {
             thread_id: thread.id,
             title: thread.title,
+            cloud: thread.cloud,
             cwd: thread.cwd,
             snippet: thread.snippet,
         })
@@ -694,6 +696,7 @@ fn found(result: ThreadSearchResult) -> Found {
             ),
         id: ThreadId::new(&thread.id),
         title,
+        cloud: false,
         cwd: thread.cwd.to_string(),
         snippet: result.snippet,
     }
@@ -743,6 +746,8 @@ enum SeedCapability {
 struct SeedTask {
     thread: String,
     title: String,
+    #[serde(default)]
+    cloud: bool,
     #[serde(default)]
     cwd: String,
     #[serde(default)]
@@ -818,6 +823,7 @@ pub fn seed(value: serde_json::Value) -> Result<Ev, crate::screens::SeedError> {
                 .map(|t| TaskMention {
                     thread_id: ThreadId::new(t.thread),
                     title: t.title,
+                    cloud: t.cloud,
                     cwd: t.cwd,
                     snippet: t.snippet,
                 })
@@ -853,6 +859,7 @@ mod tests {
         Found {
             id: ThreadId::new(id),
             title: id.into(),
+            cloud: false,
             cwd: "/w".into(),
             snippet: String::new(),
             hidden: false,

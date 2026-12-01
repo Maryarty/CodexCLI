@@ -137,6 +137,8 @@ pub enum Selection {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Candidate {
     pub display_name: String,
+    /// True when the candidate carries the cloud backend marker (`☁︎ `).
+    pub cloud: bool,
     pub description: Option<String>,
     /// What a plugin without a description of its own says it carries.
     pub capabilities: Vec<Capability>,
@@ -149,6 +151,8 @@ pub struct Candidate {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Row {
     pub display_name: String,
+    /// True when the row carries the cloud backend marker (`☁︎ `).
+    pub cloud: bool,
     pub description: Option<String>,
     pub capabilities: Vec<Capability>,
     pub mention_type: MentionType,

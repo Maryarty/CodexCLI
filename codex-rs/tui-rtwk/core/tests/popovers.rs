@@ -553,6 +553,7 @@ fn found(id: &str, cwd: &str) -> Found {
     Found {
         id: ThreadId::new(id),
         title: id.to_uppercase(),
+        cloud: false,
         cwd: cwd.into(),
         snippet: String::new(),
         hidden: false,

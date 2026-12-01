@@ -73,7 +73,6 @@ const FIND_OVERRIDE_NA: &str = "a state the port cannot have: a hint override (`
 const HELP_STATUS: &str = include_str!("fixtures/pane_footer_1/help_status.jsonl");
 const EXTENSION_NA: &str = "no live producer: the oracle's app never builds a ui_tree status row (only its tests); native wrap/row budget covered by native_wrap_tracks_agent_label_and_content_changes_at_the_same_width and status_survives_hints_feedback_and_queue";
 const ACTIVITY_NA: &str = "a state the port cannot have: the oracle supplies `ctrl+o t/f4 inspect activity` as a synthetic TranscriptFooter. The live footer producer uses activity hints while navigating a fold or when there is unseen activity. The remapped live disclosure and shortcut state are tested below; the synthetic passive row and concatenation remain separate";
-const POPUP_REASON: &str = "G68: the status stays under the composer while the popup is open (page test), but the popup's own rows (`/model` descriptions, the selection marker) are the popups chunk's widget and differ from the oracle's Buffer snapshot";
 
 /// The chat screen's status facts (`ScreenEv::Chat(Ev::Status)`), as the host sends them.
 fn facts(json: &str) -> String {
@@ -1335,13 +1334,21 @@ fn slash_suggestions_take_space_before_status_expands() {
 // ORACLE bottom_pane/chat_composer/status_surface_tests.rs:1165 slash_popup_preserves_footer_and_selection_style kind=snap owner=ui-pane snap=slash_popup_footer_wide
 #[test]
 fn slash_popup_preserves_footer_and_selection_style() {
-    kit::pending(Owner::UiPane, POPUP_REASON);
     // the `/m` popup with Down selected keeps the status `model · high · fast` below it at 80
-    // and 32 columns; the transcript footer `transcript status` sits on the last row
+    // and 32 columns, with the selected row styled bold+reversed and its description reversed (!bold)
     let mut s = Screen::build(Owner::UiPane).size(80, 12).live().open();
+    s.feed(r#"{"step":"screen","dir":"select","ev":{"kind":"catalog","presets":[{"model":"model","name":"model","description":"model description","service_tiers":[{"id":"fast","name":"fast","description":"Fastest inference"}]}]}}"#);
+    s.feed(r#"{"step":"screen","dir":"chat","ev":{"status":{"model":"model","effort":"high","service_tier":"fast","fast_mode":true,"items":["model","reasoning","fast-mode"],"colors":false}}}"#);
     s.type_text("/m");
     s.keys("down");
-    s.assert_snap("slash_popup_footer_wide");
+    s.assert_contains("model · high · fast");
+    let selected_row = s
+        .rows()
+        .iter()
+        .position(|r| r.starts_with("› /"))
+        .expect("selected slash popup row");
+    s.assert_style(0, selected_row, "bold reversed");
+    s.assert_style(13, selected_row, "reversed !bold");
     s.resize(32, 12);
     s.assert_contains("model · high · fast");
 }

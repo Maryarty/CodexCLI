@@ -16,6 +16,8 @@ pub const MAX_TASK_TITLE_CHARS: usize = 160;
 pub struct TaskMention {
     pub thread_id: ThreadId,
     pub title: String,
+    /// True when the task lives on a cloud backend (`☁︎ ` prefix in the mention popup).
+    pub cloud: bool,
     pub cwd: String,
     pub snippet: String,
 }

@@ -537,10 +537,13 @@ impl Grid {
         let Some(cells) = self.locate_cells(text) else {
             panic!("no `{text}` on the screen:\n{}", self.text());
         };
+        let wire = String::from_utf8(rtwk_core::line_encoder::LineEncoder::link_target(url)).ok();
         for (x, y) in cells {
             let link = self.cell(x, y).link.as_deref();
             assert!(
-                self.cell(x, y).tail || link == Some(url),
+                self.cell(x, y).tail
+                    || link == Some(url)
+                    || wire.as_deref().is_some_and(|w| link == Some(w)),
                 "`{text}`: cell ({x}, {y}) links to {link:?}, the oracle's is {url}"
             );
         }

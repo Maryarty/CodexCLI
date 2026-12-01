@@ -40,16 +40,33 @@ fn file_completion_preserves_large_paste_placeholder_elements() {
 // ORACLE bottom_pane/chat_composer.rs:10582 adjacent_image_completion_inserts_leading_separator kind=ui owner=chat-live
 #[test]
 fn adjacent_image_completion_inserts_leading_separator() {
-    kit::pending(
-        Owner::ChatLive,
-        "no image attachment and no file completion on the chat composer, and no vim normal mode: Tab on a png path inserts '[Image #1]' after a leading space; Esc then u restores the draft",
-    );
-    let mut s = Screen::build(Owner::ChatLive).size(100, 24).live().open();
-    // oracle: '@sample@other' with the cursor between the two mentions; the completed file is a png
-    s.type_text("@sample@other");
+    let image = kit::image_file("adjacent-image.png");
+    let mut s = Screen::build(Owner::ChatLive)
+        .size(100, 24)
+        .live()
+        .keymap(&[("global.toggle_vim_mode", "f9")])
+        .open();
+    s.feed(r#"{"step":"screen","dir":"popovers","ev":{"mentions":[{"kind":"plugin","name":"sample","description":"Sample plugin","insert":"sample","path":"plugin://sample@test"}]}}"#);
+    // Bind `@sample`, remove trailing space, type `@other`, then enable Vim (matching the oracle's
+    // `configure_bound_plugin_left_of_unbound_plugin` + `set_vim_enabled(true)`) and append in
+    // Insert mode so the undo snapshot is `@sample@other`.
+    s.type_text("@sample").keys("tab backspace");
+    s.type_text("@other");
+    s.keys("f9 a");
+    let file_seed = serde_json::json!({
+        "step": "screen",
+        "dir": "popovers",
+        "ev": {
+            "file_matches": {
+                "query": "other",
+                "matches": [{"path": image.to_string_lossy(), "score": 100}]
+            }
+        }
+    });
+    s.feed(&file_seed.to_string());
     s.keys("tab");
-    s.assert_row(prompt(&s), "› @sample [Image #1] ");
-    // oracle: Esc, then 'u' in vim normal mode restores the draft before the completion
+    s.assert_row(prompt(&s), "› @sample [Image #1]");
+    // Esc to Vim Normal mode, then `u` undoes the completion whole back to `@sample@other`.
     s.keys("esc u");
     s.assert_row(prompt(&s), "› @sample@other");
 }

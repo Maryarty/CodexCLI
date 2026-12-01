@@ -518,6 +518,22 @@ impl DraftController {
         scan(&text, &self.0.st.borrow().atoms)
     }
 
+    /// Scans `line` for registered atomic elements, returning `(byte_range, is_plugin_at_mention)`.
+    pub fn styled_elements(&self, line: &str) -> Vec<(Range<usize>, bool)> {
+        let st = self.0.st.borrow();
+        if st.atoms.is_empty() || line.is_empty() {
+            return Vec::new();
+        }
+        scan(line, &st.atoms)
+            .into_iter()
+            .map(|e| {
+                let plugin_at = matches!(&e.what, What::Mention(Some(b)) if b.path.starts_with("plugin://"))
+                    && e.label.starts_with('@');
+                (e.range, plugin_at)
+            })
+            .collect()
+    }
+
     /// The element in `text` that holds `offset` strictly inside it.
     fn inside_in(&self, text: &str, offset: usize) -> Option<Range<usize>> {
         scan(text, &self.0.st.borrow().atoms)

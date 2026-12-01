@@ -222,6 +222,25 @@ impl Screen {
             .collect()
     }
 
+    /// Every steer message the app sent to a running turn, oldest first.
+    pub fn steers(&self) -> Vec<codex_tui_core::threads::UserMessage> {
+        self.h
+            .fake
+            .commands()
+            .into_iter()
+            .filter_map(|c| match c {
+                codex_tui_core::app::Command::Screen {
+                    command:
+                        codex_tui_core::screens::ScreenCommand::Chat(
+                            codex_tui_core::screens::chat::Command::Steer { message, .. },
+                        ),
+                    ..
+                } => Some(message),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// Every command the app has given the backend, oldest first (the oracle's ops and
     /// `AppEvent`s that leave the widget).
     pub fn commands(&self) -> Vec<codex_tui_core::app::Command> {

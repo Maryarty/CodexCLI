@@ -792,6 +792,7 @@ mod tests {
         fx.tasks = vec![TaskMention {
             thread_id: ThreadId::new("t1"),
             title: "migrate db".into(),
+            cloud: false,
             cwd: String::new(),
             snippet: String::new(),
         }];

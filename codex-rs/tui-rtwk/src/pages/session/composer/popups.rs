@@ -635,9 +635,13 @@ pub trait MentionHost {
 #[derive(Clone)]
 pub struct MentionController(Rc<MentionInner>);
 
+/// Wraps a multi-step completion edit in one undoable transaction (Vim's undo history).
+type Transact = Rc<dyn Fn(&mut dyn FnMut())>;
+
 struct MentionInner {
     text: TextEditingController,
     host: Rc<dyn MentionHost>,
+    transact: Option<Transact>,
     session: Rc<ValueNotifier<MentionSession>>,
     sources: ValueNotifier<MentionSources>,
     on: ValueNotifier<bool>,
@@ -648,9 +652,28 @@ struct MentionInner {
 
 impl MentionController {
     pub fn new(text: TextEditingController, host: Rc<dyn MentionHost>) -> MentionController {
+        Self::make(text, host, None)
+    }
+
+    /// As [`new`](Self::new), wrapping each picked completion in `transact` so undo restores the
+    /// draft before the completion whole.
+    pub fn with_transaction(
+        text: TextEditingController,
+        host: Rc<dyn MentionHost>,
+        transact: Transact,
+    ) -> MentionController {
+        Self::make(text, host, Some(transact))
+    }
+
+    fn make(
+        text: TextEditingController,
+        host: Rc<dyn MentionHost>,
+        transact: Option<Transact>,
+    ) -> MentionController {
         let inner = Rc::new(MentionInner {
             text: text.clone(),
             host,
+            transact,
             session: Rc::new(ValueNotifier::new(MentionSession::default())),
             sources: ValueNotifier::new(MentionSources::default()),
             on: ValueNotifier::new(true),
@@ -762,7 +785,12 @@ impl MentionController {
             self.0.close();
             return false;
         };
-        self.0.apply(&pick);
+        if let Some(transact) = &self.0.transact {
+            let mut run = || self.0.apply(&pick);
+            transact(&mut run);
+        } else {
+            self.0.apply(&pick);
+        }
         true
     }
 }

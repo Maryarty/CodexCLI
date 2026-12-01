@@ -529,7 +529,36 @@ impl Screen {
     pub fn assert_sole_turn(&self, want: Turn) {
         let turns = self.turns();
         assert_eq!(turns.len(), 1, "{:?}", self.commands());
-        let turn = &turns[0];
+        self.check_turn(&turns[0], want);
+    }
+
+    /// The app sent exactly one steer, and it is `want`.
+    pub fn assert_sole_steer(&self, want: Turn) {
+        let steers = self.steers();
+        assert_eq!(steers.len(), 1, "{:?}", self.commands());
+        self.check_turn(&steers[0], want);
+    }
+
+    /// The latest turn the app started is `want`.
+    pub fn assert_last_turn(&self, want: Turn) {
+        let turns = self.turns();
+        let turn = turns.last().expect("at least one turn started");
+        self.check_turn(turn, want);
+    }
+
+    /// The latest steer the app sent is `want`.
+    pub fn assert_last_steer(&self, want: Turn) {
+        let steers = self.steers();
+        let steer = steers.last().expect("at least one steer sent");
+        self.check_turn(steer, want);
+    }
+
+    /// The visible rows equal `expected`.
+    pub fn assert_rows_eq(&self, expected: &[String]) {
+        pretty_assertions::assert_eq!(self.rows(), expected);
+    }
+
+    fn check_turn(&self, turn: &codex_tui_core::threads::UserMessage, want: Turn) {
         if let Some(text) = &want.text {
             pretty_assertions::assert_eq!(&turn.text, text, "the turn's text");
         }

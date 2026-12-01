@@ -629,6 +629,41 @@ impl Screen {
         self
     }
 
+    /// Sets active range highlights on the live chat's composer (the oracle's
+    /// `render_ref_styled_with_highlights` highlight ranges). Each style spec accepts
+    /// space-separated tokens such as `"reversed"`, `"bold"`, `"fg=Magenta"`, `"fg=Cyan"`.
+    pub fn composer_highlights(
+        &mut self,
+        highlights: &[(std::ops::Range<usize>, &str)],
+    ) -> &mut Screen {
+        assert!(
+            !self.entry,
+            "composer highlights seed the live chat's draft: a debug entry has none"
+        );
+        let parsed: Vec<(std::ops::Range<usize>, rtwk::style::Style)> = highlights
+            .iter()
+            .map(|(range, spec)| {
+                let mut style = rtwk::style::Style::new();
+                for token in spec.split_whitespace() {
+                    match token {
+                        "reversed" => style = style.attrs(rtwk::style::Attrs::REVERSE),
+                        "bold" => style = style.attrs(rtwk::style::Attrs::BOLD),
+                        "fg=Magenta" => style = style.fg(rtwk::prelude::Color::MAGENTA),
+                        "fg=Cyan" => style = style.fg(rtwk::prelude::Color::CYAN),
+                        other => panic!("unsupported highlight style spec token `{other}`"),
+                    }
+                }
+                (range.clone(), style)
+            })
+            .collect();
+        self.h.t.update_app(move |app: &mut UiApp, _| {
+            let ui = app.ui.thread_ui.get(app.core.session().active.as_ref());
+            ui.composer.highlights.set_value(parsed);
+        });
+        self.h.advance(100);
+        self
+    }
+
     /// The user's bindings are the defaults again, as the oracle's tests set
     /// `app.keymap = RuntimeKeymap::defaults()` between the keys and the frame.
     pub fn default_keymap(&mut self) -> &mut Screen {

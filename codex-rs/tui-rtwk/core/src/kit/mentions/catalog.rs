@@ -45,6 +45,7 @@ fn task_candidate(task: &TaskMention) -> Candidate {
     let title: String = title.chars().take(MAX_TASK_TITLE_CHARS).collect();
     Candidate {
         display_name: title.clone(),
+        cloud: task.cloud,
         description: (!task.cwd.is_empty()).then(|| task.cwd.clone()),
         capabilities: Vec::new(),
         search_terms: vec![
@@ -71,6 +72,7 @@ fn skill_candidate(skill: &Mention) -> Candidate {
     let description = skill.description.trim();
     Candidate {
         display_name,
+        cloud: false,
         description: (!description.is_empty()).then(|| description.to_string()),
         capabilities: Vec::new(),
         search_terms,
@@ -96,6 +98,7 @@ fn plugin_candidate(plugin: &Mention) -> Candidate {
     let own_description = !plugin.description.is_empty();
     Candidate {
         display_name: plugin.name.clone(),
+        cloud: false,
         description: own_description.then(|| plugin.description.clone()),
         capabilities: if own_description {
             Vec::new()
@@ -277,6 +280,7 @@ mod tests {
         let task = TaskMention {
             thread_id: ThreadId::new("t1"),
             title: "fix   the\nbug".to_string(),
+            cloud: false,
             cwd: "/repo".to_string(),
             snippet: String::new(),
         };

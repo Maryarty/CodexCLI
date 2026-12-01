@@ -45,10 +45,6 @@ fn times(key: &str, n: usize) -> String {
 // ORACLE bottom_pane/chat_composer.rs:7915 task_mention_popup_and_selected_composer_snapshots kind=snap owner=chat-live snap=task_mention_popup snap=task_mention_selected_composer
 #[test]
 fn task_mention_popup_and_selected_composer_snapshots() {
-    kit::pending(
-        Owner::ChatLive,
-        "G-new-1: the text area paints a bound mention in no accent (the oracle's cell (2, 1) is cyan); the popup and the selected composer snapshots above it match",
-    );
     let open = || {
         Screen::build(Owner::ChatLive)
             .size(100, 9)

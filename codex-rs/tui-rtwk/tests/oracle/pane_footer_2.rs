@@ -872,10 +872,15 @@ fn paste_completion_clears_stacked_views_and_restores_composer_input() {
 // ORACLE bottom_pane/mod.rs:2802 clipboard_image_undo_preserves_buffered_typing kind=ui owner=ui-pane
 #[test]
 fn clipboard_image_undo_preserves_buffered_typing() {
-    kit::pending(
-        kit::Owner::UiPane,
-        "oracle 0.172 (new test, the re-pin carries no feature work): undo of a clipboard image keeps the buffered typing",
-    );
+    let mut s = Screen::build(Owner::UiPane).size(80, 24).live().open();
+    s.type_burst("a");
+    let read = s.ask_clipboard_image("alt+v");
+    let image = kit::image_file("clipboard-undo.png");
+    s.answer_clipboard_read(read, Ok(image)).wait(300);
+    s.assert_composer("a[Image #1]");
+    s.keys("f7");
+    s.assert_composer("a");
+    s.assert_absent("[Image #1]");
 }
 
 // ---- oracle: bottom_pane/pending_input_preview.rs (13 screen-level tests here; 0 state tests left to ui-pane)
@@ -939,10 +944,6 @@ fn queued_url_preview_keeps_the_submitted_payload() {
 
 #[test]
 fn oversized_preview_url_visual_wrap_matches_the_oracle() {
-    kit::pending(
-        Owner::UiPane,
-        "G48: the oracle keeps a URL intact on one row and clips its visible label; native TextWrap::Word may wrap it across visible rows. OSC 8 destinations and payload are verified separately",
-    );
     let s = Screen::build(Owner::UiPane)
         .size(32, 4)
         .entry("chat", "render_oversized_preview_url")
@@ -1017,10 +1018,6 @@ fn render_many_line_message() {
 // ORACLE bottom_pane/pending_input_preview.rs:391 long_url_like_message_does_not_expand_into_wrapped_ellipsis_rows kind=ui owner=ui-pane
 #[test]
 fn long_url_like_message_does_not_expand_into_wrapped_ellipsis_rows() {
-    kit::pending(
-        Owner::UiPane,
-        "pending(G48): the oracle keeps a URL-like token whole and clips it to the row (`adaptive_wrap_line_with_source`, then `truncate_line_to_width`); `TextWrap::Word` breaks an oversized token over rows, a hand wrapper would be R15. The preview itself is built (entry chat/long_url_like_message)",
-    );
     let s = Screen::build(Owner::UiPane)
         .size(36, 3)
         .entry("chat", "long_url_like_message")

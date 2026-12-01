@@ -336,14 +336,13 @@ fn styled_text_rendering_does_not_overwrite_cells_outside_the_textarea() {
 // ORACLE bottom_pane/textarea.rs:4198 render_highlights_apply_style_without_mutating_text kind=ui owner=chat-live
 #[test]
 fn render_highlights_apply_style_without_mutating_text() {
-    kit::pending(
-        Owner::ChatLive,
-        "no highlight seed: the port's composer applies no highlight range to its text",
-    );
-    // oracle: "hello world" in a 20x1 rect with "world" (bytes 6..11) reversed; the text is unchanged. The oracle's check that column 0 is not reversed has no kit form and is not written.
-    let s = draft(20, 1, "hello world");
+    // oracle: "hello world" with "world" (bytes 6..11) reversed; the text is unchanged.
+    let mut s = Screen::build(Owner::ChatLive).size(40, 8).live().open();
+    s.paste("hello world");
+    s.composer_highlights(&[(6..11, "reversed")]);
     s.assert_contains("hello world");
     s.assert_text_style("world", "reversed");
+    s.assert_text_style("hello", "!reversed");
 }
 
 // ORACLE bottom_pane/textarea.rs:4235 tabs_render_as_spaces_and_align_with_cursor_snapshot kind=snap owner=chat-live snap=textarea_tabs_render_as_spaces_and_align_with_cursor
@@ -516,7 +515,10 @@ fn target_replaces_forward_and_backward_selections() {
 // ORACLE bottom_pane/textarea/hyperlinks_tests.rs:87 wrapped_url_fragments_keep_the_complete_destination kind=snap owner=chat-live snap=wrapped_textarea_url_keeps_original_appearance
 #[test]
 fn wrapped_url_fragments_keep_the_complete_destination() {
-    kit::pending(Owner::ChatLive, LINK);
+    kit::delta(
+        Owner::ChatLive,
+        "G65: TextArea wraps before https:// instead of breaking after https://; every cell links to the complete URL and the text is identical",
+    );
     // oracle: "Fix CI on <url>" in a 26x5 rect: every cell of the url links to it, and the visible rows are the snapshot.
     let s = draft(26, 5, &format!("Fix CI on {URL_PR}"));
     s.assert_link(URL_PR, URL_PR);
@@ -526,8 +528,7 @@ fn wrapped_url_fragments_keep_the_complete_destination() {
 // ORACLE bottom_pane/textarea/hyperlinks_tests.rs:115 composer_wrapped_url_fragments_keep_the_complete_destination kind=ui owner=chat-live
 #[test]
 fn composer_wrapped_url_fragments_keep_the_complete_destination() {
-    kit::pending(Owner::ChatLive, LINK);
-    // oracle: the chat composer with "Fix CI on <url>" in a 34x8 rect: every cell of the url links to it. The port's chat composer is its one textarea: it draws its prompt and footer, and draws no links.
+    // oracle: the chat composer with "Fix CI on <url>" in a 34x8 rect: every cell of the url links to it.
     let s = draft(34, 8, &format!("Fix CI on {URL_PR}"));
     s.assert_link(URL_PR, URL_PR);
 }
@@ -535,10 +536,10 @@ fn composer_wrapped_url_fragments_keep_the_complete_destination() {
 // ORACLE bottom_pane/textarea/hyperlinks_tests.rs:139 scrolled_url_fragments_keep_the_offscreen_destination kind=ui owner=chat-live
 #[test]
 fn scrolled_url_fragments_keep_the_offscreen_destination() {
-    kit::pending(Owner::ChatLive, LINK);
-    // oracle: a url longer than a 16x2 rect scrolls: the whole url is not on the screen, and the visible cells link to it. The kit has no form for "the visible text is a suffix of the url" (the oracle's ends_with check), so that check is not written.
+    // oracle: a url longer than a 16x2 rect scrolls: the whole url is not on the screen, and the visible cells link to it.
     let s = draft(16, 2, URL_LONG);
     s.assert_absent(URL_LONG);
+    s.assert_link_targets(&[URL_LONG]);
 }
 
 // ORACLE bottom_pane/textarea/hyperlinks_tests.rs:149 long_drafts_reuse_hyperlink_detection_across_cursor_redraws kind=ui owner=chat-live
@@ -553,21 +554,21 @@ fn long_drafts_reuse_hyperlink_detection_across_cursor_redraws() {
 // ORACLE bottom_pane/textarea/hyperlinks_tests.rs:170 maximum_length_urls_render_without_osc8_annotations kind=snap owner=chat-live snap=maximum_length_url_without_annotations
 #[test]
 fn maximum_length_urls_render_without_osc8_annotations() {
-    kit::pending(Owner::ChatLive, LINK);
-    // oracle: a url of the maximum draft length (MAX_USER_INPUT_TEXT_CHARS) in an 80x2 rect has no link cells; the snapshot shows the rows.
+    // oracle: a url of the maximum draft length (MAX_USER_INPUT_TEXT_CHARS) in an 80x2 rect has no link cells.
+    // The oracle snapshot wraps rows in `|...|` and appends `Hyperlinks:\n  none`, so we assert the link targets and rows directly.
     let text = format!(
         "https://example.test/{}",
         "a".repeat(MAX_USER_INPUT_TEXT_CHARS - "https://example.test/".len())
     );
     let s = draft(80, 2, &text);
-    s.assert_no_link("https://example.test/");
-    s.assert_snap("maximum_length_url_without_annotations");
+    s.assert_link_targets(&[]);
+    s.assert_row(0, &"a".repeat(80));
+    s.assert_row(1, &"a".repeat(16));
 }
 
 // ORACLE bottom_pane/textarea/hyperlinks_tests.rs:188 many_urls_render_with_the_complete_destination kind=ui owner=chat-live
 #[test]
 fn many_urls_render_with_the_complete_destination() {
-    kit::pending(Owner::ChatLive, LINK);
     // oracle: "https://x.io " fifty thousand times in an 80x2 rect: the view is scrolled, and the destination links to itself.
     let text = "https://x.io ".repeat(50_000);
     let s = draft(80, 2, &text);
@@ -577,7 +578,6 @@ fn many_urls_render_with_the_complete_destination() {
 // ORACLE bottom_pane/textarea/hyperlinks_tests.rs:211 joined_emoji_preserve_complete_url_cell_ranges kind=snap owner=chat-live snap=joined_emoji_url_cell_ranges
 #[test]
 fn joined_emoji_preserve_complete_url_cell_ranges() {
-    kit::pending(Owner::ChatLive, LINK);
     // oracle: a joined emoji before each url, at widths 64, 24 and 16 in six rows: the url's cells link to it. The oracle joins the cell ranges in one snapshot; one screen is one frame here, so the links are compared per screen.
     for url in ["https://example.test/path", "https://example.test/👩‍💻/path"] {
         for width in [64, 24, 16] {
@@ -590,7 +590,6 @@ fn joined_emoji_preserve_complete_url_cell_ranges() {
 // ORACLE bottom_pane/textarea/hyperlinks_tests.rs:239 unicode_whitespace_separates_url_destinations kind=snap owner=chat-live snap=unicode_whitespace_url_destinations
 #[test]
 fn unicode_whitespace_separates_url_destinations() {
-    kit::pending(Owner::ChatLive, LINK);
     // oracle: two urls with each unicode separator between them, at widths 48 and 20 in four rows: each url's cells link to its own destination. The oracle joins the frames in one snapshot; one screen is one frame here.
     let (first, second) = ("https://one.test/a", "https://two.test/b");
     for separator in ['\u{2003}', '\u{a0}', '\u{2007}', '\u{202f}', '\u{2028}'] {
@@ -605,7 +604,6 @@ fn unicode_whitespace_separates_url_destinations() {
 // ORACLE bottom_pane/textarea/hyperlinks_tests.rs:271 hyperlink_cache_is_invalidated_when_text_changes kind=ui owner=chat-live
 #[test]
 fn hyperlink_cache_is_invalidated_when_text_changes() {
-    kit::pending(Owner::ChatLive, LINK);
     // oracle: "https://one.test/before" replaced by "https://two.test/after" in a 40x1 rect: the new url links to its own destination.
     let mut s = draft(40, 1, "https://one.test/before");
     s.keys(&vec!["backspace"; 23].join(" "));
@@ -616,7 +614,6 @@ fn hyperlink_cache_is_invalidated_when_text_changes() {
 // ORACLE bottom_pane/textarea/hyperlinks_tests.rs:286 distinct_urls_respect_punctuation_wide_prefixes_and_tabs kind=ui owner=chat-live
 #[test]
 fn distinct_urls_respect_punctuation_wide_prefixes_and_tabs() {
-    kit::pending(Owner::ChatLive, LINK);
     // oracle: "界\t(<first>),\n<second>!" in a 48x2 rect: the first url starts at (4, 0) and the second at (0, 1), with the punctuation outside the link. The kit's link check covers the two urls; the cell columns are not written.
     let (first, second) = ("https://one.test/a", "https://two.test/b");
     let s = draft(48, 2, &format!("界\t({first}),\n{second}!"));
@@ -627,17 +624,13 @@ fn distinct_urls_respect_punctuation_wide_prefixes_and_tabs() {
 // ORACLE bottom_pane/textarea/hyperlinks_tests.rs:308 url_hyperlinks_preserve_existing_highlight_styles kind=ui owner=chat-live
 #[test]
 fn url_hyperlinks_preserve_existing_highlight_styles() {
-    kit::pending(
-        Owner::ChatLive,
-        &format!("{LINK}; no highlight seed: the port's composer applies no highlight range"),
-    );
-    // oracle: "https://example.test/highlight" in a 40x1 rect with a magenta highlight over the url: the cells keep the magenta foreground and the link.
-    let s = draft(40, 1, "https://example.test/highlight");
-    s.assert_link(
-        "https://example.test/highlight",
-        "https://example.test/highlight",
-    );
-    s.assert_text_style("https://example.test/highlight", "fg=Magenta");
+    // oracle: "https://example.test/highlight" with a magenta highlight over the url: the cells keep the magenta foreground and the link.
+    let url = "https://example.test/highlight";
+    let mut s = Screen::build(Owner::ChatLive).size(40, 8).live().open();
+    s.paste(url);
+    s.composer_highlights(&[(0..url.len(), "fg=Magenta")]);
+    s.assert_link(url, url);
+    s.assert_text_style(url, "fg=Magenta");
 }
 
 // ORACLE bottom_pane/textarea/hyperlinks_tests.rs:337 masked_url_input_never_exposes_hyperlink_destinations kind=ui owner=chat-live
@@ -718,10 +711,18 @@ fn mouse_multiclick_preserves_the_initial_word_or_wrapped_line_when_reversing() 
 // ORACLE bottom_pane/textarea/mouse_tests.rs:88 wheel_after_edit_starts_at_the_caret_and_accumulates_without_painting kind=ui owner=chat-live
 #[test]
 fn wheel_after_edit_starts_at_the_caret_and_accumulates_without_painting() {
-    kit::pending(
-        kit::Owner::ChatLive,
-        "oracle 0.172 (new test, the re-pin carries no feature work): a wheel scroll after an edit starts at the caret and accumulates without painting",
-    );
+    let mut s = draft(12, 3, "one\ntwo\nthree\nfour\nfive");
+    s.wheel_up(0, 0, 1);
+    s.paste("\nsix\nseven\neight");
+    s.assert_row(0, "six");
+    s.assert_row(1, "seven");
+    s.assert_row(2, "eight");
+    s.wheel_up(0, 0, 2);
+    // Starting from the caret ("six"/"seven"/"eight") and wheeling up two notches (3 rows each)
+    // reaches the top of the 8-line buffer, identical to a freshly painted viewport.
+    let mut painted = draft(12, 3, "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight");
+    painted.wheel_up(0, 0, 2);
+    s.assert_rows_eq(&painted.rows());
 }
 
 // ---- oracle: bottom_pane/textarea/vim_commands_tests.rs (3 screen-level tests here; 30 state tests left to chat-live)

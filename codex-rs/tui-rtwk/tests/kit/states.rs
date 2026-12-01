@@ -450,12 +450,25 @@ impl Screen {
         self
     }
 
-    /// The preparation of the images of the turn in flight ends in `message` (`Failed to
+    /// The preparation of the images of the turn or steer in flight ends in `message` (`Failed to
     /// prepare image: ..`): the message never left, so it goes back whole to the composer.
     pub fn fail_image_preparation(&mut self, message: &str) -> &mut Screen {
-        let Command::StartTurn { ticket, .. } = self.latest_turn_start() else {
-            unreachable!("a turn is in flight");
-        };
+        let ticket = self
+            .h
+            .fake
+            .commands()
+            .into_iter()
+            .rev()
+            .find_map(|command| match command {
+                Command::StartTurn { ticket, .. }
+                | Command::Screen {
+                    ticket,
+                    command: ScreenCommand::Chat(chat::Command::Steer { .. }),
+                    ..
+                } => Some(ticket),
+                _ => None,
+            })
+            .expect("a turn or steer is in flight");
         self.finish_turn_start(ticket, Reply::prepare_failed(message))
     }
 

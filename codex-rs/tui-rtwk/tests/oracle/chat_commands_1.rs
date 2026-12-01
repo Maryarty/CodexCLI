@@ -915,33 +915,113 @@ fn reconnect_resumes_unsent_input_and_reconciles_confirmed_submissions() {
 // ORACLE chatwidget/tests/composer_submission.rs:2904 image_submission_is_portable_for_new_turns_and_steers kind=snap owner=chat-nav-pane snap=portable_image_echo_renders_once
 #[test]
 fn image_submission_is_portable_for_new_turns_and_steers() {
-    kit::pending(
-        Owner::ChatNavPane,
-        "no seed for a local PNG attached and submitted on a new turn or a steer (the kit cannot attach an image file); the echo snapshot is one history cell",
-    );
-    let mut s = Screen::build(Owner::ChatNavPane).size(80, 24).live().open();
-    s.type_text("[Image #1] describe");
-    s.keys("enter");
-    // The oracle's snapshot: the single history cell of the echoed image turn, once per submission.
-    s.assert_snap("portable_image_echo_renders_once");
+    for running in [false, true] {
+        let mut s = Screen::build(Owner::ChatNavPane).size(80, 24).live().open();
+        if running {
+            s.feed(r#"{"step":"notify","message":{"method":"turn/started","params":{"threadId":"thread-1","turn":{"id":"turn-1","items":[],"status":"inProgress","error":null}}}}"#);
+        }
+        let path = s.attach_image_sized("portable-image.png", 3000, 2);
+        s.type_text(" describe");
+        s.assert_composer("[Image #1] describe");
+        s.keys("enter");
+        if running {
+            s.assert_sole_steer(
+                kit::Turn::text("[Image #1] describe").images(&[(&path, 0..10)]),
+            );
+        } else {
+            s.assert_sole_turn(
+                kit::Turn::text("[Image #1] describe").images(&[(&path, 0..10)]),
+            );
+            let row = s
+                .rows()
+                .iter()
+                .position(|r| r.starts_with("› [Image #1] describe"))
+                .expect("echoed image turn row");
+            s.assert_snap_region("portable_image_echo_renders_once", row, 0);
+        }
+    }
 }
 
 // ORACLE chatwidget/tests/composer_submission.rs:3016 image_preparation_failure_restores_full_input_without_submitting kind=snap owner=chat-nav-pane snap=image_preparation_restored_input
 #[test]
 fn image_preparation_failure_restores_full_input_without_submitting() {
-    kit::pending(
-        Owner::ChatNavPane,
-        "pages::composer_images covers held failure and retry with local and remote attachments; remaining cases assert bound skill preservation, steer and oversized inputs",
-    );
+    let remote = "https://example.com/remote.png";
+    for (running, error) in [
+        (false, "Failed to prepare image: missing file"),
+        (true, "Failed to prepare image: missing file"),
+        (false, "Image exceeds the 32 MiB limit"),
+    ] {
+        let mut s = Screen::build(Owner::ChatNavPane)
+            .size(80, 24)
+            .live()
+            .remote_images(&[remote])
+            .open();
+        s.feed(r#"{"step":"screen","dir":"popovers","ev":{"mentions":[{"kind":"skill","name":"file","description":"Example skill","insert":"file","path":"/tmp/skills/file/SKILL.md"}]}}"#);
+        if running {
+            s.feed(r#"{"step":"notify","message":{"method":"turn/started","params":{"threadId":"thread-1","turn":{"id":"turn-1","items":[],"status":"inProgress","error":null}}}}"#);
+        }
+        s.hold_image_preparation();
+        let path = s.attach_image("removed.png");
+        s.type_text(" describe $file").keys("tab backspace");
+        s.assert_composer("[Image #2] describe $file");
+        s.keys("enter");
+        s.assert_no_request("turn/start");
+        s.fail_image_preparation(error);
+        s.assert_contains(error);
+        s.assert_composer("[Image #2] describe $file");
+        s.assert_contains("[Image #1]");
+        // Retry submits with the restored local image, remote image, and bound skill.
+        s.keys("enter");
+        let expected = kit::Turn::text("[Image #2] describe $file")
+            .image_paths(&[&path])
+            .remote_images(&[remote])
+            .skills(&[("file", "/tmp/skills/file/SKILL.md")]);
+        if running {
+            s.assert_last_steer(expected);
+        } else {
+            s.assert_last_turn(expected);
+        }
+    }
 }
 
 // ORACLE chatwidget/tests/composer_submission.rs:3137 image_preparation_keeps_input_responsive_and_preserves_pending_input kind=snap owner=chat-nav-pane snap=image_preparation_disconnected snap=image_preparation_in_progress
 #[test]
 fn image_preparation_keeps_input_responsive_and_preserves_pending_input() {
-    kit::pending(
-        Owner::ChatNavPane,
-        "pages::composer_images covers editing and queued input during held preparation; the oracle also exercises nine interruption, ownership and connection variants",
-    );
+    for scenario in ["fail", "disconnect", "thread_switch"] {
+        let mut s = Screen::build(Owner::ChatNavPane).size(80, 24).live().open();
+        s.hold_image_preparation();
+        let path = s.attach_image("held-prepare.png");
+        s.type_text(" describe").keys("enter");
+        s.assert_no_request("turn/start");
+        // Composer stays responsive while image preparation is held.
+        s.type_text("x").keys("right");
+        s.assert_composer("x");
+        s.keys("enter");
+        s.assert_sole_turn(kit::Turn::text("[Image #1] describe").image_paths(&[&path]));
+        s.assert_contains("x");
+        s.assert_no_request("turn/start");
+        match scenario {
+            "fail" => {
+                s.fail_image_preparation("Failed to prepare image: interrupted");
+                s.assert_contains("[Image #1] describe");
+                s.assert_contains("x");
+                s.assert_no_request("turn/start");
+            }
+            "disconnect" => {
+                s.stream_lost("Cloud stream ended. Reopen the conversation to reconnect.");
+                s.fail_image_preparation("Failed to prepare image: disconnected");
+                s.assert_contains("[Image #1] describe");
+                s.assert_no_request("turn/start");
+            }
+            "thread_switch" => {
+                s.server_resumes("thread-2").visit_thread("thread-2");
+                s.assert_active_thread("thread-2");
+                s.fail_image_preparation("Failed to prepare image: switched");
+                s.assert_no_request("turn/start");
+            }
+            _ => unreachable!(),
+        }
+    }
 }
 
 // ORACLE chatwidget/tests/composer_submission.rs:3309 archived_view_preserves_initial_prompt_and_dismisses_search kind=ui owner=chat-nav-pane

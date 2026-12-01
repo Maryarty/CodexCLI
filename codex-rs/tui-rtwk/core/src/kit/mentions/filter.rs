@@ -90,6 +90,7 @@ fn compare_within_rank(a: &Row, b: &Row, filter: &str) -> std::cmp::Ordering {
 fn file_match_to_row(file_match: &FileMatch) -> Row {
     Row {
         display_name: file_match.path.clone(),
+        cloud: false,
         description: None,
         capabilities: Vec::new(),
         mention_type: match file_match.match_type {
@@ -113,6 +114,7 @@ mod tests {
     fn tool(name: &str, ty: MentionType) -> Candidate {
         Candidate {
             display_name: name.to_string(),
+            cloud: false,
             description: None,
             capabilities: Vec::new(),
             search_terms: vec![name.to_string()],

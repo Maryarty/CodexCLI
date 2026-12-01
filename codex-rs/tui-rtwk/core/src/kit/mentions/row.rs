@@ -8,6 +8,7 @@ use crate::data::mention::{Candidate, Row, Selection};
 pub fn candidate_row(candidate: &Candidate, match_indices: Option<Vec<usize>>, score: i32) -> Row {
     Row {
         display_name: candidate.display_name.clone(),
+        cloud: candidate.cloud,
         description: candidate.description.clone(),
         capabilities: candidate.capabilities.clone(),
         mention_type: candidate.mention_type,
@@ -53,6 +54,7 @@ mod tests {
     fn file(name: &str, mention_type: MentionType) -> Row {
         Row {
             display_name: name.to_string(),
+            cloud: false,
             description: None,
             capabilities: Vec::new(),
             mention_type,

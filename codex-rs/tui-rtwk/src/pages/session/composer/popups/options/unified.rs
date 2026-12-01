@@ -217,16 +217,20 @@ struct UnifiedRows {
     primary: i32,
 }
 
+/// Cloud-backend thread prefix in the unified mention popup (oracle `ThreadLabelStyle::Cloud`).
+const CLOUD_PREFIX: &str = "☁\u{fe0e} ";
+
 impl UnifiedRows {
     fn new(at: &At, part: &Part, measure: &dyn Fn(&str) -> usize, width: usize) -> UnifiedRows {
         let table = part.table;
         // the mark, the gap before the type tag and the tag
         let chrome = measure(table.mark_off) + 2 + usize::try_from(TAG_CELLS).unwrap_or(0);
         let content = width.saturating_sub(chrome);
+        let cloud_width = measure(CLOUD_PREFIX);
         let widest = at
             .rows
             .iter()
-            .map(|row| measure(primary(row)))
+            .map(|row| measure(primary(row)) + if row.cloud { cloud_width } else { 0 })
             .max()
             .unwrap_or(0);
         UnifiedRows {
@@ -322,12 +326,16 @@ impl UnifiedRows {
             MentionType::Task => look.info.clone(),
             MentionType::File | MentionType::Directory => Style::new(),
         };
-        matched(
+        let mut spans = matched(
             &row.display_name,
             row.match_indices.as_deref(),
             usize::MAX,
             &self.style(selected, &own),
-        )
+        );
+        if row.cloud {
+            spans.insert(0, Span::styled(CLOUD_PREFIX, self.style(selected, &look.dim)));
+        }
+        spans
     }
 
     /// The description column: a file's directory (its matched letters bold)

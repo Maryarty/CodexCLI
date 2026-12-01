@@ -223,10 +223,6 @@ fn shell_command_uses_shell_accent_style() {
 // ORACLE bottom_pane/chat_composer.rs:5621 plugin_at_mentions_render_with_plugin_accent_snapshot kind=snap owner=chat-live snap=plugin_at_mentions_render_with_plugin_accent
 #[test]
 fn plugin_at_mentions_render_with_plugin_accent_snapshot() {
-    kit::pending(
-        Owner::ChatLive,
-        "G-new-1: the composer's text area paints its text in one style and takes no per-range style, so a bound plugin `@` mention keeps no magenta (and an element no cyan); the bound mention itself is made",
-    );
     // The oracle's snapshot is two lines: `text:    › @sample plugin` and `magenta:   ^^^^^^^`
     // (the seven cells of `@sample` are magenta); the kit compares the row and the style.
     let mut s = plugins();
@@ -239,10 +235,6 @@ fn plugin_at_mentions_render_with_plugin_accent_snapshot() {
 // ORACLE bottom_pane/chat_composer.rs:5672 recalled_plugin_at_mentions_keep_plugin_accent_style kind=ui owner=chat-live
 #[test]
 fn recalled_plugin_at_mentions_keep_plugin_accent_style() {
-    kit::pending(
-        Owner::ChatLive,
-        "G-new-1: the composer's text area paints its text in one style and takes no per-range style, so a bound plugin `@` mention keeps no magenta (and an element no cyan); the bound mention itself is made",
-    );
     // The oracle binds the `@sample` plugin mention, submits it, clears the draft and recalls it
     // with Up.
     let mut s = plugins();

@@ -113,6 +113,7 @@ mod tests {
     fn skill(name: &str) -> Candidate {
         Candidate {
             display_name: name.to_string(),
+            cloud: false,
             description: None,
             capabilities: Vec::new(),
             search_terms: vec![name.to_string()],

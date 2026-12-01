@@ -40,9 +40,11 @@ use rtwk::text::TextOverflow;
 use rtwk::text::segmenter_of;
 use rtwk::widgets::Text;
 
+use codex_tui_core::ids::ThreadId;
 use codex_tui_core::kit::history::SearchStatus;
 
 use super::box_::TypingNote;
+use super::controllers::ComposerControllers;
 use super::draft::DraftController;
 use super::edit_keys::GlobalKeys;
 use super::history::HistoryController;
@@ -50,6 +52,8 @@ use super::vim::VimController;
 use super::vim::VimSearchFooter;
 use crate::app::theme::Tokens;
 use crate::keymap::keymap;
+use crate::keymap::press::is_suspend;
+use crate::keymap::press::yielding;
 
 /// Cells the footer's rows start in (oracle `FOOTER_INDENT_COLS`).
 const INDENT: i32 = 2;
@@ -70,10 +74,27 @@ pub struct ComposerFooter {
 
 impl_widget!(stateless ComposerFooter);
 
+/// What `GlobalKeys` needs around Ctrl+R's search query, without carrying a dummy widget bag.
+#[derive(Clone, PartialEq)]
+pub struct GlobalScope {
+    pub c: ComposerControllers,
+    pub thread: Option<ThreadId>,
+}
+
+impl GlobalScope {
+    fn from_keys(keys: &GlobalKeys) -> GlobalScope {
+        GlobalScope {
+            c: keys.c.clone(),
+            thread: keys.thread.clone(),
+        }
+    }
+}
+
 impl StatelessWidget for ComposerFooter {
     fn build(&self, _cx: &mut Cx<'_>) -> AnyWidget {
         let (history, vim, slot) = (self.history.clone(), self.vim.clone(), self.slot.clone());
-        let (draft, global) = (self.draft.clone(), self.global.clone());
+        let draft = self.draft.clone();
+        let global = self.global.as_ref().map(GlobalScope::from_keys);
         ListenableBuilder::new(Rc::new(history.clone()), move |_, _| {
             if history.searching() {
                 return HistorySearchFooter {
@@ -126,25 +147,11 @@ pub fn inline(
 }
 
 /// The row of Ctrl+R's search.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct HistorySearchFooter {
     pub history: HistoryController,
     pub draft: DraftController,
-    pub global: Option<GlobalKeys>,
-}
-
-/// Equal when it is the same draft's search: the keys' field and child are set by the row
-/// itself.
-impl PartialEq for HistorySearchFooter {
-    fn eq(&self, other: &Self) -> bool {
-        self.history == other.history
-            && self.draft == other.draft
-            && match (&self.global, &other.global) {
-                (Some(a), Some(b)) => a.c == b.c && a.thread == b.thread,
-                (None, None) => true,
-                _ => false,
-            }
-    }
+    pub global: Option<GlobalScope>,
 }
 
 impl_widget!(stateless eq HistorySearchFooter);
@@ -162,25 +169,12 @@ impl StatelessWidget for HistorySearchFooter {
 }
 
 /// The row of Ctrl+R's search at `indent` cells in.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 struct HistorySearchRow {
     history: HistoryController,
     draft: DraftController,
-    global: Option<GlobalKeys>,
+    global: Option<GlobalScope>,
     indent: i32,
-}
-
-impl PartialEq for HistorySearchRow {
-    fn eq(&self, other: &Self) -> bool {
-        self.history == other.history
-            && self.draft == other.draft
-            && self.indent == other.indent
-            && match (&self.global, &other.global) {
-                (Some(a), Some(b)) => a.c == b.c && a.thread == b.thread,
-                (None, None) => true,
-                _ => false,
-            }
-    }
 }
 
 impl_widget!(stateless eq HistorySearchRow);
@@ -189,80 +183,88 @@ impl StatelessWidget for HistorySearchRow {
     fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
         let (table, tokens, km) = (strings::of(cx), Tokens::of(cx), keymap(cx));
         let (history, draft, indent) = (self.history.clone(), self.draft.clone(), self.indent);
-        let global = self.global.clone();
-        ListenableBuilder::new(Rc::new(self.history.clone()), move |_, _| {
-            let dim = tokens.dim().attrs(Attrs::DIM);
-            let info = tokens.info();
-            let pasted = history.clone();
-            let field = TextField::new()
-                .controller(history.query().clone())
-                .focus_node(history.field().clone())
-                .style(info.clone())
-                .focused_style(info)
-                .key_hints(false)
-                .autofocus(true)
-                .on_paste(move |text| {
-                    pasted.paste(text);
-                    true
-                });
-            let keys = history.clone();
-            let km = km.clone();
-            let field = EditingKeys::new(move |_, key, _| keys.search_key(&km, key), field)
-                .controller(history.query().clone());
-            let field = TypingNote {
-                draft: draft.clone(),
-                text: history.query().clone(),
-                child: field.into(),
-            };
-            let field: AnyWidget = match global.clone() {
-                Some(mut global) => {
-                    global.field = history.query().clone();
-                    global.child = field.into();
-                    global.into()
-                }
-                None => field.into(),
-            };
-            // the search owns every key while it is open: what neither its field nor its own keys
-            // take goes no further, to no shortcut of the page
-            let field: AnyWidget = HookBuilder::new(move |h| {
-                Focus::new(field.clone())
-                    .skip_traversal(true)
-                    .can_request_focus(false)
-                    .on_key(KeyHandler::all(h.callback(|_: KeyPress, _| ())))
-                    .into()
-            })
-            .into();
-            let field: AnyWidget = IgnorePointer::new().child(field).into();
-            let status = status(table, history.status(), &tokens, &dim);
-            let label = table.label;
-            // The label and the query keep a cell each however narrow the row: the label is
-            // cut first, the query takes what the label leaves (a pasted page of text stays
-            // in the row with its caret), the words after it get the rest.
-            let words = LayoutBuilder::new(move |cx, constraints| {
-                let width = i32::try_from(segmenter_of(cx).width(label)).unwrap_or(i32::MAX);
-                let label_width = width.min(constraints.max_width.saturating_sub(1).max(0));
-                Row::new()
-                    .child(ConstrainedBox::new(
-                        BoxConstraints::new(0, label_width, 1, 1),
-                        Text::line(label)
-                            .style(dim.clone())
-                            .overflow(TextOverflow::Clip),
-                    ))
-                    .child(ConstrainedBox::new(
-                        BoxConstraints::new(0, constraints.max_width - label_width, 1, 1),
-                        IntrinsicWidth::new(field.clone()),
-                    ))
-                    .child(Flexible::new(1, status.clone()))
-                    .into()
+        let dim = tokens.dim().attrs(Attrs::DIM);
+        let info = tokens.info();
+        let pasted = history.clone();
+        let field = TextField::new()
+            .controller(history.query().clone())
+            .focus_node(history.field().clone())
+            .style(info.clone())
+            .focused_style(info)
+            .key_hints(false)
+            .autofocus(true)
+            .on_paste(move |text| {
+                pasted.paste(text);
+                true
             });
-            let mut line = Row::new();
-            if indent > 0 {
-                line = line.child(SizedBox::new(Some(indent), None, None));
+        let keys = history.clone();
+        let field = EditingKeys::new(
+            yielding(move |_, key, _| keys.search_key(&km, key)),
+            field,
+        )
+        .controller(history.query().clone());
+        let field = TypingNote {
+            draft,
+            text: history.query().clone(),
+            child: field.into(),
+        };
+        let field: AnyWidget = match &self.global {
+            Some(scope) => GlobalKeys {
+                c: scope.c.clone(),
+                thread: scope.thread.clone(),
+                field: history.query().clone(),
+                child: field.into(),
             }
-            let line = line.child(Expanded::new(1, words));
-            FocusScope::new(SizedBox::new(None, Some(1), Some(line.into()))).into()
+            .into(),
+            None => field.into(),
+        };
+        // the search owns every non-suspend key while it is open: what neither its field nor its
+        // own keys take goes no further, to no shortcut of the page (Ctrl+Z yields to the root)
+        let field: AnyWidget = HookBuilder::new(move |h| {
+            Focus::new(field.clone())
+                .skip_traversal(true)
+                .can_request_focus(false)
+                .on_key(KeyHandler::filter_map(
+                    |key: KeyPress| (!is_suspend(&key)).then_some(()),
+                    h.callback(|(), _| ()),
+                ))
+                .into()
         })
-        .into()
+        .into();
+        let field: AnyWidget = IgnorePointer::new().child(field).into();
+        let status_history = history.clone();
+        let status_dim = dim.clone();
+        let status_view: AnyWidget = ListenableBuilder::new(Rc::new(history), move |_, _| {
+            status(table, status_history.status(), &tokens, &status_dim)
+        })
+        .into();
+        let label = table.label;
+        // The label and the query keep a cell each however narrow the row: the label is
+        // cut first, the query takes what the label leaves (a pasted page of text stays
+        // in the row with its caret), the words after it get the rest.
+        let words = LayoutBuilder::new(move |cx, constraints| {
+            let width = i32::try_from(segmenter_of(cx).width(label)).unwrap_or(i32::MAX);
+            let label_width = width.min(constraints.max_width.saturating_sub(1).max(0));
+            Row::new()
+                .child(ConstrainedBox::new(
+                    BoxConstraints::new(0, label_width, 1, 1),
+                    Text::line(label)
+                        .style(dim.clone())
+                        .overflow(TextOverflow::Clip),
+                ))
+                .child(ConstrainedBox::new(
+                    BoxConstraints::new(0, constraints.max_width - label_width, 1, 1),
+                    IntrinsicWidth::new(field.clone()),
+                ))
+                .child(Flexible::new(1, status_view.clone()))
+                .into()
+        });
+        let mut line = Row::new();
+        if indent > 0 {
+            line = line.child(SizedBox::new(Some(indent), None, None));
+        }
+        let line = line.child(Expanded::new(1, words));
+        FocusScope::new(SizedBox::new(None, Some(1), Some(line.into()))).into()
     }
 }
 

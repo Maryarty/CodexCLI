@@ -559,10 +559,6 @@ fn handoff_edit_discards_stale_command_before_ordinary_enter() {
 // ORACLE bottom_pane/chat_composer/reconnect_tests.rs:60 offline_delete_reveals_the_edited_row_without_moving_the_caret kind=snap owner=chat-live snap=offline_delete_after_wheel
 #[test]
 fn offline_delete_reveals_the_edited_row_without_moving_the_caret() {
-    kit::pending(
-        Owner::ChatLive,
-        "G65: TextArea repaints its caret in view after a wheel event and exposes no detached composer viewport or overflow arrow. The offline Delete edit and unchanged caret are covered in pages::composer_draft.",
-    );
     let mut s = offline(40, 10);
     let text = (1..=20)
         .map(|n| format!("line {n:02} abc"))

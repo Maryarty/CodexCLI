@@ -16,12 +16,14 @@
 //!   take the rows above the draft: the app's, not the field's), the voice strip, and what the
 //!   page wraps the surface in (the sparkle).
 
+use std::ops::Range;
 use std::rc::Rc;
 
 use rtwk::AnyWidget;
 use rtwk::Cx;
 use rtwk::Handler;
 use rtwk::Key;
+use rtwk::LayoutBuilder;
 use rtwk::StatelessWidget;
 use rtwk::binding::AppBinding;
 use rtwk::editing::EditingKeys;
@@ -52,11 +54,15 @@ use rtwk::layout::MainAxisSize;
 use rtwk::layout::Padding;
 use rtwk::layout::Row;
 use rtwk::layout::SizedBox;
+use rtwk::scroll::ScrollController;
 use rtwk::style::Attrs;
 use rtwk::style::Style;
+use rtwk::widgets::Text;
 use rtwk_core::presenter::CursorShape;
 
+use codex_tui_core::data::links::web_destination;
 use codex_tui_core::ids::ThreadId;
+use codex_tui_core::kit::history::SearchStatus;
 use codex_tui_core::kit::vim::VimMode;
 use codex_tui_core::screens::composer::restricted::Restricted;
 
@@ -364,13 +370,18 @@ impl StatelessWidget for Keys {
         // a layer is there while its controller is on: the stack is made again as one of them
         // moves (the field keeps its state by its `GlobalKey`)
         let c = &self.c;
+        let tokens = Tokens::of(cx);
+        let owns_scroll = Provider::<OwnsRightMargin>::maybe_of(cx, false).is_some();
         let sparkle = Provider::<SparkleController>::maybe_of(cx, false).map(|s| (*s).clone());
-        // the draft is in it: shell mode's `!` takes the placeholder away
-        let on: [Rc<dyn Listenable>; 4] = [
+        // the draft is in it: shell mode's `!` takes the placeholder away; history and highlights
+        // rebuild the range styler when a search match or highlight changes
+        let on: [Rc<dyn Listenable>; 6] = [
             Rc::new(c.draft.clone()),
             Rc::new(c.vim.clone()),
             c.slash.shown().clone(),
             c.mentions.session().clone(),
+            Rc::new(c.history.clone()),
+            c.highlights.clone(),
         ];
         let on = <dyn Listenable>::merge(on.map(Some));
         let me = self.clone();
@@ -385,7 +396,7 @@ impl StatelessWidget for Keys {
             } else {
                 CursorShape::TerminalDefault
             };
-            me.stack(shape, sparkle.clone())
+            me.stack(shape, sparkle.clone(), &tokens, owns_scroll)
         })
         .into();
         match &self.submit {
@@ -450,7 +461,13 @@ impl Keys {
         self.layers.vim && self.c.vim.enabled() && self.c.vim.mode() == VimMode::Normal
     }
 
-    fn area(&self, shape: CursorShape, sparkle: Option<SparkleController>) -> AnyWidget {
+    fn area(
+        &self,
+        shape: CursorShape,
+        sparkle: Option<SparkleController>,
+        tokens: &Tokens,
+        owns_scroll: bool,
+    ) -> AnyWidget {
         let c = &self.c;
         let on_paste = {
             let c = c.clone();
@@ -484,6 +501,14 @@ impl Keys {
             }
         };
         let draft = c.draft.clone();
+        let styler_draft = c.draft.clone();
+        let element_style = tokens.info();
+        let plugin_style = tokens.accent();
+        let highlights = c.highlights.value();
+        let search_query = (c.history.searching() && c.history.status() == SearchStatus::Match)
+            .then(|| history_search_query(&c.history))
+            .filter(|q| !q.is_empty());
+        let search_shell = c.draft.shell();
         let mut area = TextArea::new()
             .controller(c.text.clone())
             .focus_node(c.node.clone())
@@ -498,7 +523,21 @@ impl Keys {
             .selection_style(Style::new().attrs(Attrs::REVERSE))
             .placeholder_style(Style::new().attrs(Attrs::DIM))
             .caret_stops(move |own| Rc::new(AtomStops::new(own, draft.clone())))
+            .styled(move |line| {
+                style_composer_line(
+                    line,
+                    &styler_draft,
+                    &element_style,
+                    &plugin_style,
+                    &highlights,
+                    search_query.as_deref(),
+                    search_shell,
+                )
+            })
             .on_paste(on_paste);
+        if owns_scroll {
+            area = area.scroll_controller(c.scroll.clone());
+        }
         // shell mode shows no placeholder
         if let Some(words) = self.field.placeholder.filter(|_| !c.draft.shell()) {
             area = area.placeholder(words);
@@ -525,10 +564,16 @@ impl Keys {
     }
 
     /// The layers, nearest the field (asked first) outwards as they are wrapped.
-    fn stack(&self, shape: CursorShape, sparkle: Option<SparkleController>) -> AnyWidget {
+    fn stack(
+        &self,
+        shape: CursorShape,
+        sparkle: Option<SparkleController>,
+        tokens: &Tokens,
+        owns_scroll: bool,
+    ) -> AnyWidget {
         let (c, l) = (&self.c, self.layers);
         let submits = self.submit.is_some();
-        let mut w = self.area(shape, sparkle);
+        let mut w = self.area(shape, sparkle, tokens, owns_scroll);
         w = TypingNote {
             draft: c.draft.clone(),
             text: c.text.clone(),
@@ -686,6 +731,55 @@ impl Keys {
 
 // ----------------------------------------------------------------------- the composer --
 
+/// Marker provided by `ComposerBox` so `ChatComposer` renders the 1-cell overflow-arrow right
+/// margin directly inside `draft_row` without double-padding standalone variants.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct OwnsRightMargin;
+
+/// The composer's right-margin `↑`/`↓` overflow arrows driven by `TextArea`'s `ScrollController`.
+#[derive(Clone, PartialEq)]
+struct OverflowArrows {
+    scroll: ScrollController,
+}
+
+impl_widget!(stateless eq OverflowArrows);
+
+impl StatelessWidget for OverflowArrows {
+    fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
+        let dim = Tokens::of(cx).dim();
+        let scroll = self.scroll.clone();
+        ListenableBuilder::new(Rc::new(self.scroll.clone()), move |_, _| {
+            let Ok(pos) = scroll.try_position() else {
+                return SizedBox::fixed(1, 1).into();
+            };
+            let up = pos.pixels() > 0;
+            let down = pos.pixels() < pos.max_scroll_extent();
+            if !up && !down {
+                return SizedBox::fixed(1, 1).into();
+            }
+            let h = i32::try_from(pos.viewport_dimension()).unwrap_or(1).max(1);
+            if h == 1 {
+                let glyph = if down { "↓" } else { "↑" };
+                return SizedBox::fixed(1, 1)
+                    .child(Text::line(glyph).style(dim.clone()))
+                    .into();
+            }
+            let top = if up { "↑" } else { " " };
+            let bottom = if down { "↓" } else { " " };
+            let mut col = Column::new()
+                .main_axis_size(MainAxisSize::Max)
+                .cross_axis_alignment(CrossAxisAlignment::Start)
+                .child(Text::line(top).style(dim.clone()));
+            if h > 2 {
+                col = col.child(Expanded::new(1, SizedBox::shrink()));
+            }
+            col = col.child(Text::line(bottom).style(dim.clone()));
+            SizedBox::fixed(1, h).child(col).into()
+        })
+        .into()
+    }
+}
+
 /// The prompt, the remote image rows, the thumbnails and the field.
 #[derive(Clone, PartialEq)]
 pub struct ChatComposer {
@@ -700,11 +794,15 @@ impl StatelessWidget for ChatComposer {
     fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
         let tokens = Tokens::of(cx);
         let table = chat_strings::of(cx);
+        let right_margin = Provider::<OwnsRightMargin>::maybe_of(cx, false).is_some();
         if let Some(off) = self.off {
             // the dim `›` and the words, the draft not drawn, no caret
-            return rtwk::widgets::Text::new([table.prompt, off].concat())
-                .style(tokens.dim())
-                .into();
+            let text = rtwk::widgets::Text::new([table.prompt, off].concat()).style(tokens.dim());
+            return if right_margin {
+                Padding::new(EdgeInsets::only(0, 0, 1, 0), text).into()
+            } else {
+                text.into()
+            };
         }
         let words = strings::of(cx);
         let chat = l10n::of(cx).chat;
@@ -762,25 +860,46 @@ impl StatelessWidget for ChatComposer {
         };
         // how many image rows there are decides what the page leaves the field
         let rows = remote.clone();
+        let scroll = c.scroll;
         ListenableBuilder::new(Rc::new(remote.listenable()), move |cx, _| -> AnyWidget {
             let window = remote_window(cx, rows.len());
             let mut keys = keys.clone();
             keys.field.max_lines = window.field_lines;
-            let draft_row = Row::new()
-                .cross_axis_alignment(CrossAxisAlignment::Start)
-                .child(mark.clone())
-                .child(Expanded::new(1, keys));
+            let draft_row: AnyWidget = if right_margin {
+                let mark = mark.clone();
+                let scroll = scroll.clone();
+                LayoutBuilder::new(move |_, constraints| {
+                    let mut row = Row::new()
+                        .cross_axis_alignment(CrossAxisAlignment::Start)
+                        .child(mark.clone())
+                        .child(Expanded::new(1, keys.clone()));
+                    if constraints.max_width > 2 {
+                        row = row.child(OverflowArrows {
+                            scroll: scroll.clone(),
+                        });
+                    }
+                    row.into()
+                })
+                .into()
+            } else {
+                Row::new()
+                    .cross_axis_alignment(CrossAxisAlignment::Start)
+                    .child(mark.clone())
+                    .child(Expanded::new(1, keys))
+                    .into()
+            };
+            let remote_right = i32::from(right_margin);
             let body = Column::new()
                 .cross_axis_alignment(CrossAxisAlignment::Start)
                 .main_axis_size(MainAxisSize::Min)
                 // the rows stand over the field, not over the prompt mark
                 .child(Padding::new(
-                    EdgeInsets::only(2, 0, 0, 0),
+                    EdgeInsets::only(2, 0, remote_right, 0),
                     RemoteImagesBar::new(rows.clone()).max_rows(window.rows_shown),
                 ))
                 // the draft is measured first, then what is left is the thumbnails'
                 .child(Flexible::new(1, thumbnails.clone()))
-                .child(AnyWidget::from(draft_row).with_key(Key::value("draft")));
+                .child(draft_row.with_key(Key::value("draft")));
             // the pane leaves the page its transcript: the rest of the rows go to the thumbnails
             let body = ConstrainedBox::new(
                 BoxConstraints::new(0, UNBOUNDED, 0, window.height.unwrap_or(UNBOUNDED)),
@@ -833,8 +952,11 @@ impl StatelessWidget for ComposerBox {
         );
         let surface = BoxWidget::new()
             .style(tokens.prompt_surface(cx, false))
-            .padding(EdgeInsets::only(0, 1, 1, 1))
-            .child(ambient::reserve(chat));
+            .padding(EdgeInsets::only(0, 1, 0, 1))
+            .child(
+                Provider::value(OwnsRightMargin)
+                    .child(ambient::reserve(chat)),
+            );
         let surface: AnyWidget = match &self.sparkle {
             Some(sparkle) => {
                 let mut sparkle = sparkle.clone();
@@ -878,4 +1000,199 @@ impl StatelessWidget for ComposerBox {
             None => column(false),
         }
     }
+}
+
+// ----------------------------------------------------------------------- range styling --
+
+/// The active history-search query decoded back to raw characters (`↵` -> `\n`, `⇥` -> `\t`).
+fn history_search_query(history: &super::history::HistoryController) -> String {
+    history
+        .query()
+        .text()
+        .chars()
+        .map(|ch| match ch {
+            '↵' => '\n',
+            '⇥' => '\t',
+            ch => ch,
+        })
+        .collect()
+}
+
+/// Computes per-line byte ranges and styles for `TextArea::styled`:
+/// 1. Atomic elements (cyan, or magenta for bound `@plugin` mentions),
+/// 2. Active custom highlight ranges,
+/// 3. History-search match ranges (reversed + bold),
+/// 4. OSC 8 web URL hyperlinks (`Style::link`, merged over existing styles).
+fn style_composer_line(
+    line: &str,
+    draft: &DraftController,
+    element_style: &Style,
+    plugin_style: &Style,
+    highlights: &[(Range<usize>, Style)],
+    search_query: Option<&str>,
+    search_shell: bool,
+) -> Vec<(Range<usize>, Style)> {
+    if line.is_empty() {
+        return Vec::new();
+    }
+    let mut ranges = Vec::new();
+    for (range, is_plugin) in draft.styled_elements(line) {
+        ranges.push((
+            range,
+            if is_plugin {
+                plugin_style.clone()
+            } else {
+                element_style.clone()
+            },
+        ));
+    }
+    for (range, style) in highlights {
+        let start = range.start.min(line.len());
+        let end = range.end.min(line.len());
+        if start < end {
+            ranges.push((start..end, style.clone()));
+        }
+    }
+    if let Some(query) = search_query {
+        let search_style = Style::new().attrs(Attrs::REVERSE | Attrs::BOLD);
+        let query = if search_shell {
+            query.strip_prefix('!').unwrap_or(query)
+        } else {
+            query
+        };
+        for range in case_insensitive_match_ranges(line, query) {
+            ranges.push((range, search_style.clone()));
+        }
+    }
+    if line.contains("://") {
+        web_link_ranges(line, &mut ranges);
+    }
+    ranges
+}
+
+/// Case-insensitive grapheme-aligned match ranges of `query` in `line`
+/// (oracle `history_search.rs::case_insensitive_match_ranges`).
+fn case_insensitive_match_ranges(line: &str, query: &str) -> Vec<Range<usize>> {
+    if query.is_empty() || line.is_empty() {
+        return Vec::new();
+    }
+    let query_lower: String = query.chars().flat_map(char::to_lowercase).collect();
+    if query_lower.is_empty() {
+        return Vec::new();
+    }
+    let mut folded = String::new();
+    let mut folded_spans: Vec<(Range<usize>, Range<usize>)> = Vec::new();
+    for (start, end) in rtwk::render::grapheme_boundaries(line) {
+        let original = start..end;
+        for lower in line[start..end].chars().flat_map(char::to_lowercase) {
+            let folded_start = folded.len();
+            folded.push(lower);
+            folded_spans.push((folded_start..folded.len(), original.clone()));
+        }
+    }
+    let mut ranges = Vec::new();
+    let mut search_from = 0;
+    let mut start_span = 0;
+    let mut end_span = 0;
+    while search_from <= folded.len()
+        && let Some(relative_start) = folded[search_from..].find(&query_lower)
+    {
+        let folded_start = search_from + relative_start;
+        let folded_end = folded_start + query_lower.len();
+        while start_span < folded_spans.len() && folded_spans[start_span].0.end <= folded_start {
+            start_span += 1;
+        }
+        while end_span < folded_spans.len() && folded_spans[end_span].0.end < folded_end {
+            end_span += 1;
+        }
+        if let (Some(first), Some(last)) = (folded_spans.get(start_span), folded_spans.get(end_span))
+        {
+            let range = first.1.start..last.1.end;
+            if ranges.last() != Some(&range) {
+                ranges.push(range);
+            }
+        }
+        search_from = folded_end;
+    }
+    ranges
+}
+
+/// Appends OSC 8 web URL link styles for every valid `http`/`https` URL token in `line`
+/// (oracle `terminal_hyperlinks.rs::web_links_in_text`).
+fn web_link_ranges(line: &str, out: &mut Vec<(Range<usize>, Style)>) {
+    let base = line.as_ptr() as usize;
+    for raw_token in line.split_whitespace() {
+        let trimmed_start = raw_token
+            .find(|ch: char| !is_leading_punctuation(ch))
+            .unwrap_or(raw_token.len());
+        let trimmed_end = trailing_url_end(&raw_token[trimmed_start..]) + trimmed_start;
+        if trimmed_start >= trimmed_end {
+            continue;
+        }
+        let candidate = &raw_token[trimmed_start..trimmed_end];
+        let Some(destination) = web_destination(candidate) else {
+            continue;
+        };
+        let start = (raw_token.as_ptr() as usize - base) + trimmed_start;
+        let end = start + candidate.len();
+        out.push((start..end, Style::new().link(destination)));
+    }
+}
+
+fn is_leading_punctuation(ch: char) -> bool {
+    matches!(
+        ch,
+        '(' | ')' | '[' | ']' | '{' | '}' | '<' | '>' | ',' | '.' | ';' | '!' | '\'' | '"'
+    )
+}
+
+fn trailing_url_end(candidate: &str) -> usize {
+    let mut balances = [0isize; 4];
+    for ch in candidate.chars() {
+        match ch {
+            '(' => balances[0] += 1,
+            ')' => balances[0] -= 1,
+            '[' => balances[1] += 1,
+            ']' => balances[1] -= 1,
+            '{' => balances[2] += 1,
+            '}' => balances[2] -= 1,
+            '<' => balances[3] += 1,
+            '>' => balances[3] -= 1,
+            _ => {}
+        }
+    }
+    let mut end = candidate.len();
+    while end > 0 {
+        let remaining = &candidate[..end];
+        let Some(ch) = remaining.chars().next_back() else {
+            break;
+        };
+        let balance = match ch {
+            ')' => Some(&mut balances[0]),
+            ']' => Some(&mut balances[1]),
+            '}' => Some(&mut balances[2]),
+            '>' => Some(&mut balances[3]),
+            _ => None,
+        };
+        let trim = if let Some(balance) = balance {
+            let unmatched = *balance < 0;
+            *balance += 1;
+            unmatched
+        } else {
+            matches!(ch, ',' | '.' | ';' | '!' | '\'' | '"')
+                || ch == '?'
+                    && match remaining.chars().rev().nth(1) {
+                        Some(')') => balances[0] < 0,
+                        Some(']') => balances[1] < 0,
+                        Some('}') => balances[2] < 0,
+                        Some('>') => balances[3] < 0,
+                        _ => false,
+                    }
+        };
+        if !trim {
+            break;
+        }
+        end -= ch.len_utf8();
+    }
+    end
 }
