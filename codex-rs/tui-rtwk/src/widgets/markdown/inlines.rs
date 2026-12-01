@@ -22,8 +22,8 @@
 use std::sync::Arc;
 
 use rtwk_rich::markdown::{
-    Block, Definitions, MdBlock, MdInline, MdList, MdListItem, MdTable, MdText, decode_entity,
-    resolve_references,
+    Block, Definitions, MdBlock, MdCodeBlock, MdInline, MdList, MdListItem, MdTable, MdText,
+    decode_entity, resolve_references,
 };
 
 use codex_tui_core::data::links::{LinkDisplay, web_destination};
@@ -124,7 +124,22 @@ fn block(block: &Block, cwd: Option<&str>, mode: LocalMode) -> Block {
                 rows: table.rows.iter().map(|row| cells(row)).collect(),
             }))
         }
-        // a code block, a rule, and a block of an extension the app does not turn on (alerts)
+        MdBlock::CodeBlock(code) if !code.fenced => {
+            let mut indented = String::with_capacity(code.code.len() + 16);
+            for line in code.code.split_inclusive('\n') {
+                if !line.trim_end_matches(['\r', '\n']).is_empty() {
+                    indented.push_str("    ");
+                }
+                indented.push_str(line);
+            }
+            Arc::new(MdBlock::CodeBlock(MdCodeBlock {
+                code: indented,
+                info: code.info.clone(),
+                fenced: false,
+            }))
+        }
+        // a fenced code block, a rule, an HTML block, and a block of an extension the app does not
+        // turn on (alerts)
         _ => Arc::clone(block),
     }
 }
@@ -141,11 +156,8 @@ fn inlines(list: &[MdInline], cwd: Option<&str>, flow: bool, mode: LocalMode) ->
     for (index, node) in list.iter().enumerate() {
         let mut linked = false;
         match node {
-            MdInline::SoftBreak if flow => {
-                if !(after_link && colon_follows(list.get(index + 1))) {
-                    out.push(MdInline::HardBreak);
-                }
-            }
+            MdInline::SoftBreak if flow && after_link && colon_follows(list.get(index + 1)) => {}
+            MdInline::SoftBreak if !flow => out.push(MdInline::text(" ")),
             MdInline::Link {
                 destination,
                 children,
@@ -484,11 +496,12 @@ fn has_visible_label(nodes: &[MdInline]) -> bool {
     !text.trim().is_empty() && crate::widgets::measure::Measure::default().width(&text) > 0
 }
 
-/// A hard break in a label is a space as a soft break is.
+/// A hard or soft break in a label becomes a single space (`SoftBreaks::Line` would otherwise
+/// split the label across lines).
 fn spaced(nodes: &mut [MdInline]) {
     for node in nodes {
         match node {
-            MdInline::HardBreak => *node = MdInline::SoftBreak,
+            MdInline::HardBreak | MdInline::SoftBreak => *node = MdInline::text(" "),
             MdInline::Emphasis(children)
             | MdInline::Strong(children)
             | MdInline::Strikethrough(children) => {

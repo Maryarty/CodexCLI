@@ -10,18 +10,24 @@
 //! Expanded(body)]`; the body is a `MarkdownBody`, or a `Text.rich` whose
 //! spans carry the element style.
 
-use codex_tui_core::threads::UserPrompt;
+use std::ops::Range;
 
-use rtwk::AnyWidget;
+use codex_tui_core::data::links::web_destination;
+use codex_tui_core::threads::{Item, UserPrompt};
+
+use linkify::{LinkFinder, LinkKind};
 use rtwk::gestures::ExcludeSelection;
 use rtwk::layout::{
     BoxWidget, Column, CrossAxisAlignment, EdgeInsets, Expanded, MainAxisSize, Padding, Row,
     SizedBox,
 };
 use rtwk::style::{Attrs, Span, Style};
-use rtwk::text::DefaultTextStyle;
-use rtwk::widgets::{Builder, Text};
-use rtwk_rich::markdown::{MarkdownTheme, MdBlock, MdInline, parse_markdown};
+use rtwk::text::{DefaultTextStyle, LineBreaks};
+use rtwk::widgets::Text;
+use rtwk::{AnyWidget, Cx, State, StatefulWidget, impl_widget};
+use rtwk_rich::markdown::{
+    MarkdownStream, MarkdownTheme, MarkdownView, MdBlock, MdInline, resolve_references,
+};
 
 use crate::app::theme::Tokens;
 use crate::pages::session::strings::Strings as Chat;
@@ -32,7 +38,6 @@ use super::citation::{Filled, filled_rows};
 use super::dispatch::{CellEnv, Place, below};
 use super::strings::Strings;
 use super::text::{Gap, Part, Texts};
-use codex_tui_core::threads::Item;
 
 /// What a prompt is drawn with: the surface, the colours, the tables.
 pub struct Look<'a> {
@@ -109,60 +114,18 @@ pub fn panel(prompt: &UserPrompt, look: &Look<'_>, joins_previous: bool) -> BoxW
                 .children(labels.map(Into::into)),
         ));
     }
-    if let Some(block) = block
-        && !text.is_empty()
-        && prompt.elements.is_empty()
-        && has_markup(text)
-    {
-        // the rows of the body, the block's reversed, the mark in front of the first
-        content = content.child(filled_body(
-            text,
-            (*markdown).clone(),
-            Filled {
-                block: *block,
-                bullet: chat.prompt.trim_end().to_owned(),
-                bullet_style: tokens.history_prompt_mark(),
-            },
-        ));
-    } else if !text.is_empty() {
-        let body: AnyWidget = if prompt.elements.is_empty() && has_markup(text) {
-            crate::widgets::markdown::source(text, (*markdown).clone()).into()
-        } else if shown.elements.is_empty() {
-            Text::new(text.to_owned()).into()
-        } else {
-            let mut spans = Vec::with_capacity(shown.elements.len() * 2 + 1);
-            let mut cursor = 0;
-            for range in shown.elements.iter() {
-                let Some(piece) = text.get(range.clone()) else {
-                    break;
-                };
-                spans.push(Span::new(text[cursor..range.start].to_owned()));
-                spans.push(Span::styled(piece.to_owned(), element.clone()));
-                cursor = range.end;
-            }
-            spans.push(Span::new(text[cursor..].to_owned()));
-            Text::rich(spans).into()
-        };
-        let body: AnyWidget = if *highlighted {
-            DefaultTextStyle::new(Style::new().attrs(Attrs::REVERSE), body).into()
-        } else {
-            body
-        };
-        content = content.child(
-            Row::new()
-                .cross_axis_alignment(CrossAxisAlignment::Start)
-                // narrower than the mark, the mark is cut (oracle: the prefix is drawn whole)
-                .overflow_intended(true)
-                .spacing(1)
-                .child(ExcludeSelection::new(
-                    Text::line(chat.prompt.trim_end()).style(tokens.history_prompt_mark()),
-                ))
-                // one column of the text stays free (oracle: wrap width is width - 3)
-                .child(Expanded::new(
-                    1,
-                    Padding::new(EdgeInsets::only(0, 0, 1, 0), body),
-                )),
-        );
+    if !text.is_empty() {
+        content = content.child(PromptBody {
+            text: text.to_owned(),
+            has_elements: !prompt.elements.is_empty(),
+            elements: shown.elements.into_owned(),
+            element_style: element,
+            prompt_mark: chat.prompt.trim_end().to_owned(),
+            prompt_mark_style: tokens.history_prompt_mark(),
+            markdown: (*markdown).clone(),
+            highlighted: *highlighted,
+            block: *block,
+        });
     }
     let reverse = Style::new().attrs(Attrs::REVERSE);
     let (surface, content): (Style, AnyWidget) = if *filled {
@@ -179,34 +142,170 @@ pub fn panel(prompt: &UserPrompt, look: &Look<'_>, joins_previous: bool) -> BoxW
         .child(content)
 }
 
-/// The Markdown `text` of a prompt in the rows of its blocks, `filled.block` apart: parsed where
-/// the widget is built, for the math preference is read there (`widgets::markdown::source`).
-fn filled_body(text: &str, theme: MarkdownTheme, filled: Filled) -> AnyWidget {
-    let text = text.to_owned();
-    Builder::new(move |cx| {
-        let view =
-            crate::widgets::markdown::view(&text, crate::widgets::markdown::math_preference(cx));
-        match view.blocks.clone() {
-            Some(blocks) if filled.block < blocks.len() => {
-                filled_rows(&theme, &filled, &blocks, &view.definitions)
-            }
-            _ => crate::widgets::markdown::themed(view, theme.clone()).into(),
-        }
-    })
-    .into()
+#[derive(Clone, PartialEq)]
+struct PromptBody {
+    text: String,
+    has_elements: bool,
+    elements: Vec<Range<usize>>,
+    element_style: Style,
+    prompt_mark: String,
+    prompt_mark_style: Style,
+    markdown: MarkdownTheme,
+    highlighted: bool,
+    block: Option<usize>,
 }
 
-/// Whether Markdown changes how `text` reads (links, emphasis, code, lists,
-/// anything but plain paragraphs).
+#[derive(Default)]
+struct PromptBodyState {
+    checked: Option<(String, bool)>,
+    has_markup: bool,
+    math: bool,
+    filled_view: Option<MarkdownView>,
+}
+
+impl PromptBodyState {
+    fn sync(&mut self, widget: &PromptBody, math: bool) {
+        let text_changed = self
+            .checked
+            .as_ref()
+            .is_none_or(|(text, has_elements)| *text != widget.text || *has_elements != widget.has_elements);
+        if text_changed {
+            self.has_markup = !widget.has_elements && has_markup(&widget.text);
+            self.checked = Some((widget.text.clone(), widget.has_elements));
+            self.filled_view = None;
+        }
+        if self.math != math {
+            self.math = math;
+            self.filled_view = None;
+        }
+        if widget.block.is_some() && self.has_markup {
+            if self.filled_view.is_none() {
+                self.filled_view = Some(crate::widgets::markdown::view(&widget.text, math));
+            }
+        } else {
+            self.filled_view = None;
+        }
+    }
+}
+
+impl StatefulWidget for PromptBody {
+    type State = PromptBodyState;
+
+    fn create_state(&self) -> PromptBodyState {
+        PromptBodyState::default()
+    }
+}
+
+impl_widget!(stateful eq PromptBody);
+
+impl State for PromptBodyState {
+    type Widget = PromptBody;
+    type Msg = ();
+
+    fn did_change_dependencies(&mut self, widget: &PromptBody, cx: &mut Cx<'_, Self>) {
+        let math = crate::widgets::markdown::math_preference(cx);
+        self.sync(widget, math);
+    }
+
+    fn did_update_widget(&mut self, _old: &PromptBody, widget: &PromptBody, _cx: &mut Cx<'_, Self>) {
+        self.sync(widget, self.math);
+    }
+
+    fn build(&self, widget: &PromptBody, _cx: &mut Cx<'_, Self>) -> AnyWidget {
+        if let Some(block) = widget.block
+            && self.has_markup
+            && let Some(view) = &self.filled_view
+        {
+            let filled = Filled {
+                block,
+                bullet: widget.prompt_mark.clone(),
+                bullet_style: widget.prompt_mark_style.clone(),
+            };
+            return match view.blocks.clone() {
+                Some(blocks) if block < blocks.len() => {
+                    filled_rows(&widget.markdown, &filled, &blocks, &view.definitions)
+                }
+                _ => crate::widgets::markdown::themed(view.clone(), widget.markdown.clone()).into(),
+            };
+        }
+        let body: AnyWidget = if self.has_markup {
+            crate::widgets::markdown::source(&widget.text, widget.markdown.clone()).into()
+        } else {
+            prompt_text_with_links(&widget.text, &widget.elements, &widget.element_style)
+        };
+        let body: AnyWidget = if widget.highlighted {
+            DefaultTextStyle::new(Style::new().attrs(Attrs::REVERSE), body).into()
+        } else {
+            body
+        };
+        Row::new()
+            .cross_axis_alignment(CrossAxisAlignment::Start)
+            // narrower than the mark, the mark is cut (oracle: the prefix is drawn whole)
+            .overflow_intended(true)
+            .spacing(1)
+            .child(ExcludeSelection::new(
+                Text::line(widget.prompt_mark.clone()).style(widget.prompt_mark_style.clone()),
+            ))
+            // one column of the text stays free (oracle: wrap width is width - 3)
+            .child(Expanded::new(
+                1,
+                Padding::new(EdgeInsets::only(0, 0, 1, 0), body),
+            ))
+            .into()
+    }
+}
+
+/// Plain prompt text (with optional inline elements) where bare web URLs keep their OSC 8
+/// destinations and wrap only at whitespace or width (`LineBreaks::empty()`).
+fn prompt_text_with_links(text: &str, elements: &[Range<usize>], element: &Style) -> AnyWidget {
+    let mut spans = Vec::new();
+    let push_linked = |spans: &mut Vec<Span>, slice: &str| {
+        if slice.is_empty() {
+            return;
+        }
+        let mut finder = LinkFinder::new();
+        finder.kinds(&[LinkKind::Url]);
+        for span in finder.spans(slice) {
+            let piece = span.as_str();
+            if span.kind() == Some(&LinkKind::Url) && web_destination(piece).is_some() {
+                spans.push(Span::styled(piece.to_owned(), Style::new().link(piece)));
+            } else {
+                spans.push(Span::new(piece.to_owned()));
+            }
+        }
+    };
+    let mut cursor = 0;
+    for range in elements {
+        let Some(piece) = text.get(range.clone()) else {
+            break;
+        };
+        push_linked(&mut spans, &text[cursor..range.start]);
+        spans.push(Span::styled(piece.to_owned(), element.clone()));
+        cursor = range.end;
+    }
+    push_linked(&mut spans, &text[cursor..]);
+    Text::rich(spans).line_breaks(LineBreaks::empty()).into()
+}
+
+/// Whether Markdown changes how `text` reads (links with labels, emphasis, code, lists,
+/// anything beyond plain paragraphs and bare URLs). Unresolved `[label]` tokens (such as
+/// `[Image #1]` placeholders) stay plain text rather than counting as reference-link markup.
 fn has_markup(text: &str) -> bool {
-    parse_markdown(text)
+    let mut stream = MarkdownStream::new(text);
+    let blocks = stream.blocks().to_vec();
+    resolve_references(&blocks, stream.definitions())
         .iter()
         .any(|block| match block.as_ref() {
-            MdBlock::Paragraph(inlines) => inlines.iter().any(|inline| {
-                !matches!(
-                    inline,
-                    MdInline::Text(_) | MdInline::SoftBreak | MdInline::HardBreak
-                )
+            MdBlock::Paragraph(inlines) => inlines.iter().any(|inline| match inline {
+                MdInline::Text(_) | MdInline::SoftBreak | MdInline::HardBreak => false,
+                MdInline::Link {
+                    destination,
+                    children,
+                    ..
+                } if matches!(&children[..], [MdInline::Text(label)] if **label == **destination) => {
+                    false
+                }
+                _ => true,
             }),
             _ => true,
         })

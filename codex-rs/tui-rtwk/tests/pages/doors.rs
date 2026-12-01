@@ -326,8 +326,8 @@ mod blocks {
     use rtwk_rich::markdown::{MdBlock, MdInline};
 
     /// `blocks_of` is what the cell draws: a source with a heading and two paragraphs is three
-    /// blocks, the heading with its `#` marker as drawn text (a text model over them adds none),
-    /// and the paragraphs read as the source's.
+    /// blocks, the heading preserving its AST level (`MarkdownView::block_source_markers(true)`
+    /// paints `# ` natively), and the paragraphs read as the source's.
     #[test]
     fn blocks_of_is_the_document_the_cell_draws() {
         let blocks = blocks_of(
@@ -338,10 +338,11 @@ mod blocks {
             Rendering::default(),
         );
         assert_eq!(blocks.len(), 3);
-        let MdBlock::Heading { children, .. } = &*blocks[0] else {
+        let MdBlock::Heading { level, children } = &*blocks[0] else {
             panic!("a heading, got {:?}", blocks[0]);
         };
-        assert!(matches!(&children[0], MdInline::Text(marker) if &**marker == "# "));
+        assert_eq!(*level, 1);
+        assert!(matches!(&children[0], MdInline::Text(title) if &**title == "Title"));
         assert_eq!(
             markdown_text::text(&blocks[1..]).as_deref(),
             Some("para one\n\npara two")

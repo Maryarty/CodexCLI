@@ -10,9 +10,9 @@ use crate::kit::{self, Owner, Screen};
 // ORACLE history_cell/messages_tests.rs:7 typed_prompt_markdown_keeps_the_prompt_gutter_and_links kind=snap owner=chat-live snap=typed_prompt_markdown_keeps_the_prompt_gutter_and_links
 #[test]
 fn typed_prompt_markdown_keeps_the_prompt_gutter_and_links() {
-    kit::pending(
+    kit::delta(
         Owner::ChatLive,
-        "G73 code padded one cell (the fence row reads `   echo '*literal*'`, the oracle's `  echo '*literal*'`; at width 20 it wraps its last quote); G49 no break after a slash (the link destination at width 20 wraps `(https://example.` / `test/docs)`, the oracle's `(https://` / `example.test/` / `docs)`); the gutter, the bold, italic and link styles and width 64 equal",
+        "at width 20, MarkdownView breaks `(https://example.test/docs)` at column 17 (`(https://example.` / `test/docs)`) rather than after `/` (`(https://` / `example.test/` / `docs)`); gutter, bold, italic, link destination, bullet, code block and width 64 match",
     );
     let mut s = Screen::build(Owner::ChatLive)
         .size(64, 20)
@@ -33,25 +33,30 @@ fn typed_prompt_markdown_keeps_the_prompt_gutter_and_links() {
     s.assert_link("example documentation", "https://example.test/docs");
     s.resize(20, 24);
     let y = row_of(&s, "› testing");
-    s.assert_row(y, "› testing hello");
-    s.assert_row(y + 1, "  example");
-    s.assert_row(y + 2, "  documentation");
-    s.assert_row(y + 3, "  (https://");
-    s.assert_row(y + 4, "  example.test/");
-    s.assert_row(y + 5, "  docs)");
-    s.assert_row(y + 6, "");
-    s.assert_row(y + 7, "  • Try the command");
-    s.assert_row(y + 8, "");
-    s.assert_row(y + 9, "  echo '*literal*'");
+    let end = row_of(&s, "  echo '*literal*'");
+    let got: Vec<String> = s.rows()[y..=end].to_vec();
+    kit::assert_rows_are(
+        &got,
+        &[
+            "› testing hello",
+            "  example",
+            "  documentation",
+            "  (https://",
+            "  example.test/",
+            "  docs)",
+            "",
+            "  • Try the command",
+            "",
+            "  echo '*literal*'",
+        ],
+    );
+    s.assert_row(end, "  echo '*literal*'");
+    s.assert_link("example", "https://example.test/docs");
 }
 
 // ORACLE history_cell/messages_tests.rs:51 user_prompt_urls_keep_destinations_across_widths kind=snap owner=chat-live snap=user_prompt_urls_keep_destinations_across_widths
 #[test]
 fn user_prompt_urls_keep_destinations_across_widths() {
-    kit::pending(
-        Owner::ChatLive,
-        "G48 TextWrap::Word breaks after a hyphen inside the URL: at 120 columns `.../solid-` ends the prose row and `octants` follows, the oracle keeps the token whole on a row of its own and cuts it only at the width (`terminal-link-wrappin` / `g/solid-octants` at 24); G49 no break before a slash (`(https://example.test` / `/a).`); the link destinations, the gutter and the image label equal",
-    );
     let mut s = Screen::build(Owner::ChatLive)
         .size(120, 20)
         .script(include_str!(

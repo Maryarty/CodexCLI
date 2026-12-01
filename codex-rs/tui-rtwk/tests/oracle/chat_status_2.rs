@@ -1487,10 +1487,6 @@ fn chatwidget_exec_and_status_layout_vt100_snapshot() {
 // ORACLE chatwidget/tests/status_and_layout.rs:6201 chatwidget_markdown_code_blocks_vt100_snapshot kind=snap owner=ui-pane snap=chatwidget_markdown_code_blocks_vt100_snapshot
 #[test]
 fn chatwidget_markdown_code_blocks_vt100_snapshot() {
-    kit::pending(
-        Owner::UiPane,
-        "G73: item 1, the oracle draws the indented code block with its four columns of indent (`      SELECT *`); rtwk's MarkdownView code block drops the indent and pads one cell (`   SELECT *`). The fenced blocks, the nested fence and the `Worked for` row equal the oracle's",
-    );
     // The oracle streams the answer in two-character deltas into a 50-row terminal, history rows
     // only; the chat shows the same rows in its transcript, and the turn's `Worked for` line
     // (its duration and clock are placeholders there).

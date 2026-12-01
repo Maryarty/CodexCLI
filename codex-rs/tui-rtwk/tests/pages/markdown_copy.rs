@@ -147,7 +147,9 @@ fn list_items_keep_their_markers_and_a_heading_its_hashes() {
     let mut s = chat("# Plan\n\n- first\n- second **bold**\n- third", "third");
     select(&mut s, "# Plan", "second bold");
     let (text, markdown) = copied(&s);
-    assert_eq!(text, "# Plan\n\nfirst\nsecond bold");
+    // With `block_source_markers(true)`, `# ` is a painted gutter like list bullets, so plain-text
+    // selection copies the heading words while Markdown copy keeps `# Plan` and the list markers.
+    assert_eq!(text, "Plan\n\nfirst\nsecond bold");
     assert_eq!(
         markdown.as_deref(),
         Some("# Plan\n\n- first\n- second **bold**")

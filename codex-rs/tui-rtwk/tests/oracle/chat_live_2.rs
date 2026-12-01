@@ -1792,15 +1792,96 @@ fn replayed_in_progress_turn_marks_task_running() {
 // ORACLE chatwidget/tests/list_spacing_tests.rs:9 list_spacing_streams_compact_then_reflows_on_completion_or_interruption kind=snap owner=chat-live
 #[test]
 fn list_spacing_streams_compact_then_reflows_on_completion_or_interruption() {
-    // The oracle streams a four-item numbered list at 26 or 28 cells (Plan mode: a proposed
-    // plan), interrupted or completed, in owned and retained transcript modes; the snapshot
-    // holds every stage. Its `Completed` stage separates the items by a blank row where one
-    // wraps and the `Wide` stage (100 cells) keeps them compact: the list spacing the source
-    // is laid out with at the width, which the port's Markdown cannot draw.
-    kit::pending(
-        Owner::ChatLive,
-        "G73: item 2, the oracle reflows a completed list at the width of the cell, blank rows between the items of a list that wraps (chatwidget list_spacing_tests, markdown_render.rs:1084) and compact when none does; rtwk's MarkdownView has no list spacing option (a list is tight or loose by its source), and the kit has no section form for the 12 joined stages",
-    );
+    let source = "1. One\n2. This item has enough words to wrap\n3. Three\n4. Four";
+    for plan in [false, true] {
+        for interrupted in [false, true] {
+            let width = if plan { 28 } else { 27 };
+            let mut s = Screen::build(Owner::ChatLive).size(width, 24).live().open();
+            s.feed(r#"{"step":"seed","seed":"session","thread":"thread-1"}"#);
+            s.feed(TURN_STARTED);
+            let method = if plan {
+                "item/plan/delta"
+            } else {
+                "item/agentMessage/delta"
+            };
+            let item_id = if plan { "plan-1" } else { "msg-1" };
+            for chunk in source.split_inclusive('\n') {
+                s.feed(&serde_json::json!({
+                    "step": "notify",
+                    "message": {
+                        "method": method,
+                        "params": {
+                            "threadId": "thread-1",
+                            "turnId": "turn-1",
+                            "itemId": item_id,
+                            "delta": chunk,
+                        }
+                    }
+                })
+                .to_string());
+            }
+            // While streaming, list items stay compact (no blank rows between items).
+            let first = if plan { "  1. One" } else { "• 1. One" };
+            s.assert_screen_row_then(
+                first,
+                &[
+                    "  2. This item has enough",
+                    "     words to wrap",
+                    "  3. Three",
+                    "  4. Four",
+                ],
+            );
+            // Completion or interruption reflows the wrapped list to uniform spacing.
+            let status = if interrupted {
+                "interrupted"
+            } else {
+                "completed"
+            };
+            s.feed(&serde_json::json!({
+                "step": "notify",
+                "message": {
+                    "method": "turn/completed",
+                    "params": {
+                        "threadId": "thread-1",
+                        "turn": {
+                            "id": "turn-1",
+                            "rootTurnId": null,
+                            "items": [],
+                            "itemsView": "summary",
+                            "status": status,
+                            "error": null,
+                            "startedAt": null,
+                            "completedAt": null,
+                            "durationMs": 1000,
+                        }
+                    }
+                }
+            })
+            .to_string());
+            s.assert_screen_row_then(
+                first,
+                &[
+                    "",
+                    "  2. This item has enough",
+                    "     words to wrap",
+                    "",
+                    "  3. Three",
+                    "",
+                    "  4. Four",
+                ],
+            );
+            // Widening to 100 columns eliminates wrapping, so Uniform spacing renders compact.
+            s.resize(100, 24);
+            s.assert_screen_row_then(
+                first,
+                &[
+                    "  2. This item has enough words to wrap",
+                    "  3. Three",
+                    "  4. Four",
+                ],
+            );
+        }
+    }
 }
 
 // ---- oracle: chatwidget/tests/luna_reserve_usage_tests.rs (4 screen-level tests here; 0 state tests left to chat-live)

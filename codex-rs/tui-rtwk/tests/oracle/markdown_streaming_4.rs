@@ -101,10 +101,6 @@ fn rows_in_order(s: &Screen, rows: &[&str]) {
 // ORACLE markdown_render_tests.rs:1439 code_block_unknown_lang_plain kind=ui owner=chat-live
 #[test]
 fn code_block_unknown_lang_plain() {
-    kit::pending(
-        Owner::ChatLive,
-        "G73: item 1, the oracle's code rows carry no padding (tui markdown_render.rs:1162 start_codeblock indents with the given indent only); rtwk's MarkdownView code block pads one cell on the left, so every code row starts with an extra space",
-    );
     let s = chat(80, 24, "```xyzlang\nhello world\n```\n");
     rows_in_order(&s, &["hello world"]);
     // The oracle's span has no fg: no syntax colour, the terminal default.
@@ -116,10 +112,6 @@ fn code_block_unknown_lang_plain() {
 // ORACLE markdown_render_tests.rs:1471 code_block_no_lang_plain kind=ui owner=chat-live
 #[test]
 fn code_block_no_lang_plain() {
-    kit::pending(
-        Owner::ChatLive,
-        "G73: item 1, the oracle's code rows carry no padding (tui markdown_render.rs:1162 start_codeblock indents with the given indent only); rtwk's MarkdownView code block pads one cell on the left, so every code row starts with an extra space",
-    );
     let s = chat(80, 24, "```\nno lang specified\n```\n");
     rows_in_order(&s, &["no lang specified"]);
     // The oracle's text has no fence line: the source fences are not drawn.
@@ -129,10 +121,6 @@ fn code_block_no_lang_plain() {
 // ORACLE markdown_render_tests.rs:1492 code_block_multiple_lines_root kind=ui owner=chat-live
 #[test]
 fn code_block_multiple_lines_root() {
-    kit::pending(
-        Owner::ChatLive,
-        "G73: item 1, the oracle's code rows carry no padding (tui markdown_render.rs:1162 start_codeblock indents with the given indent only); rtwk's MarkdownView code block pads one cell on the left, so every code row starts with an extra space",
-    );
     let s = chat(80, 24, "```\nfirst\nsecond\n```\n");
     rows_in_order(&s, &["first", "second"]);
     // The oracle's text has no fence line: the source fences are not drawn.
@@ -142,10 +130,6 @@ fn code_block_multiple_lines_root() {
 // ORACLE markdown_render_tests.rs:1503 code_block_indented kind=ui owner=chat-live
 #[test]
 fn code_block_indented() {
-    kit::pending(
-        Owner::ChatLive,
-        "G73: item 1, the oracle draws an indented code block with its four columns of indent and no padding (`    function greet() {`); rtwk's MarkdownView code block pads one cell and drops the indent, so the rows read ` function greet() {`",
-    );
     let s = chat(
         80,
         24,
@@ -175,10 +159,6 @@ fn horizontal_rule_renders_em_dashes() {
 // ORACLE markdown_render_tests.rs:1532 code_block_with_inner_triple_backticks_outer_four kind=ui owner=chat-live
 #[test]
 fn code_block_with_inner_triple_backticks_outer_four() {
-    kit::pending(
-        Owner::ChatLive,
-        "G73: item 1, the oracle's code rows carry no padding (tui markdown_render.rs:1162 start_codeblock indents with the given indent only); rtwk's MarkdownView code block pads one cell on the left, so every code row starts with an extra space",
-    );
     let md = r#"````text
 Here is a code block that shows another fenced block:
 
@@ -209,10 +189,6 @@ Here is a code block that shows another fenced block:
 // ORACLE markdown_render_tests.rs:1578 code_block_inside_unordered_list_item_is_indented kind=ui owner=chat-live
 #[test]
 fn code_block_inside_unordered_list_item_is_indented() {
-    kit::pending(
-        Owner::ChatLive,
-        "G73: item 1, the oracle's code rows carry no padding (tui markdown_render.rs:1162 start_codeblock indents with the given indent only); rtwk's MarkdownView code block pads one cell on the left, so every code row starts with an extra space",
-    );
     let s = chat(80, 24, "- Item\n\n  ```\n  code line\n  ```\n");
     rows_in_order(&s, &["• Item", "", "  code line"]);
 }
@@ -220,10 +196,6 @@ fn code_block_inside_unordered_list_item_is_indented() {
 // ORACLE markdown_render_tests.rs:1595 code_block_multiple_lines_inside_unordered_list kind=ui owner=chat-live
 #[test]
 fn code_block_multiple_lines_inside_unordered_list() {
-    kit::pending(
-        Owner::ChatLive,
-        "G73: item 1, the oracle's code rows carry no padding (tui markdown_render.rs:1162 start_codeblock indents with the given indent only); rtwk's MarkdownView code block pads one cell on the left, so every code row starts with an extra space",
-    );
     let s = chat(80, 24, "- Item\n\n  ```\n  first\n  second\n  ```\n");
     rows_in_order(&s, &["• Item", "", "  first", "  second"]);
 }
@@ -231,10 +203,6 @@ fn code_block_multiple_lines_inside_unordered_list() {
 // ORACLE markdown_render_tests.rs:1612 list_item_after_code_block_keeps_blank_separator kind=snap owner=chat-live snap=codex_tui__markdown_render__markdown_render_tests__list_item_after_code_block_keeps_blank_separator
 #[test]
 fn list_item_after_code_block_keeps_blank_separator() {
-    kit::pending(
-        Owner::ChatLive,
-        "G73: item 1 and item 2, the oracle's code row is `   fn first() {}` (the item's indent, no padding) with a blank row before the next item; rtwk pads the code one cell (`    fn first() {}`) and keeps the tight list without that blank row",
-    );
     let s = chat(
         80,
         24,
@@ -247,10 +215,6 @@ fn list_item_after_code_block_keeps_blank_separator() {
 // ORACLE markdown_render_tests.rs:1627 outer_list_item_after_nested_code_block_keeps_blank_separator kind=ui owner=chat-live
 #[test]
 fn outer_list_item_after_nested_code_block_keeps_blank_separator() {
-    kit::pending(
-        Owner::ChatLive,
-        "G73: item 1, item 2 and item 4, the oracle indents the nested bullet by four cells and draws `•` (`    • Nested:`), the code with no padding, and a blank row before the next item; rtwk draws `   ◦ Nested:` (three cells, `◦` at depth 2), pads the code one cell and keeps the list tight",
-    );
     let s = chat(
         80,
         24,
@@ -391,10 +355,6 @@ URL with parentheses: [link](https://example.com/path_(with)_parens).
 // ORACLE markdown_render_tests.rs:1767 ordered_item_with_code_block_and_nested_bullet kind=ui owner=chat-live
 #[test]
 fn ordered_item_with_code_block_and_nested_bullet() {
-    kit::pending(
-        Owner::ChatLive,
-        "G73: item 1 and item 4, the oracle's code row is `   code` (no padding) and its nested bullet is `•` four cells in; rtwk pads the code one cell (`    code`) and draws `   ◦` three cells in",
-    );
     let md = "1. **item 1**\n\n2. **item 2**\n   ```\n   code\n   ```\n   - `PROCESS_START` (a `OnceLock<Instant>`) keeps the start time for the entire process.\n";
     let s = chat(120, 24, md);
     rows_in_order(
@@ -412,10 +372,6 @@ fn ordered_item_with_code_block_and_nested_bullet() {
 // ORACLE markdown_render_tests.rs:1793 nested_five_levels_mixed_lists kind=ui owner=chat-live
 #[test]
 fn nested_five_levels_mixed_lists() {
-    kit::pending(
-        Owner::ChatLive,
-        "G73: item 4, the oracle indents each nested list level by four cells and draws `•` at every unordered depth (`    • Second level`); rtwk indents by the marker width (three cells under `1. `) and draws `◦` at depth 2",
-    );
     let md = "1. First\n   - Second level\n     1. Third level (ordered)\n        - Fourth level (bullet)\n          - Fifth level to test indent consistency\n";
     let s = chat(80, 24, md);
     rows_in_order(
@@ -442,10 +398,6 @@ fn html_inline_is_verbatim() {
 // ORACLE markdown_render_tests.rs:1819 html_block_is_verbatim_multiline kind=ui owner=chat-live
 #[test]
 fn html_block_is_verbatim_multiline() {
-    kit::pending(
-        Owner::ChatLive,
-        "G-new (HTML block): the oracle keeps an HTML block verbatim (`<div>`, `  <span>hi</span>`, `</div>`, the indent of each line kept); rtwk-rich parses an HTML block as a paragraph (`blocks.rs` `BlockParser` doc: \"HTML blocks are paragraphs\"), so the second row loses its two leading blanks (`<span>hi</span>`); the source is not in the parsed tree to restore it from",
-    );
     let s = chat(80, 24, "<div>\n  <span>hi</span>\n</div>\n");
     rows_in_order(&s, &["<div>", "  <span>hi</span>", "</div>"]);
 }
@@ -495,10 +447,6 @@ fn ordered_item_continuation_paragraph_is_indented() {
 // ORACLE markdown_render_tests.rs:1892 nested_item_continuation_paragraph_is_indented kind=ui owner=chat-live
 #[test]
 fn nested_item_continuation_paragraph_is_indented() {
-    kit::pending(
-        Owner::ChatLive,
-        "G73: item 4, the oracle's nested bullet is `    • B` (four cells in, `•`); rtwk draws `   ◦ B` (three cells in, `◦`); the continuation paragraph is indented under it in both",
-    );
     let s = chat(80, 24, "1. A\n    - B\n\n      Continuation for B\n2. C\n");
     rows_in_order(
         &s,
@@ -517,10 +465,6 @@ fn nested_item_continuation_paragraph_is_indented() {
 // ORACLE markdown_render_tests.rs:1908 code_block_preserves_trailing_blank_lines kind=ui owner=chat-live
 #[test]
 fn code_block_preserves_trailing_blank_lines() {
-    kit::pending(
-        Owner::ChatLive,
-        "G73: item 1, the oracle's code rows carry no padding (tui markdown_render.rs:1162 start_codeblock indents with the given indent only); rtwk's MarkdownView code block pads one cell on the left, so every code row starts with an extra space",
-    );
     let s = chat(80, 24, "```rust\nfn main() {}\n\n```\n");
     // The oracle's trailing blank row after `fn main() {}` is not checked (blank rows: missed kit call).
     rows_in_order(&s, &["fn main() {}"]);

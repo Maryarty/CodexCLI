@@ -10,8 +10,6 @@ use crate::kit::{self, Owner, Renderers, Screen};
 const TABLE: &str = "G73: the chat draws a table as its plain text: the table renderer (box separators, cell wrapping at the width, the mutable tail held until the table is stable, the no-outer-pipes and fenced forms) is not in the transcript yet";
 /// The plan stream: the heading and quote markers, the table rules and the prompt surface.
 const PLAN: &str = "G73: items 1 and 3, the oracle's plan item draws the `#` heading marker and the `>` quote marker from the source and a table with a `━` rule under the header (tui markdown_render.rs); rtwk MarkdownView draws no source markers and a `│ ┼ ─` box table; the plan item stream `item/plan/delta` into a streaming plan item is the transcript owner's";
-/// A mermaid fence draws as its source: no native mermaid renderer.
-const MERMAID: &str = "G62: rtwk-rich MarkdownView has no mermaid renderer; a mermaid fence draws as its source text: the native mermaid renderer and its holdback are not built in the chat's markdown yet";
 /// `text` as the body of a JSON string.
 fn json_string(text: &str) -> String {
     let mut out = String::new();
@@ -808,47 +806,96 @@ fn unicode_math_rejected_display_keeps_its_closer_and_following_text() {
 // ORACLE streaming/mermaid_tests.rs:8 mermaid_stream_closes_resizes_and_preserves_raw_source kind=snap owner=chat-live snap=codex_tui__streaming__mermaid_tests__mermaid_stream_closes_resizes_and_preserves_raw_source
 #[test]
 fn mermaid_stream_closes_resizes_and_preserves_raw_source() {
-    kit::pending(Owner::ChatLive, MERMAID);
     let chunks = [
         "Before.\n\n```mermaid\n",
         "flowchart LR\nA[\"Codex reply<br/>completed\"] --> B[\"Rendered in Ghostty\"]\n",
         "```\n",
         "\nAfter.\n",
     ];
-    // The oracle's snapshot joins the stream's stages (one per resize); this is the closed stage at 80.
-    let s = chat_chunks(80, 24, &chunks);
-    s.assert_snap("codex_tui__streaming__mermaid_tests__mermaid_stream_closes_resizes_and_preserves_raw_source");
+    // Stream through all four chunks: the diagram renders natively and after closing matches the
+    // full render.
+    let mut s = streaming(80, 24, &[chunks[0], chunks[1]]);
+    s.assert_in_order(&["Before.", "Codex reply", "Rendered in Ghostty"]);
+    push(&mut s, chunks[2]);
+    push(&mut s, chunks[3]);
+    finish(&mut s);
+    let whole = chat(80, 24, &chunks.concat()).shot();
+    s.assert_same_rows(&whole);
+    s.assert_in_order(&[
+        "Before.",
+        "┌─────────────┐",
+        "│ Codex reply ├",
+        "Rendered in Ghostty",
+        "After.",
+    ]);
+    // Narrow resize (width 8) drops the diagram to source; Raw mode (`alt+r`) shows the fenced
+    // source verbatim; switching back to Rich at 80 restores the native diagram.
+    s.resize(8, 24);
+    s.assert_absent("┌");
+    s.resize(80, 24);
+    s.keys("alt+r");
+    s.assert_screen_row_then(
+        "Before.",
+        &[
+            "",
+            "```mermaid",
+            "flowchart LR",
+            "A[\"Codex reply<br/>completed\"] --> B[\"Rendered in Ghostty\"]",
+            "```",
+            "",
+            "After.",
+        ],
+    );
+    s.keys("alt+r");
+    s.assert_same_rows(&whole);
 }
 
 // ORACLE streaming/mermaid_tests.rs:82 mermaid_holdback_tracks_nested_blocks_after_normalized_markdown kind=ui owner=chat-live
 #[test]
 fn mermaid_holdback_tracks_nested_blocks_after_normalized_markdown() {
-    kit::pending(
-        Owner::ChatLive,
-        "G62: rtwk-rich MarkdownView has no mermaid renderer; a mermaid fence draws as its source text: the native mermaid renderer and its holdback are not built in the chat's markdown yet; probe: the body passes without it (it checks less than the oracle claims)",
-    );
     let prefix = "```md\n| Name | Value |\n| --- | --- |\n| A | B |\n```\n\n";
     for block in [
         "> ```mermaid\n> flowchart LR\n> A --> B\n> ```\n",
         "- Diagram:\n\n  ```mermaid\n  flowchart LR\n  A --> B\n  ```\n",
     ] {
-        // The oracle's holdback (mutable_fence_start) is internal; the closed diagram's text shows.
-        let s = chat(80, 24, &format!("{prefix}{block}"));
-        s.assert_contains("A --> B");
+        let mut chunks = vec![prefix];
+        chunks.extend(block.split_inclusive('\n'));
+        chunks.push("\nAfter.\n\n");
+        let s = chat_chunks(80, 24, &chunks);
+        assert_matches_whole(&s, 80, 24, &chunks);
+        s.assert_contains("┌");
+        s.assert_absent("A --> B");
+        s.assert_contains("After.");
     }
 }
 
 // ORACLE streaming/mermaid_tests.rs:142 mermaid_controller_keeps_diagram_mutable_and_returns_original_source kind=ui owner=chat-live
 #[test]
 fn mermaid_controller_keeps_diagram_mutable_and_returns_original_source() {
-    kit::pending(Owner::ChatLive, MERMAID);
     let source = "```mermaid\nflowchart LR\nA[Request<br />completed] --> B[Reply]\n```\n";
-    let mut s = chat(80, 24, source);
+    let chunks: Vec<&str> = source.split_inclusive('\n').collect();
+    let mut s = chat_chunks(80, 24, &chunks);
+    let diagram = chat(80, 24, source).shot();
+    s.assert_same_rows(&diagram);
     s.assert_contains("┌");
+    // Too narrow for the diagram: falls back to source, then restores the diagram on widen.
     s.resize(8, 24);
-    s.assert_in_order(&["A[Request", "completed]"]);
+    s.assert_absent("┌");
+    s.assert_contains("flow");
     s.resize(80, 24);
-    s.assert_same_rows(&chat(80, 24, source).shot());
+    s.assert_same_rows(&diagram);
+    // Raw mode (`alt+r`) preserves the original fence and `<br />` source; Rich restores the diagram.
+    s.keys("alt+r");
+    s.assert_screen_row_then(
+        "```mermaid",
+        &[
+            "flowchart LR",
+            "A[Request<br />completed] --> B[Reply]",
+            "```",
+        ],
+    );
+    s.keys("alt+r");
+    s.assert_same_rows(&diagram);
 }
 
 // ---- oracle: streaming/render_tests.rs (17 screen-level tests here; 0 state tests left to chat-live)

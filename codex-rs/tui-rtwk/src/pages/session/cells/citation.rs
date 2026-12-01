@@ -26,8 +26,8 @@ use rtwk::style::Style;
 use rtwk::widgets::Text;
 use rtwk::{AnyWidget, Cx, State, StatefulWidget, impl_widget};
 use rtwk_rich::markdown::{
-    Block, Definitions, MarkdownStream, MarkdownTheme, MarkdownView, MathDelimiters, MdBlock,
-    MdCodeBlock, MdInline, MdList, MdListItem, MdTable,
+    Block, Definitions, ListSpacing, MarkdownStream, MarkdownTheme, MarkdownView, MathDelimiters,
+    MdBlock, MdCodeBlock, MdHtmlBlock, MdInline, MdList, MdListItem, MdTable,
 };
 
 use codex_tui_core::app::facts::{Rendering, TuiSettings};
@@ -198,7 +198,14 @@ impl State for CitedState {
         {
             return filled_rows(&widget.theme, filled, &blocks, &view.definitions);
         }
-        crate::widgets::markdown::themed(view, widget.theme.clone()).into()
+        let spacing = if widget.live {
+            ListSpacing::Compact
+        } else {
+            ListSpacing::Uniform
+        };
+        crate::widgets::markdown::themed(view, widget.theme.clone())
+            .list_spacing(spacing)
+            .into()
     }
 }
 
@@ -297,6 +304,7 @@ struct PreparedBlocks {
 
 impl LiveParser {
     fn update(&mut self, source: &str, math: bool) {
+        let source = crate::widgets::markdown::safe_math_source(source, math);
         match source.strip_prefix(self.source.as_str()) {
             Some(delta) if math == self.math => {
                 self.stream.add(delta);
@@ -306,9 +314,9 @@ impl LiveParser {
                 // A completed fence, a directive, a corrected message or a changed preference
                 // can replace old input.
                 self.source.clear();
-                self.source.push_str(source);
+                self.source.push_str(&source);
                 self.math = math;
-                self.stream = parse(source, math);
+                self.stream = parse(&source, math);
                 self.prepared = None;
             }
         }
@@ -568,6 +576,19 @@ fn in_html(before: &str) -> bool {
         && !tail.contains('>')
 }
 
+/// The text of a formula (`source` with markers) that holds a directive: its delimiters as
+/// rendered (`\[` and `\(` as the brackets they escape) and the source between them.
+fn unmath(source: &str, delimiters: MathDelimiters) -> String {
+    let (open, close) = match delimiters {
+        MathDelimiters::Dollar => ("$", "$"),
+        MathDelimiters::DoubleDollar => ("$$", "$$"),
+        MathDelimiters::Paren => ("(", ")"),
+        MathDelimiters::Bracket => ("[", "]"),
+        _ => (delimiters.open(), delimiters.close()),
+    };
+    format!("{open}{source}{close}")
+}
+
 struct Directives<'a> {
     source: &'a str,
     found: &'a [Directive],
@@ -647,6 +668,9 @@ impl Directives<'_> {
                     header: cells(&table.header),
                     rows: table.rows.iter().map(|row| cells(row)).collect(),
                 })
+            }
+            MdBlock::Html(html) => {
+                MdBlock::Html(MdHtmlBlock::new(self.restore(&html.html).into_owned()))
             }
             // a block of an extension the app does not turn on (alerts)
             other => other.clone(),
@@ -768,19 +792,6 @@ impl Directives<'_> {
             other => other.clone(),
         }
     }
-}
-
-/// The text of a formula (`source` with markers) that holds a directive: its delimiters as
-/// typed (`\[` and `\(` as the brackets they escape) and the source between them.
-fn unmath(source: &str, delimiters: MathDelimiters) -> String {
-    let (open, close) = match delimiters {
-        MathDelimiters::Dollar => ("$", "$"),
-        MathDelimiters::DoubleDollar => ("$$", "$$"),
-        MathDelimiters::Paren => ("(", ")"),
-        MathDelimiters::Bracket => ("[", "]"),
-        other => (other.open(), other.close()),
-    };
-    format!("{open}{source}{close}")
 }
 
 #[cfg(test)]

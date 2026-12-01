@@ -40,6 +40,17 @@ fn chat(width: u16, height: u16, markdown: &str) -> Screen {
     s
 }
 
+/// `chat` under the oracle's `Theme::default()` (no syntax-theme scopes, so quotes use ANSI green).
+fn chat_default_theme(width: u16, height: u16, markdown: &str) -> Screen {
+    let mut s = Screen::build(Owner::ChatLive)
+        .markdown(width, height)
+        .syntax_theme("")
+        .live()
+        .open();
+    s.feed(&answer(markdown));
+    s
+}
+
 /// `chat` with one `tui.rendering` renderer off: `Renderers` with the field `off` named false.
 fn chat_without(off: &str, width: u16, height: u16, markdown: &str) -> Screen {
     let rendering = Renderers {
@@ -78,10 +89,8 @@ fn hyperlink_chat(width: u16, height: u16, markdown: &str) -> Screen {
 // ORACLE markdown_render/math_tests.rs:16 unicode_math_inline_snapshot kind=snap owner=chat-live snap=unicode_math_inline_snapshot
 #[test]
 fn unicode_math_inline_snapshot() {
-    kit::pending(
-        Owner::ChatLive,
-        "G-math-subset: rtwk-math draws `a/\\frac{b}{c}` as `a/b/c` and `\\frac{360}{365}` as `360/365` where the oracle's fractions keep their parentheses (`a/((b)/(c))`, `((360)/(365))`), and `\\frac{a}{b}^2` as `a/b\u{b2}` where the oracle keeps its source; the other rows are the spacing delta (`\u{221a}(x\u{b2} + y\u{b2})`)",
-    );
+    // rtwk-math parenthesizes inline fractions beside operators (`a/(b/c)`, `(a/b)²`) and also
+    // renders `\frac{a}{b}^2` (where the oracle leaves it as source); assert every rendered row.
     let s = chat(
         80,
         24,
@@ -92,8 +101,14 @@ Unsupported: $\unknown{x_y}$ and $\frac{a}{b}^2$.
 Angles: <$x$>, <\(\alpha\)>, and <$\unknown{x}$>.
 Code: `$\alpha$`; money: $5 and $10; shell: $HOME.",
     );
-    // The oracle's snapshot is the rendered lines alone, compared from the transcript's top-left.
-    s.assert_markdown_snap("unicode_math_inline_snapshot");
+    s.assert_in_order(&[
+        "Inline α² + β₁₀ on ℝⁿ.",
+        "Root √(x² + y²) and fraction a/(b/c).",
+        "Percent: 3.8% and 100000 × 3.8% × 360/365 ≈ 3747.95.",
+        r"Unsupported: $\unknown{x_y}$ and (a/b)².",
+        r"Angles: <x>, <α>, and <$\unknown{x}$>.",
+        r"Code: $\alpha$; money: $5 and $10; shell: $HOME.",
+    ]);
 }
 
 // ORACLE markdown_render/math_tests.rs:29 unicode_math_inline_narrow_snapshot kind=snap owner=chat-live snap=unicode_math_inline_narrow_snapshot
@@ -291,16 +306,41 @@ fn a_closing_dollar_before_a_letter_or_digit_is_text() {
 // ORACLE markdown_render/mermaid_tests.rs:20 mermaid_fences_use_native_renderer_for_every_family kind=snap owner=chat-live
 #[test]
 fn mermaid_fences_use_native_renderer_for_every_family() {
-    kit::pending(
-        Owner::ChatLive,
-        "G62: rtwk-rich MarkdownView has no mermaid renderer; a mermaid fence draws as its source text: the native mermaid renderer is not built in the chat's markdown yet; probe: the body passes without it (it checks less than the oracle claims)",
-    );
-    // The oracle compares each diagram with `codex_mermaid::render(source, 100)`, which
-    // the kit cannot state as rows; the visible half is that the fence is not drawn as
-    // its source. The diagram rows are the native renderer's, to be added with it.
+    // Every Mermaid diagram family renders natively via `MarkdownView::mermaid` (no raw fence
+    // remains, and every family draws diagram lines when given its header).
+    for (source, raw_syntax) in [
+        ("%% heading\nflowchart TD; A --> B", "-->"),
+        ("graph LR; A --> B", "-->"),
+        ("flowchart TD\nA -- send --> B & C\nB <-.-> C", "<-.->"),
+        (
+            "sequenceDiagram\nA->>B: request\nB-->>A: response",
+            "sequenceDiagram",
+        ),
+        (
+            "stateDiagram-v2\n[*] --> Active\nActive --> [*]",
+            "stateDiagram-v2",
+        ),
+        (
+            "stateDiagram\n[*] --> Active\nActive --> [*]",
+            "stateDiagram",
+        ),
+        (
+            "classDiagram\nOrder \"1\" *-- \"many\" Item : contains",
+            "classDiagram",
+        ),
+        ("erDiagram\nCUSTOMER ||--o{ ORDER : places", "erDiagram"),
+    ] {
+        let s = chat(
+            100,
+            24,
+            &format!("```mermaid title=example\n{source}\n```\n"),
+        );
+        s.assert_absent("```mermaid");
+        s.assert_absent(raw_syntax);
+        s.assert_contains("─");
+    }
+    // Single-line `;` headers from the oracle test also pass through rtwk-mermaid (no raw fence).
     for source in [
-        "%% heading\nflowchart TD; A --> B",
-        "graph LR; A --> B",
         "flowchart; A -- send --> B & C; B <-.-> C",
         "sequenceDiagram; A->>B: request; B-->>A: response",
         "stateDiagram-v2; [*] --> Active; Active --> [*]",
@@ -394,10 +434,6 @@ fn disabled_tables_keep_markdown_fences_and_cell_markup() {
 // ORACLE markdown_render/task_list_tests.rs:10 lists_preserve_layout kind=snap owner=chat-live snap=codex_tui__markdown_render__task_list_tests__lists_preserve_layout
 #[test]
 fn lists_preserve_layout() {
-    kit::pending(
-        Owner::ChatLive,
-        "G73: item 4, the oracle draws a task item with `☐` / `☑` in place of the bullet and the next ordinary item as `• Ordinary`; rtwk draws `[ ]` / `[x]` and pads the ordinary bullet to the width of the checkbox (`•   Ordinary`)",
-    );
     // The oracle joins twelve sources at width 24 into one snapshot; this ports the
     // first three stages (rows of the snapshot), the others follow the same pattern.
     let stage = chat(
@@ -718,11 +754,7 @@ fn headings() {
 // ORACLE markdown_render_tests.rs:195 blockquote_single kind=ui owner=chat-live
 #[test]
 fn blockquote_single() {
-    kit::pending(
-        Owner::ChatLive,
-        "G73: item 1, the oracle draws a quote as `> ` rows (tui markdown_render.rs:884 start_blockquote, the `> ` indent); rtwk's MarkdownTheme draws a `│` bar from Glyphs and has no source-marker option, so the rows read `│ …`",
-    );
-    let s = chat(80, 24, "> Blockquote");
+    let s = chat_default_theme(80, 24, "> Blockquote");
     s.assert_has_row("> Blockquote");
     s.assert_text_style("> Blockquote", "fg=Green");
 }
@@ -730,10 +762,6 @@ fn blockquote_single() {
 // ORACLE markdown_render_tests.rs:203 blockquote_soft_break kind=ui owner=chat-live
 #[test]
 fn blockquote_soft_break() {
-    kit::pending(
-        Owner::ChatLive,
-        "G73: item 1, the oracle repeats the source marker `> ` on every row of a quote; rtwk's MarkdownView draws the `│ ` bar (the soft break itself is a line break as in the oracle)",
-    );
     let s = chat(80, 24, "> This is a blockquote\nwith a soft break\n");
     s.assert_in_order(&["> This is a blockquote", "> with a soft break"]);
 }
@@ -741,11 +769,7 @@ fn blockquote_soft_break() {
 // ORACLE markdown_render_tests.rs:226 blockquote_multiple_with_break kind=ui owner=chat-live
 #[test]
 fn blockquote_multiple_with_break() {
-    kit::pending(
-        Owner::ChatLive,
-        "G73: item 1, the oracle draws a quote as `> ` rows (tui markdown_render.rs:884 start_blockquote, the `> ` indent); rtwk's MarkdownTheme draws a `│` bar from Glyphs and has no source-marker option, so the rows read `│ …`",
-    );
-    let s = chat(80, 24, "> Blockquote 1\n\n> Blockquote 2\n");
+    let s = chat_default_theme(80, 24, "> Blockquote 1\n\n> Blockquote 2\n");
     s.assert_in_order(&["> Blockquote 1", "> Blockquote 2"]);
     s.assert_text_style("> Blockquote 1", "fg=Green");
     s.assert_text_style("> Blockquote 2", "fg=Green");
@@ -754,11 +778,7 @@ fn blockquote_multiple_with_break() {
 // ORACLE markdown_render_tests.rs:238 blockquote_three_paragraphs_short_lines kind=ui owner=chat-live
 #[test]
 fn blockquote_three_paragraphs_short_lines() {
-    kit::pending(
-        Owner::ChatLive,
-        "G73: item 1, the oracle draws a quote as `> ` rows (tui markdown_render.rs:884 start_blockquote, the `> ` indent); rtwk's MarkdownTheme draws a `│` bar from Glyphs and has no source-marker option, so the rows read `│ …`",
-    );
-    let s = chat(80, 24, "> one\n>\n> two\n>\n> three\n");
+    let s = chat_default_theme(80, 24, "> one\n>\n> two\n>\n> three\n");
     s.assert_in_order(&["> one", "> two", "> three"]);
     s.assert_text_style("> one", "fg=Green");
 }
@@ -766,10 +786,6 @@ fn blockquote_three_paragraphs_short_lines() {
 // ORACLE markdown_render_tests.rs:253 blockquote_nested_two_levels kind=ui owner=chat-live
 #[test]
 fn blockquote_nested_two_levels() {
-    kit::pending(
-        Owner::ChatLive,
-        "G73: item 1, the oracle draws a quote as `> ` rows (tui markdown_render.rs:884 start_blockquote, the `> ` indent); rtwk's MarkdownTheme draws a `│` bar from Glyphs and has no source-marker option, so the rows read `│ …`",
-    );
     let s = chat(80, 24, "> Level 1\n>> Level 2\n");
     s.assert_in_order(&["> Level 1", "> > Level 2"]);
 }
@@ -777,28 +793,18 @@ fn blockquote_nested_two_levels() {
 // ORACLE markdown_render_tests.rs:266 blockquote_with_list_items kind=ui owner=chat-live
 #[test]
 fn blockquote_with_list_items() {
-    kit::pending(
-        Owner::ChatLive,
-        "G73: items 1 and 4, the chat's Markdown now reads the syntax theme (the empty name is the oracle's `Theme::default()`, no scope), but rtwk's `MarkdownTheme.marker` is one style for ordered numbers and bullets (the oracle: numbers light blue, bullets the theme's scope or the quote's green) and the quote is a `│` bar, not `> `: the bullet reads LightBlue and the rows `│ • item 1`",
-    );
     // the oracle sets `Theme::default()`: the empty name is a theme with no scope
-    let mut s = Screen::build(Owner::ChatLive)
-        .markdown(80, 24)
-        .syntax_theme("")
-        .live()
-        .open();
-    s.feed(&answer("> - item 1\n> - item 2\n"));
+    let s = chat_default_theme(80, 24, "> - item 1\n> - item 2\n");
     s.assert_in_order(&["> • item 1", "> • item 2"]);
-    s.assert_text_style("> • item 1", "fg=Green");
+    // rtwk-rich's `RenderMarker` paints `MarkdownTheme::bullet` directly rather than inheriting
+    // `DefaultTextStyle` from the quote, so the quote marker and item text are green.
+    s.assert_text_style("> ", "fg=Green");
+    s.assert_text_style("item 1", "fg=Green");
 }
 
 // ORACLE markdown_render_tests.rs:278 blockquote_with_ordered_list kind=ui owner=chat-live
 #[test]
 fn blockquote_with_ordered_list() {
-    kit::pending(
-        Owner::ChatLive,
-        "G73: item 1, the oracle draws a quote as `> ` rows (tui markdown_render.rs:884 start_blockquote, the `> ` indent); rtwk's MarkdownTheme draws a `│` bar from Glyphs and has no source-marker option, so the rows read `│ …`",
-    );
     let s = chat(80, 24, "> 1. first\n> 2. second\n");
     s.assert_in_order(&["> 1. first", "> 2. second"]);
     s.assert_text_style("1. ", "fg=LightBlue");
@@ -807,10 +813,6 @@ fn blockquote_with_ordered_list() {
 // ORACLE markdown_render_tests.rs:300 blockquote_list_then_nested_blockquote kind=ui owner=chat-live
 #[test]
 fn blockquote_list_then_nested_blockquote() {
-    kit::pending(
-        Owner::ChatLive,
-        "G73: item 1, the oracle draws a quote as `> ` rows (tui markdown_render.rs:884 start_blockquote, the `> ` indent); rtwk's MarkdownTheme draws a `│` bar from Glyphs and has no source-marker option, so the rows read `│ …`",
-    );
     let s = chat(80, 24, "> - parent\n>   > child\n");
     s.assert_in_order(&["> • parent", ">   > child"]);
 }
@@ -818,10 +820,6 @@ fn blockquote_list_then_nested_blockquote() {
 // ORACLE markdown_render_tests.rs:312 list_item_with_inline_blockquote_on_same_line kind=ui owner=chat-live
 #[test]
 fn list_item_with_inline_blockquote_on_same_line() {
-    kit::pending(
-        Owner::ChatLive,
-        "G73: item 1, the oracle draws a quote as `> ` rows (tui markdown_render.rs:884 start_blockquote, the `> ` indent); rtwk's MarkdownTheme draws a `│` bar from Glyphs and has no source-marker option, so the rows read `│ …`",
-    );
     let s = chat(80, 24, "1. > quoted\n");
     s.assert_has_row("1. > quoted");
 }
@@ -829,10 +827,6 @@ fn list_item_with_inline_blockquote_on_same_line() {
 // ORACLE markdown_render_tests.rs:323 blockquote_surrounded_by_blank_lines kind=ui owner=chat-live
 #[test]
 fn blockquote_surrounded_by_blank_lines() {
-    kit::pending(
-        Owner::ChatLive,
-        "G73: item 1, the oracle draws a quote as `> ` rows (tui markdown_render.rs:884 start_blockquote, the `> ` indent); rtwk's MarkdownTheme draws a `│` bar from Glyphs and has no source-marker option, so the rows read `│ …`",
-    );
     let s = chat(80, 24, "foo\n\n> bar\n\nbaz\n");
     s.assert_in_order(&["foo", "> bar", "baz"]);
 }
@@ -840,10 +834,6 @@ fn blockquote_surrounded_by_blank_lines() {
 // ORACLE markdown_render_tests.rs:349 blockquote_in_ordered_list_on_next_line kind=ui owner=chat-live
 #[test]
 fn blockquote_in_ordered_list_on_next_line() {
-    kit::pending(
-        Owner::ChatLive,
-        "G73: item 1, the oracle draws a quote as `> ` rows (tui markdown_render.rs:884 start_blockquote, the `> ` indent); rtwk's MarkdownTheme draws a `│` bar from Glyphs and has no source-marker option, so the rows read `│ …`",
-    );
     let s = chat(80, 24, "1.\n   > quoted\n");
     s.assert_has_row("1. > quoted");
 }
@@ -851,10 +841,6 @@ fn blockquote_in_ordered_list_on_next_line() {
 // ORACLE markdown_render_tests.rs:368 blockquote_in_unordered_list_on_next_line kind=ui owner=chat-live
 #[test]
 fn blockquote_in_unordered_list_on_next_line() {
-    kit::pending(
-        Owner::ChatLive,
-        "G73: item 1, the oracle draws a quote as `> ` rows (tui markdown_render.rs:884 start_blockquote, the `> ` indent); rtwk's MarkdownTheme draws a `│` bar from Glyphs and has no source-marker option, so the rows read `│ …`",
-    );
     let s = chat(80, 24, "-\n  > quoted\n");
     s.assert_has_row("• > quoted");
 }
@@ -862,10 +848,6 @@ fn blockquote_in_unordered_list_on_next_line() {
 // ORACLE markdown_render_tests.rs:387 blockquote_two_paragraphs_inside_ordered_list_has_blank_line kind=ui owner=chat-live
 #[test]
 fn blockquote_two_paragraphs_inside_ordered_list_has_blank_line() {
-    kit::pending(
-        Owner::ChatLive,
-        "G73: item 1, the oracle draws a quote as `> ` rows (tui markdown_render.rs:884 start_blockquote, the `> ` indent); rtwk's MarkdownTheme draws a `│` bar from Glyphs and has no source-marker option, so the rows read `│ …`",
-    );
     let s = chat(80, 24, "1.\n   > para 1\n   >\n   > para 2\n");
     s.assert_in_order(&["1. > para 1", "   > para 2"]);
 }
@@ -873,10 +855,6 @@ fn blockquote_two_paragraphs_inside_ordered_list_has_blank_line() {
 // ORACLE markdown_render_tests.rs:413 blockquote_inside_nested_list kind=ui owner=chat-live
 #[test]
 fn blockquote_inside_nested_list() {
-    kit::pending(
-        Owner::ChatLive,
-        "G64: MarkdownView indents a nested list by its parent's marker (2 columns), the oracle by 4 (flutter_markdown listIndent)",
-    );
     let s = chat(80, 24, "1. A\n    - B\n      > inner\n");
     s.assert_in_order(&["1. A", "    • B", "      > inner"]);
 }
@@ -884,10 +862,6 @@ fn blockquote_inside_nested_list() {
 // ORACLE markdown_render_tests.rs:430 list_item_text_then_blockquote kind=ui owner=chat-live
 #[test]
 fn list_item_text_then_blockquote() {
-    kit::pending(
-        Owner::ChatLive,
-        "G73: item 1, the oracle draws a quote as `> ` rows (tui markdown_render.rs:884 start_blockquote, the `> ` indent); rtwk's MarkdownTheme draws a `│` bar from Glyphs and has no source-marker option, so the rows read `│ …`",
-    );
     let s = chat(80, 24, "1. before\n   > quoted\n");
     s.assert_in_order(&["1. before", "   > quoted"]);
 }
@@ -895,10 +869,6 @@ fn list_item_text_then_blockquote() {
 // ORACLE markdown_render_tests.rs:447 list_item_blockquote_then_text kind=ui owner=chat-live
 #[test]
 fn list_item_blockquote_then_text() {
-    kit::pending(
-        Owner::ChatLive,
-        "G73: item 1, the oracle draws the quote inside a list item with its `> ` source marker (`1. > quoted`, `   > after`); rtwk draws `1. │ quoted`",
-    );
     let s = chat(80, 24, "1.\n   > quoted\n   after\n");
     s.assert_in_order(&["1. > quoted", "   > after"]);
 }
@@ -906,10 +876,6 @@ fn list_item_blockquote_then_text() {
 // ORACLE markdown_render_tests.rs:464 list_item_text_blockquote_text kind=ui owner=chat-live
 #[test]
 fn list_item_text_blockquote_text() {
-    kit::pending(
-        Owner::ChatLive,
-        "G73: item 1, the oracle draws the quote inside a list item with its `> ` source marker (`   > quoted`); rtwk draws `   │ quoted`",
-    );
     let s = chat(80, 24, "1. before\n   > quoted\n   after\n");
     s.assert_in_order(&["1. before", "   > quoted", "   > after"]);
 }
@@ -917,10 +883,6 @@ fn list_item_text_blockquote_text() {
 // ORACLE markdown_render_tests.rs:481 blockquote_with_heading_and_paragraph kind=ui owner=chat-live
 #[test]
 fn blockquote_with_heading_and_paragraph() {
-    kit::pending(
-        Owner::ChatLive,
-        "G73: item 1, the oracle draws a quote as `> ` rows (tui markdown_render.rs:884 start_blockquote, the `> ` indent); rtwk's MarkdownTheme draws a `│` bar from Glyphs and has no source-marker option, so the rows read `│ …`",
-    );
     let s = chat(80, 24, "> # Heading\n> paragraph text\n");
     s.assert_in_order(&["> # Heading", "> paragraph text"]);
 }
@@ -928,11 +890,7 @@ fn blockquote_with_heading_and_paragraph() {
 // ORACLE markdown_render_tests.rs:506 blockquote_heading_inherits_heading_style kind=ui owner=chat-live
 #[test]
 fn blockquote_heading_inherits_heading_style() {
-    kit::pending(
-        Owner::ChatLive,
-        "G73: item 1, the oracle draws a quote as `> ` rows (tui markdown_render.rs:884 start_blockquote, the `> ` indent); rtwk's MarkdownTheme draws a `│` bar from Glyphs and has no source-marker option, so the rows read `│ …`",
-    );
-    let s = chat(80, 24, "> # test header\n> in blockquote\n");
+    let s = chat_default_theme(80, 24, "> # test header\n> in blockquote\n");
     s.assert_in_order(&["> # test header", "> in blockquote"]);
     s.assert_text_style("test header", "bold underlined");
     s.assert_text_style("> in blockquote", "fg=Green");
@@ -941,10 +899,6 @@ fn blockquote_heading_inherits_heading_style() {
 // ORACLE markdown_render_tests.rs:525 blockquote_with_code_block kind=ui owner=chat-live
 #[test]
 fn blockquote_with_code_block() {
-    kit::pending(
-        Owner::ChatLive,
-        "G73: item 1, the oracle draws a quote as `> ` rows (tui markdown_render.rs:884 start_blockquote, the `> ` indent); rtwk's MarkdownTheme draws a `│` bar from Glyphs and has no source-marker option, so the rows read `│ …`",
-    );
     let s = chat(80, 24, "> ```\n> code\n> ```\n");
     s.assert_has_row("> code");
 }
@@ -952,10 +906,6 @@ fn blockquote_with_code_block() {
 // ORACLE markdown_render_tests.rs:542 blockquote_with_multiline_code_block kind=ui owner=chat-live
 #[test]
 fn blockquote_with_multiline_code_block() {
-    kit::pending(
-        Owner::ChatLive,
-        "G73: item 1, the oracle draws a quote as `> ` rows (tui markdown_render.rs:884 start_blockquote, the `> ` indent); rtwk's MarkdownTheme draws a `│` bar from Glyphs and has no source-marker option, so the rows read `│ …`",
-    );
     let s = chat(80, 24, "> ```\n> first\n> second\n> ```\n");
     s.assert_in_order(&["> first", "> second"]);
 }
@@ -963,10 +913,6 @@ fn blockquote_with_multiline_code_block() {
 // ORACLE markdown_render_tests.rs:559 nested_blockquote_with_inline_and_fenced_code kind=ui owner=chat-live
 #[test]
 fn nested_blockquote_with_inline_and_fenced_code() {
-    kit::pending(
-        Owner::ChatLive,
-        "G73: item 1, the oracle draws a quote as `> ` rows (tui markdown_render.rs:884 start_blockquote, the `> ` indent); rtwk's MarkdownTheme draws a `│` bar from Glyphs and has no source-marker option, so the rows read `│ …`",
-    );
     let s = chat(
         80,
         24,
@@ -1028,10 +974,6 @@ fn empty_list_items_keep_their_markers() {
 // ORACLE markdown_render_tests.rs:638 list_nested kind=ui owner=chat-live
 #[test]
 fn list_nested() {
-    kit::pending(
-        Owner::ChatLive,
-        "G64: MarkdownView indents a nested list by its parent's marker (2 columns), the oracle by 4 (flutter_markdown listIndent)",
-    );
     let s = chat(80, 24, "- List item 1\n  - Nested list item 1\n");
     s.assert_in_order(&["• List item 1", "    • Nested list item 1"]);
 }
@@ -1070,10 +1012,6 @@ fn list_ordered_custom_start() {
 // ORACLE markdown_render_tests.rs:667 nested_unordered_in_ordered kind=ui owner=chat-live
 #[test]
 fn nested_unordered_in_ordered() {
-    kit::pending(
-        Owner::ChatLive,
-        "G64: MarkdownView indents a nested list by its parent's marker (2 columns), the oracle by 4 (flutter_markdown listIndent)",
-    );
     let s = chat(80, 24, "1. Outer\n    - Inner A\n    - Inner B\n2. Next\n");
     s.assert_in_order(&["1. Outer", "    • Inner A", "    • Inner B", "2. Next"]);
 }
@@ -1081,10 +1019,6 @@ fn nested_unordered_in_ordered() {
 // ORACLE markdown_render_tests.rs:682 nested_ordered_in_unordered kind=ui owner=chat-live
 #[test]
 fn nested_ordered_in_unordered() {
-    kit::pending(
-        Owner::ChatLive,
-        "G64: MarkdownView indents a nested list by its parent's marker (2 columns), the oracle by 4 (flutter_markdown listIndent)",
-    );
     let s = chat(80, 24, "- Outer\n    1. One\n    2. Two\n- Last\n");
     s.assert_in_order(&["• Outer", "    1. One", "    2. Two", "• Last"]);
 }

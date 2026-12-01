@@ -147,10 +147,6 @@ fn loose_list_with_split_dashes_matches_full_render() {
 // ORACLE markdown_stream.rs:704 loose_vs_tight_list_items_streaming_matches_full kind=ui owner=chat-live
 #[test]
 fn loose_vs_tight_list_items_streaming_matches_full() {
-    kit::pending(
-        Owner::ChatLive,
-        "G73: items 2 and 4, the oracle puts a blank row between list items only after a multi-line item (tui markdown_render.rs:1084 start_item, ListSpacing::AfterMultiline) and draws `•` at any depth (:1131); rtwk spaces every item of a loose list and draws `◦` below depth 1",
-    );
     // oracle: the streamed loose/tight list renders as the full text, and as the expected lines in order.
     let streamed = Screen::build(Owner::ChatLive)
         .script(include_str!(

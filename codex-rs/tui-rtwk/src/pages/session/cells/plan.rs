@@ -19,6 +19,7 @@ use codex_tui_core::threads::Item;
 /// blank row above and below and two columns on each side.
 pub fn proposed_plan(
     text: &str,
+    live: bool,
     cwd: Option<&str>,
     surface: Style,
     markdown: &MarkdownTheme,
@@ -30,7 +31,7 @@ pub fn proposed_plan(
             .style(tokens.dim().attrs(Attrs::DIM | Attrs::ITALIC))
             .into()
     } else {
-        super::citation::cited(text, false, cwd, strings, markdown.clone())
+        super::citation::cited(text, live, cwd, strings, markdown.clone())
     };
     Column::new()
         .main_axis_size(MainAxisSize::Min)
@@ -59,6 +60,7 @@ pub fn view(item: &Item, env: &CellEnv<'_>, place: &Place) -> AnyWidget {
         place.separator,
         proposed_plan(
             text,
+            place.streaming,
             env.cwd,
             env.prompt_surface.clone(),
             env.markdown,

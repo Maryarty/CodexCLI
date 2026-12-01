@@ -244,6 +244,19 @@ impl Tokens {
                 "markup.raw.inline.markdown",
             ])
             .unwrap_or(accent);
+        let bullet = self
+            .syntax
+            .readable_foreground(
+                &[
+                    "markup.list.unnumbered.markdown",
+                    "markup.list.bullet.markdown",
+                ],
+                self.terminal_bg,
+            )
+            .map_or_else(
+                || MarkdownStyle::new().fg(Color::DEFAULT),
+                |fg| MarkdownStyle::new().fg(fg),
+            );
         MarkdownTheme {
             heading1: heading(1).attrs(Attrs::BOLD | Attrs::UNDERLINE),
             heading2: heading(2).attrs(Attrs::BOLD),
@@ -255,11 +268,10 @@ impl Tokens {
             strong: readable(&["markup.bold.markdown"]).attrs(Attrs::BOLD),
             code: MarkdownStyle::new().fg(code),
             link,
-            // The ordered markers are ANSI light blue unless the theme says otherwise
-            // (the bullets' own scope is the gap G73 item 4).
             marker: MarkdownStyle::new()
                 .fg(Color::indexed(12))
                 .merge(&readable(&["markup.list.numbered.markdown"])),
+            bullet,
             quote: quote.clone(),
             quote_bar: quote,
             code_block: MarkdownStyle::new(),

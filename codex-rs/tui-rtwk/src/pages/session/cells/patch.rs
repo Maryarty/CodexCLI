@@ -22,7 +22,7 @@ use rtwk::widgets::Text;
 use rtwk::{AnyWidget, Cx, Rebuild, State, StatefulWidget, impl_widget};
 use rtwk_render::{BoxConstraints, UNBOUNDED};
 use rtwk_rich::diff::{Diff, DiffLineKind};
-use rtwk_rich::highlight::{Highlighter, SyntaxTheme, language_named};
+use rtwk_rich::highlight::{Highlighter, Language, SyntaxTheme, language_named};
 
 use codex_tui_core::threads::{PatchActivity, PatchChange, PatchKind, ToolStatus};
 
@@ -322,6 +322,21 @@ struct Numbered<'a> {
     text: Cow<'a, str>,
 }
 
+/// File extension to syntax language (oracle `render/highlight.rs` `find_syntax` aliases):
+/// CUDA and C++ module extensions map to C++.
+fn language_for_extension(extension: &str) -> &'static Language {
+    let lower = extension.to_ascii_lowercase();
+    let mapped = match lower.as_str() {
+        "csharp" | "c-sharp" => "c#",
+        "cu" | "cuh" | "cppm" | "cxxm" | "ixx" => "cpp",
+        "golang" => "go",
+        "python3" => "python",
+        "shell" => "bash",
+        _ => extension,
+    };
+    language_named(mapped)
+}
+
 fn change_lines(
     change: &PatchChange,
     styles: &PatchStyles<'_>,
@@ -335,7 +350,7 @@ fn change_lines(
     };
     let language = path
         .rsplit_once('.')
-        .map(|(_, extension)| language_named(extension));
+        .map(|(_, extension)| language_for_extension(extension));
     let mut out = Vec::new();
     with_numbered_hunks(change, |hunks| {
         let widest = hunks

@@ -64,7 +64,7 @@ fn navigate_copy_resize_and_exit() {
     s.assert_in_order(&[
         "› User text > user quote ``` user code ```",
         "Latest plan",
-        "│ assistant quote",
+        "> assistant quote",
         "assistant code",
     ]);
     s.assert_contains("Copy code block");
@@ -153,10 +153,12 @@ fn copy_highlight_fills_a_block_across_blank_and_wrapped_rows() {
     let top = s.row_of("Before");
     assert_block(&s, top, 16, 2..5, 7);
     // the oracle's 8 columns are the renderer's: the chat's gutter and free column come on top,
-    // and "Worked for" wraps, which takes rows
+    // and "Worked for" wraps, which takes rows. With `code_wrap(TextWrap::None)`, `longer line`
+    // clips on a single row rather than wrapping, so the highlighted code block spans 3 rows
+    // (including its blank row) and still copies the full text.
     s.resize(8 + 3, 12 + CHROME + 6);
     let top = s.row_of("Before");
-    assert_block(&s, top, 11, 2..6, 8);
+    assert_block(&s, top, 11, 2..5, 7);
     s.keys("enter");
     s.assert_copy_asked("longer line\n\nx\n");
 }

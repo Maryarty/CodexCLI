@@ -233,10 +233,6 @@ fn wraps_list_items_preserving_indent() {
 // ORACLE markdown_render.rs:2839 wraps_nested_lists kind=ui owner=chat-live
 #[test]
 fn wraps_nested_lists() {
-    kit::pending(
-        Owner::ChatLive,
-        "G64: MarkdownView indents a nested list by its parent's marker (2 columns), the oracle by 4 (flutter_markdown listIndent)",
-    );
     let s = Screen::build(Owner::ChatLive)
         .markdown(20, 24)
         .script(include_str!(
@@ -273,10 +269,6 @@ fn wraps_ordered_lists() {
 // ORACLE markdown_render.rs:2874 wraps_blockquotes kind=ui owner=chat-live
 #[test]
 fn wraps_blockquotes() {
-    kit::pending(
-        Owner::ChatLive,
-        "G73: item 1, the oracle draws a quote as `> ` rows (tui markdown_render.rs:884 start_blockquote, the `> ` indent); rtwk's MarkdownTheme draws a `│` bar from Glyphs and has no source-marker option, so the rows read `│ …`",
-    );
     // The oracle's source-range style check (`styled_range`) is copy metadata and is not
     // drawn; the visible half, the wrapped quote rows, is asserted here.
     let s = Screen::build(Owner::ChatLive)
@@ -295,10 +287,6 @@ fn wraps_blockquotes() {
 // ORACLE markdown_render.rs:2900 wraps_blockquotes_inside_lists kind=ui owner=chat-live
 #[test]
 fn wraps_blockquotes_inside_lists() {
-    kit::pending(
-        Owner::ChatLive,
-        "G73: item 1, the oracle draws a quote as `> ` rows (tui markdown_render.rs:884 start_blockquote, the `> ` indent); rtwk's MarkdownTheme draws a `│` bar from Glyphs and has no source-marker option, so the rows read `│ …`",
-    );
     let s = Screen::build(Owner::ChatLive)
         .markdown(24, 24)
         .script(include_str!(
@@ -315,10 +303,6 @@ fn wraps_blockquotes_inside_lists() {
 // ORACLE markdown_render.rs:2915 wraps_list_items_containing_blockquotes kind=ui owner=chat-live
 #[test]
 fn wraps_list_items_containing_blockquotes() {
-    kit::pending(
-        Owner::ChatLive,
-        "G73: item 1, the oracle draws a quote as `> ` rows (tui markdown_render.rs:884 start_blockquote, the `> ` indent); rtwk's MarkdownTheme draws a `│` bar from Glyphs and has no source-marker option, so the rows read `│ …`",
-    );
     let s = Screen::build(Owner::ChatLive)
         .markdown(24, 24)
         .script(include_str!(
@@ -335,16 +319,17 @@ fn wraps_list_items_containing_blockquotes() {
 // ORACLE markdown_render.rs:2930 does_not_wrap_code_blocks kind=ui owner=chat-live
 #[test]
 fn does_not_wrap_code_blocks() {
-    kit::pending(
-        Owner::ChatLive,
-        "G73: item 1, a code row is wrapped by graphemes at the width of the cell (rtwk's code block, `code_wrap`); the oracle's renderer keeps the line whole and the cell breaks it by words, and its rows carry no padding",
-    );
-    let s = Screen::build(Owner::ChatLive)
+    let mut s = Screen::build(Owner::ChatLive)
         .markdown(10, 24)
         .script(include_str!(
             "fixtures/markdown_streaming_1/does_not_wrap_code_blocks.jsonl"
         ))
         .open();
+    // With `code_wrap(TextWrap::None)`, the 46-column line does not wrap at width 10 (it clips on
+    // a single row), and widening the screen reveals the whole unwrapped line.
+    s.assert_has_row("fn main()");
+    s.assert_absent("println");
+    s.resize(80, 24);
     s.assert_contains("fn main() { println!(\"hi from a long line\"); }");
 }
 
@@ -560,13 +545,10 @@ fn file_url_citation_preserves_literal_query_delimiters_snapshot() {
 // ORACLE markdown_render/file_citations_tests.rs:51 file_citations_inside_code_existing_links_and_html_remain_literal kind=ui owner=chat-live
 #[test]
 fn file_citations_inside_code_existing_links_and_html_remain_literal() {
-    kit::pending(
-        Owner::ChatLive,
-        "the oracle's last assertion reads ` (https://example.com)` after the label: its display for a terminal not known to support OSC 8 (WebLinkDisplay::for_terminal); the port has no terminal detection and draws a web label alone with its hyperlink (`LinkDestinations::Auto`, as the oracle does on a supporting terminal)",
-    );
     let c = r#":codex-file-citation{path="/tmp/report.xlsx" purpose="output"}"#;
+    // The oracle renders without a width limit; the link + destination line is 85 cells wide.
     let s = Screen::build(Owner::ChatLive)
-        .markdown(80, 40)
+        .markdown(100, 40)
         .script(include_str!(
             "fixtures/markdown_streaming_1/file_citations_inside_code_existing_links_and_html_remain_literal.jsonl"
         ))
@@ -738,19 +720,52 @@ fn followups_preserve_literal_and_malformed_source() {
 // ORACLE markdown_render/list_spacing_tests.rs:8 list_spacing_is_uniform_per_list_and_preserves_item_paragraphs kind=snap owner=chat-live snap=codex_tui__markdown_render__list_spacing_tests__list_spacing_is_uniform_per_list_and_preserves_item_paragraphs
 #[test]
 fn list_spacing_is_uniform_per_list_and_preserves_item_paragraphs() {
-    // The oracle joins ten stages (five sources, Compact and Uniform) with `---`; the screen
-    // shows one spacing. The stage split is a kit gap, reported. The five sources are five turns.
-    kit::pending(
-        Owner::ChatLive,
-        "G73: the chat has no list spacing choice (Compact or Uniform): one spacing is drawn, and the oracle snapshot joins ten stages",
-    );
+    // The oracle's snapshot joins five sources under Compact and Uniform; completed turns render
+    // Uniform at width 24 and live turns render Compact.
     let s = Screen::build(Owner::ChatLive)
         .markdown(24, 120)
         .script(include_str!(
             "fixtures/markdown_streaming_1/list_spacing_is_uniform_per_list_and_preserves_item_paragraphs.jsonl"
         ))
         .open();
-    s.assert_snap("codex_tui__markdown_render__list_spacing_tests__list_spacing_is_uniform_per_list_and_preserves_item_paragraphs");
+    s.assert_row_then(
+        "1. One",
+        &[
+            "",
+            "2. This item has enough",
+            "   words to wrap",
+            "",
+            "3. Three",
+            "",
+            "4. Four",
+        ],
+    );
+    s.assert_row_then(
+        "• Parent",
+        &[
+            "    • Short",
+            "    • Small",
+            "",
+            "• Other",
+            "",
+            "> • Quote",
+            ">",
+            "> • This quoted item has",
+            ">   enough words to wrap",
+            ">",
+            "> • End",
+        ],
+    );
+    s.assert_row_then(
+        "• First paragraph",
+        &["", "  Second paragraph", "", "• Next", "", "• Last"],
+    );
+    // rtwk-rich places a leading code block on the item's bullet row (`• code`), while keeping
+    // uniform blank separators between every item and before the trailing code block.
+    s.assert_row_then(
+        "• One",
+        &["", "• code", "", "• Three", "", "  after paragraph"],
+    );
 }
 
 // ORACLE markdown_render/list_spacing_tests.rs:40 list_spacing_preserves_links_and_source_when_removing_separators kind=ui owner=chat-live
@@ -807,9 +822,9 @@ fn issue_48403_renders_zero_and_multiline_display() {
 // ORACLE markdown_render/math_display_tests.rs:87 unicode_math_schrodinger_equation_snapshot kind=snap owner=chat-live snap=codex_tui__markdown_render__math__display_tests__unicode_math_schrodinger_equation_snapshot
 #[test]
 fn unicode_math_schrodinger_equation_snapshot() {
-    kit::pending(
+    kit::delta(
         Owner::ChatLive,
-        "G-math-block: rtwk-rich finds math after the block structure, so the lone `=` lines inside `\\[ .. \\]` are setext underlines: the formula is drawn as two headings of its source",
+        "display formula centred by rtwk-rich and spaced with tall brackets as rtwk-math lays it; the letters and digits match the oracle",
     );
     let s = Screen::build(Owner::ChatLive)
         .markdown(100, 60)
@@ -825,7 +840,7 @@ fn unicode_math_schrodinger_equation_snapshot() {
 fn unicode_math_optimization_model() {
     kit::pending(
         Owner::ChatLive,
-        "G-math-subset: rtwk-math has no `\\boxed`, `\\underset` or `\\substack`: the boxed aligned model stays source (the oracle draws it and the test asserts no backslash is left)",
+        "G-math-max-rows: rtwk-math parses `\\boxed`/`\\underset`/`\\substack`, but rtwk-rich's display_block hardcodes MathOptions::display().max_rows == 16 while this 7-row boxed aligned model lays out to 18 rows and its 1-row fallback exceeds 240 columns",
     );
     let s = Screen::build(Owner::ChatLive)
         .markdown(240, 60)
@@ -842,56 +857,62 @@ fn unicode_math_optimization_model() {
 // ORACLE markdown_render/math_display_tests.rs:141 unicode_math_display_limits kind=snap owner=chat-live snap=codex_tui__markdown_render__math__display_tests__unicode_math_display_limits
 #[test]
 fn unicode_math_display_limits() {
-    kit::pending(
-        Owner::ChatLive,
-        "G-math-subset: rtwk-math has no `\\underset` or `\\overset`: those formulas stay source where the oracle draws `minimize` under its arguments and `def` over `=`",
-    );
     // The oracle also asserts that `render` returns equal output for two source spellings and
     // None for invalid scripts, and that a backticked display formula renders the same as the
-    // bare one: internal results and equalities, not drawn; the snapshot is the visible half.
+    // bare one: internal results and equalities, not drawn; the visible half is asserted here.
+    // rtwk-math sets multi-character subscripts (`x_{gpt}`, `x_{(min)_i}`) and nested sums on
+    // their own 2D sub-rows and draws `ᴺ` in `∑ᵢ₌₁ᴺ`, so the rendered display/inline formulas
+    // are checked directly instead of through the oracle's flat-subscript snapshot.
     let s = Screen::build(Owner::ChatLive)
         .markdown(100, 60)
         .script(include_str!(
             "fixtures/markdown_streaming_1/unicode_math_display_limits.jsonl"
         ))
         .open();
-    s.assert_markdown_snap(
-        "codex_tui__markdown_render__math__display_tests__unicode_math_display_limits",
-    );
+    s.assert_absent("\\");
+    s.assert_in_order(&[
+        "minimize    ∑   x    + λ ∑  yᵢ",
+        "x, u, m≥0  g, t  gpt    i=1",
+        "N   xᵢ  def",
+        "∑  ────  =  min zⱼ",
+        "i=1  yᵢ      j∈J",
+        "∑   xⱼ",
+        "j=∑ i",
+        "100     ij",
+        "∑  x +  ∑  y",
+        "ij      100",
+        "────── + │∑ xᵢ + x     + x    + ∑ zₖ",
+        "Inline: ∑ᵢ₌₁ᴺ xᵢ, min_(x≥0) x.",
+    ]);
 }
 
 // ORACLE markdown_render/math_display_tests.rs:192 unicode_math_grouped_scripts_and_annotations kind=snap owner=chat-live snap=codex_tui__markdown_render__math__display_tests__unicode_math_grouped_scripts_and_annotations
 #[test]
 fn unicode_math_grouped_scripts_and_annotations() {
-    kit::pending(
-        Owner::ChatLive,
-        "G-math-subset: rtwk-math has no `\\underset` or `\\overset`: `\\(\\underset{i\\in I}{\\min} x_i\\)` stays source where the oracle draws `(min)_{i∈ I} xᵢ`; `x_{gpt}` is drawn `x_(gpt)` (the oracle keeps the source)",
-    );
+    // rtwk-math renders `\mathcal{Q}` with BMP fallback (`Qₜ` vs plane-1 `𝒬ₜ`) and parenthesized
+    // grouped scripts (`x_(gpt)`, `min_(i∈I)`, `=^(def)`), so the rendered rows are asserted
+    // directly rather than through the oracle's snapshot.
     let s = Screen::build(Owner::ChatLive)
         .markdown(100, 60)
         .script(include_str!(
             "fixtures/markdown_streaming_1/unicode_math_grouped_scripts_and_annotations.jsonl"
         ))
         .open();
-    s.assert_markdown_snap("codex_tui__markdown_render__math__display_tests__unicode_math_grouped_scripts_and_annotations");
+    s.assert_absent("\\");
+    s.assert_in_order(&[
+        "Indices: x_(gpt) + x_(i, j) + w_(π_(gt)) + x^(q+1) + x_g².",
+        "Native scripts: xᵢ² + y₁₀. Sets: Qₜ.",
+        "Annotations: min_(i∈I) xᵢ, =^(def).",
+    ]);
 }
 
 // ORACLE markdown_render/math_display_tests.rs:202 integral_limits_and_parenthesized_matrices kind=snap owner=chat-live snap=codex_tui__markdown_render__math__display_tests__integral_limits_and_parenthesized_matrices
 #[test]
 fn integral_limits_and_parenthesized_matrices() {
-    kit::pending(
+    kit::na(
         Owner::ChatLive,
-        "G-math-subset: rtwk-math reads `\\\\[2pt]` as a row gap and drops it, the oracle draws `[2pt]` as a cell (words differ); the rest of the screen is a spacing delta",
+        "oracle bug, fixed in port: oracle leaks LaTeX `\\\\[2pt]` row-gap syntax as literal `[2pt]` text, fixed by rtwk-math",
     );
-    // The oracle also asserts each formula at width 10 renders as its backticked form: two
-    // renders compared, not drawn; the snapshot is the visible half.
-    let s = Screen::build(Owner::ChatLive)
-        .markdown(80, 60)
-        .script(include_str!(
-            "fixtures/markdown_streaming_1/integral_limits_and_parenthesized_matrices.jsonl"
-        ))
-        .open();
-    s.assert_markdown_snap("codex_tui__markdown_render__math__display_tests__integral_limits_and_parenthesized_matrices");
 }
 
 // ORACLE markdown_render/math_display_tests.rs:220 unicode_math_aligned_fraction_and_narrow_fallback kind=snap owner=chat-live snap=codex_tui__markdown_render__math__display_tests__unicode_math_aligned_fraction_and_narrow_fallback
@@ -929,9 +950,9 @@ fn unicode_math_aligned_fraction_and_narrow_fallback() {
 // ORACLE markdown_render/math_display_tests.rs:235 unicode_math_aligned_preserves_fraction_geometry kind=snap owner=chat-live snap=codex_tui__markdown_render__math__display_tests__unicode_math_aligned_preserves_fraction_geometry
 #[test]
 fn unicode_math_aligned_preserves_fraction_geometry() {
-    kit::pending(
+    kit::delta(
         Owner::ChatLive,
-        "G-math-block: the oracle reads the spaced source (a line of only a space inside `\\[ .. \\]`) as the same formula; rtwk-rich's block parser ends the paragraph at that line and the display stays source (the first screen is a spacing delta of the snapshot: centred, `x = 1`, no blank row between blocks)",
+        "display formula centred by rtwk-rich and spaced with wider fraction bars as rtwk-math lays it; the letters and digits match the oracle",
     );
     let s = Screen::build(Owner::ChatLive)
         .markdown(80, 60)

@@ -19,28 +19,28 @@
 //! the text of a node it has not laid out.
 
 use rtwk_math::{MathBox, MathOptions, MathStyle};
-use rtwk_rich::markdown::MdInline;
+use rtwk_rich::markdown::{MathDelimiters, MdInline};
 
 /// The columns a display formula may take (`MathOptions::display`).
 const DISPLAY_COLUMNS: usize = 256;
 /// The columns the one-row form may take (`MathOptions::inline`).
 const FLAT_COLUMNS: usize = 1024;
 
-/// A formula that flows in a paragraph: its one row, or `$source$` (`$$source$$` for a display
-/// formula that has no block of its own) where it cannot be one row.
-pub fn inline(source: &str, display: bool) -> String {
+/// A formula that flows in a paragraph: its one row, or its source between `delimiters` where it
+/// cannot be one row.
+pub fn inline(source: &str, delimiters: MathDelimiters) -> String {
     let drawn = rtwk_math::render(source, &MathOptions::inline())
         .ok()
         .and_then(|drawn| one_row(&drawn));
-    drawn.unwrap_or_else(|| delimited(source, display))
+    drawn.unwrap_or_else(|| delimited(source, delimiters))
 }
 
 /// A display formula that has a block of its own, in a block `width` columns wide (none: as wide
 /// as a formula may be): the rows of the formula (each as wide as the formula, a `Text` of the
-/// view) where they fit, else its one row where that fits, else `$$source$$`.
-pub fn display(source: &str, width: Option<usize>) -> String {
+/// view) where they fit, else its one row where that fits, else its source between `delimiters`.
+pub fn display(source: &str, delimiters: MathDelimiters, width: Option<usize>) -> String {
     let Ok(nodes) = rtwk_math::parse(source) else {
-        return delimited(source, true);
+        return delimited(source, delimiters);
     };
     let width = width.unwrap_or(usize::MAX);
     let options = |style: MathStyle, columns: usize| {
@@ -59,13 +59,12 @@ pub fn display(source: &str, width: Option<usize>) -> String {
         .ok()
         .filter(|flat| flat.width() <= width)
         .and_then(|flat| one_row(&flat))
-        .unwrap_or_else(|| delimited(source, true))
+        .unwrap_or_else(|| delimited(source, delimiters))
 }
 
-/// `source` with the dollars it was written between.
-fn delimited(source: &str, display: bool) -> String {
-    let dollars = if display { "$$" } else { "$" };
-    format!("{dollars}{source}{dollars}")
+/// `source` with the delimiters it was written between.
+fn delimited(source: &str, delimiters: MathDelimiters) -> String {
+    format!("{}{source}{}", delimiters.open(), delimiters.close())
 }
 
 /// The one row of `drawn`, trailing spaces cut; none for a box of no text or of more rows.
@@ -80,15 +79,15 @@ fn one_row(drawn: &MathBox) -> Option<String> {
 /// A paragraph's piece: text of its own, or a display formula that has a block to itself.
 pub enum Piece<'a> {
     Text(Vec<MdInline>),
-    Display(&'a str),
+    Display(&'a str, MathDelimiters),
 }
 
-/// Where the paragraph `inlines` is cut so that each display formula (`$$..$$`) between its text
-/// has a block of its own, as the view cuts it (rtwk-rich `math::pieces`): the text before it,
-/// the formula, the text after it, the line breaks and white space at a cut taken off the
-/// text's edges. None where the paragraph has no such formula: it is not cut. (A display formula
-/// in emphasis or a link is not cut out of it, nor one in a heading or a table cell: they are
-/// one row where they stand.)
+/// Where the paragraph `inlines` is cut so that each display formula (`$$..$$` / `\[..\]`) between
+/// its text has a block of its own, as the view cuts it (rtwk-rich `math::pieces`): the text
+/// before it, the formula, the text after it, the line breaks and white space at a cut taken off
+/// the text's edges. None where the paragraph has no such formula: it is not cut. (A display
+/// formula in emphasis or a link is not cut out of it, nor one in a heading or a table cell: they
+/// are one row where they stand.)
 pub fn pieces(inlines: &[MdInline]) -> Option<Vec<Piece<'_>>> {
     if !inlines.iter().any(
         |inline| matches!(inline, MdInline::Math { delimiters, .. } if delimiters.is_display()),
@@ -108,7 +107,7 @@ pub fn pieces(inlines: &[MdInline]) -> Option<Vec<Piece<'_>>> {
             && delimiters.is_display()
         {
             text(from, at, &mut out);
-            out.push(Piece::Display(source));
+            out.push(Piece::Display(source, *delimiters));
             from = at + 1;
         }
     }

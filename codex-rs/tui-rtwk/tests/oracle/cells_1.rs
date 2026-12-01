@@ -316,13 +316,6 @@ fn ui_snapshot_theme_scope_background_resolution() {
 // ORACLE diff_render.rs:2381 cpp_module_extensions_use_cpp_highlighting kind=snap owner=chat-live snap=cpp_module_extension_highlighting
 #[test]
 fn cpp_module_extensions_use_cpp_highlighting() {
-    kit::pending(
-        Owner::ChatLive,
-        "pending(G-syntax, number by the lander; decided 2026-11-22 D4: wait for rtwk): the oracle's snapshot is \
-         the span splits syntect's C++ grammar makes for nine extensions (cpp cu cuh cppm CPPM cxxm CxXm \
-         ixx IXX); rtwk's highlighter has no lexer for the module extensions and none at syntect's \
-         level (patch/exec cells and fences); no syntect lexer is carried",
-    );
     let mut s = Screen::build(Owner::ChatLive)
         .size(80, 60)
         .script(include_str!(
@@ -331,6 +324,7 @@ fn cpp_module_extensions_use_cpp_highlighting() {
         .open();
     show_details(&mut s);
     s.assert_contains("export module math;");
+    s.assert_text_style("return", "!fg=Reset");
 }
 
 // ORACLE diff_render.rs:2487 wrap_styled_spans_single_line kind=snap owner=chat-live snap=short

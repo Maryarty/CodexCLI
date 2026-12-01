@@ -7,13 +7,13 @@
 //! Flutter: `Row[SelectionContainer.disabled(Text("• ")), Expanded(MarkdownBody)]` with a right
 //! padding: the bullet is a gutter, not part of what a selection copies.
 
-use rtwk::AnyWidget;
 use rtwk::gestures::ExcludeSelection;
 use rtwk::layout::{Column, CrossAxisAlignment, EdgeInsets, Expanded, Padding, Row, SizedBox};
 use rtwk::provider::Provider;
 use rtwk::style::Style;
 use rtwk::text::DefaultTextStyle;
-use rtwk::widgets::{Builder, Text};
+use rtwk::widgets::Text;
+use rtwk::{AnyWidget, Cx, State, StatefulWidget, impl_widget};
 use rtwk_rich::markdown::MarkdownTheme;
 
 use crate::pages::session::transcript::copy::Fill;
@@ -184,55 +184,155 @@ pub fn view(item: &Item, env: &CellEnv<'_>, place: &Place) -> AnyWidget {
 }
 
 fn questions_view(sections: Vec<(&str, &str)>, env: &CellEnv<'_>, fill: Option<Fill>) -> AnyWidget {
-    let sections = sections
-        .into_iter()
-        .map(|(heading, body)| (heading.to_owned(), body.to_owned()))
-        .collect::<Vec<_>>();
-    let fill = match fill {
-        Some(Fill::Block(block)) => Some(block),
-        _ => None,
-    };
-    let cwd = env.cwd.map(str::to_owned);
-    let cells = env.cells;
-    let accent = env.tokens.accent();
-    let theme = env.markdown.clone();
-    Builder::new(move |cx| {
+    QuestionsView {
+        sections: sections
+            .into_iter()
+            .map(|(heading, body)| (heading.to_owned(), body.to_owned()))
+            .collect(),
+        fill: match fill {
+            Some(Fill::Block(block)) => Some(block),
+            _ => None,
+        },
+        cwd: env.cwd.map(str::to_owned),
+        cells: env.cells,
+        accent: env.tokens.accent(),
+        theme: env.markdown.clone(),
+    }
+    .into()
+}
+
+#[derive(Clone)]
+struct QuestionsView {
+    sections: Vec<(String, String)>,
+    fill: Option<usize>,
+    cwd: Option<String>,
+    cells: &'static Strings,
+    accent: Style,
+    theme: MarkdownTheme,
+}
+
+impl PartialEq for QuestionsView {
+    fn eq(&self, other: &Self) -> bool {
+        self.sections == other.sections
+            && self.fill == other.fill
+            && self.cwd == other.cwd
+            && std::ptr::eq(self.cells, other.cells)
+            && self.accent == other.accent
+            && self.theme == other.theme
+    }
+}
+
+#[derive(Default)]
+struct QuestionsViewState {
+    rendering: Rendering,
+    /// Per-segment block count (`heading`, optional `body`), cached while `fill` is active.
+    counts: Option<Vec<usize>>,
+}
+
+impl QuestionsViewState {
+    fn sync(&mut self, widget: &QuestionsView, rendering: Rendering) {
+        self.rendering = rendering;
+        if widget.fill.is_none() {
+            self.counts = None;
+            return;
+        }
+        let mut counts = Vec::with_capacity(widget.sections.len() * 2);
+        for (heading, body) in &widget.sections {
+            counts.push(
+                citation::blocks_of(heading, false, widget.cwd.as_deref(), widget.cells, rendering)
+                    .len(),
+            );
+            if !body.is_empty() {
+                counts.push(
+                    citation::blocks_of(body, false, widget.cwd.as_deref(), widget.cells, rendering)
+                        .len(),
+                );
+            }
+        }
+        self.counts = Some(counts);
+    }
+}
+
+impl StatefulWidget for QuestionsView {
+    type State = QuestionsViewState;
+
+    fn create_state(&self) -> QuestionsViewState {
+        QuestionsViewState::default()
+    }
+}
+
+impl_widget!(stateful eq QuestionsView);
+
+impl State for QuestionsViewState {
+    type Widget = QuestionsView;
+    type Msg = ();
+
+    fn did_change_dependencies(&mut self, widget: &QuestionsView, cx: &mut Cx<'_, Self>) {
         let rendering = Provider::<TuiSettings>::maybe_of(cx, true)
             .map_or_else(Rendering::default, |settings| settings.rendering);
-        let mut remaining = fill;
+        if (widget.fill.is_some() && self.counts.is_none()) || self.rendering != rendering {
+            self.sync(widget, rendering);
+        }
+    }
+
+    fn did_update_widget(
+        &mut self,
+        old: &QuestionsView,
+        widget: &QuestionsView,
+        _cx: &mut Cx<'_, Self>,
+    ) {
+        if widget.fill.is_none() {
+            self.counts = None;
+        } else if self.counts.is_none()
+            || old.sections != widget.sections
+            || old.cwd != widget.cwd
+            || !std::ptr::eq(old.cells, widget.cells)
+        {
+            self.sync(widget, self.rendering);
+        }
+    }
+
+    fn build(&self, widget: &QuestionsView, _cx: &mut Cx<'_, Self>) -> AnyWidget {
+        let mut remaining = widget.fill;
+        let mut counts = self.counts.as_deref().unwrap_or_default().iter().copied();
         let mut segment = |source: &str, heading: bool| {
             let bullet = if heading { "?" } else { " " };
             let look = Look {
                 bullet,
-                bullet_style: accent.clone(),
-                markdown: &theme,
-                cells,
+                bullet_style: widget.accent.clone(),
+                markdown: &widget.theme,
+                cells: widget.cells,
             };
+            let len = counts.next().unwrap_or(0);
             let local_fill = remaining.and_then(|offset| {
-                let len =
-                    citation::blocks_of(source, false, cwd.as_deref(), cells, rendering).len();
                 remaining = offset.checked_sub(len);
                 (offset < len).then_some(offset)
             });
             let markdown = if let Some(block) = local_fill {
-                message_filled(source, false, cwd.as_deref(), &look, Some(block))
+                message_filled(source, false, widget.cwd.as_deref(), &look, Some(block))
             } else if heading {
-                message(source, false, cwd.as_deref(), &look)
+                message(source, false, widget.cwd.as_deref(), &look)
             } else {
                 Padding::new(
                     EdgeInsets::only(2, 0, 1, 0),
-                    citation::cited(source, false, cwd.as_deref(), cells, theme.clone()),
+                    citation::cited(
+                        source,
+                        false,
+                        widget.cwd.as_deref(),
+                        widget.cells,
+                        widget.theme.clone(),
+                    ),
                 )
                 .into()
             };
             if heading {
-                DefaultTextStyle::new(accent.clone(), markdown).into()
+                DefaultTextStyle::new(widget.accent.clone(), markdown).into()
             } else {
                 markdown
             }
         };
         let mut column = Column::new().cross_axis_alignment(CrossAxisAlignment::Start);
-        for (at, (heading, body)) in sections.iter().enumerate() {
+        for (at, (heading, body)) in widget.sections.iter().enumerate() {
             if at > 0 {
                 column = column.child(SizedBox::new(None, Some(1), None));
             }
@@ -244,6 +344,5 @@ fn questions_view(sections: Vec<(&str, &str)>, env: &CellEnv<'_>, fill: Option<F
             }
         }
         column.into()
-    })
-    .into()
+    }
 }

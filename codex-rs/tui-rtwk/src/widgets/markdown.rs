@@ -24,32 +24,37 @@
 mod inlines;
 pub(crate) mod math;
 
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::rc::Rc;
-use std::sync::Arc;
 
 use rtwk::gestures::CopyMode;
 use rtwk::provider::Provider;
-use rtwk::{AnyWidget, Cx, Handler, State, StatefulWidget, impl_widget};
+use rtwk::style::{Theme, ThemeData};
+use rtwk::text::TextWrap;
+use rtwk::{AnyWidget, Cx, Handler, State, StatefulWidget, Str, impl_widget};
 use rtwk_rich::markdown::{
-    Block, Definitions, Fence, FenceBuilders, LinkDestinations, MarkdownLinkTap, MarkdownStream,
-    MarkdownTheme, MarkdownView, MdBlock, MdExtensions, MdInline, MdList, MdListItem, MdText,
-    MermaidLinks, MermaidOptions, TableOverflow,
+    Block, Definitions, Fence, FenceBuilders, LinkDestinations, ListIndent, ListSpacing,
+    MarkdownLinkTap, MarkdownStream, MarkdownTheme, MarkdownView, MdExtensions, MermaidLinks,
+    MermaidOptions, SoftBreaks, TableOverflow,
 };
 
 use codex_tui_core::app::facts::{Rendering, TuiSettings};
 use codex_tui_core::data::links::LinkDisplay;
 
-/// The Markdown extensions the oracle reads beyond rtwk's default: with `math` (the
-/// `tui.rendering.math` preference) TeX math in dollars (`$..$`, `$$..$$`) and in brackets
-/// (`\(..\)`, `\[..\]`), the four forms of the oracle's `markdown_render/math.rs`. A formula
-/// parses as `MdInline::Math` and the view draws it as Unicode (rtwk-math). Alerts and
-/// footnotes stay off: the oracle reads neither.
+/// The Markdown extensions the oracle reads beyond rtwk's default: `HTML_BLOCKS` always (raw
+/// HTML blocks keep their indentation verbatim), plus with `math` (the `tui.rendering.math`
+/// preference) TeX math in dollars (`$..$`, `$$..$$`), brackets (`\(..\)`, `\[..\]`), and
+/// multiline math blocks (`MATH_BLOCKS`), the forms of the oracle's `markdown_render/math.rs`.
+/// Alerts and footnotes stay off: the oracle reads neither.
 pub fn extensions(math: bool) -> MdExtensions {
     if math {
-        MdExtensions::MATH | MdExtensions::MATH_BRACKETS
+        MdExtensions::HTML_BLOCKS
+            | MdExtensions::MATH
+            | MdExtensions::MATH_BRACKETS
+            | MdExtensions::MATH_BLOCKS
     } else {
-        MdExtensions::empty()
+        MdExtensions::HTML_BLOCKS
     }
 }
 
@@ -58,10 +63,179 @@ pub fn empty_stream(math: bool) -> MarkdownStream {
     MarkdownStream::with_extensions(extensions(math))
 }
 
+/// Neutralizes multiline `$$` delimiters that `rtwk-rich`'s `MATH_BLOCKS` would otherwise leave
+/// dangling as fresh openers (oversized `$$` blocks dropped past `MAX_SOURCE`, `$$` blocks whose
+/// body embeds `$$` inside inline code, and closers of prose-prefixed `$$` openers).
+pub(crate) fn safe_math_source(source: &str, math: bool) -> Cow<'_, str> {
+    if !math || !source.contains("$$") {
+        return Cow::Borrowed(source);
+    }
+    struct OpenDollar {
+        start: usize,
+        bytes: usize,
+        backtick: Option<usize>,
+        false_close: bool,
+    }
+    fn ends_unescaped_double_dollar(s: &str) -> bool {
+        s.trim_end_matches([' ', '\t'])
+            .strip_suffix("$$")
+            .is_some_and(|before| before.bytes().rev().take_while(|&b| b == b'\\').count() % 2 == 0)
+    }
+    fn advance_backticks(s: &str, backtick: &mut Option<usize>) {
+        let bytes = s.as_bytes();
+        let mut i = 0;
+        while i < bytes.len() {
+            if bytes[i] == b'`' {
+                let start = i;
+                while i < bytes.len() && bytes[i] == b'`' {
+                    i += 1;
+                }
+                let run = i - start;
+                match *backtick {
+                    None => *backtick = Some(run),
+                    Some(open) if open == run => *backtick = None,
+                    Some(_) => {}
+                }
+            } else {
+                i += 1;
+            }
+        }
+    }
+    fn has_unpaired_trailing_double_dollar(s: &str) -> bool {
+        let trimmed = s.trim_end_matches([' ', '\t']);
+        let Some(before) = trimmed.strip_suffix("$$") else {
+            return false;
+        };
+        if before.is_empty()
+            || before.ends_with('$')
+            || before.bytes().rev().take_while(|&b| b == b'\\').count() % 2 != 0
+        {
+            return false;
+        }
+        let mut backtick = None;
+        advance_backticks(before, &mut backtick);
+        backtick.is_none() && !before.contains("$$")
+    }
+
+    let lines: Vec<&str> = source.split_inclusive('\n').collect();
+    let mut escape = vec![false; lines.len()];
+    let mut fence: Option<(u8, usize)> = None;
+    let mut open_dollar: Option<OpenDollar> = None;
+    let mut rejected_prose: Option<usize> = None;
+    let mut any = false;
+    for (i, line) in lines.iter().enumerate() {
+        let trimmed = line.trim_end_matches(['\r', '\n']);
+        let lead = trimmed.bytes().take_while(|&b| b == b' ').count();
+        let rest = &trimmed[lead..];
+        if let Some((ch, len)) = fence {
+            if lead <= 3 {
+                let run = rest.bytes().take_while(|&b| b == ch).count();
+                if run >= len && rest[run..].bytes().all(|b| b == b' ' || b == b'\t') {
+                    fence = None;
+                }
+            }
+            continue;
+        }
+        if let Some(mut open) = open_dollar.take() {
+            let standalone_close = lead <= 3
+                && rest
+                    .strip_prefix("$$")
+                    .is_some_and(|after| after.bytes().all(|b| b == b' ' || b == b'\t'));
+            if standalone_close && open.backtick.is_none() {
+                if open.bytes > rtwk_math::MAX_SOURCE || open.false_close {
+                    escape[open.start] = true;
+                    escape[i] = true;
+                    any = true;
+                }
+                continue;
+            }
+            advance_backticks(rest, &mut open.backtick);
+            if ends_unescaped_double_dollar(rest) {
+                if open.backtick.is_some() {
+                    open.false_close = true;
+                } else {
+                    if open.bytes > rtwk_math::MAX_SOURCE || open.false_close {
+                        escape[open.start] = true;
+                        any = true;
+                    }
+                    continue;
+                }
+            }
+            open.bytes += trimmed.len() + 1;
+            open_dollar = Some(open);
+            continue;
+        }
+        if lead <= 3 {
+            if let Some(ch @ (b'`' | b'~')) = rest.as_bytes().first().copied() {
+                let run = rest.bytes().take_while(|&b| b == ch).count();
+                if run >= 3 && (ch == b'~' || !rest[run..].contains('`')) {
+                    fence = Some((ch, run));
+                    rejected_prose = None;
+                    continue;
+                }
+            }
+            if let Some(after) = rest.strip_prefix("$$")
+                && !after.starts_with('$')
+                && !after.contains("$$")
+            {
+                let only_ws = after.bytes().all(|b| b == b' ' || b == b'\t');
+                if only_ws && rejected_prose.is_some_and(|bytes| bytes <= rtwk_math::MAX_SOURCE) {
+                    escape[i] = true;
+                    any = true;
+                    rejected_prose = None;
+                    continue;
+                }
+                rejected_prose = None;
+                let mut backtick = None;
+                advance_backticks(after, &mut backtick);
+                open_dollar = Some(OpenDollar {
+                    start: i,
+                    bytes: after.len() + 1,
+                    backtick,
+                    false_close: false,
+                });
+                continue;
+            }
+        }
+        if let Some(bytes) = rejected_prose {
+            let next = bytes + trimmed.len() + 1;
+            rejected_prose = (next <= rtwk_math::MAX_SOURCE).then_some(next);
+        } else if has_unpaired_trailing_double_dollar(rest) {
+            rejected_prose = Some(0);
+        }
+    }
+    if let Some(open) = open_dollar
+        && open.bytes > rtwk_math::MAX_SOURCE
+    {
+        escape[open.start] = true;
+        any = true;
+    }
+    if !any {
+        return Cow::Borrowed(source);
+    }
+    let mut out = String::with_capacity(source.len() + 8);
+    for (i, line) in lines.iter().enumerate() {
+        if escape[i] {
+            let lead = line.bytes().take_while(|&b| b == b' ').count();
+            out.push_str(&line[..lead]);
+            if let Some(rest) = line[lead..].strip_prefix("$$") {
+                out.push_str("\\$\\$");
+                out.push_str(rest);
+            } else {
+                out.push_str(&line[lead..]);
+            }
+        } else {
+            out.push_str(line);
+        }
+    }
+    Cow::Owned(out)
+}
+
 /// A stream that starts with `text`, parsed as the oracle reads Markdown (`extensions`).
 pub fn stream(text: &str, math: bool) -> MarkdownStream {
+    let text = safe_math_source(text, math);
     let mut stream = empty_stream(math);
-    stream.add(text);
+    stream.add(&text);
     stream
 }
 
@@ -93,15 +267,6 @@ pub fn mermaid_preference<S>(cx: &mut Cx<'_, S>) -> bool {
     )
 }
 
-/// Cached declining builder for `mermaid` fences when `tui.rendering.mermaid` is off: overrides
-/// rtwk-rich's built-in diagram builder so the fence stays a plain code block with no notice.
-fn plain_mermaid_fences() -> FenceBuilders {
-    thread_local! {
-        static PLAIN: FenceBuilders = FenceBuilders::new().with(&["mermaid"], |_: &Fence<'_>| None);
-    }
-    PLAIN.with(Clone::clone)
-}
-
 /// A `MarkdownView` of `source` as the oracle draws it, local file links shown as written;
 /// formulas are drawn as the preference `math` says.
 pub fn view(source: &str, math: bool) -> MarkdownView {
@@ -124,15 +289,14 @@ pub fn reader_view(source: &str, cwd: Option<&str>, math: bool) -> MarkdownView 
     let blocks = stream.blocks().to_vec();
     let definitions = stream.definitions().clone();
     MarkdownView::blocks(
-        with_heading_markers(&inlines::rewritten_reader(&blocks, &definitions, cwd)),
+        inlines::rewritten_reader(&blocks, &definitions, cwd),
         definitions,
     )
 }
 
-/// `blocks` as the view takes them: rewritten as the oracle reads them (`inlines.rs`), each
-/// heading with its marker.
+/// `blocks` as the view takes them: rewritten as the oracle reads them (`inlines.rs`).
 pub fn prepared(blocks: &[Block], definitions: &Definitions, cwd: Option<&str>) -> Vec<Block> {
-    with_heading_markers(&inlines::rewritten(blocks, definitions, cwd))
+    inlines::rewritten(blocks, definitions, cwd)
 }
 
 /// `prepared` with clickable link targets retained on previewable local file links.
@@ -141,7 +305,7 @@ pub fn prepared_interactive(
     definitions: &Definitions,
     cwd: Option<&str>,
 ) -> Vec<Block> {
-    with_heading_markers(&inlines::rewritten_interactive(blocks, definitions, cwd))
+    inlines::rewritten_interactive(blocks, definitions, cwd)
 }
 
 /// `view` in `theme`. A web link's destination is written after its label as the oracle
@@ -153,6 +317,7 @@ pub fn themed(view: MarkdownView, theme: MarkdownTheme) -> Markdown {
         content: Content::View(view),
         theme,
         reader: false,
+        list_spacing: ListSpacing::Uniform,
     }
 }
 
@@ -162,6 +327,7 @@ pub fn reader(view: MarkdownView, theme: MarkdownTheme) -> Markdown {
         content: Content::View(view),
         theme,
         reader: true,
+        list_spacing: ListSpacing::Uniform,
     }
 }
 
@@ -173,6 +339,7 @@ pub fn source(text: impl Into<String>, theme: MarkdownTheme) -> Markdown {
         content: Content::Source(text.into()),
         theme,
         reader: false,
+        list_spacing: ListSpacing::Uniform,
     }
 }
 
@@ -182,6 +349,17 @@ pub struct Markdown {
     content: Content,
     theme: MarkdownTheme,
     reader: bool,
+    list_spacing: ListSpacing,
+}
+
+impl Markdown {
+    /// Sets how list items are spaced (`ListSpacing::Compact` while streaming,
+    /// `ListSpacing::Uniform` once completed or interrupted).
+    #[must_use]
+    pub fn list_spacing(mut self, spacing: ListSpacing) -> Self {
+        self.list_spacing = spacing;
+        self
+    }
 }
 
 /// What a [`Markdown`] draws: a view parsed by the caller, or the text to parse at build.
@@ -211,13 +389,30 @@ struct ShapedBlocks {
     view: MarkdownView,
 }
 
+/// `data` with the oracle's Markdown list bullets and task-box glyphs.
+fn with_markdown_glyphs(data: &ThemeData) -> Rc<ThemeData> {
+    let mut themed = data.clone();
+    themed.glyphs = themed.glyphs.copy_with(|g| {
+        g.bullet = Str::Static("•");
+        g.task_pending = Str::Static("•");
+        g.checkbox_off = Str::Static("☐");
+        g.checkbox_on = Str::Static("☑");
+        g.checkbox_brackets = (Str::Static(""), Str::Static(""));
+    });
+    Rc::new(themed)
+}
+
 #[doc(hidden)]
 #[derive(Default)]
 pub struct MarkdownState {
     math: bool,
+    mermaid: bool,
     link_display: LinkDisplay,
     parsed: Option<TextParse>,
     shaped: Option<ShapedBlocks>,
+    plain_mermaid: Option<FenceBuilders>,
+    parent_theme: Option<Rc<ThemeData>>,
+    theme_data: Option<Rc<ThemeData>>,
 }
 
 impl MarkdownState {
@@ -248,6 +443,18 @@ impl MarkdownState {
                 }
             }
         }
+    }
+
+    fn sync_theme(&mut self, parent: Rc<ThemeData>) {
+        if self
+            .parent_theme
+            .as_ref()
+            .is_some_and(|held| Rc::ptr_eq(held, &parent) || **held == *parent)
+        {
+            return;
+        }
+        self.theme_data = Some(with_markdown_glyphs(&parent));
+        self.parent_theme = Some(parent);
     }
 
     fn shape_blocks(
@@ -297,7 +504,10 @@ impl StatefulWidget for Markdown {
     type State = MarkdownState;
 
     fn create_state(&self) -> MarkdownState {
-        MarkdownState::default()
+        MarkdownState {
+            mermaid: Rendering::default().mermaid,
+            ..MarkdownState::default()
+        }
     }
 }
 
@@ -309,7 +519,15 @@ impl State for MarkdownState {
 
     fn did_change_dependencies(&mut self, widget: &Markdown, cx: &mut Cx<'_, Self>) {
         let math = math_preference(cx);
+        let mermaid = mermaid_preference(cx);
         let link_display = crate::app::theme::Tokens::link_display(cx);
+        let theme = Theme::of(cx);
+        self.mermaid = mermaid;
+        if !mermaid && self.plain_mermaid.is_none() {
+            self.plain_mermaid =
+                Some(FenceBuilders::new().with(&["mermaid"], |_: &Fence<'_>| None));
+        }
+        self.sync_theme(theme);
         self.sync(widget, math, link_display);
     }
 
@@ -318,7 +536,7 @@ impl State for MarkdownState {
     }
 
     fn build(&self, widget: &Markdown, cx: &mut Cx<'_, Self>) -> AnyWidget {
-        let link_display = self.link_display;
+        let link_display = crate::app::theme::Tokens::link_display(cx);
         let mermaid_links = if widget.reader {
             MermaidLinks::Hidden
         } else {
@@ -330,7 +548,9 @@ impl State for MarkdownState {
         // Only a web address is a hyperlink, as the oracle's `web_destination` has it: a
         // `mailto:` link shows its destination and is no hyperlink.
         let schemes = BTreeSet::from(["http".to_string(), "https".to_string()]);
-        let (parsed, destinations) = if let Some(shaped) = &self.shaped {
+        let (parsed, destinations) = if let Some(shaped) = &self.shaped
+            && shaped.link_display == link_display
+        {
             (shaped.view.clone(), LinkDestinations::Hidden)
         } else {
             let parsed = match &widget.content {
@@ -340,78 +560,60 @@ impl State for MarkdownState {
                     None => return AnyWidget::default(),
                 },
             };
-            let destinations = if widget.reader {
-                LinkDestinations::Hidden
+            if !widget.reader
+                && let Some(blocks) = parsed.blocks.as_ref()
+            {
+                (
+                    MarkdownView::blocks(
+                        inlines::with_link_destinations(blocks, link_display),
+                        parsed.definitions.clone(),
+                    ),
+                    LinkDestinations::Hidden,
+                )
             } else {
-                match link_display {
-                    LinkDisplay::WithDestination => LinkDestinations::Suffix,
-                    LinkDisplay::LabelOnly => LinkDestinations::Auto,
-                }
-            };
-            (parsed, destinations)
+                let destinations = if widget.reader {
+                    LinkDestinations::Hidden
+                } else {
+                    match link_display {
+                        LinkDisplay::WithDestination => LinkDestinations::Suffix,
+                        LinkDisplay::LabelOnly => LinkDestinations::Auto,
+                    }
+                };
+                (parsed, destinations)
+            }
         };
         let markdown = parsed
             .theme(widget.theme.clone())
             .hyperlink_schemes(schemes)
             .link_destinations(destinations)
             .table_overflow(TableOverflow::Records)
+            .code_wrap(TextWrap::None)
+            .block_source_markers(true)
+            .list_indent(ListIndent::Columns(4))
+            .list_spacing(widget.list_spacing)
+            .soft_breaks(SoftBreaks::Line)
             .mermaid(
                 MermaidOptions::new()
                     .copy(CopyMode::Source)
                     .link_destinations(mermaid_links),
             );
-        let markdown = if mermaid_preference(cx) {
+        let markdown = if self.mermaid {
             markdown
+        } else if let Some(plain) = &self.plain_mermaid {
+            markdown.fence_builders(plain.clone())
         } else {
-            markdown.fence_builders(plain_mermaid_fences())
+            markdown
         };
-        if let Some(taps) = Provider::<LinkTaps>::maybe_of(cx, true) {
+        let child: AnyWidget = if let Some(taps) = Provider::<LinkTaps>::maybe_of(cx, true) {
             markdown.on_link_tap(taps.0.clone()).into()
         } else {
             markdown.into()
+        };
+        if let Some(theme_data) = &self.theme_data {
+            Theme::new(theme_data.clone(), child).into()
+        } else {
+            child
         }
-    }
-}
-
-/// The source marker of a heading of level 1 to 6 (markdown_render.rs
-/// `start_heading`): the hashes and a space.
-const MARKERS: [&str; 6] = ["# ", "## ", "### ", "#### ", "##### ", "###### "];
-
-/// `blocks` with the marker (`#` to `######`, and a space) at the start of
-/// every heading, in lists and quotes too.
-fn with_heading_markers(blocks: &[Block]) -> Vec<Block> {
-    blocks.iter().map(marked).collect()
-}
-
-fn marked(block: &Block) -> Block {
-    match &**block {
-        MdBlock::Heading { level, children } => {
-            let marker = MARKERS[usize::from(*level).clamp(1, MARKERS.len()) - 1];
-            let mut content = Vec::with_capacity(children.len() + 1);
-            content.push(MdInline::Text(MdText::new(marker)));
-            content.extend(children.iter().cloned());
-            Arc::new(MdBlock::Heading {
-                level: *level,
-                children: content,
-            })
-        }
-        MdBlock::BlockQuote(children) => {
-            Arc::new(MdBlock::BlockQuote(with_heading_markers(children)))
-        }
-        MdBlock::List(list) => Arc::new(MdBlock::List(MdList {
-            items: list
-                .items
-                .iter()
-                .map(|item| {
-                    Arc::new(MdListItem {
-                        children: with_heading_markers(&item.children),
-                        checked: item.checked,
-                    })
-                })
-                .collect(),
-            ..list.clone()
-        })),
-        _ => Arc::clone(block),
     }
 }
 
@@ -434,7 +636,7 @@ mod tests {
     }
 
     fn rows(text: &str) -> Vec<String> {
-        rows_of(view(text, true))
+        rows_of(source(text, MarkdownTheme::default()))
     }
 
     /// `text` as a `source` widget draws it under the user's `tui.rendering.math`.

@@ -254,8 +254,8 @@ impl Walk {
                         let start = self.nodes.len();
                         match piece {
                             math::Piece::Text(text) => self.inline_leaf(built(text)?),
-                            math::Piece::Display(source) => {
-                                let text = math::display(source, self.room());
+                            math::Piece::Display(source, delimiters) => {
+                                let text = math::display(source, *delimiters, self.room());
                                 self.leaf(text, Line::default());
                             }
                         }
@@ -267,19 +267,23 @@ impl Walk {
                 None => self.inline_leaf(built(inlines)?),
             },
             MdBlock::Heading { level, children } => {
-                // the marker is drawn text already, or is put before the text here
+                // `block_source_markers(true)` draws `# ` as a painted gutter (excluded from
+                // selection); keep the `# ` in `line.prefix` for Markdown copy and only include
+                // it in `text` for unmounted `text_nodes` callers.
                 let marker = format!("{} ", &MARKS[..usize::from(*level).clamp(1, MARKS.len())]);
                 let mut heading = Built::default();
                 if !self.marked {
                     heading.add(&marker, &[]);
+                    heading.line.heading = marker.len();
                 }
                 push(children, &mut Vec::new(), &mut heading)?;
-                heading.line.heading = if heading.text.starts_with(&marker) {
-                    marker.len()
-                } else {
-                    0
-                };
                 self.inline_leaf(heading);
+                if self.marked
+                    && let Some(node) = self.nodes.last_mut()
+                {
+                    node.copy.prefix.push_str(&marker);
+                    node.copy.item_prefix.push_str(&marker);
+                }
             }
             MdBlock::CodeBlock(code) => {
                 let text = code.code.trim_end_matches('\n').to_owned();
@@ -292,6 +296,10 @@ impl Walk {
                         top: self.frames.is_empty().then_some(self.top),
                     });
                 }
+                self.leaf(text, Line::code());
+            }
+            MdBlock::Html(html) => {
+                let text = html.html.trim_end_matches('\n').to_owned();
                 self.leaf(text, Line::code());
             }
             MdBlock::BlockQuote(children) => {
@@ -461,7 +469,7 @@ fn push(inlines: &[MdInline], stack: &mut Vec<Inline>, out: &mut Built) -> Optio
             // a formula is the text the view draws for it (`widgets::markdown::math`), plain: the
             // oracle copies a formula as it draws it
             MdInline::Math { source, delimiters } => {
-                out.add(&math::inline(source, delimiters.is_display()), stack);
+                out.add(&math::inline(source, *delimiters), stack);
             }
             // footnote references belong to an extension the app does not turn on
             _ => return None,
