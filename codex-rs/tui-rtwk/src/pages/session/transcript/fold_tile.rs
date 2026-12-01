@@ -11,6 +11,7 @@
 //! focus is the node's: the header style listens to it, no flag is kept.
 
 use std::rc::Rc;
+use std::time::Duration;
 
 use rtwk::focus::FocusNode;
 use rtwk::foundation::{Listenable, ListenableBuilder, Listening};
@@ -22,7 +23,7 @@ use rtwk::provider::{read, select};
 use rtwk::style::{Attrs, Theme};
 use rtwk::text::{Text, TextOverflow};
 use rtwk::{
-    AnyWidget, Cx, Handler, LayoutBuilder, Rebuild, State, StatefulWidget, StatelessWidget, Str, impl_widget,
+    AnyWidget, Cx, Handler, Rebuild, State, StatefulWidget, StatelessWidget, Str, impl_widget,
 };
 
 use codex_tui_core::screens::ScreenStates;
@@ -30,7 +31,7 @@ use codex_tui_core::threads::{ItemKey, ThreadModel};
 
 use super::activity::{ActivityController, walk_keys};
 use super::calls;
-use super::modes::{OpenSet, Opened, TranscriptModes, toggle};
+use super::modes::{OpenSet, Opened, TranscriptModes};
 use super::plan::{FoldKind, Row};
 use super::rows::RowView;
 use crate::app::theme::Tokens;
@@ -97,7 +98,19 @@ impl State for FoldState {
     type Msg = ();
 
     fn init_state(&mut self, w: &FoldTile, cx: &mut Cx<'_, Self>) {
-        self.activity = read::<TranscriptModes, _>(cx).activity.clone();
+        let modes = read::<TranscriptModes, _>(cx);
+        self.activity = modes.activity.clone();
+        // When `collapse_turn_details` folds previously uncollapsed cells into this tile,
+        // `ListView` may still hold those cell elements in its `kept` cache with their `FocusNode`s
+        // attached to `activity.group`. Detach any hidden member cells so F4 focuses this fold
+        // instead of an offscreen ghost cell.
+        for row in w.rows.iter() {
+            for at in row.items() {
+                if let Some(node) = modes.take_cell_node(&at.key) {
+                    self.activity.detach(&node);
+                }
+            }
+        }
         self.listening = Some(Listening::new(cx, w.open.clone(), ()));
         self.wanting = Some(Listening::new(cx, self.activity.wanted_changes(), ()));
         // a step that landed here before the tile was built tells it: the focus comes in `update`
@@ -152,27 +165,54 @@ impl State for FoldState {
                     },
                 )
                 .into(),
-            // an open run lists what its calls are called, one line each
+            // an open run lists what its calls are called, one line each — unless Find is
+            // temporarily revealing one matched member inside the run.
             FoldKind::Calls => {
                 let rows = w.rows.clone();
                 let calls = select::<ThreadModel, Vec<String>, _>(cx, move |t| {
                     calls::labels(t.transcript(), &rows, cells)
                 });
-                calls
-                    .iter()
-                    .fold(
-                        Column::new()
-                            .main_axis_size(MainAxisSize::Min)
-                            .cross_axis_alignment(CrossAxisAlignment::Stretch),
-                        |column, call| {
-                            column.child(
-                                Text::new(call.replace(char::is_control, " "))
-                                    .max_lines(Some(1))
-                                    .overflow(TextOverflow::Ellipsis),
-                            )
-                        },
-                    )
-                    .into()
+                let modes = read::<TranscriptModes, _>(cx);
+                let find_member = modes.find_member.clone();
+                let head = w.head.clone();
+                let hidden = w.rows.clone();
+                let open = w.open.clone();
+                let room = w.room;
+                ListenableBuilder::new(find_member.clone(), move |_, _| {
+                    if let Some(member_key) = find_member.with(|m| m.get(&head).cloned())
+                        && let Some(member_row) = hidden
+                            .iter()
+                            .find(|r| r.items().first().is_some_and(|a| a.key == member_key))
+                    {
+                        let mut member = member_row.clone();
+                        if let Row::Cell { first, .. } = &mut member {
+                            *first = true;
+                        }
+                        return RowView {
+                            row: member,
+                            open: open.clone(),
+                            detailed: false,
+                            room,
+                        }
+                        .into();
+                    }
+                    calls
+                        .iter()
+                        .fold(
+                            Column::new()
+                                .main_axis_size(MainAxisSize::Min)
+                                .cross_axis_alignment(CrossAxisAlignment::Stretch),
+                            |column, call| {
+                                column.child(
+                                    Text::new(call.replace(char::is_control, " "))
+                                        .max_lines(Some(1))
+                                        .overflow(TextOverflow::Ellipsis),
+                                )
+                            },
+                        )
+                        .into()
+                })
+                .into()
             }
         };
         // a run whose last call is a search shows the search's mark while it is closed
@@ -186,10 +226,11 @@ impl State for FoldState {
                         .is_some_and(|call| call.starts_with(fold_strings.search_prefix))
                 }
             });
-        let (open, what) = (w.open.clone(), w.opened());
+        let modes = read::<TranscriptModes, _>(cx).as_ref().clone();
+        let what = w.opened();
         let changed: Handler<bool> = cx.callback(move |_, on: bool| {
-            if open.value().contains(&what) != on {
-                toggle(&open, what.clone());
+            if modes.open.value().contains(&what) != on {
+                modes.set_manual(what.clone(), on);
             }
         });
         // in focus the header, arrow and words, is the accent in bold (oracle `render_disclosure`)
@@ -198,40 +239,42 @@ impl State for FoldState {
             Tokens::of(cx).accent().attrs(Attrs::BOLD),
         );
         let (controller, room, kind) = (self.controller.clone(), w.room, w.kind);
-        let tile = ListenableBuilder::new(Rc::new(node.clone()), move |_, _| {
+        let width_modes = read::<TranscriptModes, _>(cx).as_ref().clone();
+        let tile_listen = Rc::new(<dyn Listenable>::merge([
+            Some(Rc::new(node.clone()) as Rc<dyn Listenable>),
+            Some(w.open.clone() as Rc<dyn Listenable>),
+            Some(width_modes.resized.clone() as Rc<dyn Listenable>),
+        ]));
+        let tile = ListenableBuilder::new(tile_listen, move |_, _| {
             let (title, body) = (title.clone(), body.clone());
             let (controller, node, accent) = (controller.clone(), node.clone(), accent.clone());
             let changed = changed.clone();
-            let draw = move |width: i32| -> AnyWidget {
-                // the calls' control stands a quarter of the width in, at most four columns; an
-                // open run's lines are six columns in, a prompt's fold is under a blank row
-                let (left, top) = match kind {
-                    FoldKind::Calls => ((width / 4).min(4), 0),
-                    FoldKind::Details => (0, 1),
-                };
-                // the header is one row, cut at the edge
-                let header = Text::new(title.clone())
-                    .max_lines(Some(1))
-                    .overflow(TextOverflow::Clip);
-                let tile = ExpansionTile::new(header, body.clone())
-                    .controller(controller.clone())
-                    .focus_node(node.clone())
-                    .indent(match kind {
-                        FoldKind::Calls => CALL_INDENT - left,
-                        FoldKind::Details => 2,
-                    })
-                    .on_expansion_changed(changed.clone());
-                let tile: AnyWidget = if node.has_primary_focus() {
-                    tile.header_style(accent.clone()).into()
-                } else {
-                    tile.into()
-                };
-                Padding::new(EdgeInsets::only(left, top, 0, 0), tile).into()
+            let width = room.map_or_else(|| width_modes.width.get(), |r| r.width);
+            // the calls' control stands a quarter of the width in, at most four columns; an
+            // open run's lines are six columns in, a prompt's fold is under a blank row
+            let (left, top) = match kind {
+                FoldKind::Calls => ((width / 4).min(4), 0),
+                FoldKind::Details => (0, 1),
             };
-            match room {
-                Some(room) => draw(room.width),
-                None => LayoutBuilder::new(move |_, bounds| draw(bounds.max_width)).into(),
-            }
+            // the header is one row, cut at the edge
+            let header = Text::new(title)
+                .max_lines(Some(1))
+                .overflow(TextOverflow::Clip);
+            let tile = ExpansionTile::new(header, body)
+                .controller(controller)
+                .focus_node(node.clone())
+                .duration(Duration::ZERO)
+                .indent(match kind {
+                    FoldKind::Calls => CALL_INDENT - left,
+                    FoldKind::Details => 2,
+                })
+                .on_expansion_changed(changed);
+            let tile: AnyWidget = if node.has_primary_focus() {
+                tile.header_style(accent).into()
+            } else {
+                tile.into()
+            };
+            Padding::new(EdgeInsets::only(left, top, 0, 0), tile).into()
         });
         let tile: AnyWidget = if search {
             SearchMark { child: tile.into() }.into()
@@ -282,6 +325,8 @@ impl PartialEq for DisclosureTile {
 pub struct DisclosureState {
     node: FocusNode,
     activity: ActivityController,
+    modes: Option<TranscriptModes>,
+    key: Option<ItemKey>,
     /// The focus a step gives this tile.
     wanting: Option<Listening>,
 }
@@ -293,6 +338,8 @@ impl StatefulWidget for DisclosureTile {
         DisclosureState {
             node: FocusNode::new(),
             activity: ActivityController::default(),
+            modes: None,
+            key: None,
             wanting: None,
         }
     }
@@ -305,7 +352,11 @@ impl State for DisclosureState {
     type Msg = ();
 
     fn init_state(&mut self, w: &DisclosureTile, cx: &mut Cx<'_, Self>) {
-        self.activity = read::<TranscriptModes, _>(cx).activity.clone();
+        let modes = read::<TranscriptModes, _>(cx).as_ref().clone();
+        self.activity = modes.activity.clone();
+        modes.register_cell_node(w.key.clone(), self.node.clone());
+        self.modes = Some(modes);
+        self.key = Some(w.key.clone());
         self.wanting = Some(Listening::new(cx, self.activity.wanted_changes(), ()));
         // a step that landed here before the cell was built tells it: the focus comes in `update`
         self.activity
@@ -315,6 +366,9 @@ impl State for DisclosureState {
     fn dispose(&mut self) {
         if let Some(wanting) = self.wanting.take() {
             wanting.cancel();
+        }
+        if let (Some(modes), Some(key)) = (&self.modes, &self.key) {
+            modes.unregister_cell_node(key, &self.node);
         }
         self.activity.detach(&self.node);
         self.node.dispose();
@@ -335,9 +389,10 @@ impl State for DisclosureState {
             Some(w.open.clone() as Rc<dyn Listenable>),
             Some(Rc::new(self.node.clone()) as Rc<dyn Listenable>),
         ]);
-        let (set, what) = (w.open.clone(), Opened::Cell(w.key.clone()));
+        let modes = read::<TranscriptModes, _>(cx).as_ref().clone();
+        let what = Opened::Cell(w.key.clone());
         let tap: Handler<()> = cx.callback_with(move |_, (), _| {
-            toggle(&set, what.clone());
+            modes.toggle_manual(what.clone());
             Rebuild::No
         });
         let (w, node) = (w.clone(), self.node.clone());

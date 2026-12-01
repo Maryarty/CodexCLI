@@ -3,13 +3,14 @@
 //! `calls.rs`; the cell itself is `cells/`. A row selects its own items from the thread, so a
 //! streamed delta rebuilds the row it changes and nothing else.
 
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use rtwk::foundation::{Listenable, ListenableBuilder};
 use rtwk::gestures::ExcludeSelection;
 use rtwk::layout::{Column, CrossAxisAlignment, MainAxisSize};
 use rtwk::provider::{Provider, read, select, watch};
-use rtwk::style::{Attrs, Style};
+use rtwk::style::{Attrs, Glyphs, Style};
 use rtwk::{AnyWidget, Cx, StatelessWidget, impl_widget};
 
 use codex_tui_core::features::resumed_with_daybreak;
@@ -17,11 +18,15 @@ use codex_tui_core::screens::ScreenStates;
 use codex_tui_core::screens::backtrack::nth_user;
 use codex_tui_core::screens::cells::RuntimeMetrics;
 use codex_tui_core::screens::chat::SessionHeader;
-use codex_tui_core::threads::{Item, ItemGroup, ItemKey, ThreadModel, TurnTiming};
+use codex_tui_core::threads::{
+    Item, ItemGroup, ItemKey, ThreadModel, ToolStatus, TurnState, TurnTiming,
+};
 
+use super::calls;
+use super::find::{self, Disclosure};
 use super::fold_tile::{self, DisclosureTile, FoldTile};
 use super::modes::{OpenSet, Opened, TranscriptModes};
-use super::plan::{At, Plan, Row};
+use super::plan::{At, FoldKind, Plan, Row};
 use crate::app::theme::Tokens;
 use crate::pages::session::cells::separator::Viewer;
 use crate::pages::session::cells::strings::Strings;
@@ -110,11 +115,17 @@ impl RowView {
                         Some((_, Item::User(_)))
                     )
                 });
-                let target: Rc<dyn Listenable> = read::<TranscriptModes, _>(cx).copy.target.clone();
+                let modes = read::<TranscriptModes, _>(cx);
+                let target: Rc<dyn Listenable> = modes.copy.target.clone();
+                let retained: Rc<dyn Listenable> = modes.retained.clone();
                 let browsing = Provider::<Modes>::maybe_of(cx, false)
                     .filter(|_| prompt)
                     .map(|modes| modes.listenable() as Rc<dyn Listenable>);
-                let hear = Rc::new(<dyn Listenable>::merge([Some(target), browsing]));
+                let hear = Rc::new(<dyn Listenable>::merge([
+                    Some(target),
+                    Some(retained),
+                    browsing,
+                ]));
                 ListenableBuilder::new(hear, move |cx, _| row.cell(cx, &at, end, joins, first))
                     .into()
             }
@@ -206,14 +217,26 @@ impl RowView {
                 (s.chat.raw_output, s.cells.show_raw_reasoning, Viewer::of(s))
             });
         let thread = read::<ThreadModel, _>(cx);
-        let copy = read::<TranscriptModes, _>(cx).copy.clone();
+        let modes = read::<TranscriptModes, _>(cx);
+        let copy = modes.copy.clone();
+        let retained_map = modes.retained.value();
         let marked = Provider::<Modes>::maybe_of(cx, false).and_then(|modes| modes.selected());
         let tr = thread.transcript();
-        let items: Vec<(&ItemKey, &Item)> = at
+        let mut is_retained = false;
+        let owned_items: Vec<(ItemKey, Item)> = at
             .iter()
-            .filter_map(|a| tr.get(a.index).filter(|(k, _)| **k == a.key))
+            .filter_map(|a| {
+                if let Some(item) = retained_map.get(&a.key) {
+                    is_retained = true;
+                    Some((a.key.clone(), item.clone()))
+                } else {
+                    tr.get(a.index)
+                        .filter(|(k, _)| **k == a.key)
+                        .map(|(k, item)| (k.clone(), item.clone()))
+                }
+            })
             .collect();
-        let Some((key, first)) = items.first() else {
+        let Some((key, first)) = owned_items.first() else {
             return AnyWidget::default();
         };
         let tokens = Tokens::of(cx);
@@ -237,13 +260,7 @@ impl RowView {
         };
         // In the detailed transcript, reasoning entries can sit between adjacent computer calls of
         // the same turn; the call after them still joins the computer activity without a blank row.
-        let joins_computer = first.group() == Some(ItemGroup::Computer)
-            && (0..at[0].index)
-                .rev()
-                .map_while(|above| tr.get(above))
-                .take_while(|(above, _)| above.turn == key.turn)
-                .find(|(_, item)| !matches!(item, Item::Reasoning { .. }))
-                .is_some_and(|(_, item)| item.group() == Some(ItemGroup::Computer));
+        let joins_computer = cell_joins_computer(&thread, at, first);
         let place = Place {
             inline_room: self.room,
             separator: !top && !joins_computer,
@@ -251,11 +268,11 @@ impl RowView {
             // the prompt a browsing sheet marks: the nth the reader chose
             highlighted: marked
                 .and_then(|nth| nth_user(tr, nth))
-                .is_some_and(|(marked, _)| marked == *key),
-            streaming,
-            streamed_shell_output_lines: lines,
+                .is_some_and(|(marked, _)| *marked == *key),
+            streaming: if is_retained { false } else { streaming },
+            streamed_shell_output_lines: if is_retained { None } else { lines },
             fill: copy.fill_of(key, tr.item_revision(key)),
-            rest: items
+            rest: owned_items
                 .iter()
                 .skip(1)
                 .filter_map(|(_, item)| match item {
@@ -279,7 +296,7 @@ impl RowView {
         } else {
             drawn
         };
-        let cell = self.disclosing(cx, (*key).clone(), drawn);
+        let cell = self.disclosing(cx, key.clone(), drawn);
         let facts = viewer.facts(metrics.as_ref());
         // Keep `cell` as child 0 of the same Column whether or not the turn's completion separator
         // has arrived yet, so `DisclosureTile` stays mounted and retains F4 focus across turn end.
@@ -287,6 +304,7 @@ impl RowView {
             .main_axis_size(MainAxisSize::Min)
             .cross_axis_alignment(CrossAxisAlignment::Stretch)
             .child(cell);
+        let timing = if is_retained { None } else { timing };
         if let Some(done) = timing.and_then(|timing| {
             separator::completion(timing, facts, cells, self.room.map(|room| room.width))
         }) {
@@ -309,6 +327,12 @@ impl RowView {
     }
 }
 
+/// Monotonic generation bumped by [`Selectable`](super::selection::Selectable) whenever
+/// disclosures, folded-run member reveals, or retained snapshots change, so `Rows` rebuilds its
+/// `ListView::region_text` and drops stale cached item lengths.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TextGeneration(pub u64);
+
 /// What the list's text reads, as it is now: the thread and the tables and clock that go with it.
 /// Read in the list's build ([`Seen::of`] depends on the thread).
 #[derive(Clone)]
@@ -316,17 +340,22 @@ pub struct Seen {
     pub thread: Rc<ThreadModel>,
     pub cells: &'static Strings,
     pub chat: &'static Chat,
+    pub fold: &'static super::strings::Strings,
     pub clock: Viewer,
+    pub modes: TranscriptModes,
 }
 
 impl Seen {
     /// Depends on the thread (a delta tells the state) and the language, reads the clock.
     pub fn of<S>(cx: &mut Cx<'_, S>) -> Seen {
+        let _ = Provider::<TextGeneration>::maybe_of(cx, true);
         Seen {
             thread: watch::<ThreadModel, _>(cx),
             cells: cells::strings::of(cx),
             chat: chat_strings::of(cx),
+            fold: super::strings::of(cx),
             clock: Viewer::of(&read::<ScreenStates, _>(cx)),
+            modes: read::<TranscriptModes, _>(cx).as_ref().clone(),
         }
     }
 }
@@ -342,14 +371,22 @@ pub fn region_text(
     detailed: bool,
 ) -> impl Fn(usize, i32, &mut String) + 'static {
     let (plan, open) = (plan.clone(), open.clone());
-    move |i, _, out| {
+    move |i, width, out| {
+        let width = if width > 0 {
+            width
+        } else {
+            seen.modes.width.get()
+        };
         let Some(row) = plan.rows.get(i) else { return };
         let with = Reading {
             cells: seen.cells,
             chat: seen.chat,
+            fold: seen.fold,
             detailed,
             clock: seen.clock,
             open: &open,
+            modes: &seen.modes,
+            width,
         };
         out.push_str(&text_of(&seen.thread, row, &with));
     }
@@ -359,9 +396,74 @@ pub fn region_text(
 pub struct Reading<'a> {
     pub cells: &'static Strings,
     pub chat: &'static Chat,
+    pub fold: &'static super::strings::Strings,
     pub detailed: bool,
     pub clock: Viewer,
     pub open: &'a OpenSet,
+    pub modes: &'a TranscriptModes,
+    pub width: i32,
+}
+
+fn cell_joins_computer(t: &ThreadModel, at: &[At], first: &Item) -> bool {
+    let tr = t.transcript();
+    first.group() == Some(ItemGroup::Computer)
+        && (0..at[0].index)
+            .rev()
+            .map_while(|above| tr.get(above))
+            .take_while(|(above, _)| above.turn == at[0].key.turn)
+            .find(|(_, item)| !matches!(item, Item::Reasoning { .. }))
+            .is_some_and(|(_, item)| item.group() == Some(ItemGroup::Computer))
+}
+
+fn row_has_separator_above(t: &ThreadModel, row: &Row) -> bool {
+    match row {
+        Row::Header => false,
+        Row::Cell { at, first, .. } => {
+            if *first {
+                return false;
+            }
+            let Some(a) = at.first() else {
+                return false;
+            };
+            let Some((_, item)) = t.transcript().get(a.index).filter(|(k, _)| **k == a.key) else {
+                return false;
+            };
+            !cell_joins_computer(t, at, item)
+        }
+        Row::Fold {
+            kind: FoldKind::Details,
+            ..
+        } => true,
+        Row::Fold {
+            kind: FoldKind::Calls,
+            ..
+        } => false,
+    }
+}
+
+fn fold_header_text(
+    t: &ThreadModel,
+    kind: FoldKind,
+    head: &ItemKey,
+    end: Option<usize>,
+    hidden: &[Row],
+    with: &Reading<'_>,
+    open: bool,
+) -> String {
+    let glyphs = Glyphs::default();
+    let mark = if open {
+        glyphs.expanded.as_ref()
+    } else if kind == FoldKind::Calls
+        && calls::labels(t.transcript(), hidden, with.cells)
+            .last()
+            .is_some_and(|call| call.starts_with(with.fold.search_prefix))
+    {
+        with.fold.fold_search
+    } else {
+        glyphs.collapsed.as_ref()
+    };
+    let label = fold_tile::label_of(t, kind, head, end, hidden, with.cells, with.clock);
+    format!("{mark} \n{label}")
 }
 
 /// The plain text of `row` as the SelectionArea and Find see it: what the cells' own `texts` say
@@ -371,49 +473,567 @@ pub struct Reading<'a> {
 pub fn text_of(t: &ThreadModel, row: &Row, with: &Reading<'_>) -> String {
     match row {
         Row::Header => String::new(),
-        Row::Cell { at, .. } => cell_text(t, at, with),
+        Row::Cell { at, .. } => cell_text(t, at, with, None),
         Row::Fold {
             kind,
             head,
             hidden,
             end,
         } => {
-            let label = fold_tile::label_of(t, *kind, head, *end, hidden, with.cells, with.clock);
             let open = with
                 .open
                 .with(|set| set.contains(&Opened::Fold(head.clone())));
-            let inside = hidden.iter().map(|row| text_of(t, row, with));
-            std::iter::once(label)
-                .chain(inside.filter(|_| open))
-                .collect::<Vec<_>>()
-                .join("\n")
+            let header = fold_header_text(t, *kind, head, *end, hidden, with, open);
+            if !open {
+                return header;
+            }
+            match kind {
+                FoldKind::Calls => {
+                    if let Some(member_key) =
+                        with.modes.find_member.with(|m| m.get(head).cloned())
+                        && let Some(member_row) = hidden
+                            .iter()
+                            .find(|r| r.items().first().is_some_and(|a| a.key == member_key))
+                    {
+                        let body = text_of(t, member_row, with);
+                        if body.is_empty() {
+                            header
+                        } else {
+                            format!("{header}\n{body}")
+                        }
+                    } else {
+                        let calls = calls::labels(t.transcript(), hidden, with.cells);
+                        std::iter::once(header)
+                            .chain(calls.into_iter().map(|c| c.replace(char::is_control, " ")))
+                            .collect::<Vec<_>>()
+                            .join("\n")
+                    }
+                }
+                FoldKind::Details => {
+                    let mut out = header;
+                    for child in hidden {
+                        let body = text_of(t, child, with);
+                        if body.is_empty() {
+                            continue;
+                        }
+                        out.push_str(if row_has_separator_above(t, child) {
+                            "\n\n"
+                        } else {
+                            "\n"
+                        });
+                        out.push_str(&body);
+                    }
+                    out
+                }
+            }
         }
     }
 }
 
-fn cell_text(t: &ThreadModel, at: &[At], with: &Reading<'_>) -> String {
+/// Scans every row of `plan` for `query`, including hidden cell details and folded rows, returning
+/// each match with its exact byte range in the revealed row text and the temporary disclosure
+/// needed to show it.
+pub fn scan_plan(
+    t: &ThreadModel,
+    plan: &Plan,
+    with: &Reading<'_>,
+    query: &str,
+) -> Vec<find::Match> {
+    let mut out = Vec::new();
+    if query.is_empty() {
+        return out;
+    }
+    for (row_idx, row) in plan.rows.iter().enumerate() {
+        match row {
+            Row::Header => {}
+            Row::Cell { at, .. } => {
+                let Some(key) = at.first().map(|a| a.key.clone()) else {
+                    continue;
+                };
+                let (ranges, need_open) = scan_cell(t, at, &key, with, query);
+                let disclosure = if need_open {
+                    Disclosure {
+                        open: vec![Opened::Cell(key)],
+                        member: None,
+                    }
+                } else {
+                    Disclosure::default()
+                };
+                for range in ranges {
+                    out.push(find::Match {
+                        row: row_idx,
+                        range,
+                        disclosure: disclosure.clone(),
+                    });
+                }
+            }
+            Row::Fold {
+                kind: FoldKind::Details,
+                head,
+                hidden,
+                end,
+            } => {
+                let fold_open = Opened::Fold(head.clone());
+                let fold_manual = with.modes.is_manual(&fold_open);
+                let header = fold_header_text(t, FoldKind::Details, head, *end, hidden, with, true);
+                let mut child_matches = Vec::new();
+                // Precompute compact texts of children so we know exact offsets of earlier siblings.
+                let mut child_base: Vec<String> = hidden
+                    .iter()
+                    .map(|child| match child {
+                        Row::Cell { at, .. } => {
+                            let expanded = at
+                                .first()
+                                .is_some_and(|a| with.modes.is_manual(&Opened::Cell(a.key.clone())));
+                            cell_text(t, at, with, Some(expanded))
+                        }
+                        _ => text_of(t, child, with),
+                    })
+                    .collect();
+                for (child_idx, child) in hidden.iter().enumerate() {
+                    let (ranges, need_cell) = match child {
+                        Row::Cell { at, .. } => {
+                            let Some(key) = at.first().map(|a| a.key.clone()) else {
+                                continue;
+                            };
+                            let (ranges, need_open) = scan_cell(t, at, &key, with, query);
+                            (ranges, need_open.then_some(key))
+                        }
+                        _ => (find::scan_ranges(&child_base[child_idx], query), None),
+                    };
+                    if ranges.is_empty() {
+                        continue;
+                    }
+                    // Compute byte offset of `child_idx` inside the revealed FoldKind::Details text.
+                    let mut prefix_len = header.len();
+                    for (j, prev) in hidden.iter().enumerate().take(child_idx) {
+                        if child_base[j].is_empty() {
+                            continue;
+                        }
+                        prefix_len += if row_has_separator_above(t, prev) {
+                            2
+                        } else {
+                            1
+                        };
+                        prefix_len += child_base[j].len();
+                    }
+                    prefix_len += if row_has_separator_above(t, child) {
+                        2
+                    } else {
+                        1
+                    };
+                    let mut open = Vec::new();
+                    if !fold_manual {
+                        open.push(fold_open.clone());
+                    }
+                    if let Some(cell_key) = need_cell {
+                        open.push(Opened::Cell(cell_key));
+                        // Refresh base for completeness if needed (only affects later siblings
+                        // when that same cell is closed again, so leave `child_base` compact).
+                    }
+                    let disclosure = Disclosure { open, member: None };
+                    for range in ranges {
+                        child_matches.push(find::Match {
+                            row: row_idx,
+                            range: (prefix_len + range.start)..(prefix_len + range.end),
+                            disclosure: disclosure.clone(),
+                        });
+                    }
+                }
+                let _ = &mut child_base;
+                if child_matches.is_empty() {
+                    let collapsed = fold_header_text(
+                        t,
+                        FoldKind::Details,
+                        head,
+                        *end,
+                        hidden,
+                        with,
+                        fold_manual,
+                    );
+                    for range in find::scan_ranges(&collapsed, query) {
+                        out.push(find::Match {
+                            row: row_idx,
+                            range,
+                            disclosure: Disclosure::default(),
+                        });
+                    }
+                } else {
+                    out.extend(child_matches);
+                }
+            }
+            Row::Fold {
+                kind: FoldKind::Calls,
+                head,
+                hidden,
+                end,
+            } => {
+                let fold_open = Opened::Fold(head.clone());
+                let fold_manual = with.modes.is_manual(&fold_open);
+                let header = fold_header_text(t, FoldKind::Calls, head, *end, hidden, with, true);
+                let prefix_len = header.len() + 1;
+                let mut member_matches = Vec::new();
+                for member in hidden {
+                    let Row::Cell { at, .. } = member else {
+                        continue;
+                    };
+                    let Some(member_key) = at.first().map(|a| a.key.clone()) else {
+                        continue;
+                    };
+                    let (ranges, need_cell) = scan_cell(t, at, &member_key, with, query);
+                    if ranges.is_empty() {
+                        continue;
+                    }
+                    let mut open = Vec::new();
+                    if !fold_manual {
+                        open.push(fold_open.clone());
+                    }
+                    if need_cell {
+                        open.push(Opened::Cell(member_key.clone()));
+                    }
+                    let disclosure = Disclosure {
+                        open,
+                        member: Some((head.clone(), member_key)),
+                    };
+                    for range in ranges {
+                        member_matches.push(find::Match {
+                            row: row_idx,
+                            range: (prefix_len + range.start)..(prefix_len + range.end),
+                            disclosure: disclosure.clone(),
+                        });
+                    }
+                }
+                if member_matches.is_empty() {
+                    let collapsed =
+                        fold_header_text(t, FoldKind::Calls, head, *end, hidden, with, fold_manual);
+                    for range in find::scan_ranges(&collapsed, query) {
+                        out.push(find::Match {
+                            row: row_idx,
+                            range,
+                            disclosure: Disclosure::default(),
+                        });
+                    }
+                } else {
+                    out.extend(member_matches);
+                }
+            }
+        }
+    }
+    out
+}
+
+fn scan_cell(
+    t: &ThreadModel,
+    at: &[At],
+    key: &ItemKey,
+    with: &Reading<'_>,
+    query: &str,
+) -> (Vec<std::ops::Range<usize>>, bool) {
+    let already_expanded = with.detailed || with.modes.is_manual(&Opened::Cell(key.clone()));
+    if already_expanded {
+        let text = cell_text(t, at, with, Some(true));
+        return (find::scan_ranges(&text, query), false);
+    }
+    let compact = cell_text(t, at, with, Some(false));
+    let c_hits = find::scan_ranges(&compact, query);
+    let expanded = cell_text(t, at, with, Some(true));
+    let e_hits = find::scan_ranges(&expanded, query);
+    if !c_hits.is_empty() && e_hits.len() <= c_hits.len() {
+        (c_hits, false)
+    } else if !e_hits.is_empty() {
+        (e_hits, true)
+    } else {
+        (Vec::new(), false)
+    }
+}
+
+/// Snapshots any live/in-progress items in `row` (streaming agent/plan or running tool call) so
+/// Find or Select can retain the revision that was matched/selected while the thread updates.
+pub fn row_mutable_items(
+    t: &ThreadModel,
+    row: &Row,
+    disclosure: &Disclosure,
+) -> HashMap<ItemKey, Item> {
+    let mut retained = HashMap::new();
     let tr = t.transcript();
-    let items: Vec<(&ItemKey, &Item)> = at
+    let mut collect_at = |at: &[At]| {
+        let mut any_live = false;
+        let items: Vec<(ItemKey, Item)> = at
+            .iter()
+            .filter_map(|a| {
+                let (k, item) = tr.get(a.index).filter(|(k, _)| **k == a.key)?;
+                if is_mutable_item(t, tr, k, item) {
+                    any_live = true;
+                }
+                Some((k.clone(), item.clone()))
+            })
+            .collect();
+        if any_live {
+            for (k, item) in items {
+                retained.insert(k, item);
+            }
+        }
+    };
+    match row {
+        Row::Header => {}
+        Row::Cell { at, .. } => collect_at(at),
+        Row::Fold {
+            kind: FoldKind::Calls,
+            head,
+            hidden,
+            ..
+        } => {
+            if let Some((h, member_key)) = &disclosure.member
+                && h == head
+                && let Some(Row::Cell { at, .. }) = hidden
+                    .iter()
+                    .find(|r| r.items().first().is_some_and(|a| a.key == *member_key))
+            {
+                collect_at(at);
+            }
+        }
+        Row::Fold {
+            kind: FoldKind::Details,
+            hidden,
+            ..
+        } => {
+            for child in hidden {
+                if let Row::Cell { at, .. } = child {
+                    collect_at(at);
+                }
+            }
+        }
+    }
+    retained
+}
+
+fn is_mutable_item(
+    t: &ThreadModel,
+    tr: &codex_tui_core::threads::Transcript,
+    key: &ItemKey,
+    item: &Item,
+) -> bool {
+    if tr.is_agent_streaming(key)
+        || (!tr.is_completed(&key.turn)
+            && matches!(t.turn(), TurnState::Running(active) if active.turn == key.turn))
+    {
+        return true;
+    }
+    match item {
+        Item::Tool(tool) => tool.status == ToolStatus::Running,
+        Item::Patch(patch) => patch.status == ToolStatus::Running,
+        Item::Web(web) => !web.completed,
+        _ => false,
+    }
+}
+
+fn cell_text(
+    t: &ThreadModel,
+    at: &[At],
+    with: &Reading<'_>,
+    override_expanded: Option<bool>,
+) -> String {
+    let tr = t.transcript();
+    let retained_map = with.modes.retained.value();
+    let owned_items: Vec<(ItemKey, Item)> = at
         .iter()
-        .filter_map(|a| tr.get(a.index).filter(|(k, _)| **k == a.key))
+        .filter_map(|a| {
+            if let Some(item) = retained_map.get(&a.key) {
+                Some((a.key.clone(), item.clone()))
+            } else {
+                tr.get(a.index)
+                    .filter(|(k, _)| **k == a.key)
+                    .map(|(k, item)| (k.clone(), item.clone()))
+            }
+        })
         .collect();
-    let Some((key, first)) = items.first() else {
+    let Some((key, first)) = owned_items.first() else {
         return String::new();
     };
+    let expanded = override_expanded.unwrap_or_else(|| {
+        with.open
+            .with(|set| set.contains(&Opened::Cell(key.clone())))
+    });
     let env = Env {
         cells: with.cells,
         chat: with.chat,
         detailed: with.detailed,
-        expanded: with
-            .open
-            .with(|set| set.contains(&Opened::Cell((*key).clone()))),
+        expanded,
     };
-    let refs: Vec<&Item> = items.iter().map(|(_, item)| *item).collect();
-    // rtwk hands the list's text no width that the Reader (Find, select, copy) shares, so a
-    // cell is read in the default room: what a narrow window cuts is not cut in the text.
-    let room = Room::default().width;
+    let refs: Vec<&Item> = owned_items.iter().map(|(_, item)| item).collect();
+    let room = if with.width > 0 {
+        with.width
+    } else {
+        Room::default().width
+    };
     let texts = run_texts(&refs, &env, t.screen_slots().chat.cwd.as_deref(), room);
-    texts.as_mounted().unwrap_or_else(|| source(first))
+    texts.as_mounted().unwrap_or_else(|| {
+        markdown_table_text(t, first, with.cells).unwrap_or_else(|| source(first))
+    })
+}
+
+/// If `item` is an assistant/plan Markdown message containing a table, returns the mounted
+/// `markdown_text` representation so byte offsets match `ListView`'s rendered cell paragraphs.
+fn markdown_table_text(t: &ThreadModel, item: &Item, cells: &'static Strings) -> Option<String> {
+    let text = match item {
+        Item::Agent { text, .. } | Item::Plan { text } => text,
+        _ => return None,
+    };
+    let cwd = t.screen_slots().chat.cwd.as_deref();
+    let rendering = codex_tui_core::app::facts::Rendering::default();
+    let blocks = cells::citation::blocks_of(text, false, cwd, cells, rendering);
+    let has_table = blocks
+        .iter()
+        .any(|b| matches!(b.as_ref(), rtwk_rich::markdown::MdBlock::Table(_)));
+    if !has_table {
+        return None;
+    }
+    let nodes = super::markdown_text::nodes(&blocks)?;
+    Some(super::markdown_text::copied(&nodes))
+}
+
+/// Extracts the Markdown table grid (if any) of `row`, mapping each `(table_row, table_col)` cell
+/// to its byte range in `text_of(row)` and its `markdown_text::Node` for rich copy serialization.
+pub fn row_table(
+    t: &ThreadModel,
+    row_idx: usize,
+    row: &Row,
+    cells: &'static Strings,
+    rendering: codex_tui_core::app::facts::Rendering,
+    viewport_width: usize,
+) -> Option<super::select::TableGrid> {
+    let Row::Cell { at, .. } = row else {
+        return None;
+    };
+    let first = at.first()?;
+    let (_, item) = t.transcript().get(first.index).filter(|(k, _)| **k == first.key)?;
+    let text = match item {
+        Item::Agent { text, .. } | Item::Plan { text } => text,
+        _ => return None,
+    };
+    let cwd = t.screen_slots().chat.cwd.as_deref();
+    let blocks = cells::citation::blocks_of(text, false, cwd, cells, rendering);
+    let table = blocks.iter().find_map(|b| match b.as_ref() {
+        rtwk_rich::markdown::MdBlock::Table(table) => Some(table),
+        _ => None,
+    })?;
+    let nodes = super::markdown_text::nodes(&blocks)?;
+    let mut offset = 0usize;
+    let mut node_ranges = Vec::with_capacity(nodes.len());
+    for (idx, node) in nodes.iter().enumerate() {
+        if idx > 0 {
+            offset += node.before.len();
+        }
+        let start = offset;
+        offset += node.text.len();
+        node_ranges.push(start..offset);
+    }
+    let first_cell = nodes.iter().position(|n| n.copy.table)?;
+    let cols = table.header.len();
+    if cols == 0 {
+        return None;
+    }
+    let mut cursor = first_cell;
+    let mut grid_rows = Vec::with_capacity(1 + table.rows.len());
+    let mut header = Vec::with_capacity(cols);
+    for _ in 0..cols {
+        let node = nodes.get(cursor)?.clone();
+        let range = node_ranges.get(cursor)?.clone();
+        header.push(super::select::TableCellInfo {
+            range,
+            text: node.text.clone(),
+            node,
+        });
+        cursor += 1;
+    }
+    grid_rows.push(header);
+    for body_row in &table.rows {
+        let mut row_cells = Vec::with_capacity(cols);
+        for c in 0..cols {
+            if c < body_row.len() {
+                let node = nodes.get(cursor)?.clone();
+                let range = node_ranges.get(cursor)?.clone();
+                row_cells.push(super::select::TableCellInfo {
+                    range,
+                    text: node.text.clone(),
+                    node,
+                });
+                cursor += 1;
+            } else {
+                let pos = node_ranges
+                    .get(cursor.saturating_sub(1))
+                    .map_or(0, |r| r.end);
+                row_cells.push(super::select::TableCellInfo {
+                    range: pos..pos,
+                    text: String::new(),
+                    node: super::markdown_text::Node {
+                        text: String::new(),
+                        before: "",
+                        copy: super::markdown_copy::Line::cell(),
+                    },
+                });
+            }
+        }
+        grid_rows.push(row_cells);
+    }
+    let col_widths = table_col_widths(&grid_rows, cols, viewport_width);
+    Some(super::select::TableGrid {
+        row: row_idx,
+        cols,
+        cells: grid_rows,
+        col_widths,
+    })
+}
+
+/// Computes visual column widths for a Markdown table matching `TableOverflow::Records`/`Wrap`.
+fn table_col_widths(
+    rows: &[Vec<super::select::TableCellInfo>],
+    cols: usize,
+    viewport_width: usize,
+) -> Vec<usize> {
+    let seg = rtwk::render::TextSegmenter::default();
+    let avail = viewport_width.saturating_sub(2).max(4);
+    let mut wants = vec![0usize; cols];
+    let mut floors = vec![0usize; cols];
+    for row in rows {
+        for (c, cell) in row.iter().enumerate().take(cols) {
+            let w = seg.width(&cell.text);
+            wants[c] = wants[c].max(w);
+            let max_word = cell
+                .text
+                .split_whitespace()
+                .map(|word| seg.width(word))
+                .max()
+                .unwrap_or(0);
+            floors[c] = floors[c].max(w.min(max_word));
+        }
+    }
+    let gap = 3usize;
+    let room = avail.saturating_sub(gap * cols.saturating_sub(1));
+    let floor_sum: usize = floors.iter().sum();
+    if floor_sum > room {
+        // Narrow viewport (records/stacked fallback): each value gets the available column width.
+        return vec![avail; cols];
+    }
+    let mut widths = floors;
+    let mut extra = room.saturating_sub(floor_sum);
+    while extra > 0 {
+        let mut grew = false;
+        for c in 0..cols {
+            if extra == 0 {
+                break;
+            }
+            if widths[c] < wants[c] {
+                widths[c] += 1;
+                extra -= 1;
+                grew = true;
+            }
+        }
+        if !grew {
+            break;
+        }
+    }
+    widths
 }
 
 /// The text an item is written from, for the cells whose rows rtwk draws.

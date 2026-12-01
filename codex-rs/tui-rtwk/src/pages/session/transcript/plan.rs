@@ -312,7 +312,15 @@ fn rows(t: &Transcript, opts: Opts) -> Vec<Row> {
             joins: (opts.detailed || opts.owned) && prompt && after_prompt,
             first: index == 0 && !opts.header,
         });
-        after_prompt = prompt;
+        let turn_end = (index + 1..t.len())
+            .take_while(|j| {
+                !opts.detailed
+                    && t.get(*j)
+                        .is_some_and(|(k, i)| k.turn == key.turn && hidden(i))
+            })
+            .last()
+            .unwrap_or(index);
+        after_prompt = prompt && t.timing_after(turn_end).is_none();
     }
     // the turn's closing row goes under its last visible cell; hidden items may follow it
     for row in &mut rows {

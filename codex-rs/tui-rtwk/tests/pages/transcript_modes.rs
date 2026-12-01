@@ -361,17 +361,22 @@ mod select {
             LIST.with(|l| *l.borrow_mut() = Some(self.ui.follow.list()));
             let thread = watch::<ThreadModel, _>(cx);
             let (cells, chat) = (cells::strings::of(cx), chat_strings::of(cx));
+            let fold = codex_tui_rtwk::pages::session::transcript::strings::of(cx);
             let clock = chosen::<ScreenStates, _, _>(cx, cells::separator::Viewer::of);
             TEXTS.with(|t| {
                 *t.borrow_mut() = Some(Rc::new(move || {
                     let plan = Plan::of(thread.transcript(), Opts::of(&thread, false, false, true, false));
-                    let open = MODES.with(|m| m.open.clone());
+                    let modes = MODES.with(Clone::clone);
+                    let open = modes.open.clone();
                     let reading = Reading {
                         cells,
                         chat,
+                        fold,
                         detailed: false,
                         clock,
                         open: &open,
+                        modes: &modes,
+                        width: modes.width.get(),
                     };
                     let row = |r| text_of(&thread, r, &reading);
                     plan.rows.iter().map(row).collect()
@@ -1027,17 +1032,22 @@ mod find {
             LIST.with(|l| *l.borrow_mut() = Some(self.ui.follow.list()));
             let thread = watch::<ThreadModel, _>(cx);
             let (cells, chat) = (cells::strings::of(cx), chat_strings::of(cx));
+            let fold = codex_tui_rtwk::pages::session::transcript::strings::of(cx);
             let clock = chosen::<ScreenStates, _, _>(cx, cells::separator::Viewer::of);
             TEXTS.with(|t| {
                 *t.borrow_mut() = Some(Rc::new(move || {
                     let plan = Plan::of(thread.transcript(), Opts::of(&thread, false, false, true, false));
-                    let open = MODES.with(|m| m.open.clone());
+                    let modes = MODES.with(Clone::clone);
+                    let open = modes.open.clone();
                     let reading = Reading {
                         cells,
                         chat,
+                        fold,
                         detailed: false,
                         clock,
                         open: &open,
+                        modes: &modes,
+                        width: modes.width.get(),
                     };
                     let row = |r| (text_of(&thread, r, &reading), r.key());
                     plan.rows.iter().map(row).collect()
@@ -1085,7 +1095,9 @@ mod find {
         let spare = UiApp::new(Backend::Fake(server));
         h.t.pump_widget(localized(root(AppView::new(spare, view)), Lang::En));
         h.t.pump_for(ms(20));
-        doc_of(|d| MODES.with(|m| m.find.end(d, false)));
+        hosted(HistoryState::Complete, |host| {
+            MODES.with(|m| m.find.end(host, false))
+        });
         turn(&mut h, "one", "first prompt", &["an old needle here"]);
         turn(
             &mut h,
@@ -1099,8 +1111,11 @@ mod find {
     /// `f` with the host the page would give Find, the thread's history being `history`.
     fn hosted<R>(history: HistoryState, f: impl FnOnce(&Host) -> R) -> R {
         let rows = TEXTS.with(|t| t.borrow().clone()).expect("a mounted list")();
+        let texts: Vec<String> = rows.iter().map(|(text, _)| text.clone()).collect();
         let text = |row: usize| rows[row].0.clone();
         let key = |row: usize| rows[row].1.clone();
+        let position = |k: &rtwk::Key| rows.iter().position(|(_, key)| key == k);
+        let scan = |query: &str| codex_tui_rtwk::pages::session::transcript::find::scan(&texts, query);
         let older = || ASKED.with(|a| a.set(a.get() + 1));
         MODES.with(|m| {
             let doc = Doc {
@@ -1114,8 +1129,15 @@ mod find {
                 doc: &doc,
                 history,
                 key: &key,
+                position: &position,
+                at_tail: false,
+                jump_to_latest: &|| {},
+                is_first: &|_| false,
+                scan: &scan,
                 older: &older,
-                reveal: &|_| {},
+                disclose: &|_| {},
+                retain: &|_, _| {},
+                release_retained: &|| {},
             })
         })
     }

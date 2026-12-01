@@ -449,8 +449,24 @@ fn navigation_supersedes_home_before_and_after_the_first_draw() {
 // ORACLE pager_overlay/transcript_tests.rs:995 thread_links_return_navigation_to_the_overlay_owner kind=ui owner=routes-lists
 #[test]
 fn thread_links_return_navigation_to_the_overlay_owner() {
-    kit::pending(
-        kit::Owner::RoutesLists,
-        "oracle 0.172 (new test, the re-pin carries no feature work): thread links return the navigation to the overlay's owner",
+    const TARGET: &str = "11111111-2222-3333-4444-555555555555";
+    const SCRIPT: &str = concat!(
+        r#"{"step":"seed","seed":"session","thread":"thread-1"}"#,
+        "\n",
+        r#"{"step":"entry","kind":"agent","text":"[other thread](codex://threads/11111111-2222-3333-4444-555555555555)"}"#,
     );
+    let mut s = Screen::build(Owner::ChatLive)
+        .size(90, 12)
+        .script(SCRIPT)
+        .view_only()
+        .open();
+    let row = u16::try_from(s.row_of("other thread")).expect("thread link row");
+    let line = &s.rows()[usize::from(row)];
+    let byte = line.find("other thread").expect("thread link col");
+    let col = u16::try_from(line[..byte].chars().count()).expect("thread link col u16");
+    s.show_task_list(&[TARGET]);
+    s.server_resumes(TARGET);
+    s.click(col + 1, row);
+    s.assert_active_thread(TARGET);
+    s.assert_opened_urls(&[]);
 }

@@ -12,6 +12,8 @@
 //! the history change; a key of the mode is looked up in [`KEYS`] ([`command_of`]) and run with
 //! [`run`](FindController::run), each with a [`Host`] that shows the rows as they are now.
 
+use std::cell::Cell;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -23,16 +25,37 @@ use rtwk::gestures::{SelectionAreaController, SelectionPoint};
 
 use codex_tui_core::keymap::ActionId;
 use codex_tui_core::keymap::fixed::{FIND_NEWER, FIND_OLDER, SEARCH_ACCEPT, SEARCH_CANCEL};
-use codex_tui_core::threads::HistoryState;
+use codex_tui_core::threads::{HistoryState, ItemKey};
 
+use super::modes::Opened;
 use super::select::Doc;
 use crate::keymap::pressed_fixed;
 
-/// A match: the row (oldest first) and the byte range in its text.
+/// What Find temporarily discloses so a match is visible in the transcript.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Disclosure {
+    pub open: Vec<Opened>,
+    pub member: Option<(ItemKey, ItemKey)>,
+}
+
+impl Disclosure {
+    pub fn into_sets(&self) -> (HashSet<Opened>, HashMap<ItemKey, ItemKey>) {
+        let open = self.open.iter().cloned().collect();
+        let mut member = HashMap::new();
+        if let Some((head, item)) = &self.member {
+            member.insert(head.clone(), item.clone());
+        }
+        (open, member)
+    }
+}
+
+/// A match: the row (oldest first), the byte range in its revealed text, and any temporary
+/// disclosure required to show it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Match {
     pub row: usize,
     pub range: Range<usize>,
+    pub disclosure: Disclosure,
 }
 
 /// Where Find is: not open, typing the query (the footer's field has the keys), or reading the
@@ -101,21 +124,49 @@ pub struct Host<'a, 'd> {
     pub history: HistoryState,
     /// What identifies a row across rebuilds (the plan's `Row::key`).
     pub key: &'a dyn Fn(usize) -> Key,
+    /// Where `key` sits in the current plan.
+    pub position: &'a dyn Fn(&Key) -> Option<usize>,
+    /// Whether the transcript is currently following the live tail.
+    pub at_tail: bool,
+    /// Jumps back to the live tail (when Find opened at the tail).
+    pub jump_to_latest: &'a dyn Fn(),
+    /// Whether row `row` currently has no top separator (i.e. `Row::Cell { first: true, .. }`).
+    pub is_first: &'a dyn Fn(usize) -> bool,
+    /// Full searchable scan across the plan (including hidden cell/fold details).
+    pub scan: &'a dyn Fn(&str) -> Vec<Match>,
     /// Asks the thread for its next older page.
     pub older: &'a dyn Fn(),
-    /// Makes row `row` show what a match in it needs (opens the fold that hides it).
-    pub reveal: &'a dyn Fn(usize),
+    /// Applies Find's temporary disclosure for the active match (or empty to collapse).
+    pub disclose: &'a dyn Fn(&Disclosure),
+    /// Retains any mutable/live item snapshot at `row` so streaming/commits do not displace it.
+    pub retain: &'a dyn Fn(usize, &Disclosure),
+    /// Releases any retained live item snapshot so a step or fresh query scans current content.
+    pub release_retained: &'a dyn Fn(),
 }
 
 /// The longest query in bytes: an edit or paste past this bound is rejected/truncated and says so.
 pub const QUERY_BYTES: usize = 4096;
+
+/// Where the reader was when Find opened, keyed stably across older-page prepends.
+#[derive(Clone, Debug, PartialEq)]
+struct Origin {
+    key: Key,
+    fallback_row: usize,
+    above: usize,
+    was_first: bool,
+    at_tail: bool,
+}
 
 /// The match on the screen: its row and range, and what the area was asked to select for it.
 #[derive(Clone, Debug, PartialEq)]
 struct Shown {
     key: Key,
     range: Range<usize>,
+    /// Occurrence index of this match within its row (fallback when resize shifts byte offsets).
+    occurrence: usize,
+    disclosure: Disclosure,
     asked: Option<(SelectionPoint, SelectionPoint)>,
+    needs_reapply: bool,
 }
 
 #[derive(Clone)]
@@ -131,6 +182,14 @@ pub struct FindController {
     pub current: Rc<ValueNotifier<Option<usize>>>,
     /// True when the last edit or paste hit the 4 KiB query bound.
     pub limited: Rc<ValueNotifier<bool>>,
+    /// True when the user created a manual mouse/keyboard selection over Find.
+    pub manual_selection: Rc<ValueNotifier<bool>>,
+    /// True when Find should render a visible `FindFooter` in `ReaderBody` (opened via F3/global
+    /// find or from Select mode; bare pager `/` uses `UnseenFindQuery`).
+    pub show_footer: Rc<ValueNotifier<bool>>,
+    /// Set by bare pager `/` right before invoking `FindIntent` so `begin_find` keeps the unseen
+    /// query bar in `ReaderBody`.
+    pub bare_next: Rc<Cell<bool>>,
     /// The last accepted value within `QUERY_BYTES`, restored if a typed edit exceeds it.
     last_value: Rc<ValueNotifier<TextEditingValue>>,
     /// The match on the screen, so it is found again when rows move under it (an older page
@@ -140,8 +199,8 @@ pub struct FindController {
     scanned: Rc<ValueNotifier<String>>,
     /// A step to an older match waits for history.
     wants_older: Rc<ValueNotifier<bool>>,
-    /// The first row on the screen when Find began, and how many of its rows are above the window.
-    origin: Rc<ValueNotifier<Option<(usize, usize)>>>,
+    /// Where the reader was when Find began.
+    origin: Rc<ValueNotifier<Option<Origin>>>,
 }
 
 impl Default for FindController {
@@ -154,6 +213,9 @@ impl Default for FindController {
             matches: Rc::new(ValueNotifier::new(Vec::new())),
             current: Rc::new(ValueNotifier::new(None)),
             limited: Rc::new(ValueNotifier::new(false)),
+            manual_selection: Rc::new(ValueNotifier::new(false)),
+            show_footer: Rc::new(ValueNotifier::new(false)),
+            bare_next: Rc::new(Cell::new(false)),
             last_value: Rc::new(ValueNotifier::new(TextEditingValue::default())),
             shown: Rc::new(ValueNotifier::new(None)),
             scanned: Rc::new(ValueNotifier::new(String::new())),
@@ -181,32 +243,45 @@ fn fold(c: char) -> char {
     c.to_lowercase().next().unwrap_or(c)
 }
 
-/// The matches of `query` in `texts`, case-folded, in order, not overlapping.
-pub fn scan(texts: &[String], query: &str) -> Vec<Match> {
+/// The byte ranges of `query` in `text`, case-folded, in order, not overlapping.
+pub fn scan_ranges(text: &str, query: &str) -> Vec<Range<usize>> {
     let q: Vec<char> = query.chars().map(fold).collect();
     let mut found = Vec::new();
     if q.is_empty() {
         return found;
     }
+    let hay: Vec<(usize, char)> = text.char_indices().map(|(i, c)| (i, fold(c))).collect();
+    let mut at = 0;
+    while at + q.len() <= hay.len() {
+        if !hay[at..at + q.len()]
+            .iter()
+            .map(|h| h.1)
+            .eq(q.iter().copied())
+        {
+            at += 1;
+            continue;
+        }
+        let after = at + q.len();
+        let end = hay.get(after).map_or(text.len(), |h| h.0);
+        found.push(hay[at].0..end);
+        at = after;
+    }
+    found
+}
+
+/// The matches of `query` in `texts`, case-folded, in order, not overlapping.
+pub fn scan(texts: &[String], query: &str) -> Vec<Match> {
+    let mut found = Vec::new();
+    if query.is_empty() {
+        return found;
+    }
     for (row, text) in texts.iter().enumerate() {
-        let hay: Vec<(usize, char)> = text.char_indices().map(|(i, c)| (i, fold(c))).collect();
-        let mut at = 0;
-        while at + q.len() <= hay.len() {
-            if !hay[at..at + q.len()]
-                .iter()
-                .map(|h| h.1)
-                .eq(q.iter().copied())
-            {
-                at += 1;
-                continue;
-            }
-            let after = at + q.len();
-            let end = hay.get(after).map_or(text.len(), |h| h.0);
+        for range in scan_ranges(text, query) {
             found.push(Match {
                 row,
-                range: hay[at].0..end,
+                range,
+                disclosure: Disclosure::default(),
             });
-            at = after;
         }
     }
     found
@@ -215,30 +290,37 @@ pub fn scan(texts: &[String], query: &str) -> Vec<Match> {
 impl FindController {
     /// Opens Find (or goes back to typing): the query stays, the search runs again.
     pub fn begin(&self, host: &Host) {
-        if self.phase.value() == Phase::Closed {
+        let was_closed = self.phase.value() == Phase::Closed;
+        if was_closed {
             // the row at the top and the rows of it above the window: a cell taller than one
             // row may be cut there
-            let first = host.doc.list.visible_items().map(|seen| {
-                (
-                    seen.first,
-                    usize::try_from(seen.first_rows_above).unwrap_or(0),
-                )
+            let first = host.doc.list.visible_items().and_then(|seen| {
+                (seen.first < host.doc.rows).then(|| Origin {
+                    key: (host.key)(seen.first),
+                    fallback_row: seen.first,
+                    above: usize::try_from(seen.first_rows_above).unwrap_or(0),
+                    was_first: (host.is_first)(seen.first),
+                    at_tail: host.at_tail,
+                })
             });
             self.origin.set_value(first);
         }
+        self.manual_selection.set_value(false);
         self.phase.set_value(Phase::Editing);
         self.refresh(host);
     }
 
     /// Closes Find: no query, no match on the screen; `back` puts the list where it was.
-    pub fn end(&self, doc: &Doc, back: bool) {
-        self.finish(doc, back, true);
+    pub fn end(&self, host: &Host, back: bool) {
+        self.finish(host, back, true);
     }
 
     /// Closes Find, optionally leaving `doc.area` untouched for a caller (such as Select mode)
     /// that is about to place its own caret or selection in the same turn.
-    pub fn finish(&self, doc: &Doc, back: bool, clear_area: bool) {
+    pub fn finish(&self, host: &Host, back: bool, clear_area: bool) {
         self.phase.set_value(Phase::Closed);
+        self.show_footer.set_value(false);
+        self.manual_selection.set_value(false);
         self.query.clear();
         self.limited.set_value(false);
         self.last_value.set_value(TextEditingValue::default());
@@ -249,13 +331,15 @@ impl FindController {
         self.scanned.set_value(String::new());
         let had = self.shown.with(Option::is_some);
         self.shown.set_value(None);
-        if clear_area && had {
-            doc.area.clear();
+        (host.disclose)(&Disclosure::default());
+        (host.release_retained)();
+        if clear_area && (had || host.doc.area.has_selection()) {
+            host.doc.area.clear();
         }
         let origin = self.origin.value();
         self.origin.set_value(None);
-        if let Some((row, above)) = origin.filter(|_| back) {
-            doc.list.jump_to_index_rows(row, above);
+        if back && let Some(origin) = origin {
+            restore(host, &origin);
         }
     }
 
@@ -294,13 +378,11 @@ impl FindController {
         }
     }
 
-    /// The reader selected something else: the selection owns the highlight until a step. It is
-    /// not the one Find asked for when the area's ends are not the points Find gave it.
+    /// The reader selected something else: the selection owns the highlight until a step or edit.
+    /// Manual mouse drags/clicks always pause Find even when the selected range matches Find's own
+    /// byte range or when the query is empty.
     pub fn paused(&self, area: &SelectionAreaController) -> bool {
-        let held = area.start().zip(area.end());
-        self.shown
-            .with(|shown| shown.as_ref().map(|s| s.asked))
-            .is_some_and(|asked| area.has_selection() && held != asked)
+        area.has_selection() && self.manual_selection.value()
     }
 
     /// Scans again (the query, the rows or the history changed): the match on the screen stays
@@ -310,57 +392,151 @@ impl FindController {
         if self.phase.value() == Phase::Closed {
             return;
         }
+        let query_changed = self.query_changed();
+        if query_changed {
+            self.manual_selection.set_value(false);
+            (host.release_retained)();
+        }
+        let had_shown = self.shown.with(Option::is_some);
         let (keep, same) = self.read(host);
         if same && keep.is_some() && self.paused(host.doc.area) {
             self.current.set_value(keep);
             return;
         }
-        self.settle(host, keep);
+        if same && let Some(i) = keep && !self.wants_older.value() {
+            self.progress.set_value(Progress::Found);
+            self.current.set_value(Some(i));
+            let at = self.matches.with(|found| found[i].clone());
+            self.show(host, &at, false);
+            return;
+        }
+        self.settle(host, keep, same, had_shown);
+    }
+
+    /// Whether the active match highlight still needs to be applied after the next layout pass.
+    pub fn needs_reapply(&self) -> bool {
+        self.phase.value() != Phase::Closed
+            && self
+                .shown
+                .with(|s| s.as_ref().is_some_and(|s| s.needs_reapply))
+    }
+
+    /// Re-applies the active match highlight after list layout, disclosure rebuild, or resize.
+    pub fn reapply(&self, host: &Host, resized: bool, force: bool) {
+        if self.phase.value() == Phase::Closed || self.paused(host.doc.area) {
+            return;
+        }
+        if resized {
+            let had_shown = self.shown.with(Option::is_some);
+            if !had_shown {
+                return;
+            }
+            let (keep, _) = self.read(host);
+            if let Some(i) = keep {
+                self.current.set_value(Some(i));
+                let at = self.matches.with(|found| found[i].clone());
+                self.show(host, &at, false);
+            }
+            return;
+        }
+        let Some(shown) = self.shown.value().filter(|s| force || s.needs_reapply) else {
+            return;
+        };
+        let Some(row) = (host.position)(&shown.key) else {
+            return;
+        };
+        let visible = host
+            .doc
+            .list
+            .visible_items()
+            .is_some_and(|seen| (seen.first..=seen.last).contains(&row));
+        let point = |byte| host.doc.list.selection_point(row, byte);
+        let asked = point(shown.range.start).zip(point(shown.range.end));
+        if let Some((from, to)) = asked {
+            host.doc.area.select_between(from, to);
+            self.shown.set_value(Some(Shown {
+                asked: Some((from, to)),
+                needs_reapply: !visible,
+                ..shown
+            }));
+        }
+    }
+
+    fn query_changed(&self) -> bool {
+        self.clamp_query();
+        let query = self.query.text();
+        self.scanned.with(|scanned| **scanned != *query)
     }
 
     /// The matches now, and which of them is the one on the screen.
     fn read(&self, host: &Host) -> (Option<usize>, bool) {
         self.clamp_query();
-        let texts: Vec<String> = (0..host.doc.rows).map(|r| (host.doc.text)(r)).collect();
         let query = self.query.text();
         let same = self.scanned.with(|scanned| **scanned == *query);
         self.scanned.set_value(query.to_string());
-        let found = scan(&texts, &query);
+        let found = (host.scan)(&query);
         let keep = self.shown.with(|shown| {
             let shown = shown.as_ref().filter(|_| same)?;
-            let held = |m: &Match| m.range == shown.range && (host.key)(m.row) == shown.key;
-            found.iter().position(held)
+            let exact = |m: &Match| {
+                m.range == shown.range
+                    && m.disclosure.member == shown.disclosure.member
+                    && (host.key)(m.row) == shown.key
+            };
+            found.iter().position(exact).or_else(|| {
+                found
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, m)| {
+                        (host.key)(m.row) == shown.key
+                            && m.disclosure.member == shown.disclosure.member
+                    })
+                    .nth(shown.occurrence)
+                    .map(|(idx, _)| idx)
+            })
         });
         self.matches.set_value(found);
         (keep, same)
     }
 
     /// Shows match `i` of the ones found.
-    fn land(&self, host: &Host, i: usize) {
+    fn land(&self, host: &Host, i: usize, scroll: bool) {
         self.wants_older.set_value(false);
         self.progress.set_value(Progress::Found);
         self.current.set_value(Some(i));
         let at = self.matches.with(|found| found[i].clone());
-        self.show(host, &at);
+        self.show(host, &at, scroll);
     }
 
     /// Moves to the match the search is after, or says why there is none.
-    fn settle(&self, host: &Host, keep: Option<usize>) {
+    fn settle(&self, host: &Host, keep: Option<usize>, same: bool, had_shown: bool) {
         let found = self.matches.with(Vec::len);
         let older = self.wants_older.value();
         let target = match keep {
             Some(i) if older => i.checked_sub(1),
             Some(i) => Some(i),
+            None if same && had_shown && !older => None,
             None => found.checked_sub(1),
         };
         if let Some(i) = target {
-            self.land(host, i);
+            self.land(host, i, true);
             return;
         }
         self.current.set_value(keep);
+        if keep.is_none() {
+            let had = self.shown.with(Option::is_some);
+            let was_paused = self.paused(host.doc.area);
+            self.shown.set_value(None);
+            (host.disclose)(&Disclosure::default());
+            if had && !was_paused {
+                host.doc.area.clear();
+            }
+            if !same && let Some(origin) = self.origin.value() {
+                restore(host, &origin);
+            }
+        }
         let walk = matches!(host.history, HistoryState::Partial | HistoryState::Failed);
         let wait = walk || host.history == HistoryState::Loading;
-        if wait && (keep.is_none() || older) && !self.query.text().is_empty() {
+        if wait && (keep.is_none() || older) && !self.query.text().is_empty() && !(same && had_shown && !older) {
             self.progress.set_value(Progress::Awaiting);
             if host.history == HistoryState::Partial {
                 (host.older)();
@@ -377,25 +553,58 @@ impl FindController {
     }
 
     /// Selects the match in the area and brings its row on the screen.
-    fn show(&self, host: &Host, at: &Match) {
-        (host.reveal)(at.row);
+    fn show(&self, host: &Host, at: &Match, scroll: bool) {
+        let prev_disclosure = self
+            .shown
+            .with(|s| s.as_ref().map(|s| s.disclosure.clone()))
+            .unwrap_or_default();
+        let disclosure_changed = prev_disclosure != at.disclosure;
+        (host.disclose)(&at.disclosure);
+        (host.retain)(at.row, &at.disclosure);
         let doc = host.doc;
+        if scroll {
+            doc.list.ensure_index_visible(at.row);
+        }
         let point = |byte| doc.list.selection_point(at.row, byte);
-        let asked = point(at.range.start).zip(point(at.range.end));
+        let asked = if disclosure_changed {
+            None
+        } else {
+            point(at.range.start).zip(point(at.range.end))
+        };
         if let Some((from, to)) = asked {
             doc.area.select_between(from, to);
+        } else if !self.paused(doc.area) {
+            doc.area.clear();
         }
-        doc.list.ensure_index_visible(at.row);
+        let row_key = (host.key)(at.row);
+        let occurrence = self.matches.with(|found| {
+            found
+                .iter()
+                .filter(|m| {
+                    m.row == at.row && m.disclosure.member == at.disclosure.member
+                })
+                .position(|m| m.range == at.range)
+                .unwrap_or(0)
+        });
+        let visible = doc
+            .list
+            .visible_items()
+            .is_some_and(|seen| (seen.first..=seen.last).contains(&at.row));
         self.shown.set_value(Some(Shown {
-            key: (host.key)(at.row),
+            key: row_key,
             range: at.range.clone(),
+            occurrence,
+            disclosure: at.disclosure.clone(),
             asked,
+            needs_reapply: asked.is_none() || !visible || disclosure_changed,
         }));
     }
 
     /// The next older (`ctrl+p`) or newer (`ctrl+n`) match from the one on the screen; past the
     /// oldest one the thread is asked for its older history, and on a failed ask this retries.
     pub fn step(&self, host: &Host, older: bool) {
+        self.manual_selection.set_value(false);
+        (host.release_retained)();
         let (keep, _) = self.read(host);
         let found = self.matches.with(Vec::len);
         let target = match keep {
@@ -404,10 +613,14 @@ impl FindController {
             None => found.checked_sub(1),
         };
         if let Some(i) = target {
-            self.land(host, i);
+            self.land(host, i, true);
             return;
         }
         self.current.set_value(keep);
+        if let Some(i) = keep {
+            let at = self.matches.with(|found| found[i].clone());
+            self.show(host, &at, false);
+        }
         let history = host.history;
         if older && history != HistoryState::Complete {
             self.wants_older.set_value(true);
@@ -427,12 +640,17 @@ impl FindController {
             _ if phase == Phase::Closed => {}
             Verb::Cancel if self.paused(host.doc.area) => {
                 // the match goes back over the reader's selection
+                self.manual_selection.set_value(false);
                 let (keep, _) = self.read(host);
-                self.settle(host, keep);
+                if let Some(i) = keep {
+                    self.land(host, i, false);
+                } else {
+                    host.doc.area.clear();
+                }
             }
             Verb::Cancel => {
                 let latest = phase == Phase::Reading;
-                self.end(host.doc, !latest);
+                self.end(host, !latest);
                 return Step::Leave { latest };
             }
             Verb::Accept => {
@@ -451,5 +669,19 @@ impl FindController {
             Verb::Newer => self.step(host, false),
         }
         Step::Stay
+    }
+}
+
+fn restore(host: &Host, origin: &Origin) {
+    if origin.at_tail {
+        (host.jump_to_latest)();
+    } else if let Some(row) = (host.position)(&origin.key) {
+        let gained_separator = origin.was_first && origin.above == 0 && !(host.is_first)(row);
+        let above = origin.above + usize::from(gained_separator);
+        host.doc.list.jump_to_index_rows(row, above);
+    } else if origin.fallback_row < host.doc.rows {
+        host.doc
+            .list
+            .jump_to_index_rows(origin.fallback_row, origin.above);
     }
 }

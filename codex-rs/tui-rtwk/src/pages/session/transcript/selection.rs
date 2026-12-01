@@ -26,7 +26,8 @@ use rtwk::render::Pen;
 use rtwk::scroll::ScrollNotification;
 use rtwk::style::{Attrs, Style};
 use rtwk::{
-    AnyWidget, Cx, NotificationListener, Rebuild, State, StatefulWidget, impl_widget, map_static,
+    AnyWidget, Cx, LayoutBuilder, NotificationListener, Rebuild, State, StatefulWidget,
+    impl_widget, map_static,
 };
 use rtwk_core::input::{InputEvent, Mods};
 use rtwk_render::HitTestResult;
@@ -39,6 +40,7 @@ use codex_tui_core::threads::ThreadModel;
 
 use super::modes::{Mode, TranscriptModes};
 use super::plan::Plan;
+use super::rows::TextGeneration;
 use crate::app::copy::{CopyJob, Shown};
 use crate::pages::session::intents::Held;
 use crate::pages::session::page_actions;
@@ -79,6 +81,11 @@ pub enum Msg {
     Clicked,
     /// The range or the mode changed: what was published to PRIMARY is no longer what is held.
     Changed,
+    /// Disclosures, folded-run reveals, or retained snapshots changed: rebuild `ListView`'s
+    /// `region_text` so cached item lengths stay in sync.
+    TextChanged,
+    /// The terminal resized: measure the transcript surface after layout and update `modes.width`.
+    Resized,
 }
 
 #[derive(Default)]
@@ -102,9 +109,23 @@ pub struct SelectableState {
     point_press: Option<(i32, i32)>,
     /// The native Text callback comes after the pointer event's listeners.
     link_released: bool,
+    /// `MouseTracker::presses()` count of the most recent left-button press in Find mode, so
+    /// `Msg::Changed` can distinguish manual left-mouse selections from Find's own `select_between`
+    /// and from middle-click.
+    find_left_press: Option<u64>,
+    /// Multi-click tracking (1 = char, 2 = word, 3 = line) for Select mode unit preservation.
+    click_at: Option<(i32, i32)>,
+    click_time: Option<std::time::Duration>,
+    click_count: u8,
+    /// True while a left `Shift+click` in select mode is extending an active keyboard mark.
+    shift_select_click: bool,
     watching: Option<Listening>,
+    text_listening: Option<Listening>,
+    text_gen: u64,
     scrolled: Rc<ChangeNotifier>,
     scrolled_listening: Option<Listening>,
+    resized: Rc<ChangeNotifier>,
+    resized_listening: Option<Listening>,
 }
 
 impl StatefulWidget for Selectable {
@@ -122,6 +143,8 @@ impl State for SelectableState {
     fn init_state(&mut self, w: &Selectable, cx: &mut Cx<'_, Self>) {
         self.watch(w, cx);
         self.scrolled_listening = Some(Listening::new(cx, self.scrolled.clone(), Msg::Scrolled));
+        self.resized_listening = Some(Listening::new(cx, self.resized.clone(), Msg::Resized));
+        measure_width(w, cx);
     }
 
     fn did_update_widget(&mut self, old: &Selectable, w: &Selectable, cx: &mut Cx<'_, Self>) {
@@ -134,6 +157,9 @@ impl State for SelectableState {
     fn dispose(&mut self) {
         self.unwatch();
         if let Some(listening) = self.scrolled_listening.take() {
+            listening.cancel();
+        }
+        if let Some(listening) = self.resized_listening.take() {
             listening.cancel();
         }
     }
@@ -213,8 +239,13 @@ impl State for SelectableState {
             }
             Msg::Link(link) => {
                 if std::mem::take(&mut self.link_released) && self.reading(w, cx) {
-                    let thread = read::<ThreadModel, _>(cx).id().clone();
-                    crate::features::open_transcript_link(cx, thread, link.destination);
+                    if let Some(target) = parse_thread_link(&link.destination) {
+                        let hs = read::<crate::app::view::Hs, _>(cx);
+                        cx.emit(&hs.open_thread, target);
+                    } else {
+                        let thread = read::<ThreadModel, _>(cx).id().clone();
+                        crate::features::open_transcript_link(cx, thread, link.destination);
+                    }
                 }
             }
             Msg::Clicked => {
@@ -225,6 +256,21 @@ impl State for SelectableState {
             Msg::Changed => {
                 if let Some(listening) = &self.watching {
                     listening.handled();
+                }
+                if std::mem::take(&mut self.shift_select_click)
+                    && w.modes.mode.value() == Mode::Select
+                {
+                    w.modes
+                        .select
+                        .fix_shift_click(&w.modes.area, &w.ui.follow.list());
+                }
+                if !w.modes.area.has_selection() {
+                    w.modes.find.manual_selection.set_value(false);
+                } else if w.modes.mode.value() == Mode::Find
+                    && self.find_left_press.is_some()
+                    && MouseTracker::of(cx).map(|m| m.presses()) == self.find_left_press
+                {
+                    w.modes.find.manual_selection.set_value(true);
                 }
                 if !w.modes.area.has_selection()
                     || self
@@ -245,6 +291,27 @@ impl State for SelectableState {
                     follow.hold(last.key());
                 }
             }
+            Msg::TextChanged => {
+                if let Some(listening) = &self.text_listening {
+                    listening.handled();
+                }
+                self.text_gen = self.text_gen.wrapping_add(1);
+                let text_laid = w.modes.text_laid.clone();
+                let _ = cx.request_viewport(
+                    |viewport| viewport.has_current_layout_size(),
+                    cx.callback_with(move |_, _: bool, _| {
+                        text_laid.notify_listeners();
+                        Rebuild::No
+                    }),
+                );
+                return Rebuild::Yes;
+            }
+            Msg::Resized => {
+                if let Some(listening) = &self.resized_listening {
+                    listening.handled();
+                }
+                measure_width(w, cx);
+            }
         }
         Rebuild::No
     }
@@ -254,9 +321,12 @@ impl State for SelectableState {
         let copy_on_release = settings.copy_on_select || settings.primary_selection;
         // The rows see the release before the area does: a drag that came back to its first cell
         // selects nothing in the oracle, so the range goes before the area copies it.
+        let child: AnyWidget = Provider::value(TextGeneration(self.text_gen))
+            .child(w.child.clone())
+            .into();
         let rows = Listener::new()
             .on_pointer_up(map_static!(cx, PointerEvent => Msg, Msg::Release))
-            .child(w.child.clone());
+            .child(child);
         let rows = NotificationListener::<ScrollNotification>::new(rows).on_notification({
             let scrolled = self.scrolled.clone();
             move |_| {
@@ -298,11 +368,29 @@ impl State for SelectableState {
             .child(area);
         // a clicked point does not outlast the window's focus or a resize
         let point = w.modes.point.clone();
-        InputListener::new(reader, move |event| {
-            if matches!(event, InputEvent::Focus(false) | InputEvent::Resize { .. }) {
-                point.set_value(None);
+        let resized = self.resized.clone();
+        let reader: AnyWidget = InputListener::new(reader, move |event| {
+            match event {
+                InputEvent::Focus(false) => {
+                    point.set_value(None);
+                }
+                InputEvent::Resize { .. } => {
+                    point.set_value(None);
+                    resized.notify_listeners();
+                }
+                _ => {}
             }
             false
+        })
+        .into();
+        let modes = w.modes.clone();
+        LayoutBuilder::new(move |_, bounds| {
+            WidthTracker {
+                width: bounds.max_width,
+                modes: modes.clone(),
+                child: reader.clone(),
+            }
+            .into()
         })
         .into()
     }
@@ -317,10 +405,19 @@ impl SelectableState {
             Some(w.modes.retired()),
         ]));
         self.watching = Some(Listening::new(cx, sources, Msg::Changed));
+        let text_sources: Rc<dyn Listenable> = Rc::new(<dyn Listenable>::merge([
+            Some(w.modes.open.clone() as Rc<dyn Listenable>),
+            Some(w.modes.find_member.clone() as Rc<dyn Listenable>),
+            Some(w.modes.retained.clone() as Rc<dyn Listenable>),
+        ]));
+        self.text_listening = Some(Listening::new(cx, text_sources, Msg::TextChanged));
     }
 
     fn unwatch(&mut self) {
         if let Some(listening) = self.watching.take() {
+            listening.cancel();
+        }
+        if let Some(listening) = self.text_listening.take() {
             listening.cancel();
         }
     }
@@ -347,8 +444,32 @@ impl SelectableState {
 
     fn pressed(&mut self, w: &Selectable, cx: &mut Cx<'_, Self>, press: &PointerEvent) {
         if press.button != 0 {
+            self.find_left_press = None;
             return;
         }
+        let now = rtwk::binding::AppBinding::maybe_of(cx)
+            .map_or(std::time::Duration::ZERO, |b| b.clock().now());
+        let cell = (press.screen_x, press.screen_y);
+        let multi = self.click_at == Some(cell)
+            && self
+                .click_time
+                .is_some_and(|prev| now.saturating_sub(prev) < std::time::Duration::from_millis(500));
+        self.click_count = if multi {
+            self.click_count % 3 + 1
+        } else {
+            1
+        };
+        self.click_at = Some(cell);
+        self.click_time = Some(now);
+        w.modes.mouse_unit.set(self.click_count);
+        w.modes.arrow_goal.set(None);
+        self.find_left_press = (w.modes.mode.value() == Mode::Find)
+            .then(|| MouseTracker::of(cx).map(|m| m.presses()))
+            .flatten();
+        self.shift_select_click = w.modes.mode.value() == Mode::Select
+            && press.modifiers.contains(Mods::SHIFT)
+            && (w.modes.select.mark.value().is_some()
+                || w.modes.select.table_mark.value().is_some());
         w.modes.retire();
         w.modes.point.set_value(None);
         w.modes.set_backwards_drag(false);
@@ -388,10 +509,21 @@ impl SelectableState {
             && at_origin
             && link_modifiers(release.modifiers)
             && self.reading(w, cx);
+        if std::mem::take(&mut self.shift_select_click) && w.modes.mode.value() == Mode::Select {
+            w.modes
+                .select
+                .fix_shift_click(&w.modes.area, &w.ui.follow.list());
+        }
         // a click selected nothing: only a range a drag made is let go (a clear asked of an area
         // that has none would drop the press it is about to tell `on_press` of)
         if at_origin && w.modes.area.has_selection() {
             w.modes.area.clear();
+            w.modes.find.manual_selection.set_value(false);
+        } else if w.modes.mode.value() == Mode::Find
+            && self.find_left_press.is_some()
+            && w.modes.area.has_selection()
+        {
+            w.modes.find.manual_selection.set_value(true);
         }
     }
 
@@ -407,6 +539,79 @@ impl SelectableState {
             && !Provider::<RequestQueue>::maybe_of(cx, listen)
                 .is_some_and(|queue| queue.entries.iter().any(|entry| entry.key.thread == thread))
     }
+}
+
+/// Reports layout width changes from `LayoutBuilder` into `modes.set_width` inside lifecycle
+/// hooks (`init_state` / `did_update_widget`), keeping `build` pure.
+#[derive(Clone)]
+struct WidthTracker {
+    width: i32,
+    modes: TranscriptModes,
+    child: AnyWidget,
+}
+
+impl PartialEq for WidthTracker {
+    fn eq(&self, other: &Self) -> bool {
+        self.width == other.width && self.modes == other.modes && self.child == other.child
+    }
+}
+
+struct WidthTrackerState;
+
+impl StatefulWidget for WidthTracker {
+    type State = WidthTrackerState;
+
+    fn create_state(&self) -> WidthTrackerState {
+        WidthTrackerState
+    }
+}
+
+impl_widget!(stateful eq WidthTracker);
+
+impl State for WidthTrackerState {
+    type Widget = WidthTracker;
+    type Msg = ();
+
+    fn init_state(&mut self, w: &WidthTracker, _: &mut Cx<'_, Self>) {
+        if w.width > 0 && w.width < rtwk::layout::UNBOUNDED {
+            w.modes.set_width(w.width);
+        }
+    }
+
+    fn did_update_widget(&mut self, old: &WidthTracker, w: &WidthTracker, _: &mut Cx<'_, Self>) {
+        if old.width != w.width && w.width > 0 && w.width < rtwk::layout::UNBOUNDED {
+            w.modes.set_width(w.width);
+        }
+    }
+
+    fn update(&mut self, (): (), _: &WidthTracker, _: &mut Cx<'_, Self>) -> Rebuild {
+        Rebuild::No
+    }
+
+    fn build(&self, w: &WidthTracker, _: &mut Cx<'_, Self>) -> AnyWidget {
+        w.child.clone()
+    }
+}
+
+/// Records the initial layout width of the transcript surface once laid out.
+fn measure_width(w: &Selectable, cx: &mut Cx<'_, SelectableState>) {
+    let owner = cx.id();
+    let modes = w.modes.clone();
+    let _ = cx.request_viewport(
+        move |viewport| {
+            if !viewport.has_current_layout_size() {
+                return false;
+            }
+            if let Some(surface) = viewport.render_object_of(owner) {
+                let width = viewport.render_tree().size(surface).w;
+                if width > 0 {
+                    modes.set_width(width);
+                }
+            }
+            true
+        },
+        cx.callback_with(|_, _, _| Rebuild::No),
+    );
 }
 
 /// A click holds a point only where it was on text. TEMPORARY (`G-new-press-blank`): rtwk's
@@ -449,6 +654,26 @@ fn hold_clicked_point(w: &Selectable, cx: &mut Cx<'_, SelectableState>, at: (i32
         },
         cx.callback_with(|_, _, _| Rebuild::No),
     );
+}
+
+/// Parses canonical `codex://threads/<uuid>` internal thread navigation links.
+fn parse_thread_link(destination: &str) -> Option<codex_tui_core::ids::ThreadId> {
+    let id = destination.strip_prefix("codex://threads/")?;
+    let bytes = id.as_bytes();
+    if bytes.len() != 36 {
+        return None;
+    }
+    for (idx, &b) in bytes.iter().enumerate() {
+        let is_dash = matches!(idx, 8 | 13 | 18 | 23);
+        if is_dash {
+            if b != b'-' {
+                return None;
+            }
+        } else if !matches!(b, b'0'..=b'9' | b'a'..=b'f') {
+            return None;
+        }
+    }
+    Some(codex_tui_core::ids::ThreadId::new(id))
 }
 
 fn link_modifiers(modifiers: Mods) -> bool {

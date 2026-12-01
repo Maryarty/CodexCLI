@@ -1290,21 +1290,22 @@ fn beginning_motion_finishes_at_the_first_grapheme_after_paging() {
 // ORACLE transcript_view/select_mode_tests.rs:638 shift_click_extends_from_the_keyboard_marks_fixed_anchor kind=ui owner=chat-live
 #[test]
 fn shift_click_extends_from_the_keyboard_marks_fixed_anchor() {
-    kit::pending(
-        Owner::ChatLive,
-        "screen feature: the chat has no transcript select mode (the keyboard mark `cde` does not extend to the clicked column); the kit sends the shift+click (`shift_click`)",
-    );
     let mut s = Screen::build(Owner::ChatLive)
         .size(32, 6)
         .script(include_str!(
             "fixtures/transcript_view_4/sm_shift_click.jsonl"
         ))
+        .view_only()
         .open();
     s.keys("leader [");
     s.keys("g right right v right right");
     s.assert_text_style("cde", "reversed");
-    // a shift+click at column 0, row 0 extends from the fixed anchor
-    s.shift_click(0, 0);
+    // a shift+click at `a` extends from the fixed anchor `c`
+    let row = u16::try_from(s.row_of("abcdef")).expect("abcdef row");
+    let line = &s.rows()[usize::from(row)];
+    let byte = line.find("abcdef").expect("abcdef col");
+    let col = u16::try_from(line[..byte].chars().count()).expect("abcdef col u16");
+    s.shift_click(col, row);
     s.assert_text_style("abc", "reversed");
 }
 
@@ -1414,46 +1415,226 @@ fn select_mode_renders_cursor_and_scannable_footer_hints() {
 // ORACLE transcript_view/select_mode_tests.rs:835 keyboard_table_mark_selects_cells_and_swaps_rectangle_corners kind=snap owner=chat-live snap=keyboard_table_mark_selects_cells_and_swaps_rectangle_corners
 #[test]
 fn keyboard_table_mark_selects_cells_and_swaps_rectangle_corners() {
-    kit::pending(
-        kit::Owner::ChatLive,
-        "oracle 0.172 (new test, the re-pin carries no feature work): select mode: in-cell word motion past escaped pipes, keyboard cell text across wraps, table marks and shift-click anchors",
+    const TABLE: &str = concat!(
+        r#"{"step":"seed","seed":"session","thread":"thread-1"}"#,
+        "\n",
+        r#"{"step":"entry","kind":"agent","text":"| Left | Right |\n|---|---|\n| alpha | Beta |\n| Gamma | delta |"}"#,
     );
+    let mut s = Screen::build(Owner::ChatLive)
+        .size(32, 10)
+        .script(TABLE)
+        .view_only()
+        .open();
+    s.keys("leader [");
+    s.keys("/");
+    s.type_text("Beta");
+    s.keys("enter");
+    s.assert_contains("⌃x v mark cell · q close");
+
+    s.keys("leader v");
+    s.keys("down h");
+    let rectangle = "|  |  |\n|---|---|\n| alpha | Beta |\n| Gamma | delta |";
+    s.keys("y");
+    s.assert_copies_asked(&[rectangle]);
+    s.assert_text_style("alpha", "reversed");
+    s.assert_text_style("Beta", "reversed");
+    s.assert_style_in("Gamma", 0, "bold underlined reversed");
+    s.assert_text_style("delta", "reversed");
+    s.assert_contains("v mark text · y copy");
+
+    s.keys("/ esc");
+    s.keys("y");
+    s.assert_copies_asked(&[rectangle, rectangle]);
+
+    s.keys("o down left");
+    s.keys("y");
+    s.assert_copies_asked(&[rectangle, rectangle, "Gamma"]);
+
+    s.keys("esc");
+    s.assert_contains("⌃x v mark cell · q close");
+    s.assert_style_in("Gamma", 0, "bold underlined reversed");
+    s.assert_text_style("amma", "!reversed");
+    s.keys("y");
+    s.assert_copies_asked(&[rectangle, rectangle, "Gamma"]);
 }
 
 // ORACLE transcript_view/select_mode_tests.rs:913 shift_click_extends_from_the_fixed_in_cell_text_anchor kind=ui owner=chat-live
 #[test]
 fn shift_click_extends_from_the_fixed_in_cell_text_anchor() {
-    kit::pending(
-        kit::Owner::ChatLive,
-        "oracle 0.172 (new test, the re-pin carries no feature work): select mode: in-cell word motion past escaped pipes, keyboard cell text across wraps, table marks and shift-click anchors",
+    const TABLE: &str = concat!(
+        r#"{"step":"seed","seed":"session","thread":"thread-1"}"#,
+        "\n",
+        r#"{"step":"entry","kind":"agent","text":"| Text | Other |\n|---|---|\n| abcde | 1 |"}"#,
     );
+    for (motion, target, expected) in [("left", 'e', "bcd"), ("right", 'a', "ab")] {
+        let mut s = Screen::build(Owner::ChatLive)
+            .size(32, 12)
+            .script(TABLE)
+            .view_only()
+            .open();
+        s.selection_copy_policy(false, false);
+        s.keys("leader [");
+        s.keys("/");
+        s.type_text("bcd");
+        s.keys("enter");
+        s.keys("leader v");
+        s.keys("v");
+        s.keys(motion);
+        let row = u16::try_from(s.row_of("abcde")).expect("abcde row");
+        let line = &s.rows()[usize::from(row)];
+        let byte = line.rfind(target).expect("target char");
+        let col = u16::try_from(line[..byte].chars().count()).expect("target col");
+        s.shift_click(col, row);
+        s.keys("y");
+        s.assert_copies_asked(&[expected]);
+    }
 }
 
 // ORACLE transcript_view/select_mode_tests.rs:947 in_cell_word_motion_projects_boundaries_past_escaped_pipes kind=ui owner=chat-live
 #[test]
 fn in_cell_word_motion_projects_boundaries_past_escaped_pipes() {
-    kit::pending(
-        kit::Owner::ChatLive,
-        "oracle 0.172 (new test, the re-pin carries no feature work): select mode: in-cell word motion past escaped pipes, keyboard cell text across wraps, table marks and shift-click anchors",
+    const CASE1: &str = concat!(
+        r#"{"step":"seed","seed":"session","thread":"thread-1"}"#,
+        "\n",
+        r#"{"step":"entry","kind":"agent","text":"| A\\|界語 | B |\n|---|---|"}"#,
     );
+    const CASE2: &str = concat!(
+        r#"{"step":"seed","seed":"session","thread":"thread-1"}"#,
+        "\n",
+        r#"{"step":"entry","kind":"agent","text":"| A\\|alpha | B |\n|---|---|"}"#,
+    );
+    for (script, query, motion, expected) in [
+        (CASE1, "語", "b", "界語"),
+        (CASE2, "alpha", "e", "alpha"),
+    ] {
+        let mut s = Screen::build(Owner::ChatLive)
+            .size(20, 12)
+            .script(script)
+            .view_only()
+            .open();
+        s.keys("leader [");
+        s.keys("/");
+        s.type_text(query);
+        s.keys("enter");
+        s.keys("leader v");
+        s.keys("v");
+        s.keys(motion);
+        s.keys("y");
+        s.assert_copies_asked(&[expected]);
+    }
 }
 
 // ORACLE transcript_view/select_mode_tests.rs:968 shift_click_replaces_the_cell_mark_at_the_same_endpoint kind=ui owner=chat-live
 #[test]
 fn shift_click_replaces_the_cell_mark_at_the_same_endpoint() {
-    kit::pending(
-        kit::Owner::ChatLive,
-        "oracle 0.172 (new test, the re-pin carries no feature work): select mode: in-cell word motion past escaped pipes, keyboard cell text across wraps, table marks and shift-click anchors",
+    const TABLE: &str = concat!(
+        r#"{"step":"seed","seed":"session","thread":"thread-1"}"#,
+        "\n",
+        r#"{"step":"entry","kind":"agent","text":"| Left | Right |\n|---|---|\n| alpha | Beta |\n| Gamma | delta |"}"#,
     );
+    let mut s = Screen::build(Owner::ChatLive)
+        .size(32, 12)
+        .script(TABLE)
+        .view_only()
+        .open();
+    s.selection_copy_policy(false, false);
+    s.keys("leader [");
+    s.keys("/");
+    s.type_text("Beta");
+    s.keys("enter");
+    s.keys("leader v");
+    s.keys("down");
+    s.assert_contains("v mark text · y copy");
+    let row = u16::try_from(s.row_of("delta")).expect("delta row");
+    let line = &s.rows()[usize::from(row)];
+    let byte = line.find("delta").expect("delta col") + "delta".len() - 1;
+    let col = u16::try_from(line[..byte].chars().count()).expect("delta end col");
+    s.shift_click(col, row);
+    s.assert_absent("v mark text · y copy");
+    s.assert_text_style("Beta", "reversed");
+    s.assert_text_style("delta", "reversed");
 }
 
 // ORACLE transcript_view/select_mode_tests.rs:1065 keyboard_cell_text_crosses_wraps_without_selecting_neighbors kind=ui owner=chat-live
 #[test]
 fn keyboard_cell_text_crosses_wraps_without_selecting_neighbors() {
-    kit::pending(
-        kit::Owner::ChatLive,
-        "oracle 0.172 (new test, the re-pin carries no feature work): select mode: in-cell word motion past escaped pipes, keyboard cell text across wraps, table marks and shift-click anchors",
+    use codex_tui_core::app::Command;
+    use codex_tui_core::app::effects::{Ask, CopyFormat};
+
+    const TABLE: &str = concat!(
+        r#"{"step":"seed","seed":"session","thread":"thread-1"}"#,
+        "\n",
+        r#"{"step":"entry","kind":"agent","text":"| Description | Size |\n|---|---|\n| alpha **界 beta gamma delta** omega | 123 |\n| following | 456 |"}"#,
     );
+    for width in [34, 12] {
+        let mut s = Screen::build(Owner::ChatLive)
+            .size(width, 16)
+            .script(TABLE)
+            .view_only()
+            .open();
+        s.keys("leader [");
+        s.keys("/");
+        s.type_text("界");
+        s.keys("enter");
+        s.keys("leader v");
+        s.keys("v");
+        s.keys("y");
+        s.assert_copies_asked(&["界"]);
+        let last_copy = |s: &kit::Screen| -> Option<String> {
+            s.commands().into_iter().rev().find_map(|cmd| match cmd {
+                Command::Effect {
+                    ask: Ask::Copy { text, .. },
+                    ..
+                } => Some(text),
+                _ => None,
+            })
+        };
+        s.keys("down");
+        s.keys("y");
+        let after_down = last_copy(&s).unwrap_or_default();
+        assert!(
+            after_down.starts_with("界 beta") && !after_down.contains("123") && !after_down.contains("following"),
+            "width {width}: got {after_down:?}"
+        );
+        s.keys("up w");
+        s.keys("y");
+        assert_eq!(
+            last_copy(&s).as_deref(),
+            Some("界 b"),
+            "width {width}"
+        );
+        s.keys("end right");
+        s.keys("y");
+        let text = "界 beta gamma delta omega";
+        assert_eq!(
+            last_copy(&s).as_deref(),
+            Some(text),
+            "width {width}"
+        );
+        let last_md = s.commands().into_iter().rev().find_map(|cmd| match cmd {
+            Command::Effect {
+                ask: Ask::Copy { text: t, format, .. },
+                ..
+            } => Some((t, format)),
+            _ => None,
+        });
+        assert_eq!(
+            last_md,
+            Some((
+                text.to_owned(),
+                CopyFormat::MarkdownSelection("**界 beta gamma delta** omega".into()),
+            )),
+            "width {width}"
+        );
+
+        s.keys("o home left");
+        s.keys("y");
+        assert_eq!(
+            last_copy(&s).as_deref(),
+            Some("alpha 界 beta gamma delta omega"),
+            "width {width}"
+        );
+    }
 }
 
 // ---- oracle: transcript_view/selection_tests.rs (14 screen-level tests here; 0 state tests left to chat-live)
