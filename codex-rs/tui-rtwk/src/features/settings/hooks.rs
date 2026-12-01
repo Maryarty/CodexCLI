@@ -19,8 +19,10 @@
 //! is the narrow one, the counts in one column.
 
 use std::cell::Cell;
+use std::ops::Range;
 use std::rc::Rc;
 
+use linkify::{LinkFinder, LinkKind};
 use rtwk::NotificationListener;
 use rtwk::controls::SelectionController;
 use rtwk::focus::{Focus, FocusNode, KeyEventResult, KeyPress};
@@ -33,9 +35,11 @@ use rtwk::layout::{
 use rtwk::overlay::{Dialog, close_dialog};
 use rtwk::provider::select;
 use rtwk::scroll::{ListController, ListView, ScrollNotification};
-use rtwk::style::{Attrs, Style};
-use rtwk::text::{Text, TextAlign, TextOverflow, TextWrap};
+use rtwk::style::{Attrs, Span, Style};
+use rtwk::text::{LineBreaks, Text, TextAlign, TextOverflow, TextWrap, segmenter_of};
 use rtwk::{AnyWidget, Cx, Handler, LayoutBuilder, Rebuild, State, StatefulWidget, impl_widget};
+use rtwk_core::unicode::grapheme_boundaries;
+use rtwk_render::objects::text::break_lines_by;
 
 use codex_tui_core::features::FeatureStates;
 use codex_tui_core::features::settings::hooks::{
@@ -43,12 +47,15 @@ use codex_tui_core::features::settings::hooks::{
 };
 use codex_tui_core::features::settings::{Offer, Which};
 use codex_tui_core::keymap::Keymap;
+use codex_tui_core::keymap::actions::{LIST_ACCEPT, LIST_CANCEL};
 
 use super::draft::{HooksDraft, HooksView};
 use super::keys::{Keys, ListKey, is_interrupt, is_letter, is_space, list_key};
 use super::strings::{self, Strings};
 use crate::app::theme::Tokens;
+use crate::keymap::{keymap, primary_label};
 use crate::widgets::dots::dots_end;
+use crate::widgets::measure::Measure;
 use crate::widgets::session_list::{Move, Scrolled, target};
 
 /// The sheet of the hooks browser.
@@ -324,10 +331,11 @@ impl State for HooksState {
         let hooks = self.draft.view(&offered);
         self.arrive(&hooks);
         let surface = tokens.prompt_surface(cx, false);
-        let hint = footer_hint(s, &hooks, self.hook_under_cursor(&hooks));
+        let keys = keymap(cx);
+        let hint = footer_hint(s, &keys, &hooks, self.hook_under_cursor(&hooks));
         let footer = Padding::new(
             EdgeInsets::only(INSET, 0, 0, 0),
-            Text::line(hint.to_string()).style(tokens.dim()),
+            Text::line(hint).style(tokens.dim()),
         );
         let cursor = match hooks.page {
             None => self.events.clone(),
@@ -350,9 +358,9 @@ impl State for HooksState {
         let page = Page { taps, ..page };
         // The page is laid out in the width the sheet has: the events table
         // picks its spelling from it.
-        let body = LayoutBuilder::new(move |_, constraints| {
+        let body = LayoutBuilder::new(move |cx, constraints| {
             let content = constraints.max_width - 2 * INSET;
-            page.build(content)
+            page.build(segmenter_of(cx), content)
         });
         let column = Column::new()
             .main_axis_size(MainAxisSize::Min)
@@ -375,18 +383,41 @@ impl State for HooksState {
     }
 }
 
-/// The footer's hint (`render_footer`, the default keymap).
-fn footer_hint(s: &Strings, hooks: &HooksView, hook: Option<&Hook>) -> &'static str {
+/// The footer's hint (`render_footer`, driven by runtime keymap bindings).
+fn footer_hint(s: &Strings, keys: &Keymap, hooks: &HooksView, hook: Option<&Hook>) -> String {
+    let accept = primary_label(keys, LIST_ACCEPT);
+    let cancel = primary_label(keys, LIST_CANCEL).unwrap_or_else(|| s.hooks_hint_esc.to_owned());
+    let mut parts: Vec<String> = Vec::new();
     match hooks.page {
-        None if hooks.review_total() > 0 => s.hooks_hint_events_review,
-        None => s.hooks_hint_events,
-        Some(_) => match hook {
-            Some(hook) if hook.is_managed => s.hooks_hint_handlers_managed,
-            Some(hook) if hook.needs_review() => s.hooks_hint_handlers_trust,
-            Some(_) => s.hooks_hint_handlers_toggle,
-            None => s.hooks_hint_handlers,
-        },
+        None => {
+            if hooks.review_total() > 0 {
+                parts.push(s.hooks_hint_trust_all.to_owned());
+                if let Some(accept) = accept {
+                    parts.push(format!("{accept} {}", s.hooks_hint_review));
+                }
+            } else if let Some(accept) = accept {
+                parts.push(format!("{accept} {}", s.hooks_hint_details));
+            }
+            parts.push(format!("{cancel} {}", s.hooks_hint_close));
+        }
+        Some(_) => {
+            if let Some(hook) = hook {
+                if hook.is_managed {
+                    parts.push(s.hooks_hint_managed.to_owned());
+                } else if hook.needs_review() {
+                    parts.push(s.hooks_hint_trust.to_owned());
+                } else {
+                    let toggle = match accept {
+                        Some(accept) => format!("{}/{accept}", s.hooks_hint_space),
+                        None => s.hooks_hint_space.to_owned(),
+                    };
+                    parts.push(format!("{toggle} {}", s.hooks_hint_toggle));
+                }
+            }
+            parts.push(format!("{cancel} {}", s.hooks_hint_back));
+        }
     }
+    parts.join(s.hooks_hint_separator)
 }
 
 /// Everything a page is built of.
@@ -402,10 +433,10 @@ struct Page {
 }
 
 impl Page {
-    fn build(&self, content: i32) -> AnyWidget {
+    fn build(&self, seg: Measure, content: i32) -> AnyWidget {
         match self.hooks.page {
             None => self.events_page(content < NARROW),
-            Some(event) => self.handlers_page(event),
+            Some(event) => self.handlers_page(seg, usize::try_from(content.max(1)).unwrap_or(1), event),
         }
     }
 
@@ -638,9 +669,15 @@ impl Page {
         let marker = if on { s.cursor_marker } else { s.indent }.to_string();
         let name = self.event_label(row.event).to_string();
         let review = row.needs_review > 0;
+        let reverse = on && !tokens.has_terminal_bg();
+        let selected_style = if reverse {
+            Style::new().attrs(Attrs::BOLD | Attrs::REVERSE)
+        } else {
+            tokens.selected()
+        };
         if narrow {
             let style = if on {
-                tokens.selected()
+                selected_style.clone()
             } else if review {
                 tokens.warning()
             } else {
@@ -648,19 +685,22 @@ impl Page {
             };
             let mark = if review { s.hooks_review_mark } else { "" };
             let counts = format!("{}{mark}", s.counts(row.active, row.installed));
-            return Row::new()
+            let line = Row::new()
                 .child(Self::cell(marker, style.clone(), MARKER))
                 .child(Self::cell(name, style.clone(), NARROW_NAME))
-                .child(Text::line(counts).style(style))
-                .into();
+                .child(Text::line(counts).style(style));
+            return if reverse {
+                BoxWidget::new().style(selected_style).child(line).into()
+            } else {
+                line.into()
+            };
         }
         let (name_style, count_style, review_style, description_style) = if on {
-            let selected = tokens.selected();
             (
-                selected.clone(),
-                selected.clone(),
-                selected.clone(),
-                selected,
+                selected_style.clone(),
+                selected_style.clone(),
+                selected_style.clone(),
+                selected_style.clone(),
             )
         } else {
             let dim = tokens.dim();
@@ -695,16 +735,20 @@ impl Page {
                 COUNT_COLUMN,
             ));
         }
-        line.child(Expanded::new(
+        let line = line.child(Expanded::new(
             1,
             Text::line(s.hooks_event_descriptions[index].to_string()).style(description_style),
-        ))
-        .into()
+        ));
+        if reverse {
+            BoxWidget::new().style(selected_style).child(line).into()
+        } else {
+            line.into()
+        }
     }
 
     // ---- the hooks page
 
-    fn handlers_page(&self, event: HookEvent) -> AnyWidget {
+    fn handlers_page(&self, seg: Measure, content_width: usize, event: HookEvent) -> AnyWidget {
         let (s, tokens) = (self.s, &self.tokens);
         let hooks: Vec<Hook> = self.hooks.of(event).into_iter().cloned().collect();
         let review = hooks.iter().filter(|hook| hook.needs_review()).count();
@@ -749,7 +793,7 @@ impl Page {
         let page = u32::try_from(event.index() + 1).unwrap_or(1);
         column = column.child(self.list(page, hooks.len(), rows));
         if let Some(hook) = selected {
-            column = column.child(self.details(event, &hook));
+            column = column.child(self.details(seg, content_width, event, &hook));
         }
         // One row stays free under the details.
         column.child(Self::blank()).into()
@@ -816,21 +860,53 @@ impl Page {
 
     // ---- the details of the hook under the cursor
 
-    fn details(&self, event: HookEvent, hook: &Hook) -> AnyWidget {
+    fn details(
+        &self,
+        seg: Measure,
+        content_width: usize,
+        event: HookEvent,
+        hook: &Hook,
+    ) -> AnyWidget {
         let s = self.s;
         let mut column = Column::new()
             .main_axis_size(MainAxisSize::Min)
             .cross_axis_alignment(CrossAxisAlignment::Stretch)
-            .child(self.detail(s.hooks_label_event, self.event_label(event), None));
+            .child(self.detail(
+                seg,
+                content_width,
+                s.hooks_label_event,
+                self.event_label(event),
+                None,
+            ));
         if let Some(matcher) = &hook.matcher {
-            column = column.child(self.detail(s.hooks_label_matcher, matcher, None));
+            column = column.child(self.detail(
+                seg,
+                content_width,
+                s.hooks_label_matcher,
+                matcher,
+                None,
+            ));
         }
-        column = column.child(self.detail(s.hooks_label_source, &self.source_of(hook), None));
+        column = column.child(self.detail(
+            seg,
+            content_width,
+            s.hooks_label_source,
+            &self.source_of(hook),
+            None,
+        ));
         match &hook.handler {
             HookHandler::Command { command, is_async } => {
                 column = column
-                    .child(self.detail(s.hooks_label_command, command, Some(COMMAND_LINES)))
                     .child(self.detail(
+                        seg,
+                        content_width,
+                        s.hooks_label_command,
+                        command,
+                        Some(COMMAND_LINES),
+                    ))
+                    .child(self.detail(
+                        seg,
+                        content_width,
                         s.hooks_label_mode,
                         if *is_async {
                             s.hooks_mode_async
@@ -842,19 +918,37 @@ impl Page {
             }
             HookHandler::McpTool { server, tool } => {
                 column = column
-                    .child(self.detail(s.hooks_label_server, server, None))
-                    .child(self.detail(s.hooks_label_tool, tool, None));
+                    .child(self.detail(
+                        seg,
+                        content_width,
+                        s.hooks_label_server,
+                        server,
+                        None,
+                    ))
+                    .child(self.detail(seg, content_width, s.hooks_label_tool, tool, None));
             }
             HookHandler::Prompt => {
-                column =
-                    column.child(self.detail(s.hooks_label_handler, s.hooks_handler_prompt, None));
+                column = column.child(self.detail(
+                    seg,
+                    content_width,
+                    s.hooks_label_handler,
+                    s.hooks_handler_prompt,
+                    None,
+                ));
             }
             HookHandler::Agent => {
-                column =
-                    column.child(self.detail(s.hooks_label_handler, s.hooks_handler_agent, None));
+                column = column.child(self.detail(
+                    seg,
+                    content_width,
+                    s.hooks_label_handler,
+                    s.hooks_handler_agent,
+                    None,
+                ));
             }
         }
         column = column.child(self.detail(
+            seg,
+            content_width,
             s.hooks_label_timeout,
             &s.timeout(hook.timeout_sec).to_string(),
             None,
@@ -865,7 +959,13 @@ impl Page {
             } else {
                 s.context_limit(limit).to_string()
             };
-            column = column.child(self.detail(s.hooks_label_context, &value, None));
+            column = column.child(self.detail(
+                seg,
+                content_width,
+                s.hooks_label_context,
+                &value,
+                None,
+            ));
         }
         let trust = match hook.trust {
             HookTrust::Managed => s.hooks_trust_managed,
@@ -873,20 +973,70 @@ impl Page {
             HookTrust::Untrusted => s.hooks_trust_untrusted,
             HookTrust::Modified => s.hooks_trust_modified,
         };
-        column = column.child(self.detail(s.hooks_label_trust, trust, None));
+        column = column.child(self.detail(
+            seg,
+            content_width,
+            s.hooks_label_trust,
+            trust,
+            None,
+        ));
         Padding::new(EdgeInsets::symmetric(INSET, 0), column).into()
     }
 
     /// A row of the details: the label in a column of its own (ten cells at
-    /// least), the value dim beside it, wrapped under its own column, in at
-    /// most `lines` lines when it says (the last one cut with `…`).
-    fn detail(&self, label: &str, value: &str, lines: Option<usize>) -> AnyWidget {
-        let mut text = Text::new(value.to_string())
-            .style(self.tokens.dim())
-            .wrap(TextWrap::Word);
-        if let Some(lines) = lines {
-            text = text.max_lines(lines).overflow(TextOverflow::Ellipsis);
-        }
+    /// least), the value dim beside it, wrapped under its own column with URL
+    /// break opportunities and complete OSC 8 destinations, in at most `lines`
+    /// lines when it says (the last one cut with an unlinked `…`).
+    fn detail(
+        &self,
+        seg: Measure,
+        content_width: usize,
+        label: &str,
+        value: &str,
+        lines: Option<usize>,
+    ) -> AnyWidget {
+        let dim = self.tokens.dim();
+        let (breakable, urls) = breakable_with_urls(value);
+        let value_widget: AnyWidget = match lines {
+            Some(max_lines) => {
+                let label_width = (seg.width(label) + 1).max(10);
+                let available = content_width.saturating_sub(label_width).max(1);
+                let wrapped = wrap_byte_ranges(seg, &breakable, available);
+                if wrapped.len() > max_lines {
+                    let ellipsis_width = seg.width(self.s.ellipsis);
+                    let mut col = Column::new()
+                        .main_axis_size(MainAxisSize::Min)
+                        .cross_axis_alignment(CrossAxisAlignment::Stretch);
+                    for (idx, slice) in wrapped.into_iter().take(max_lines).enumerate() {
+                        let is_last = idx + 1 == max_lines;
+                        let mut spans = if is_last {
+                            let clipped = clip_range_to_width(
+                                seg,
+                                &breakable,
+                                slice,
+                                available.saturating_sub(ellipsis_width),
+                            );
+                            spans_in_range(&breakable, clipped, &urls, &dim)
+                        } else {
+                            spans_in_range(&breakable, slice, &urls, &dim)
+                        };
+                        if is_last {
+                            spans.push(Span::styled(self.s.ellipsis.to_owned(), dim.clone()));
+                        }
+                        col = col.child(
+                            Text::rich(spans)
+                                .style(dim.clone())
+                                .wrap(TextWrap::None)
+                                .overflow(TextOverflow::Clip),
+                        );
+                    }
+                    col.into()
+                } else {
+                    rich_detail_text(&breakable, &urls, dim)
+                }
+            }
+            None => rich_detail_text(&breakable, &urls, dim),
+        };
         Row::new()
             .cross_axis_alignment(CrossAxisAlignment::Start)
             // The label's own width and one cell, ten at least.
@@ -894,7 +1044,7 @@ impl Page {
                 BoxConstraints::new(10, UNBOUNDED, 0, UNBOUNDED),
                 Text::line(format!("{label} ")),
             ))
-            .child(Expanded::new(1, text))
+            .child(Expanded::new(1, value_widget))
             .into()
     }
 
@@ -925,4 +1075,174 @@ impl Page {
         };
         s.source_path(label, &hook.source_path).to_string()
     }
+}
+
+/// Byte ranges and destinations of `http://` / `https://` URLs in `text`.
+fn web_url_ranges(text: &str) -> Vec<(Range<usize>, String)> {
+    if !text.contains("http://") && !text.contains("https://") {
+        return Vec::new();
+    }
+    let mut finder = LinkFinder::new();
+    finder.kinds(&[LinkKind::Url]);
+    finder
+        .spans(text)
+        .filter_map(|span| {
+            span.kind()?;
+            let raw = span.as_str();
+            let parsed = url::Url::parse(raw).ok()?;
+            (matches!(parsed.scheme(), "http" | "https") && parsed.host().is_some())
+                .then(|| (span.start()..span.end(), raw.to_owned()))
+        })
+        .collect()
+}
+
+/// Inserts zero-width break opportunities (`U+200B`, dropped when painted by rtwk) where URLs
+/// break beyond `LineBreaks::all()`: after `://` and after `?`.
+fn breakable_url(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len() + 4);
+    let bytes = raw.as_bytes();
+    let mut i = 0;
+    while i < raw.len() {
+        if raw[i..].starts_with("://") {
+            out.push_str("://");
+            i += 3;
+            if i < bytes.len() && bytes[i] != b'/' {
+                out.push('\u{200B}');
+            }
+            continue;
+        }
+        let Some(ch) = raw[i..].chars().next() else {
+            break;
+        };
+        out.push(ch);
+        i += ch.len_utf8();
+        if ch == '?'
+            && raw[i..]
+                .chars()
+                .next()
+                .is_some_and(|next| !next.is_whitespace())
+        {
+            out.push('\u{200B}');
+        }
+    }
+    out
+}
+
+/// Returns `text` with breakable URL opportunities inserted alongside the URL byte ranges in the
+/// returned string and their complete unmodified destinations.
+fn breakable_with_urls(text: &str) -> (String, Vec<(Range<usize>, String)>) {
+    let raw_urls = web_url_ranges(text);
+    if raw_urls.is_empty() {
+        return (text.to_owned(), Vec::new());
+    }
+    let mut out = String::with_capacity(text.len() + raw_urls.len() * 4);
+    let mut urls = Vec::with_capacity(raw_urls.len());
+    let mut at = 0;
+    for (range, dest) in raw_urls {
+        out.push_str(&text[at..range.start]);
+        let start = out.len();
+        out.push_str(&breakable_url(&text[range.clone()]));
+        let end = out.len();
+        urls.push((start..end, dest));
+        at = range.end;
+    }
+    out.push_str(&text[at..]);
+    (out, urls)
+}
+
+/// Converts `text[slice]` into spans, attaching `.link(dest)` to every part inside a URL range.
+fn spans_in_range(
+    text: &str,
+    slice: Range<usize>,
+    urls: &[(Range<usize>, String)],
+    style: &Style,
+) -> Vec<Span> {
+    if slice.is_empty() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    let mut at = slice.start;
+    for (range, dest) in urls {
+        if range.end <= slice.start {
+            continue;
+        }
+        if range.start >= slice.end {
+            break;
+        }
+        let lo = range.start.max(slice.start);
+        let hi = range.end.min(slice.end);
+        if lo > at {
+            out.push(Span::styled(text[at..lo].to_owned(), style.clone()));
+        }
+        if hi > lo {
+            out.push(Span::styled(
+                text[lo..hi].to_owned(),
+                style.clone().link(dest.as_str()),
+            ));
+        }
+        at = hi;
+    }
+    if at < slice.end {
+        out.push(Span::styled(text[at..slice.end].to_owned(), style.clone()));
+    }
+    out
+}
+
+fn rich_detail_text(text: &str, urls: &[(Range<usize>, String)], style: Style) -> AnyWidget {
+    if urls.is_empty() {
+        Text::new(text.to_owned())
+            .style(style)
+            .wrap(TextWrap::Word)
+            .line_breaks(LineBreaks::all())
+            .into()
+    } else {
+        let spans = spans_in_range(text, 0..text.len(), urls, &style);
+        Text::rich(spans)
+            .style(style)
+            .wrap(TextWrap::Word)
+            .line_breaks(LineBreaks::all())
+            .into()
+    }
+}
+
+/// Wraps `text` into byte ranges per line using `LineBreaks::all()`.
+fn wrap_byte_ranges(seg: Measure, text: &str, width: usize) -> Vec<Range<usize>> {
+    let width = i32::try_from(width.max(1)).unwrap_or(i32::MAX);
+    let mut ranges = Vec::new();
+    let mut offset = 0;
+    for part in text.split('\n') {
+        if part.is_empty() {
+            ranges.push(offset..offset);
+        } else {
+            for (a, b) in break_lines_by(&seg, part, width, TextWrap::Word, LineBreaks::all()) {
+                ranges.push((offset + a)..(offset + b));
+            }
+        }
+        offset += part.len() + 1;
+    }
+    ranges
+}
+
+/// Trims `slice` of `text` to at most `max_width` cells on grapheme boundaries.
+fn clip_range_to_width(
+    seg: Measure,
+    text: &str,
+    slice: Range<usize>,
+    max_width: usize,
+) -> Range<usize> {
+    let sub = &text[slice.clone()];
+    if seg.width(sub) <= max_width {
+        return slice;
+    }
+    let mut used = 0;
+    let mut end = slice.start;
+    for (g_start, g_end) in grapheme_boundaries(sub) {
+        let w = seg.width(&sub[g_start..g_end]);
+        if used + w > max_width {
+            break;
+        }
+        used += w;
+        end = slice.start + g_end;
+    }
+    slice.start..end
 }

@@ -6,23 +6,31 @@ use std::rc::Rc;
 
 use rtwk::LayoutBuilder;
 use rtwk::controls::SelectionList;
-use rtwk::focus::Focus;
-use rtwk::layout::{Column, CrossAxisAlignment, Expanded, MainAxisSize, Row, SizedBox};
+use rtwk::focus::{Focus, KeyBindings};
+use rtwk::layout::{
+    BoxWidget, Column, CrossAxisAlignment, EdgeInsets, Expanded, MainAxisSize, Padding, Row,
+    SizedBox,
+};
 use rtwk::overlay::Dialog;
+use rtwk::style::{Attrs, Span, Style};
 use rtwk::text::segmenter_of;
-use rtwk::style::Span;
 use rtwk::widgets::Text;
 use rtwk::{AnyWidget, Cx};
 
 use codex_tui_core::features::feedback;
+use codex_tui_core::keymap::actions::{LIST_ACCEPT, LIST_CANCEL, LIST_MOVE_DOWN, LIST_MOVE_UP};
 use codex_tui_core::keymap::fixed;
 use codex_tui_core::screens::dialogs::{Attachments, FeedbackCategory};
 
 use super::sheet::{Msg, SheetState};
 use crate::app::theme::Tokens;
+use crate::keymap::{bind_fixed, bindings, first_of_each, fixed_names, keymap};
 use crate::sheets::dialogs::strings::Strings;
-use crate::keymap::bind_fixed;
 use crate::widgets::measure;
+use crate::widgets::options::{OptionRow, OptionStyles, Options};
+
+/// Number of feedback categories in the picker.
+pub(super) const CATEGORY_COUNT: usize = FeedbackCategory::ALL.len();
 
 /// A step of the feedback flow: drawn state of the sheet.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,27 +53,70 @@ pub(super) fn category(index: usize) -> Option<FeedbackCategory> {
 
 pub(super) fn build(
     step: Step,
+    options: &Options,
     attachments: &Attachments,
     s: &Strings,
     cx: &mut Cx<'_, SheetState>,
-) -> Focus {
+) -> AnyWidget {
     let tokens = Tokens::of(cx);
     match step {
         Step::Category => {
-            let rows = FeedbackCategory::ALL
-                .iter()
-                .zip(s.feedback_categories.iter())
-                .map(|(_, (name, description))| ((*name).to_string(), (*description).to_string()))
-                .collect();
+            let rows: Rc<Vec<OptionRow>> = Rc::new(
+                FeedbackCategory::ALL
+                    .iter()
+                    .zip(s.feedback_categories.iter())
+                    .enumerate()
+                    .map(|(index, (_, (name, description)))| OptionRow {
+                        label: format!("{}. {name}", index + 1),
+                        description: Some((*description).to_string()),
+                    })
+                    .collect(),
+            );
+            let styles = OptionStyles {
+                cursor: if tokens.has_terminal_bg() {
+                    tokens.selected()
+                } else {
+                    Style::new().attrs(Attrs::BOLD | Attrs::REVERSE)
+                },
+                label: Style::new(),
+                description: tokens.dim(),
+            };
+            let list = options
+                .on_accept(cx.map(Msg::Category))
+                .view(rows, styles, 0);
             let column = Column::new()
                 .main_axis_size(MainAxisSize::Min)
+                .cross_axis_alignment(CrossAxisAlignment::Stretch)
+                .child(Padding::new(
+                    EdgeInsets::only(2, 0, 2, 0),
+                    Text::line(s.feedback_title).style(tokens.bold()),
+                ))
                 .child(Text::new(String::new()))
-                .child(list(rows, cx, Msg::Category))
                 .child(Text::new(String::new()))
-                .child(Text::line(s.popup_hint).style(tokens.dim()));
-            frame(Dialog::new(column).title(s.feedback_title), 5, cx)
+                .child(list)
+                .child(Text::new(String::new()))
+                .child(Padding::new(
+                    EdgeInsets::only(2, 0, 0, 0),
+                    Text::line(s.popup_hint).style(tokens.dim()),
+                ));
+            let pane = Dialog::bare(BoxWidget::new().style(Style::new()).child(column));
+            let keys = keymap(cx);
+            let mut pairs = Vec::new();
+            pairs.extend(bindings(&keys, LIST_MOVE_UP, &cx.send(Msg::Move(-1))));
+            pairs.extend(bindings(&keys, LIST_MOVE_DOWN, &cx.send(Msg::Move(1))));
+            pairs.extend(bindings(&keys, LIST_ACCEPT, &cx.send(Msg::AcceptCategory)));
+            pairs.extend(bindings(&keys, LIST_CANCEL, &cx.send(Msg::Close)));
+            for name in fixed_names(fixed::DISMISS) {
+                pairs.push((name, cx.send(Msg::Close)));
+            }
+            for index in 0..CATEGORY_COUNT.min(9) {
+                if let Some(digit) = char::from_digit(u32::try_from(index + 1).unwrap_or(0), 10) {
+                    pairs.push((digit.to_string(), cx.send(Msg::Category(index))));
+                }
+            }
+            KeyBindings::new(first_of_each(pairs), Focus::new(pane).autofocus()).into()
         }
-        Step::Note { .. } => Focus::new(Text::new(String::new())),
+        Step::Note { .. } => Focus::new(Text::new(String::new())).into(),
         Step::Consent(category) => {
             let rows = vec![
                 (
@@ -117,7 +168,7 @@ pub(super) fn build(
                 .child(list(rows, cx, |index| Msg::Consent(index == 0)))
                 .child(Text::new(String::new()))
                 .child(Text::line(s.popup_hint).style(tokens.dim()));
-            frame(Dialog::new(column).title(s.consent_title), 2, cx)
+            frame(Dialog::new(column).title(s.consent_title), 2, cx).into()
         }
     }
 }

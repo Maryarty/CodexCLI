@@ -859,10 +859,6 @@ fn wide_titles_preserve_reverse_video_selection_and_dim_index() {
 // ORACLE bottom_pane/hooks_browser_render_tests.rs:57 wrapped_hook_command_preserves_the_complete_url_destination kind=snap owner=dialogs-pane snap=hooks_browser_wrapped_url
 #[test]
 fn wrapped_hook_command_preserves_the_complete_url_destination() {
-    kit::pending(
-        Owner::DialogsPane,
-        "G49 + G72: rtwk Text does not break after a slash (the oracle breaks `https://github.com/` / `openai/codex/pull/12345?` / `diff=split&review=complete-`) and the URL is plain text, so no cell carries its OSC 8 link",
-    );
     let mut s = Screen::build(Owner::DialogsPane)
         .size(44, 19)
         .entry("settings", "hooks_wrapped_url")

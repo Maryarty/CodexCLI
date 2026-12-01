@@ -144,6 +144,8 @@ impl Fact {
 /// Why `/feedback` offers nothing (`open_feedback`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Unavailable {
+    /// Cloud threads do not support feedback.
+    Cloud,
     /// Remote workspace with uploads disabled: nothing can be delivered.
     RemoteWithoutUploads,
 }
@@ -156,8 +158,7 @@ pub struct State {
 
 impl State {
     /// Whether `/feedback` can open at all (`ChatWidget::open_feedback`): a remote workspace
-    /// with uploads disabled can neither upload nor save a ZIP. (The oracle's cloud threads have
-    /// no counterpart: this app has no cloud backend.)
+    /// with uploads disabled can neither upload nor save a ZIP.
     pub fn unavailable(&self) -> Option<Unavailable> {
         (self.environment.remote && !self.environment.uploads)
             .then_some(Unavailable::RemoteWithoutUploads)
@@ -171,6 +172,16 @@ impl State {
     pub fn can_save(&self) -> bool {
         !self.environment.remote
     }
+}
+
+/// Whether the thread `/feedback` runs in is a Cloud thread (`ThreadParamsMode::Cloud`).
+fn is_cloud(source: Option<&ThreadId>, cx: &AppCx<'_>) -> bool {
+    let view = cx.view();
+    let agents = &view.screens().agents;
+    let backend = source
+        .or_else(|| view.active())
+        .map_or(agents.displayed, |thread| agents.owner_of(thread.as_str()));
+    agents.is_cloud(backend) || view.screens().chat.status.cloud
 }
 
 /// The report, as the host delivers it (`SubmitFeedback`, `build_feedback_params`).
@@ -295,6 +306,8 @@ pub enum Step {
 /// What `/feedback` says in the transcript.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Note {
+    /// `Feedback is unavailable in Cloud threads.`
+    CloudUnavailable,
     /// `Feedback uploads are disabled, and saving a ZIP requires a local app server.`
     Unavailable,
     /// `Saving a feedback ZIP requires a local app server.`
@@ -443,7 +456,9 @@ feature! {
             fn intent(state: &mut State, intent: Intent, cx: &mut AppCx<'_>) {
                 match intent {
                     Intent::Open { source } => {
-                        if state.unavailable().is_some() {
+                        if is_cloud(source.as_ref(), cx) {
+                            cx.note(source, Note::CloudUnavailable);
+                        } else if state.unavailable().is_some() {
                             cx.note(source, Note::Unavailable);
                         } else {
                             let thread = source.or_else(|| cx.view().active().cloned());

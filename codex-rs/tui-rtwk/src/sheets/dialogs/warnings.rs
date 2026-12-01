@@ -3,10 +3,11 @@
 //! decisions) and `warnings_view_render.rs` (layout, footer).
 
 use std::collections::BTreeSet;
+use std::ops::Range;
 use std::rc::Rc;
 
-use rtwk::binding::InputListener;
-use rtwk::focus::Focus;
+use linkify::{LinkFinder, LinkKind};
+use rtwk::focus::{Focus, KeyBindings};
 use rtwk::foundation::ListenableBuilder;
 use rtwk::layout::{
     BoxConstraints, BoxWidget, Column, ConstrainedBox, CrossAxisAlignment, EdgeInsets, Flexible,
@@ -14,23 +15,21 @@ use rtwk::layout::{
 };
 use rtwk::overlay::Dialog;
 use rtwk::scroll::{ScrollController, SingleChildScrollView};
-use rtwk::style::Theme;
-use rtwk::text::segmenter_of;
+use rtwk::style::{Span, Style, Theme};
+use rtwk::text::{LineBreaks, TextOverflow, TextWrap, segmenter_of};
 use rtwk::widgets::Text;
 use rtwk::{AnyWidget, Cx, LayoutBuilder};
 
 use codex_tui_core::keymap::actions::{
     GLOBAL_COPY, LIST_CANCEL, LIST_MOVE_DOWN, LIST_MOVE_LEFT, LIST_MOVE_RIGHT, LIST_MOVE_UP,
 };
-use rtwk_core::input::{InputEvent, KeyKind};
-
 use codex_tui_core::keymap::fixed;
 use codex_tui_core::screens::dialogs::{Decision, Warning};
 
 use super::dialog::{Msg, SmallDialogState};
 use super::strings::Strings;
 use crate::app::theme::Tokens;
-use crate::keymap::{bind_fixed, event_is_fixed};
+use crate::keymap::{bind_fixed, fixed_names};
 
 /// `WARNING_PANEL_CONTENT_ROWS` less the header and its blank row.
 const BODY_ROWS: i32 = 8;
@@ -156,7 +155,7 @@ pub(super) fn build(
     };
     let details = page.map_or(s.no_warnings, |entry| entry.details.as_str());
     let body = AnyWidget::from(
-        SingleChildScrollView::new(Text::new(details.to_string()))
+        SingleChildScrollView::new(body_text(details))
             .controller(scroll.clone())
             .can_request_focus(false),
     );
@@ -222,23 +221,35 @@ pub(super) fn build(
         })
         .into()
     });
-    // The panel (`render_menu_surface`): a blank row on top, the title, a blank row, the
-    // body, a blank row, all inset two cells on the panel colour; the hint row is under it.
-    // The body is at most the oracle's body rows, fewer where the room is short (its body
-    // is `Constraint::Min(0)` above the footer row).
+    // The panel (`render_menu_surface`): a blank row on top, the title, a blank row (omitted
+    // when content height <= 2, matching oracle `content.height > 2`), the body, a blank row, all
+    // inset two cells on the panel colour; the hint row is under it. The body is at most the
+    // oracle's body rows, fewer where the room is short (its body is `Constraint::Min(0)` above
+    // the footer row).
     let surface = tokens.prompt_surface(cx, false);
-    let content = Column::new()
-        .main_axis_size(MainAxisSize::Min)
-        .cross_axis_alignment(CrossAxisAlignment::Stretch)
-        .child(Text::line(title).style(tokens.bold()))
-        .child(Text::new(String::new()))
-        .child(Flexible::new(
-            1,
-            ConstrainedBox::new(
-                BoxConstraints::new(0, UNBOUNDED, 0, BODY_ROWS),
-                SizedBox::new(None, Some(BODY_ROWS), Some(body)),
-            ),
-        ));
+    let title_style = tokens.bold();
+    let content = LayoutBuilder::new(move |_, constraints| {
+        let mut column = Column::new()
+            .main_axis_size(MainAxisSize::Min)
+            .cross_axis_alignment(CrossAxisAlignment::Stretch)
+            .child(
+                Text::line(title.clone())
+                    .overflow(TextOverflow::Clip)
+                    .style(title_style.clone()),
+            );
+        if constraints.max_height > 2 {
+            column = column.child(Text::new(String::new()));
+        }
+        column
+            .child(Flexible::new(
+                1,
+                ConstrainedBox::new(
+                    BoxConstraints::new(0, UNBOUNDED, 0, BODY_ROWS),
+                    SizedBox::new(None, Some(BODY_ROWS), Some(body.clone())),
+                ),
+            ))
+            .into()
+    });
     let panel = BoxWidget::new()
         .style(surface)
         .padding(EdgeInsets::only(2, 1, 2, 1))
@@ -254,23 +265,100 @@ pub(super) fn build(
                 .padding(EdgeInsets::only(2, 0, 2, 0))
                 .child(hint),
         );
-    let focus = Focus::new(Dialog::bare(column)).autofocus();
-    let focus = bind_fixed(focus, fixed::DISMISS, cx.send(Msg::Close));
     let focus = bind_fixed(
-        focus,
-        fixed::TURN_KEEP,
-        cx.send(Msg::Turn(Turn::KeepAndNext)),
+        Focus::new(Dialog::bare(column)).autofocus(),
+        fixed::DISMISS,
+        cx.send(Msg::Close),
     );
-    // A held k keeps once (`handle_key`: only a press of k keeps): its repeats are dropped, the
-    // other keys' repeats (paging, scrolling) go on.
-    InputListener::with_raw_key_repeats(focus, |event| {
-        matches!(
-            event,
-            InputEvent::Key(key)
-                if key.kind == KeyKind::Repeat && event_is_fixed(fixed::TURN_KEEP, key)
-        )
-    })
-    .into()
+    // A held k keeps once (`handle_key`: only a press of k keeps): `include_repeats(false)`
+    // ignores key repeats while paging and scrolling repeats continue in the outer `KeyBindings`.
+    let keep = cx.send(Msg::Turn(Turn::KeepAndNext));
+    let keep_bindings: Vec<(String, _)> = fixed_names(fixed::TURN_KEEP)
+        .into_iter()
+        .map(|name| (name, keep.clone()))
+        .collect();
+    KeyBindings::new(keep_bindings, focus)
+        .include_repeats(false)
+        .into()
+}
+
+/// Byte ranges and destinations of `http://` / `https://` URLs in `text`.
+fn web_url_ranges(text: &str) -> Vec<(Range<usize>, String)> {
+    if !text.contains("http://") && !text.contains("https://") {
+        return Vec::new();
+    }
+    let mut finder = LinkFinder::new();
+    finder.kinds(&[LinkKind::Url]);
+    finder
+        .spans(text)
+        .filter_map(|span| {
+            span.kind()?;
+            let raw = span.as_str();
+            let parsed = url::Url::parse(raw).ok()?;
+            (matches!(parsed.scheme(), "http" | "https") && parsed.host().is_some())
+                .then(|| (span.start()..span.end(), raw.to_owned()))
+        })
+        .collect()
+}
+
+/// Inserts zero-width break opportunities (`U+200B`, dropped when painted by rtwk) where URLs
+/// break beyond `LineBreaks::all()`: after `://` and after `?`.
+fn breakable_url(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len() + 4);
+    let bytes = raw.as_bytes();
+    let mut i = 0;
+    while i < raw.len() {
+        if raw[i..].starts_with("://") {
+            out.push_str("://");
+            i += 3;
+            if i < bytes.len() && bytes[i] != b'/' {
+                out.push('\u{200B}');
+            }
+            continue;
+        }
+        let Some(ch) = raw[i..].chars().next() else {
+            break;
+        };
+        out.push(ch);
+        i += ch.len_utf8();
+        if ch == '?'
+            && raw[i..]
+                .chars()
+                .next()
+                .is_some_and(|next| !next.is_whitespace())
+        {
+            out.push('\u{200B}');
+        }
+    }
+    out
+}
+
+/// Builds the warning body text with `LineBreaks::all()` and complete OSC 8 link destinations.
+fn body_text(details: &str) -> Text {
+    let urls = web_url_ranges(details);
+    if urls.is_empty() {
+        return Text::new(details.to_owned())
+            .wrap(TextWrap::Word)
+            .line_breaks(LineBreaks::all());
+    }
+    let mut spans = Vec::new();
+    let mut at = 0;
+    for (range, dest) in urls {
+        if range.start > at {
+            spans.push(Span::new(details[at..range.start].to_owned()));
+        }
+        spans.push(Span::styled(
+            breakable_url(&details[range.clone()]),
+            Style::new().link(dest.as_str()),
+        ));
+        at = range.end;
+    }
+    if at < details.len() {
+        spans.push(Span::new(details[at..].to_owned()));
+    }
+    Text::rich(spans)
+        .wrap(TextWrap::Word)
+        .line_breaks(LineBreaks::all())
 }
 
 #[cfg(test)]

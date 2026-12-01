@@ -117,6 +117,7 @@ pub const SENTRY_LABEL: &str = "Sentry URL: ";
 /// The words of one of the feature's notes.
 pub fn note(note: &Note) -> String {
     match note {
+        Note::CloudUnavailable => "Feedback is unavailable in Cloud threads.".to_owned(),
         Note::Unavailable => {
             "Feedback uploads are disabled, and saving a ZIP requires a local app server."
                 .to_owned()

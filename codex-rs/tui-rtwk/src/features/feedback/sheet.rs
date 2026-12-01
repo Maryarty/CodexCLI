@@ -23,6 +23,7 @@ use super::note::{self, NoteView};
 use super::steps::{self, Step};
 use crate::features::verb;
 use crate::sheets::dialogs::strings;
+use crate::widgets::options::Options;
 
 /// The sheet: the step it opens at, a note it starts with (a debug entry's) and the thread's
 /// last turn the report is tagged with.
@@ -35,6 +36,7 @@ pub struct FeedbackSheet {
 
 pub struct SheetState {
     step: Step,
+    options: Options,
     text: TextEditingController,
     node: FocusNode,
     /// The first row of the disclosure shown, and what the last layout said of its room.
@@ -49,6 +51,10 @@ pub struct SheetState {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Msg {
     Close,
+    /// Move the category cursor by `delta` rows, wrapping at the ends.
+    Move(i64),
+    /// Accept the highlighted category row.
+    AcceptCategory,
     /// A category was picked (its row).
     Category(usize),
     /// The consent was answered.
@@ -67,6 +73,7 @@ impl StatefulWidget for FeedbackSheet {
     fn create_state(&self) -> SheetState {
         SheetState {
             step: self.start,
+            options: Options::new(),
             text: TextEditingController::new(""),
             node: FocusNode::new(),
             scroll: 0,
@@ -123,6 +130,7 @@ impl State for SheetState {
     }
 
     fn dispose(&mut self) {
+        self.options.dispose();
         self.text.dispose();
     }
 
@@ -130,6 +138,21 @@ impl State for SheetState {
         match msg {
             Msg::Close => {
                 close_dialog::<_, ()>(cx, None);
+                Rebuild::No
+            }
+            Msg::Move(delta) => {
+                if self.step == Step::Category {
+                    self.options.step(delta, steps::CATEGORY_COUNT);
+                }
+                Rebuild::No
+            }
+            Msg::AcceptCategory => {
+                if let (Step::Category, Some(category)) =
+                    (self.step, steps::category(self.options.cursor()))
+                {
+                    self.step = Step::Consent(category);
+                    return Rebuild::Yes;
+                }
                 Rebuild::No
             }
             Msg::Category(index) => {
@@ -189,7 +212,7 @@ impl State for SheetState {
                 let attachments = select::<ScreenStates, Attachments, _>(cx, |states| {
                     states.dialogs.attachments.clone()
                 });
-                steps::build(step, &attachments, strings::of(cx), cx).into()
+                steps::build(step, &self.options, &attachments, strings::of(cx), cx)
             }
         }
     }

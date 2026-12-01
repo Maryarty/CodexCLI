@@ -945,11 +945,11 @@ fn auto_model_advertising_advanced_effort_opens_reasoning_picker() {
 // ORACLE chatwidget/tests/popups_and_settings.rs:4303 feedback_selection_popup_snapshot kind=snap owner=dialogs-pane snap=feedback_command_suggestion snap=feedback_selection_popup
 #[test]
 fn feedback_selection_popup_snapshot() {
-    kit::pending(
-        Owner::DialogsPane,
-        "G68: the first frame (the /feedback suggestion) is the composer slash popup, which floats under a blank row with a `▎` bar and a right-aligned detail, not the oracle's `› /feedback  send logs..` row above the composer with the status footer; the second frame is the feedback sheet as a titled raised `Dialog` (rows indented 6, wrapped narrower, a `▎` mark, 3 rows over the 11 of the oracle's pane) where the oracle's is the bare pane with a `›` mark and two spaces of indent",
-    );
-    let mut s = Screen::build(Owner::DialogsPane).size(80, 5).live().open();
+    let mut s = Screen::build(Owner::DialogsPane)
+        .size(80, 5)
+        .live()
+        .script(r#"{"step":"screen","dir":"chat","ev":{"status":{"model":"GPT-5.6-Sol","cwd":"/tmp/project","items":["model-with-reasoning","current-dir"]}}}"#)
+        .open();
     s.type_text("/feedback");
     s.assert_snap("feedback_command_suggestion");
     s.keys("enter");
@@ -963,19 +963,24 @@ fn feedback_stops_before_collecting_a_note_when_no_destination_is_available() {
     let mut s = Screen::build(Owner::DialogsPane)
         .size(80, 24)
         .live()
-        .script(r#"{"step":"fact","feature":"feedback","fact":{"remote":true,"uploads":false}}"#)
+        .script(r#"{"step":"screen","dir":"agents","ev":{"backend":{"cloud":true}}}"#)
         .open();
+    s.type_text("/feedback");
+    s.keys("enter");
+    s.assert_contains("• Feedback is unavailable in Cloud threads.");
+    s.assert_absent("How was this?");
+
+    s.feed(concat!(
+        r#"{"step":"screen","dir":"agents","ev":{"backend":{"cloud":false}}}"#,
+        "\n",
+        r#"{"step":"fact","feature":"feedback","fact":{"remote":true,"uploads":false}}"#
+    ));
     s.type_text("/feedback");
     s.keys("enter");
     s.assert_contains(
         "• Feedback uploads are disabled, and saving a ZIP requires a local app server.",
     );
     s.assert_absent("How was this?");
-    kit::pending(
-        Owner::DialogsPane,
-        "cloud threads have no counterpart in this app (no cloud backend): `• Feedback is unavailable in Cloud threads.` is never said",
-    );
-    s.assert_contains("• Feedback is unavailable in Cloud threads.");
 }
 
 // ORACLE chatwidget/tests/popups_and_settings.rs:4342 feedback_upload_consent_popup_snapshot kind=snap owner=dialogs-pane snap=feedback_upload_consent_popup

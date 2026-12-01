@@ -22,16 +22,11 @@ fn renders_event_browser() {
         .open();
     s.keys("up");
     s.assert_snap("hooks_browser_model_requests");
-    // The oracle clears keymap.accept after the last event is selected; the
-    // footers of the port are fixed strings (the default keymap) until the
-    // keymap config reaches the sheets.
-    kit::pending(
-        Owner::DialogsPane,
-        "no keymap config in the port: the sheets' footers are fixed strings, so an accept key cleared from the list keymap (the oracle's `keymap.accept` emptied) cannot hide `enter details` (the same gap as the skills footer test)",
-    );
+    // Clearing `list.accept` hides `enter details` from the footer.
     Screen::build(Owner::DialogsPane)
         .size(112, 17)
-        .entry("settings", "hooks_events_no_accept")
+        .keymap(&[("list.accept", "")])
+        .entry("settings", "hooks_events")
         .open()
         .assert_absent("enter details");
 }
@@ -60,10 +55,6 @@ fn selected_event_rows_use_the_shared_selection_style() {
         .entry("settings", "hooks_events")
         .open();
     // The selected event row: the shared selection foreground and BOLD (without a probed background: Reset).
-    kit::pending(
-        Owner::DialogsPane,
-        "the selected row is the theme's accent and bold in every dialog of the port, not the oracle's unprobed-palette selection foreground (the shared selection style, not this dialog)",
-    );
     s.assert_text_style("PreToolUse", "fg=Reset bold");
 }
 
@@ -76,10 +67,6 @@ fn renders_event_browser_with_review_column_when_needed() {
         .open();
     s.assert_snap("hooks_browser_events_with_review_column");
     // The review count of the first event row: the selection foreground and BOLD.
-    kit::pending(
-        Owner::DialogsPane,
-        "the selected row is the theme's accent and bold in every dialog of the port, not the oracle's unprobed-palette selection foreground (the shared selection style, not this dialog)",
-    );
     s.assert_style(48, 8, "fg=Reset bold");
 }
 
@@ -827,10 +814,6 @@ fn warnings_keep_current_and_next_without_dismissing_unvisited_pages() {
 // ORACLE bottom_pane/warnings_view_tests.rs:207 warning_links_preserve_destinations_when_wrapped_and_scrolled kind=snap owner=dialogs-pane snap=warnings_wrapped_url
 #[test]
 fn warning_links_preserve_destinations_when_wrapped_and_scrolled() {
-    kit::pending(
-        Owner::DialogsPane,
-        "pending(G49): after f2 the viewer opens and its words are the oracle's, two rows differ: the URL wraps at the width (`https://github.com/openai/co` / `dex/pull/12345?diff=split`), where the oracle breaks after `/` and `?` (`TextWrap::Word` never breaks after a slash), and the title is cut with an ellipsis (`MCP · e…`) where the oracle clips at the cell (`MCP · ex`; G-new-ellipsis-1)",
-    );
     let mut s = Screen::build(Owner::DialogsPane)
         .size(32, 9)
         .script(include_str!(
@@ -842,14 +825,14 @@ fn warning_links_preserve_destinations_when_wrapped_and_scrolled() {
     s.assert_snap("warnings_wrapped_url");
     // every linked cell carries the URL as its destination
     s.assert_link(
-        "https://github.com",
+        "https://github.com/openai/codex/pull/12345?diff=split",
         "https://github.com/openai/codex/pull/12345?diff=split",
     );
     s.keys("down");
     s.resize(32, 5);
     s.keys("down");
     s.assert_link(
-        "https://github.com",
+        "openai/codex/pull/12345?",
         "https://github.com/openai/codex/pull/12345?diff=split",
     );
 }
