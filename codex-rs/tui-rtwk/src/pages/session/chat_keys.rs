@@ -13,7 +13,7 @@ use rtwk::focus::{AnyIntent, Intent, KeyCombo, KeyPress, Shortcuts};
 use rtwk::provider::{read, select};
 use rtwk::{AnyWidget, Cx};
 
-use codex_tui_core::commands::VoiceControl;
+use codex_tui_core::commands::{Target, VoiceControl};
 use codex_tui_core::features::FeatureStates;
 use codex_tui_core::keymap::actions::{
     CHAT_DECREASE_REASONING_EFFORT, CHAT_EDIT_QUEUED_MESSAGE, CHAT_INCREASE_REASONING_EFFORT,
@@ -29,7 +29,7 @@ use codex_tui_core::threads::ThreadModel;
 
 use super::actions::refuses_parent_owned;
 use super::intents::*;
-use super::open::open_warnings;
+use super::open::open;
 use super::page_actions::hs;
 use super::session_page::St;
 use super::side_pane;
@@ -205,7 +205,7 @@ pub fn voice<S: 'static>(cx: &mut Cx<'_, S>, control: VoiceControl) {
 
 /// `open_warnings`: the warnings viewer over the chat.
 pub fn warnings<S: 'static>(cx: &mut Cx<'_, S>) {
-    open_warnings(cx);
+    open(cx, Target::Dialogs);
 }
 
 /// A key a feature owns: its action runs with the draft as it stands.

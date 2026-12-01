@@ -4,7 +4,7 @@
 //! dismisses it for its occurrence, and a dismissal survives the usage banner's replacement and
 //! the thread switches) is the session page's (`pages/session/banners.rs`: it shows while no
 //! banner of the backend applies, `BannerId::Security`); the page keeps the dismissed occurrence
-//! (`BannerGate::dismissed`, UI state, ADR-013).
+//! (`BannerController::dismissed`, UI state, ADR-013).
 
 pub mod strings;
 

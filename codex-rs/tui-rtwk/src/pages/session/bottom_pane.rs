@@ -13,7 +13,7 @@ use rtwk::foundation::{Listenable, ListenableBuilder};
 use rtwk::layout::{
     BoxWidget, Column, CrossAxisAlignment, EdgeInsets, Flexible, MainAxisSize, Row, SizedBox,
 };
-use rtwk::provider::{Provider, read, select, watch};
+use rtwk::provider::{read, select, watch};
 use rtwk::style::Span;
 use rtwk::widgets::Text;
 use rtwk::{AnyWidget, Cx, StatelessWidget, impl_widget};
@@ -27,17 +27,15 @@ use codex_tui_core::screens::startup::Action;
 use codex_tui_core::screens::status::{Account, Figure};
 use codex_tui_core::screens::{ScreenStates, chat};
 use codex_tui_core::threads::ThreadModel;
-use codex_tui_core::threads::hooks::RunningHook;
 
 use crate::app::theme::Tokens;
 use crate::l10n::strings as l10n;
-use crate::pages::session::activity::{Run, StatusSlot};
+use crate::pages::session::activity::Run;
 use crate::pages::session::backtrack::EditWatch;
-use crate::pages::session::banners::{
-    BackendBanners, BannerGate, NoticeLine, ReserveSelector, reserve_of,
-};
+use crate::pages::session::banners::{BackendBanners, NoticeLine, ReserveSelector, reserve_of};
 use crate::pages::session::composer::edit_keys::agents_key_available;
 use crate::pages::session::footer::StatusRows;
+use crate::pages::session::hook_reveal::StatusRow;
 use crate::pages::session::live::limits;
 use crate::pages::session::slice::{self, Drawn};
 use crate::pages::session::status::QuestionSummary;
@@ -47,7 +45,7 @@ use crate::pages::session::status_surfaces::{
 use crate::pages::session::strings as chat_strings;
 use crate::pages::session::thread_ui::{Overlay, OverlayController, ThreadUi, merged};
 use crate::pages::session::transcript::TranscriptModes;
-use crate::pages::session::{hook_reveal, transcript, window_title};
+use crate::pages::session::{transcript, window_title};
 use crate::sheets::approvals::PendingThreadsBanner;
 use crate::sheets::dialogs::{Panel, shortcut_panel};
 use crate::sheets::pets::ambient;
@@ -201,13 +199,13 @@ impl StatelessWidget for Body {
             };
             if matches!(stand, Stand::Fork | Stand::Lock | Stand::ReadOnly) {
                 return top
-                    .child(Flexible::new(1, Banners))
+                    .child(Flexible::new(1, BackendBanners))
                     .child(slot)
                     .child(line)
                     .into();
             }
             let room = column()
-                .child(Flexible::new(1, Banners))
+                .child(Flexible::new(1, BackendBanners))
                 .child(ComposerGap { ui: ui.clone() });
             let top = top.child(Flexible::new(1, room));
             if owned {
@@ -277,42 +275,6 @@ fn shortcuts<S: 'static>(cx: &mut Cx<'_, S>, ui: &ThreadUi) -> AnyWidget {
     shortcut_panel(cx, panel).0
 }
 
-/// The status row: it holds a hook run back until it has run 300 ms.
-#[derive(Clone, PartialEq)]
-pub(super) struct StatusRow;
-
-impl_widget!(stateful eq StatusRow);
-
-impl rtwk::StatefulWidget for StatusRow {
-    type State = StatusRowState;
-    fn create_state(&self) -> StatusRowState {
-        StatusRowState(hook_reveal::Reveal::default())
-    }
-}
-
-pub(super) struct StatusRowState(hook_reveal::Reveal);
-
-impl rtwk::State for StatusRowState {
-    type Widget = StatusRow;
-    type Msg = ();
-
-    fn dispose(&mut self) {
-        self.0.dispose();
-    }
-
-    fn update(&mut self, (): (), _: &StatusRow, _: &mut Cx<'_, Self>) -> rtwk::Rebuild {
-        rtwk::Rebuild::Yes
-    }
-
-    fn build(&self, _: &StatusRow, cx: &mut Cx<'_, Self>) -> AnyWidget {
-        let runs = select::<ThreadModel, Vec<RunningHook>, _>(cx, |t| t.running_hooks().to_vec());
-        StatusSlot {
-            hook: self.0.shown(&runs, cx, ()),
-        }
-        .into()
-    }
-}
-
 leaf!(QuestionNotice,);
 
 /// `  ? N questions`: the questions that wait while the editor is closed.
@@ -364,29 +326,6 @@ impl StatelessWidget for BackendControl {
                     .into(),
                 _ => SizedBox::shrink().into(),
             }
-        })
-        .into()
-    }
-}
-
-/// The backend's banner and the notices under it (the page's gate carries the numbers).
-#[derive(Clone, PartialEq)]
-pub(super) struct Banners;
-
-impl_widget!(stateless eq Banners);
-
-impl StatelessWidget for Banners {
-    fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
-        let gate = Provider::<BannerGate>::maybe_of(cx, true)
-            .map_or_else(BannerGate::new, |gate| (*gate).clone());
-        let listen: Rc<dyn Listenable> = gate.dismissed.clone();
-        ListenableBuilder::new(Rc::new(listen), move |_, _| {
-            let dismissed = gate.dismissed.value();
-            BackendBanners {
-                gate: gate.clone(),
-                dismissed,
-            }
-            .into()
         })
         .into()
     }

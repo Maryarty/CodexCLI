@@ -19,7 +19,7 @@ use crate::features;
 use crate::pages::session::composer::clear_sent;
 use crate::pages::session::composer::queue::{self, DeferredLine, Delivery};
 use crate::pages::session::intents::{PresetsIntent, raise};
-use crate::pages::session::open::{note_opened, open, open_warnings};
+use crate::pages::session::open::{note_opened, open};
 use crate::pages::session::thread_ui::ThreadUi;
 use crate::sheets::select::hud::Step;
 
@@ -305,9 +305,7 @@ pub(super) fn run<S: rtwk::State>(
                     )),
                 );
             }
-            if opened.command == SlashCommand::Warnings {
-                open_warnings(cx);
-            } else if opened.command == SlashCommand::Pets {
+            if opened.command == SlashCommand::Pets {
                 crate::sheets::pets::command(cx, &opened.args);
                 note_opened(opened.target);
             } else if opened.command == SlashCommand::Presets {

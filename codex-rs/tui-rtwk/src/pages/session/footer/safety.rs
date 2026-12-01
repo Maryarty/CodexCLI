@@ -1,14 +1,15 @@
 //! Session-owned menus for a live safety check and a stopped conversation.
 
 use std::borrow::Cow;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use rtwk::binding::AppBinding;
 use rtwk::focus::{Focus, FocusNode};
 use rtwk::layout::{Column, CrossAxisAlignment, EdgeInsets, MainAxisSize, Padding, SizedBox};
 use rtwk::overlay::show_dialog;
-use rtwk::provider::{read, select};
+use rtwk::provider::{Provider, read, select};
 use rtwk::style::{Span, Style};
 use rtwk::text::{Text, TextWrap};
 use rtwk::{AnyWidget, Cx, Handler, Key, Rebuild, State, StatefulWidget, impl_widget};
@@ -27,7 +28,6 @@ use crate::app::{theme::Tokens, view::Hs};
 use crate::pages::session::thread_ui::ThreadUi;
 use crate::pages::session::{open::open, transcript::pager};
 use crate::widgets::options::{OptionStyles, Options, RichRow};
-use crate::widgets::transcript_ui::DismissedRefusal;
 
 #[path = "safety/strings.rs"]
 mod strings;
@@ -148,6 +148,54 @@ impl Surface {
     }
 }
 
+/// Keeps dismissed safety refusals per thread in widget `State` above the session page so a
+/// dismissal survives switching threads and returning.
+pub(in crate::pages::session) fn scope(child: AnyWidget) -> AnyWidget {
+    RefusalScope { child }.into()
+}
+
+#[derive(Clone, PartialEq)]
+struct RefusalScope {
+    child: AnyWidget,
+}
+
+impl_widget!(stateful eq RefusalScope);
+
+impl StatefulWidget for RefusalScope {
+    type State = RefusalScopeState;
+
+    fn create_state(&self) -> RefusalScopeState {
+        RefusalScopeState {
+            dismissals: RefusalDismissals::default(),
+        }
+    }
+}
+
+#[derive(Clone, Default)]
+struct RefusalDismissals(Rc<RefCell<HashMap<ThreadId, TurnId>>>);
+
+impl PartialEq for RefusalDismissals {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+struct RefusalScopeState {
+    dismissals: RefusalDismissals,
+}
+
+impl State for RefusalScopeState {
+    type Widget = RefusalScope;
+    type Msg = ();
+
+    fn build(&self, w: &RefusalScope, _cx: &mut Cx<'_, Self>) -> AnyWidget {
+        Provider::value(self.dismissals.clone())
+            .update_should_notify(|_, _| false)
+            .child(w.child.clone())
+            .into()
+    }
+}
+
 pub(in crate::pages::session) fn slot(
     ui: &Rc<ThreadUi>,
     composer_focus: FocusNode,
@@ -155,12 +203,10 @@ pub(in crate::pages::session) fn slot(
 ) -> AnyWidget {
     // The first thread inherits the provisional composer's controllers.
     let key = Key::object(ui);
-    let dismissed_refusal = ui.refusal.clone();
     AnyWidget::from(Slot {
         child,
         ui: ui.clone(),
         composer_focus,
-        dismissed_refusal,
     })
     .with_key(key)
 }
@@ -170,12 +216,12 @@ struct Slot {
     child: AnyWidget,
     ui: Rc<ThreadUi>,
     composer_focus: FocusNode,
-    dismissed_refusal: DismissedRefusal,
 }
 
 #[derive(Default)]
 struct SlotState {
     dismissed: Option<Check>,
+    dismissed_refusal: Option<TurnId>,
     confirming: Option<RetryOffer>,
     viewed: Option<ReviewId>,
     stopped: bool,
@@ -252,7 +298,6 @@ fn can_offer_in_chat(states: &ScreenStates, thread: &ThreadId) -> bool {
 impl SlotState {
     fn surface(
         &self,
-        w: &Slot,
         facts: Facts,
         can_offer: bool,
         can_give_feedback: bool,
@@ -270,9 +315,8 @@ impl SlotState {
             return Some(Surface::Retrying);
         }
         if can_offer {
-            let dismissed_refusal = w.dismissed_refusal.0.borrow();
             if let Some(offer) = facts.recourse
-                && dismissed_refusal.as_ref() != Some(&offer.turn)
+                && self.dismissed_refusal.as_ref() != Some(&offer.turn)
             {
                 let can_enable = facts.daybreak.as_ref() == Some(&offer.turn);
                 if can_enable || can_give_feedback || !offer.suggestions.is_empty() {
@@ -284,7 +328,7 @@ impl SlotState {
                 }
             }
             if let Some(turn) = facts.daybreak
-                && dismissed_refusal.as_ref() != Some(&turn)
+                && self.dismissed_refusal.as_ref() != Some(&turn)
             {
                 return Some(Surface::EnableDaybreak(turn));
             }
@@ -320,7 +364,7 @@ impl State for SlotState {
             surface,
             action,
         }: Self::Msg,
-        w: &Slot,
+        _: &Slot,
         cx: &mut Cx<'_, Self>,
     ) -> Rebuild {
         let thread = read::<ThreadModel, _>(cx);
@@ -332,7 +376,6 @@ impl State for SlotState {
             || session.active.as_ref() != Some(&owner)
             || self
                 .surface(
-                    w,
                     Facts::of(&thread),
                     can_offer_in_chat(&states, &owner),
                     can_give_feedback,
@@ -352,7 +395,10 @@ impl State for SlotState {
                 },
                 Action::CloseRefusal,
             ) => {
-                w.dismissed_refusal.0.replace(Some(turn));
+                self.dismissed_refusal = Some(turn.clone());
+                if let Some(scope) = Provider::<RefusalDismissals>::maybe_of(cx, false) {
+                    scope.0.borrow_mut().insert(owner, turn);
+                }
             }
             (
                 Surface::EnableDaybreak(turn)
@@ -363,7 +409,10 @@ impl State for SlotState {
                 },
                 Action::EnableDaybreak,
             ) => {
-                w.dismissed_refusal.0.replace(Some(turn.clone()));
+                self.dismissed_refusal = Some(turn.clone());
+                if let Some(scope) = Provider::<RefusalDismissals>::maybe_of(cx, false) {
+                    scope.0.borrow_mut().insert(owner.clone(), turn.clone());
+                }
                 crate::features::enable_daybreak_for_refusal(cx, owner, turn);
             }
             (Surface::Recourse { offer, .. }, Action::GiveFeedback) => {
@@ -442,7 +491,14 @@ impl State for SlotState {
     /// A stop (the thread gains a violation): the draft is discarded and the questions' editor
     /// closes, from the frame after, once the old editor has left the tree.
     fn did_change_dependencies(&mut self, w: &Slot, cx: &mut Cx<'_, Self>) {
-        let stopped = select::<ThreadModel, bool, _>(cx, |t| t.safety().violation().is_some());
+        let (thread, stopped) = select::<ThreadModel, _, _>(cx, |t| {
+            (t.id().clone(), t.safety().violation().is_some())
+        });
+        if self.dismissed_refusal.is_none()
+            && let Some(scope) = Provider::<RefusalDismissals>::maybe_of(cx, false)
+        {
+            self.dismissed_refusal = scope.0.borrow().get(&thread).cloned();
+        }
         if stopped
             && !std::mem::replace(&mut self.stopped, stopped)
             && let Some(binding) = AppBinding::maybe_of(cx)
@@ -468,7 +524,7 @@ impl State for SlotState {
                 });
         let can_give_feedback = current.recourse.is_some()
             && select::<FeatureStates, _, _>(cx, |features| features.feedback.can_upload());
-        let surface = self.surface(w, current, can_offer, can_give_feedback);
+        let surface = self.surface(current, can_offer, can_give_feedback);
         if self.showing_menu.replace(surface.is_some())
             && surface.is_none()
             && let Some(binding) = AppBinding::maybe_of(cx)

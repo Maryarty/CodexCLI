@@ -23,7 +23,7 @@ use crate::app::view::Hs;
 use crate::features::{self, PageKey};
 use crate::pages::session::actions::reasoning_shortcut;
 use crate::pages::session::backtrack;
-use crate::pages::session::banners::BannerGate;
+use crate::pages::session::banners::BannerController;
 use crate::pages::session::composer::{clear_sent, submission};
 use crate::pages::session::composer_slot::{self, send};
 use crate::pages::session::intents::{Banner, Scroll};
@@ -201,7 +201,7 @@ pub(super) fn escape<S: 'static>(s: &St, cx: &mut Cx<'_, S>) {
 /// A banner stands that Esc dismisses: the draft is empty (no paste on its way) and no turn runs
 /// (`dismissible` is the banner's own say).
 fn dismissible<S: 'static>(s: &St, cx: &mut Cx<'_, S>) -> bool {
-    let keys = s.banner.keys.get();
+    let keys = s.banner.keys();
     let c = &s.ui.composer;
     keys.backend.is_some()
         && keys.dismissible
@@ -322,14 +322,14 @@ pub(super) fn reasoning<S: 'static>(cx: &mut Cx<'_, S>, direction: Direction) {
     reasoning_shortcut(cx, &hs, direction);
 }
 
-pub(super) fn banner<S: 'static>(gate: &BannerGate, cx: &mut Cx<'_, S>, key: Banner) {
+pub(super) fn banner<S: 'static>(controller: &BannerController, cx: &mut Cx<'_, S>, key: Banner) {
     let hs = hs(cx);
-    let Some(shown) = gate.keys.get().backend else {
+    let Some(shown) = controller.keys().backend else {
         return;
     };
     match key {
         Banner::Pick(row) => shown.pick(row, &hs, cx),
-        Banner::Dismiss => shown.dismiss(gate, &hs, cx),
+        Banner::Dismiss => shown.dismiss(controller, &hs, cx),
     }
 }
 

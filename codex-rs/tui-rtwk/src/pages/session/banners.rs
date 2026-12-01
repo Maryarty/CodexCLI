@@ -3,20 +3,21 @@
 //! under it (`BackendBanners`: the oracle's `bottom_pane/actionable_banner.rs`).
 //! Flutter: a `MaterialBanner` with actions and an `onDismissed`; the number
 //! keys and Esc are the page's `Focus.onKeyEvent` while the composer is empty
-//! (`handle_inline_banner_key`), told what is shown through a `BannerGate`.
+//! (`handle_inline_banner_key`), told what is shown through a `BannerController`.
 
-use std::cell::Cell;
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use linkify::{LinkFinder, LinkKind};
-use rtwk::foundation::ValueNotifier;
+use rtwk::foundation::ChangeNotifier;
 use rtwk::layout::{
     Column, CrossAxisAlignment, EdgeInsets, Flexible, IntrinsicHeight, MainAxisSize, Padding,
     SizedBox,
 };
-use rtwk::provider::{read, select, watch};
+use rtwk::provider::{AsChangeNotifier, Provider, read, select};
+use rtwk::render::break_lines;
 use rtwk::style::{Attrs, Span, Style};
-use rtwk::text::{TextOverflow, segmenter_of};
+use rtwk::text::{TextOverflow, TextWrap, segmenter_of};
 use rtwk::widgets::Text;
 use rtwk::{
     AnyWidget, Cx, Key, LayoutBuilder, Rebuild, State, StatefulWidget, StatelessWidget, impl_widget,
@@ -38,7 +39,6 @@ use crate::keymap::{keymap, label};
 use crate::l10n::strings as l10n;
 use crate::pages::session::cells::status::strings as status_strings;
 use crate::pages::session::strings as chat_strings;
-use crate::widgets::measure;
 use crate::widgets::options::{OptionRow, OptionStyles, Options};
 use crate::widgets::picker::{Event, Picker};
 
@@ -96,7 +96,7 @@ impl BannerHint {
 pub(crate) enum BannerId {
     Backend(BackendId, Ticket),
     /// The reminder (`features::security_setup`): its action is the feature's verb, its dismissal
-    /// is the page's (`BannerGate::dismissed`).
+    /// is the page's (`BannerController::dismissed`).
     Security(u64),
 }
 
@@ -111,20 +111,21 @@ impl BannerId {
 
     /// The dismissal of the banner: the app's, or the page's own record of the occurrence, which
     /// the banners listen to.
-    pub(crate) fn dismiss<S: 'static>(self, gate: &BannerGate, hs: &Hs, cx: &mut Cx<'_, S>) {
+    pub(crate) fn dismiss<S: 'static>(
+        self,
+        controller: &BannerController,
+        hs: &Hs,
+        cx: &mut Cx<'_, S>,
+    ) {
         match self {
             BannerId::Backend(backend, ticket) => cx.emit(&hs.dismiss_banner, (backend, ticket)),
-            BannerId::Security(occurrence) => {
-                gate.dismissed
-                    .set_value(gate.dismissed.value().max(occurrence));
-            }
+            BannerId::Security(occurrence) => controller.dismiss_security(occurrence),
         }
     }
 }
 
-/// What the banner shows now, for the page's key handler (a `ValueNotifier`
-/// the widget writes for its actual layout): the numbers it takes and whether Esc
-/// dismisses it.
+/// What the banner shows now, for the page's key handler (updated in lifecycle
+/// methods for its actual layout): the numbers it takes and whether Esc dismisses it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct BannerKeys {
     pub backend: Option<BannerId>,
@@ -132,49 +133,187 @@ pub(crate) struct BannerKeys {
     pub dismissible: bool,
 }
 
-/// What the page and the banner tell each other: the banner writes what it
-/// shows (`keys`), the page's key handler reads it and moves the cursor of
-/// the rows (`options`) when a number is pressed.
-#[derive(Clone)]
-pub(crate) struct BannerGate {
-    pub(crate) keys: Rc<Cell<BannerKeys>>,
-    pub(crate) options: Options,
-    /// The newest occurrence of the security reminder the user dismissed (0: none): kept here, so
-    /// the dismissal survives the usage banner's replacement and the thread switches.
-    pub(crate) dismissed: Rc<ValueNotifier<u64>>,
+/// A resolved banner ready to paint: its id, title/description, hint and numbered action labels.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ActiveChoice {
+    id: BannerId,
+    title: String,
+    description: String,
+    hint: BannerHint,
+    labels: Vec<String>,
 }
 
-impl BannerGate {
-    pub(crate) fn new() -> Self {
-        Self {
-            keys: Rc::new(Cell::new(BannerKeys::default())),
-            options: Options::new(),
-            dismissed: Rc::new(ValueNotifier::new(0)),
+impl ActiveChoice {
+    fn widget_key(&self) -> Key {
+        match self.id {
+            BannerId::Backend(_, ticket) => Key::value(ticket),
+            BannerId::Security(occurrence) => Key::value(("security", occurrence)),
         }
     }
 }
 
-impl PartialEq for BannerGate {
-    fn eq(&self, other: &Self) -> bool {
-        Rc::ptr_eq(&self.keys, &other.keys)
+#[derive(Default)]
+struct BannerControllerState {
+    choice: Option<ActiveChoice>,
+    choice_owner: u64,
+    keys: BannerKeys,
+    keys_owner: u64,
+    next_owner: u64,
+    /// The newest occurrence of the security reminder the user dismissed (0: none): kept here, so
+    /// the dismissal survives the usage banner's replacement and the thread switches.
+    dismissed: u64,
+}
+
+/// What the page and the banner share: the active banner choice, the layout-clipped key bindings
+/// (`keys`), the options cursor (`options`), and the dismissed security reminder occurrence.
+/// Owned by `SessionPageScope` and provided via `ChangeNotifierProvider` so descendants read it
+/// through `Provider` / `select`.
+pub(crate) struct BannerController {
+    state: RefCell<BannerControllerState>,
+    pub(crate) options: Options,
+    notifier: ChangeNotifier,
+}
+
+impl AsChangeNotifier for BannerController {
+    fn change_notifier(&self) -> &ChangeNotifier {
+        &self.notifier
     }
 }
 
-impl std::fmt::Debug for BannerGate {
+impl BannerController {
+    pub(crate) fn new() -> Rc<Self> {
+        Rc::new(Self {
+            state: RefCell::new(BannerControllerState::default()),
+            options: Options::new(),
+            notifier: ChangeNotifier::new(),
+        })
+    }
+
+    pub(crate) fn keys(&self) -> BannerKeys {
+        self.state.borrow().keys
+    }
+
+    pub(crate) fn dismissed(&self) -> u64 {
+        self.state.borrow().dismissed
+    }
+
+    fn choice(&self) -> Option<ActiveChoice> {
+        self.state.borrow().choice.clone()
+    }
+
+    fn claim_owner(&self) -> u64 {
+        let mut state = self.state.borrow_mut();
+        state.next_owner += 1;
+        state.next_owner
+    }
+
+    fn set_choice(&self, owner: u64, choice: Option<ActiveChoice>) {
+        let changed = {
+            let mut state = self.state.borrow_mut();
+            state.choice_owner = owner;
+            let choice_changed = state.choice != choice;
+            let keys_changed = choice.is_none() && state.keys != BannerKeys::default();
+            if choice_changed {
+                state.choice = choice;
+            }
+            if keys_changed {
+                state.keys = BannerKeys::default();
+                state.keys_owner = 0;
+            }
+            choice_changed || keys_changed
+        };
+        if changed {
+            self.notifier.notify_listeners();
+        }
+    }
+
+    fn set_keys(&self, owner: u64, keys: BannerKeys) {
+        let changed = {
+            let mut state = self.state.borrow_mut();
+            state.keys_owner = owner;
+            if state.keys != keys {
+                state.keys = keys;
+                true
+            } else {
+                false
+            }
+        };
+        if changed {
+            self.notifier.notify_listeners();
+        }
+    }
+
+    fn clear_keys(&self, owner: u64) {
+        let changed = {
+            let mut state = self.state.borrow_mut();
+            if state.keys_owner == owner {
+                state.keys_owner = 0;
+                if state.keys != BannerKeys::default() {
+                    state.keys = BannerKeys::default();
+                    true
+                } else {
+                    false
+                }
+            } else {
+                false
+            }
+        };
+        if changed {
+            self.notifier.notify_listeners();
+        }
+    }
+
+    fn clear_choice(&self, owner: u64) {
+        let changed = {
+            let mut state = self.state.borrow_mut();
+            if state.choice_owner == owner {
+                state.choice_owner = 0;
+                let was = state.choice.is_some() || state.keys != BannerKeys::default();
+                state.choice = None;
+                state.keys = BannerKeys::default();
+                state.keys_owner = 0;
+                was
+            } else {
+                false
+            }
+        };
+        if changed {
+            self.notifier.notify_listeners();
+        }
+    }
+
+    fn dismiss_security(&self, occurrence: u64) {
+        let changed = {
+            let mut state = self.state.borrow_mut();
+            let next = state.dismissed.max(occurrence);
+            if next != state.dismissed {
+                state.dismissed = next;
+                true
+            } else {
+                false
+            }
+        };
+        if changed {
+            self.notifier.notify_listeners();
+        }
+    }
+
+    pub(crate) fn dispose(&self) {
+        self.options.dispose();
+        self.notifier.dispose();
+    }
+}
+
+impl std::fmt::Debug for BannerController {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.keys.get().fmt(f)
+        self.keys().fmt(f)
     }
 }
 
 /// The banner of the backend the thread runs on, if one is visible for the
 /// model in use, and the backend's plain notice.
 #[derive(Clone, Debug, PartialEq)]
-pub(super) struct BackendBanners {
-    pub(super) gate: BannerGate,
-    /// What the gate holds of the dismissed reminders (`gate.dismissed`) when this is built: the
-    /// banners are built again as it changes.
-    pub(super) dismissed: u64,
-}
+pub(super) struct BackendBanners;
 
 impl_widget!(stateful eq BackendBanners);
 
@@ -182,11 +321,21 @@ impl StatefulWidget for BackendBanners {
     type State = BackendBannersState;
 
     fn create_state(&self) -> BackendBannersState {
-        BackendBannersState
+        let controller = BannerController::new();
+        let owner = controller.claim_owner();
+        BackendBannersState {
+            controller,
+            owner,
+            notice: None,
+        }
     }
 }
 
-pub(super) struct BackendBannersState;
+pub(super) struct BackendBannersState {
+    controller: Rc<BannerController>,
+    owner: u64,
+    notice: Option<String>,
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum BannerMsg {
@@ -198,17 +347,19 @@ impl State for BackendBannersState {
     type Widget = BackendBanners;
     type Msg = BannerMsg;
 
-    fn update(&mut self, msg: BannerMsg, _: &BackendBanners, cx: &mut Cx<'_, Self>) -> Rebuild {
-        let BannerMsg::Pick(banner, row) = msg;
-        let hs = read::<Hs, _>(cx);
-        banner.pick(row, &hs, cx);
-        Rebuild::No
-    }
-
-    fn build(&self, widget: &BackendBanners, cx: &mut Cx<'_, Self>) -> AnyWidget {
-        let tokens = theme::Tokens::of(cx);
+    fn did_change_dependencies(&mut self, _: &BackendBanners, cx: &mut Cx<'_, Self>) {
+        let dismissed = if let Some(controller) = Provider::<BannerController>::maybe_of(cx, false)
+        {
+            if !Rc::ptr_eq(&self.controller, &controller) {
+                self.controller.clear_choice(self.owner);
+                self.owner = controller.claim_owner();
+                self.controller = controller;
+            }
+            select::<BannerController, u64, _>(cx, BannerController::dismissed)
+        } else {
+            self.controller.dismissed()
+        };
         let strings = l10n::of(cx);
-        let session = watch::<SessionSlice, _>(cx);
         let reset_words = status_strings::of(cx);
         let (id, model, running) = select::<ThreadModel, _, _>(cx, |thread| {
             (
@@ -220,82 +371,170 @@ impl State for BackendBannersState {
         let place = place_of(cx, &id);
         let backend = place.backend;
         let active_model = model.as_deref().or(place.status_model.as_deref());
-        let dismissed = widget.dismissed.max(widget.gate.dismissed.value());
-        let security = select::<FeatureStates, _, _>(cx, move |features| {
-            let setup = &features.security_setup;
-            setup
-                .notice()
-                .filter(|_| setup.occurrence() > dismissed)
-                .map(|notice| (notice.clone(), setup.occurrence()))
+        let (backend_banner, notice) = select::<SessionSlice, _, _>(cx, move |session| {
+            (
+                session.backend_banners.get(&backend).cloned(),
+                session.backend_notices.get(&backend).cloned(),
+            )
         });
+        let backend_choice = backend_banner
+            // the Luna Reserve banner is the focused selector's (`ReserveSelector`)
+            .filter(|occurrence| {
+                occurrence.is_visible(active_model) && !occurrence.banner.is_reserve()
+            })
+            .map(|occurrence| {
+                let banner = &occurrence.banner;
+                let (title, description) = if banner.reserve_pending(active_model) {
+                    (
+                        strings.chat.usage_limit_title.to_owned(),
+                        strings.chat.usage_limit_detail.to_owned(),
+                    )
+                } else {
+                    let when = reset_when(banner, &place.clock, reset_words);
+                    (
+                        with_time(banner.title(), when.as_deref()),
+                        with_time(banner.description(), when.as_deref()),
+                    )
+                };
+                let labels: Vec<String> = banner
+                    .ctas()
+                    .iter()
+                    .enumerate()
+                    .map(|(index, cta)| format!("{}. {}", index + 1, cta.label))
+                    .collect();
+                ActiveChoice {
+                    id: BannerId::Backend(backend, occurrence.ticket),
+                    title,
+                    description,
+                    hint: BannerHint::of(!labels.is_empty(), occurrence.is_dismissible()),
+                    labels,
+                }
+            });
+        // the reminder shows while no banner of the backend applies and the user has not
+        // dismissed this occurrence of it (`show_security_setup`)
+        let security = select::<FeatureStates, _, _>(cx, |features| {
+            let setup = &features.security_setup;
+            setup.notice().map(|notice| {
+                let occurrence = setup.occurrence();
+                (
+                    ActiveChoice {
+                        id: BannerId::Security(occurrence),
+                        title: notice.title.clone(),
+                        description: notice.description.clone(),
+                        hint: BannerHint::ChooseOrDismiss,
+                        labels: vec![format!("1. {}", notice.action.label)],
+                    },
+                    occurrence,
+                )
+            })
+        });
+        let choice = if running {
+            None
+        } else if let Some(choice) = backend_choice {
+            Some(choice)
+        } else {
+            security
+                .filter(|(_, occurrence)| *occurrence > dismissed)
+                .map(|(choice, _)| choice)
+        };
+        self.notice = notice;
+        self.controller.set_choice(self.owner, choice);
+    }
+
+    fn dispose(&mut self) {
+        self.controller.clear_choice(self.owner);
+    }
+
+    fn update(&mut self, msg: BannerMsg, _: &BackendBanners, cx: &mut Cx<'_, Self>) -> Rebuild {
+        let BannerMsg::Pick(banner, row) = msg;
+        let hs = read::<Hs, _>(cx);
+        banner.pick(row, &hs, cx);
+        Rebuild::No
+    }
+
+    fn build(&self, _: &BackendBanners, cx: &mut Cx<'_, Self>) -> AnyWidget {
+        let tokens = theme::Tokens::of(cx);
         let mut column = Column::new()
             .main_axis_size(MainAxisSize::Min)
             .cross_axis_alignment(CrossAxisAlignment::Start);
-        widget.gate.keys.set(BannerKeys::default());
-        if !running
-            && let Some(occurrence) = session
-                .backend_banners
-                .get(&backend)
-                // the Luna Reserve banner is the focused selector's (`ReserveSelector`)
-                .filter(|occurrence| {
-                    occurrence.is_visible(active_model) && !occurrence.banner.is_reserve()
-                })
-        {
-            let banner = &occurrence.banner;
-            let (title, description) = if banner.reserve_pending(active_model) {
-                (
-                    strings.chat.usage_limit_title.to_owned(),
-                    strings.chat.usage_limit_detail.to_owned(),
-                )
-            } else {
-                let when = reset_when(banner, &place.clock, reset_words);
-                (
-                    with_time(banner.title(), when.as_deref()),
-                    with_time(banner.description(), when.as_deref()),
-                )
-            };
-            let labels: Vec<String> = banner
-                .ctas()
-                .iter()
-                .enumerate()
-                .map(|(index, cta)| format!("{}. {}", index + 1, cta.label))
-                .collect();
-            let id = BannerId::Backend(backend, occurrence.ticket);
-            let block = banner_block(
-                cx,
-                &widget.gate,
-                &tokens,
-                id,
-                (title, description),
-                BannerHint::of(!labels.is_empty(), occurrence.is_dismissible()),
-                labels,
-            );
-            column = column.child(Flexible::new(
-                1,
-                block.with_key(Key::value(occurrence.ticket)),
-            ));
-        } else if !running && let Some((notice, occurrence)) = security {
-            // the reminder shows while no banner of the backend applies and the user has not
-            // dismissed this occurrence of it (`show_security_setup`)
-            let id = BannerId::Security(occurrence);
-            let block = banner_block(
-                cx,
-                &widget.gate,
-                &tokens,
-                id,
-                (notice.title, notice.description),
-                BannerHint::ChooseOrDismiss,
-                vec![format!("1. {}", notice.action.label)],
-            );
-            column = column.child(Flexible::new(
-                1,
-                block.with_key(Key::value(("security", occurrence))),
-            ));
+        if let Some(choice) = self.controller.choice() {
+            let block = banner_block(cx, &self.controller, &tokens, &choice);
+            column = column.child(Flexible::new(1, block.with_key(choice.widget_key())));
         }
-        if let Some(notice) = session.backend_notices.get(&backend) {
+        if let Some(notice) = &self.notice {
             column = column.child(Text::new(notice.clone()).style(tokens.dim()));
         }
         column.into()
+    }
+}
+
+/// Carries the layout-clipped [`BannerKeys`] into [`BannerController`] from `State` lifecycle
+/// hooks (`init_state`, `did_update_widget`, `dispose`), never from `build` or the `LayoutBuilder`
+/// closure.
+#[derive(Clone)]
+struct BannerKeysHost {
+    controller: Rc<BannerController>,
+    keys: BannerKeys,
+    child: AnyWidget,
+}
+
+impl PartialEq for BannerKeysHost {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.controller, &other.controller)
+            && self.keys == other.keys
+            && self.child == other.child
+    }
+}
+
+impl_widget!(stateful eq BannerKeysHost);
+
+impl StatefulWidget for BannerKeysHost {
+    type State = BannerKeysHostState;
+
+    fn create_state(&self) -> BannerKeysHostState {
+        let owner = self.controller.claim_owner();
+        BannerKeysHostState {
+            controller: self.controller.clone(),
+            owner,
+        }
+    }
+}
+
+struct BannerKeysHostState {
+    controller: Rc<BannerController>,
+    owner: u64,
+}
+
+impl State for BannerKeysHostState {
+    type Widget = BannerKeysHost;
+    type Msg = ();
+
+    fn init_state(&mut self, w: &BannerKeysHost, _cx: &mut Cx<'_, Self>) {
+        self.controller.set_keys(self.owner, w.keys);
+    }
+
+    fn did_update_widget(
+        &mut self,
+        old: &BannerKeysHost,
+        w: &BannerKeysHost,
+        _cx: &mut Cx<'_, Self>,
+    ) {
+        if !Rc::ptr_eq(&old.controller, &w.controller) {
+            self.controller.clear_keys(self.owner);
+            self.controller = w.controller.clone();
+            self.owner = self.controller.claim_owner();
+            self.controller.set_keys(self.owner, w.keys);
+        } else if old.keys != w.keys {
+            self.controller.set_keys(self.owner, w.keys);
+        }
+    }
+
+    fn dispose(&mut self) {
+        self.controller.clear_keys(self.owner);
+    }
+
+    fn build(&self, w: &BannerKeysHost, _cx: &mut Cx<'_, Self>) -> AnyWidget {
+        w.child.clone()
     }
 }
 
@@ -303,15 +542,16 @@ impl State for BackendBannersState {
 /// an information banner) and the hint under them (`set_inline_banner`).
 fn banner_block(
     cx: &mut Cx<'_, BackendBannersState>,
-    gate: &BannerGate,
+    controller: &Rc<BannerController>,
     tokens: &theme::Tokens,
-    id: BannerId,
-    copy: (String, String),
-    hint: BannerHint,
-    labels: Vec<String>,
+    choice: &ActiveChoice,
 ) -> AnyWidget {
     let words = chat_strings::of(cx);
-    let options = gate
+    let id = choice.id;
+    let copy = (choice.title.clone(), choice.description.clone());
+    let hint = choice.hint;
+    let labels = choice.labels.clone();
+    let options = controller
         .options
         .on_accept(cx.map(move |row: usize| BannerMsg::Pick(id, row)));
     let styles = OptionStyles {
@@ -319,23 +559,28 @@ fn banner_block(
         label: Style::new(),
         description: Style::new(),
     };
-    let gate = gate.clone();
+    let controller = controller.clone();
     let tokens = tokens.clone();
     LayoutBuilder::new(move |cx, constraints| {
+        let host = |keys: BannerKeys, child: AnyWidget| -> AnyWidget {
+            BannerKeysHost {
+                controller: controller.clone(),
+                keys,
+                child,
+            }
+            .into()
+        };
         let available = usize::try_from(constraints.max_height).unwrap_or_default();
         if available == 0 {
-            gate.keys.set(BannerKeys::default());
-            return SizedBox::shrink().into();
+            return host(BannerKeys::default(), SizedBox::shrink().into());
         }
         let (header, header_rows) = header(cx, &copy, &tokens, constraints.max_width, available);
-        let columns = usize::try_from(constraints.max_width)
-            .unwrap_or_default()
-            .max(1);
+        let columns = constraints.max_width.max(1);
         let segmenter = segmenter_of(cx);
         let option_heights: Vec<_> = labels
             .iter()
             .map(|label| {
-                measure::rows(segmenter, &format!("› {label}"), columns)
+                break_lines(&segmenter, &format!("› {label}"), columns, TextWrap::Word)
                     .len()
                     .max(1)
             })
@@ -354,16 +599,16 @@ fn banner_block(
                 true
             })
             .count();
-        gate.keys.set(BannerKeys {
+        let keys = BannerKeys {
             backend: Some(id),
             actions: actions.min(9),
             dismissible: matches!(hint, BannerHint::Dismiss | BannerHint::ChooseOrDismiss),
-        });
+        };
         let hint_rows = available.saturating_sub(header_rows + 3 + desired);
         let hint = (hint_rows > 0).then(|| words.banner_hint(hint)).flatten();
         if actions == 0 {
             if compact {
-                return header;
+                return host(keys, header);
             }
             // information only: a blank row above and below, the hint two rows under
             let mut block = Column::new()
@@ -376,7 +621,7 @@ fn banner_block(
                     .child(SizedBox::new(None, Some(1), None))
                     .child(banner_hint(hint, &tokens, hint_rows));
             }
-            return block.child(SizedBox::new(None, Some(1), None)).into();
+            return host(keys, block.child(SizedBox::new(None, Some(1), None)).into());
         }
         let rows = Rc::new(
             labels
@@ -405,7 +650,7 @@ fn banner_block(
             IntrinsicHeight::new(list).into()
         };
         if compact {
-            return actions;
+            return host(keys, actions);
         }
         let mut block = Column::new()
             .main_axis_size(MainAxisSize::Min)
@@ -419,7 +664,7 @@ fn banner_block(
                 .child(SizedBox::new(None, Some(1), None))
                 .child(banner_hint(hint, &tokens, hint_rows));
         }
-        block.into()
+        host(keys, block.into())
     })
     .into()
 }
@@ -542,11 +787,12 @@ impl State for ReserveSelectorState {
         let hs = read::<Hs, _>(cx);
         let session = read::<SessionSlice, _>(cx);
         let thread = read::<ThreadModel, _>(cx);
-        let place = place_of(cx, thread.id());
+        let states = read::<ScreenStates, _>(cx);
+        let backend = states.agents.owner_of(thread.id().as_str());
         let Some((backend, occurrence)) = reserve_of(
             &session,
-            place.backend,
-            place.status_model.as_deref(),
+            backend,
+            states.chat.status.model.as_deref(),
             &thread,
         ) else {
             return Rebuild::No;
@@ -568,7 +814,6 @@ impl State for ReserveSelectorState {
         let strings = l10n::of(cx);
         let words = chat_strings::of(cx);
         let keys = keymap(cx);
-        let session = watch::<SessionSlice, _>(cx);
         let (id, model) = select::<ThreadModel, _, _>(cx, |thread| {
             (
                 thread.id().clone(),
@@ -578,9 +823,11 @@ impl State for ReserveSelectorState {
         let place = place_of(cx, &id);
         let backend = place.backend;
         let active = model.as_deref().or(place.status_model.as_deref());
-        let Some(banner) = session
-            .backend_banners
-            .get(&backend)
+        let occurrence = select::<SessionSlice, _, _>(cx, move |session| {
+            session.backend_banners.get(&backend).cloned()
+        });
+        let Some(banner) = occurrence
+            .as_ref()
             .filter(|occurrence| occurrence.banner.is_reserve() && occurrence.is_visible(active))
             .map(|occurrence| &occurrence.banner)
         else {
@@ -651,12 +898,12 @@ fn header(
 ) -> (AnyWidget, usize) {
     let (bold, plain, dim) = (tokens.bold(), Style::new(), tokens.dim());
     let seg = segmenter_of(cx);
-    let room = usize::try_from(width - 4).unwrap_or(1).max(1);
+    let room = (width - 4).max(1);
     let rows = |text: &str| -> usize {
         if text.is_empty() {
             0
         } else {
-            measure::rows(seg, text, room).len()
+            break_lines(&seg, text, room, TextWrap::Word).len()
         }
     };
     let (title_rows, description_rows) = (rows(title), rows(description));

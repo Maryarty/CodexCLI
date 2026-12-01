@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use rtwk::binding::{AppBinding, ScreenMode};
 use rtwk::layout::{Stack, StackFit};
-use rtwk::provider::{Provider, read};
+use rtwk::provider::{ChangeNotifierProvider, Provider, read};
 use rtwk::{AnyWidget, Cx, Handler, Key, Rebuild, State, StatefulWidget, impl_widget};
 
 use codex_tui_core::app::SessionSlice;
@@ -23,7 +23,7 @@ use crate::pages::session::composer::edges;
 use crate::pages::session::thread_ui::{OverlayController, ThreadUi};
 use crate::widgets::directives::{Edge, Listener};
 
-use super::banners::BannerGate;
+use super::banners::BannerController;
 use super::bottom_pane::{self, BottomPane};
 use super::chat_keys as keys;
 use super::intents::*;
@@ -63,7 +63,7 @@ impl SessionPage {
 /// the controllers the actions' callbacks use (an rtwk callback sees its state, not its widget),
 /// and the handler of the model's one-shots, made once.
 pub struct SessionPageScope {
-    pub(super) banner: BannerGate,
+    pub(super) banner: Rc<BannerController>,
     pub(super) overlay: OverlayController,
     pub(super) ui: Rc<ThreadUi>,
     presentation_focused: bool,
@@ -77,7 +77,7 @@ impl StatefulWidget for SessionPage {
 
     fn create_state(&self) -> SessionPageScope {
         SessionPageScope {
-            banner: BannerGate::new(),
+            banner: BannerController::new(),
             overlay: OverlayController::default(),
             ui: self.ui.clone(),
             presentation_focused: self.presentation.focused(),
@@ -129,7 +129,7 @@ impl State for SessionPageScope {
     }
 
     fn dispose(&mut self) {
-        self.banner.options.dispose();
+        self.banner.dispose();
         // the page leaves: the reader's mode with it
         self.ui.modes.close();
         self.ui.reader.leave();
@@ -184,7 +184,9 @@ impl State for SessionPageScope {
             .update_should_notify(|_, _| false)
             .child(modes);
         let overlay = Provider::value(self.overlay.clone()).child(browsing);
-        Provider::value(self.banner.clone()).child(overlay).into()
+        ChangeNotifierProvider::value(self.banner.clone())
+            .child(overlay)
+            .into()
     }
 }
 

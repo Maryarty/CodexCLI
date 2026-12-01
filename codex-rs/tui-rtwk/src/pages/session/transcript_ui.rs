@@ -1,5 +1,5 @@
-//! Per-thread UI slots held on [`crate::pages::session::thread_ui::ThreadUi`]: the first prompt (the unnamed tab's
-//! label), the refusal the reader dismissed, and the async-questions editor's open flag.
+//! Per-thread UI slots held on [`super::thread_ui::ThreadUi`]: the first prompt (the unnamed tab's
+//! label) and the async-questions editor's open flag and saved drafts.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -7,10 +7,8 @@ use std::rc::Rc;
 use rtwk::Str;
 use rtwk::foundation::{Listenable, ValueNotifier};
 
-use codex_tui_core::ids::TurnId;
-
-use super::directives::AppliedQuestionEnds;
 use crate::sheets::approvals::questions::Kept;
+use crate::widgets::directives::AppliedQuestionEnds;
 
 // ---- Small per-thread UI slots ---------------------------------------------------------------
 
@@ -19,16 +17,6 @@ use crate::sheets::approvals::questions::Kept;
 pub struct FirstPrompt(pub Rc<RefCell<Option<Str>>>);
 
 impl PartialEq for FirstPrompt {
-    fn eq(&self, other: &Self) -> bool {
-        Rc::ptr_eq(&self.0, &other.0)
-    }
-}
-
-/// A safety refusal dismissal travels with the thread's UI when the session page is remounted.
-#[derive(Clone, Default)]
-pub struct DismissedRefusal(pub Rc<RefCell<Option<TurnId>>>);
-
-impl PartialEq for DismissedRefusal {
     fn eq(&self, other: &Self) -> bool {
         Rc::ptr_eq(&self.0, &other.0)
     }

@@ -35,6 +35,7 @@ pub mod thread_ui;
 pub mod transcript;
 mod transcript_header;
 mod transcript_slot;
+pub mod transcript_ui;
 mod window_title;
 
 use rtwk::navigation::PageRoute;
@@ -120,14 +121,16 @@ pub fn reader(seeded: &Seeded<'_>) -> AnyWidget {
 
 /// The `Navigator`'s home: the chat of the active thread.
 pub fn home(app: &crate::app::UiApp) -> AnyWidget {
-    if let Some(pair) = side_pane::Dock::of(app) {
-        return pair.keyed();
-    }
-    session_page::SessionPage {
-        ui: app.ui.thread_ui.get(app.core.session().active.as_ref()),
-        presentation: Presentation::Solo,
-    }
-    .scoped()
+    let body = if let Some(pair) = side_pane::Dock::of(app) {
+        pair.keyed()
+    } else {
+        session_page::SessionPage {
+            ui: app.ui.thread_ui.get(app.core.session().active.as_ref()),
+            presentation: Presentation::Solo,
+        }
+        .scoped()
+    };
+    footer::safety::scope(body)
 }
 
 /// The route of this screen. The chat screen is the `Navigator`'s home; the

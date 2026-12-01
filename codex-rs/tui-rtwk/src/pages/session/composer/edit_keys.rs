@@ -76,7 +76,7 @@ use crate::keymap::pressed;
 use crate::keymap::pressed_fixed;
 use crate::keymap::types_plain_text;
 use crate::keymap::unmodified;
-use crate::pages::session::banners::BannerGate;
+use crate::pages::session::banners::BannerController;
 use crate::pages::session::intents::AgentsIntent;
 use crate::pages::session::intents::Banner;
 use crate::pages::session::intents::BannerIntent;
@@ -508,7 +508,7 @@ impl_widget!(stateless DraftKeys);
 impl StatelessWidget for DraftKeys {
     fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
         let km = keymap(cx);
-        let banner = Provider::<BannerGate>::maybe_of(cx, false);
+        let banner = Provider::<BannerController>::maybe_of(cx, false);
         let overlay = OverlayController::of(cx);
         let activation = Provider::<PaneActivationGuard>::maybe_of(cx, false);
         let modes = Provider::<TranscriptModes>::maybe_of(cx, false);
@@ -570,7 +570,7 @@ fn page_key(
     c: &ComposerControllers,
     gate: &Gate,
     km: &Keymap,
-    banner: Option<&BannerGate>,
+    banner: Option<&BannerController>,
     overlay: &OverlayController,
     key: &KeyPress,
     kcx: KeyCx<'_>,
@@ -607,10 +607,10 @@ fn page_key(
         && empty
         && !burst
         && unmodified(key)
-        && banner.keys.get().backend.is_some()
+        && banner.keys().backend.is_some()
         && !gate.running
     {
-        let keys = banner.keys.get();
+        let keys = banner.keys();
         if let Some(row) = key
             .text()
             .and_then(|digit| digit.parse::<usize>().ok())

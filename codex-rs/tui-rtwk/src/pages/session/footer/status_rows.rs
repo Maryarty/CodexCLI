@@ -11,15 +11,13 @@
 //! cuts nothing, `Text` wraps and puts the ellipsis on the last row.
 
 use rtwk::binding::{AppBinding, ScreenMode};
-use rtwk::editing::TextEditingController;
+use rtwk::editing::{TextEditingController, TextRows};
 use rtwk::foundation::ListenableBuilder;
 use rtwk::layout::{Column, CrossAxisAlignment, Expanded, Flexible, MainAxisSize, Row, SizedBox};
 use rtwk::provider::Provider;
 use rtwk::style::Span;
 use rtwk::text::segmenter_of;
 use rtwk::{AnyWidget, Cx, LayoutBuilder, StatelessWidget, impl_widget};
-
-use crate::widgets::measure;
 
 use super::effort::{self, StatusLine};
 
@@ -99,10 +97,13 @@ impl StatelessWidget for StatusRows {
             let composer = composer.clone();
             LayoutBuilder::new(move |cx, constraints| {
                 let seg = segmenter_of(cx);
-                let width = usize::try_from(constraints.max_width.saturating_sub(DRAFT_COLS));
-                let draft = composer.text();
-                let input = measure::rows(seg, &draft, width.unwrap_or(0)).len().max(1);
-                let (frame, input) = (constraints.max_height, i32::try_from(input).unwrap_or(0));
+                let frame = constraints.max_height;
+                let width = constraints.max_width.saturating_sub(DRAFT_COLS).max(1);
+                let room = (frame.saturating_mul(2) / 3).max(8).min(frame);
+                let most = usize::try_from(room.max(1)).unwrap_or(1);
+                let mut text_rows = TextRows::new();
+                text_rows.update(&composer.buffer(), width, seg, false);
+                let input = i32::try_from(text_rows.count(most).max(1)).unwrap_or(1);
                 let rows = budget(frame, input, !spans.is_empty(), inline);
                 let mut layout = Column::new()
                     .main_axis_size(MainAxisSize::Min)

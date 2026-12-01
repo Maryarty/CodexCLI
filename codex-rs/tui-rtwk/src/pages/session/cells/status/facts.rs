@@ -134,7 +134,7 @@ pub(super) fn permissions(s: &Strings, p: &Permissions) -> String {
 }
 
 // oracle: status/helpers.rs fn format_directory_display (the card never passes a `max_width`:
-// the cut belongs to rtwk's `Text`, G44 for kana)
+// the cut belongs to rtwk's `Text`; see G48 for narrow-terminal wrapping differences)
 /// The directory with the home collapsed to `~`.
 pub(super) fn directory(directory: &str, home: Option<&str>) -> String {
     match home.and_then(|home| Path::new(directory).strip_prefix(home).ok()) {

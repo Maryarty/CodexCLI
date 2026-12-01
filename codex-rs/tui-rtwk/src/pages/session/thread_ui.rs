@@ -20,9 +20,9 @@ use super::composer::ComposerControllers;
 use super::transcript::TranscriptModes;
 use super::transcript::copy::CopyWish;
 use super::transcript::inline::Presented;
+use super::transcript_ui::{FirstPrompt, QuestionsHold};
 use crate::l10n::Lang;
 use crate::widgets::composer_sparkle::SparkleController;
-use crate::widgets::transcript_ui::{DismissedRefusal, FirstPrompt, QuestionsHold};
 
 /// The controllers of one thread.
 #[derive(Clone, PartialEq)]
@@ -39,8 +39,6 @@ pub struct ThreadUi {
     pub sparkle: SparkleController,
     /// Cached first prompt for unnamed workspace tab labels.
     pub first_prompt: FirstPrompt,
-    /// Dismissed safety refusal turn id for this thread.
-    pub refusal: DismissedRefusal,
     /// Async-questions editor open flag and saved drafts.
     pub questions: QuestionsHold,
     /// `/copy` on this transcript: the page's copy mode takes it.
@@ -126,7 +124,6 @@ impl ThreadUi {
             follow,
             sparkle: SparkleController::default(),
             first_prompt: FirstPrompt::default(),
-            refusal: DismissedRefusal::default(),
             questions: QuestionsHold::default(),
             copy_wish: CopyWish::default(),
             presented: Presented::default(),
@@ -759,7 +756,6 @@ mod tests {
         assert!(one == one.clone());
         assert!(one.modes == one.clone().modes);
         assert!(one.first_prompt == one.clone().first_prompt);
-        assert!(one.refusal == one.clone().refusal);
         // another thread has its own independent handles
         assert!(one != other);
         assert!(one.modes != other.modes);

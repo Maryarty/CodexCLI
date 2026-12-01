@@ -18,4 +18,3 @@ pub mod sheet;
 pub mod status_line;
 pub mod tab_strip;
 pub mod thread_scope;
-pub mod transcript_ui;
