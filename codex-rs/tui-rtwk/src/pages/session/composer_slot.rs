@@ -151,6 +151,8 @@ pub(super) struct ComposerSlotState {
     text: Option<Listening>,
     /// The connection was lost as of the last dependency change.
     offline: bool,
+    /// The thread was read-only as of the last dependency change.
+    read_only: bool,
 }
 
 /// Whether the connection of the thread's backend is lost (`reconnect.offline`: reconnecting or
@@ -195,6 +197,7 @@ impl StatefulWidget for ComposerSlot {
             wired: None,
             text: None,
             offline: false,
+            read_only: false,
         }
     }
 }
@@ -208,8 +211,14 @@ impl State for ComposerSlotState {
     fn did_change_dependencies(&mut self, w: &ComposerSlot, cx: &mut Cx<'_, Self>) {
         self.wire(&w.ui, cx);
         // the connection is lost: the draft is restricted at once, its pastes expanded (the
-        // oracle's app sends the composer a Null key for it)
-        let id = read::<ThreadModel, _>(cx).id().clone();
+        // oracle's app sends the composer a Null key for it); entering a read-only view collapses
+        // active questions while keeping their drafts
+        let (id, read_only) =
+            select::<ThreadModel, _, _>(cx, |thread| (thread.id().clone(), thread.read_only()));
+        if read_only && !self.read_only {
+            w.ui.questions.set_open(false);
+        }
+        self.read_only = read_only;
         let lost = offline(cx, &id);
         if lost && !self.offline {
             restrict(&w.ui.composer);
@@ -220,6 +229,7 @@ impl State for ComposerSlotState {
     fn did_update_widget(&mut self, old: &ComposerSlot, w: &ComposerSlot, cx: &mut Cx<'_, Self>) {
         if !Rc::ptr_eq(&old.ui, &w.ui) {
             self.wire(&w.ui, cx);
+            self.read_only = read::<ThreadModel, _>(cx).read_only();
         }
     }
 

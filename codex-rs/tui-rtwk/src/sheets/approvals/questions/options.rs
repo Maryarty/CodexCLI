@@ -8,17 +8,17 @@ use std::ops::Range;
 /// completely visible vertically, which were clipped horizontally, and how many consecutive lines
 /// of the selected choice have been shown.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(super) struct OptionViewport {
-    pub width: usize,
-    pub height: usize,
-    pub offset: usize,
-    pub total: usize,
-    pub visible: Range<usize>,
-    pub selected: Option<usize>,
-    pub selected_start: usize,
-    pub seen_end: usize,
-    pub selected_height: usize,
-    pub horizontally_clipped: Vec<usize>,
+pub struct OptionViewport {
+    pub(super) width: usize,
+    pub(super) height: usize,
+    pub(super) offset: usize,
+    pub(super) total: usize,
+    pub(super) visible: Range<usize>,
+    pub(super) selected: Option<usize>,
+    pub(super) selected_start: usize,
+    pub(super) seen_end: usize,
+    pub(super) selected_height: usize,
+    pub(super) horizontally_clipped: Vec<usize>,
 }
 
 impl OptionViewport {

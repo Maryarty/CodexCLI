@@ -45,7 +45,7 @@ use codex_tui_core::question_reply as reply;
 
 pub use entries::debug_entries;
 
-use options::OptionViewport;
+pub use options::OptionViewport;
 
 use super::strings::{self, Strings};
 use crate::app::theme::Tokens;
@@ -216,7 +216,7 @@ pub struct AsyncState {
     questions: Vec<QState>,
     current: usize,
     /// The options viewport: visual-line offset, visible choices, horizontal clipping, and read lines.
-    viewport: Rc<RefCell<OptionViewport>>,
+    viewport: OptionViewport,
     /// Drives `SingleChildScrollView` to `viewport.offset` after layout.
     scroll: ScrollController,
     flash: Option<&'static str>,
@@ -225,7 +225,6 @@ pub struct AsyncState {
     node: FocusNode,
     keymap: Rc<Keymap>,
     saved: Option<Rc<RefCell<Kept>>>,
-    host: Option<Host>,
     /// The editor has not told the parent that it is in front of the questions.
     unseen: bool,
     /// The answer on show: what it says when its text, its mode or its search change.
@@ -241,8 +240,8 @@ pub enum Msg {
     Edited,
     /// The frame that built the input is done: it takes the keys.
     FocusInput,
-    /// The frame that laid out the options is done: jump the scroll view to `viewport.offset`.
-    SyncScroll,
+    /// The frame that laid out the options is done: store the measured viewport and sync scroll.
+    Layout(OptionViewport),
     /// A second of a flash passed.
     Tick,
 }
@@ -326,7 +325,7 @@ impl StatefulWidget for AsyncQuestions {
         AsyncState {
             questions,
             current: current.min(self.questions.len().saturating_sub(1)),
-            viewport: Rc::new(RefCell::new(OptionViewport::default())),
+            viewport: OptionViewport::default(),
             scroll: ScrollController::new(),
             flash: None,
             flash_age: 0,
@@ -334,7 +333,6 @@ impl StatefulWidget for AsyncQuestions {
             node: FocusNode::new(),
             keymap: Rc::new(Keymap::defaults()),
             saved: self.saved.clone(),
-            host: self.host.clone(),
             unseen: true,
             heard: None,
         }
@@ -415,7 +413,7 @@ impl AsyncState {
 
     fn select(&mut self, w: &AsyncQuestions, row: usize) {
         if self.selected() != Some(row) {
-            self.viewport.borrow_mut().selected = None;
+            self.viewport.selected = None;
         }
         if let Some(q) = self.questions.get_mut(self.current) {
             q.selected = Some(row);
@@ -470,7 +468,7 @@ impl AsyncState {
                 self.leave_field();
                 self.current = at;
                 self.rehear();
-                *self.viewport.borrow_mut() = OptionViewport::default();
+                self.viewport = OptionViewport::default();
                 self.after_select(w);
             }
             None => self.emit(w, Outcome::Edge { forward }, cx),
@@ -521,7 +519,7 @@ impl AsyncState {
         };
         let input = self.focus_is_input(w);
         let at = state.selected.unwrap_or(0);
-        if !input && !self.viewport.borrow().option_fully_seen(at) {
+        if !input && !self.viewport.option_fully_seen(at) {
             self.flash(s.aq_expand, cx);
             return;
         }
@@ -554,20 +552,20 @@ impl AsyncState {
             Some(a) if a == LIST_PAGE_DOWN => true,
             _ => return false,
         };
-        if !self.options(w).is_empty() && self.viewport.borrow().selected != self.selected() {
+        if !self.options(w).is_empty() && self.viewport.selected != self.selected() {
             return true;
         }
-        let Some(rows) = self.viewport.borrow().selected_page(down) else {
+        let Some(rows) = self.viewport.selected_page(down) else {
             return false;
         };
-        self.viewport.borrow_mut().scroll(rows);
+        self.viewport.scroll(rows);
         true
     }
 
     /// A key the list reads: the cursor moves, the page moves, the jumps.
     fn list_key(&mut self, w: &AsyncQuestions, key: &KeyPress, cx: &mut Cx<'_, Self>) -> bool {
         let count = self.options(w).len() + 1;
-        let visible = self.viewport.borrow().visible.len().max(1);
+        let visible = self.viewport.visible.len().max(1);
         let Some(action) = list_action(&self.keymap, key) else {
             return false;
         };
@@ -745,7 +743,6 @@ impl State for AsyncState {
         w: &AsyncQuestions,
         cx: &mut Cx<'_, Self>,
     ) {
-        self.host = w.host.clone();
         // The parent drops a question that was answered or skipped: the state follows by id.
         let before = self.questions.get(self.current).map(|q| q.id.clone());
         let kept_before = self
@@ -788,7 +785,7 @@ impl State for AsyncState {
         // one and takes the focus once the frame has put it in the tree
         let now = self.questions.get(self.current).map(|q| q.id.clone());
         if before != now {
-            *self.viewport.borrow_mut() = OptionViewport::default();
+            self.viewport = OptionViewport::default();
             self.rehear();
         }
         if (arrived || before != now)
@@ -815,9 +812,6 @@ impl State for AsyncState {
                     slot.selected = q.selected;
                 }
             }
-        }
-        if let Some(Host(ui)) = &self.host {
-            ui.questions.set_open(false);
         }
         if let Some(timer) = self.timer.take() {
             timer.cancel();
@@ -868,12 +862,14 @@ impl State for AsyncState {
                 }
                 return Rebuild::No;
             }
-            Msg::SyncScroll => {
-                let target = i64::try_from(self.viewport.borrow().offset).unwrap_or(0);
+            Msg::Layout(next) => {
+                let changed = self.viewport != next;
+                let target = i64::try_from(next.offset).unwrap_or(0);
+                self.viewport = next;
                 if self.scroll.has_clients() {
                     self.scroll.jump_to(target);
                 }
-                return Rebuild::No;
+                return if changed { Rebuild::Yes } else { Rebuild::No };
             }
             Msg::Tick => {
                 self.flash_age += 1;
@@ -912,9 +908,9 @@ impl State for AsyncState {
             total: w.questions.len(),
             key: question.id.clone(),
             c: state.c.clone(),
-            viewport: Rc::clone(&self.viewport),
+            viewport: self.viewport.clone(),
             scroll: self.scroll.clone(),
-            sync_scroll: cx.map(|_: Duration| Msg::SyncScroll),
+            on_layout: cx.map(Msg::Layout),
             surface: surface.clone(),
             flash: self.flash,
             queued: w.queued,
@@ -977,9 +973,9 @@ struct View {
     /// What keys the answer's composer.
     key: String,
     c: ComposerControllers,
-    viewport: Rc<RefCell<OptionViewport>>,
+    viewport: OptionViewport,
     scroll: ScrollController,
-    sync_scroll: Handler<Duration>,
+    on_layout: Handler<OptionViewport>,
     surface: Style,
     flash: Option<&'static str>,
     queued: bool,
@@ -1236,20 +1232,32 @@ impl View {
         measure::pack(seg, tips, s.aq_tip_gap, usize::from(width))
     }
 
+    fn sync_viewport(&self, child: AnyWidget, viewport: OptionViewport, sync: bool) -> AnyWidget {
+        ViewportSync {
+            viewport,
+            sync,
+            on_layout: self.on_layout.clone(),
+            child,
+        }
+        .into()
+    }
+
     fn layout(&self, cx: &mut Cx<'_>, constraints: rtwk::layout::BoxConstraints) -> AnyWidget {
         let seg = segmenter_of(cx);
         let width = constraints.max_width.max(0);
         let height = constraints.max_height.max(0);
         if width == 0 || height == 0 {
-            *self.viewport.borrow_mut() = OptionViewport::default();
-            return AnyWidget::default();
+            let next = OptionViewport::default();
+            let sync = next != self.viewport;
+            return self.sync_viewport(AnyWidget::default(), next, sync);
         }
         let (w16, h16) = (
             rows_u16(usize::try_from(width).unwrap_or(0)),
             rows_u16(usize::try_from(height).unwrap_or(0)),
         );
         if self.options_only {
-            return self.options_widget(cx, seg, width, h16);
+            let (widget, next, sync) = self.options_widget(seg, width, h16);
+            return self.sync_viewport(widget, next, sync);
         }
         let facts = layout::Facts {
             has_options: self.has_options(),
@@ -1310,11 +1318,17 @@ impl View {
         if sections.spacer_after_question > 0 {
             column = column.child(blank(sections.spacer_after_question));
         }
-        if sections.options > 0 {
-            column = column.child(self.options_widget(cx, seg, width, sections.options));
+        let (next_viewport, sync_viewport) = if sections.options > 0 {
+            let (widget, next, sync) = self.options_widget(seg, width, sections.options);
+            column = column.child(widget);
+            (next, sync)
         } else if self.has_options() {
-            *self.viewport.borrow_mut() = OptionViewport::default();
-        }
+            let next = OptionViewport::default();
+            let sync = next != self.viewport;
+            (next, sync)
+        } else {
+            (self.viewport.clone(), false)
+        };
         // the Vim mode stands right-aligned in the last spacer row above the footer, while the
         // input holds the focus and there is a row between them (`vim_mode_indicator_span`)
         let mode = self.focus_is_input().then(|| self.mode_label(cx)).flatten();
@@ -1343,7 +1357,7 @@ impl View {
             }
             column = column.child(boxed(width, sections.footer, rows_u16(count), footer));
         }
-        column.into()
+        self.sync_viewport(column.into(), next_viewport, sync_viewport)
     }
 
     /// The words of the Vim mode (`Vim: Normal`) in the colour of the chat's footer; none with
@@ -1431,25 +1445,23 @@ impl View {
         .into()
     }
 
-    /// Renders the scrollable choices list into `rows` rows at visual-line `offset`, updating
-    /// `self.viewport` and syncing `self.scroll` after layout.
+    /// Renders the scrollable choices list into `rows` rows and returns the next `OptionViewport`
+    /// along with whether the state or scroll position needs a post-frame sync.
     fn scrollable_options(
         &self,
-        cx: &mut Cx<'_>,
         width: i32,
         rows: u16,
         selected: usize,
         line_widths: &[Vec<usize>],
         include_other: bool,
-    ) -> AnyWidget {
+    ) -> (AnyWidget, OptionViewport, bool) {
         let w = usize::try_from(width).unwrap_or(0);
         let available = usize::from(rows);
-        let (offset, bottom_padding) =
-            self.viewport
-                .borrow_mut()
-                .update(w, available, selected, line_widths);
+        let mut next = self.viewport.clone();
+        let (offset, bottom_padding) = next.update(w, available, selected, line_widths);
         if available == 0 {
-            return AnyWidget::default();
+            let sync = next != self.viewport;
+            return (AnyWidget::default(), next, sync);
         }
         let count = self.options.len();
         let mut column = Column::new()
@@ -1482,16 +1494,21 @@ impl View {
         }
         let target = i64::try_from(offset).unwrap_or(0);
         let current = self.scroll.try_position().ok().map(|p| p.pixels());
-        if (offset > 0 || current != Some(target))
-            && let Some(binding) = AppBinding::maybe_of(cx)
-        {
-            binding.add_post_frame_callback(self.sync_scroll.clone());
-        }
-        SizedBox::new(Some(width), Some(px(rows)), Some(AnyWidget::from(view))).into()
+        let sync = next != self.viewport || current != Some(target);
+        (
+            SizedBox::new(Some(width), Some(px(rows)), Some(AnyWidget::from(view))).into(),
+            next,
+            sync,
+        )
     }
 
     /// The choices (and Other) in the `rows` the layout gave them.
-    fn options_widget(&self, cx: &mut Cx<'_>, seg: Measure, width: i32, rows: u16) -> AnyWidget {
+    fn options_widget(
+        &self,
+        seg: Measure,
+        width: i32,
+        rows: u16,
+    ) -> (AnyWidget, OptionViewport, bool) {
         let w16 = rows_u16(usize::try_from(width).unwrap_or(0));
         let available = usize::from(rows);
         let choice_widths = self.choice_line_widths(seg, usize::from(w16));
@@ -1502,8 +1519,8 @@ impl View {
                 .input_rows(seg, usize::from(w16.saturating_sub(prefix).max(1)))
                 .min(rows);
             let named = available - usize::from(input_rows);
-            let named_widget =
-                self.scrollable_options(cx, width, rows_u16(named), count, &choice_widths, false);
+            let (named_widget, next, sync) =
+                self.scrollable_options(width, rows_u16(named), count, &choice_widths, false);
             let mark = if i32::from(prefix) < i32::try_from(self.prefix_width(seg)).unwrap_or(0) {
                 "› ".to_owned()
             } else {
@@ -1530,18 +1547,22 @@ impl View {
             if named > 0 {
                 whole = whole.child(named_widget);
             }
-            return whole
-                .child(SizedBox::new(
-                    None,
-                    Some(px(input_rows)),
-                    Some(AnyWidget::from(input)),
-                ))
-                .into();
+            return (
+                whole
+                    .child(SizedBox::new(
+                        None,
+                        Some(px(input_rows)),
+                        Some(AnyWidget::from(input)),
+                    ))
+                    .into(),
+                next,
+                sync,
+            );
         }
         let selected = self.selected.unwrap_or(0).min(count);
         let mut widths = choice_widths;
         widths.push(self.other_line_widths(seg, usize::from(w16)));
-        self.scrollable_options(cx, width, rows, selected, &widths, true)
+        self.scrollable_options(width, rows, selected, &widths, true)
     }
 
     fn row_style(&self, at: usize) -> Style {
@@ -1584,6 +1605,70 @@ impl View {
             Some(AnyWidget::from(row)),
         )
         .into()
+    }
+}
+
+/// Delivers the measured `OptionViewport` to `AsyncState` in a post-frame callback whenever layout
+/// changed the viewport or the scroll offset needs syncing, keeping `LayoutBuilder` pure.
+#[derive(PartialEq)]
+struct ViewportSync {
+    viewport: OptionViewport,
+    sync: bool,
+    on_layout: Handler<OptionViewport>,
+    child: AnyWidget,
+}
+
+struct ViewportSyncState {
+    pending: bool,
+}
+
+impl StatefulWidget for ViewportSync {
+    type State = ViewportSyncState;
+
+    fn create_state(&self) -> ViewportSyncState {
+        ViewportSyncState { pending: false }
+    }
+}
+
+impl State for ViewportSyncState {
+    type Widget = ViewportSync;
+    type Msg = ();
+
+    fn init_state(&mut self, w: &ViewportSync, cx: &mut Cx<'_, Self>) {
+        self.schedule(w, cx);
+    }
+
+    fn did_update_widget(
+        &mut self,
+        _old: &ViewportSync,
+        w: &ViewportSync,
+        cx: &mut Cx<'_, Self>,
+    ) {
+        self.schedule(w, cx);
+    }
+
+    fn update(&mut self, (): (), w: &ViewportSync, cx: &mut Cx<'_, Self>) -> Rebuild {
+        self.pending = false;
+        cx.emit(&w.on_layout, w.viewport.clone());
+        Rebuild::No
+    }
+
+    fn build(&self, w: &ViewportSync, _cx: &mut Cx<'_, Self>) -> AnyWidget {
+        w.child.clone()
+    }
+}
+
+impl_widget!(stateful eq ViewportSync);
+
+impl ViewportSyncState {
+    fn schedule(&mut self, w: &ViewportSync, cx: &mut Cx<'_, Self>) {
+        if w.sync
+            && !self.pending
+            && let Some(binding) = AppBinding::maybe_of(cx)
+        {
+            self.pending = true;
+            binding.add_post_frame_callback(cx.map(|_: Duration| ()));
+        }
     }
 }
 
