@@ -255,8 +255,8 @@ pub(super) fn hints(cx: &mut Cx<'_, St>, keymap: &Keymap, child: AnyWidget) -> A
         .into()
 }
 
-/// `keys` bound to their intents over `child`; a key two sources name goes to the first.
-pub(super) fn layer(keys: Vec<(KeyPress, AnyIntent)>, child: AnyWidget) -> AnyWidget {
+/// Deduplicates `keys` by `KeyCombo` keeping the first binding for each combo.
+fn dedup(keys: Vec<(KeyPress, AnyIntent)>) -> Vec<(KeyCombo, AnyIntent)> {
     let mut seen = Vec::new();
     let mut bound = Vec::new();
     for (key, intent) in keys {
@@ -266,7 +266,38 @@ pub(super) fn layer(keys: Vec<(KeyPress, AnyIntent)>, child: AnyWidget) -> AnyWi
             bound.push((combo, intent));
         }
     }
-    Shortcuts::combos(bound, child)
+    bound
+}
+
+/// Whether `intent` stays on the repeating layer: `InterruptIntent` (Ctrl+C) swallows repeats in
+/// `act::ctrl_c` so they never bubble to `AppView::exit_on_ctrl_c`, `ScrollIntent` scrolls
+/// continuously while held, and `EscapeIntent` filters `KeyRepeat::Reported` in `act::escape` so
+/// deliberate rapid `Esc Esc` double-taps (0–40 ms apart in tests / terminal bursts, inside
+/// rtwk's 60 ms `repeat_gap`) are not dropped as `KeyRepeat::Guessed`.
+fn keeps_repeats(intent: &AnyIntent) -> bool {
+    intent.downcast_ref::<InterruptIntent>().is_some()
+        || intent.downcast_ref::<ScrollIntent>().is_some()
+        || intent.downcast_ref::<EscapeIntent>().is_some()
+}
+
+/// Overriding page keys (`InterruptTurnIntent`, `VoiceMuteIntent`), non-repeating.
+pub(super) fn overriding_layer(keys: Vec<(KeyPress, AnyIntent)>, child: AnyWidget) -> AnyWidget {
+    Shortcuts::combos(dedup(keys), child)
+        .include_repeats(false)
+        .debug_label("session-page-override")
+        .into()
+}
+
+/// Page keys split across a non-repeating `Shortcuts` layer (`QuitIntent`, `EscapeIntent`,
+/// toggles, ...) and a repeating layer (`InterruptIntent` + `ScrollIntent`); a key two sources
+/// name goes to the first before splitting.
+pub(super) fn page_layer(keys: Vec<(KeyPress, AnyIntent)>, child: AnyWidget) -> AnyWidget {
+    let (repeating, once): (Vec<_>, Vec<_>) =
+        dedup(keys).into_iter().partition(|(_, intent)| keeps_repeats(intent));
+    let child = Shortcuts::combos(once, child)
+        .include_repeats(false)
+        .debug_label("session-page-once");
+    Shortcuts::combos(repeating, child)
         .debug_label("session-page")
         .into()
 }

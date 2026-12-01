@@ -13,7 +13,6 @@ use rtwk::Cx;
 use rtwk::StatelessWidget;
 use rtwk::editing::EditingKeys;
 use rtwk::editing::TextEditingController;
-use rtwk::focus::KeyRepeat;
 use rtwk::impl_widget;
 
 use codex_tui_core::keymap::actions::COMPOSER_QUEUE;
@@ -66,7 +65,7 @@ impl StatelessWidget for RestrictedKeys {
                     && !expanded
                     && mode.dispatches(&text.text())
                     && submits
-                    && focus.key_repeat() != KeyRepeat::Reported
+                    && !focus.key_repeat().is_repeat()
                 {
                     kcx.invoke(SubmitDraftIntent);
                 }

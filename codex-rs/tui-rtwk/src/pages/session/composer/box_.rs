@@ -31,7 +31,6 @@ use rtwk::editing::TextEditingController;
 use rtwk::focus::Action;
 use rtwk::focus::ActionCx;
 use rtwk::focus::Actions;
-use rtwk::focus::FocusNode;
 use rtwk::focus::{KeyCombo, KeyPress};
 use rtwk::foundation::Listenable;
 use rtwk::foundation::ListenableBuilder;
@@ -40,8 +39,6 @@ use rtwk::gestures::Listener;
 use rtwk::gestures::PointerEvent;
 use rtwk::hooks::HookBuilder;
 use rtwk::impl_widget;
-use rtwk::State;
-use rtwk::StatefulWidget;
 use rtwk::layout::BoxConstraints;
 use rtwk::layout::BoxWidget;
 use rtwk::layout::ConstrainedBox;
@@ -114,53 +111,6 @@ use crate::widgets::composer_sparkle::SparkleController;
 use rtwk::provider::Provider;
 
 // ------------------------------------------------------------------------- the field --
-
-/// Gives the composer's `FocusNode` primary focus once its sibling `TextArea` has mounted or
-/// reparented via `GlobalKey` into a new `FocusScope` (where `FocusState::activate` does not
-/// re-queue `autofocus`), without any post-frame callback.
-#[derive(Clone, PartialEq)]
-pub struct AutofocusComposer {
-    pub node: FocusNode,
-    pub focus: bool,
-}
-
-impl_widget!(stateful eq AutofocusComposer);
-
-pub struct AutofocusComposerState;
-
-impl StatefulWidget for AutofocusComposer {
-    type State = AutofocusComposerState;
-
-    fn create_state(&self) -> AutofocusComposerState {
-        AutofocusComposerState
-    }
-}
-
-impl State for AutofocusComposerState {
-    type Widget = AutofocusComposer;
-    type Msg = ();
-
-    fn init_state(&mut self, w: &AutofocusComposer, _: &mut Cx<'_, Self>) {
-        if w.focus {
-            w.node.request_focus();
-        }
-    }
-
-    fn did_update_widget(
-        &mut self,
-        old: &AutofocusComposer,
-        w: &AutofocusComposer,
-        _: &mut Cx<'_, Self>,
-    ) {
-        if w.focus && !old.focus {
-            w.node.request_focus();
-        }
-    }
-
-    fn build(&self, _: &AutofocusComposer, _: &mut Cx<'_, Self>) -> AnyWidget {
-        SizedBox::shrink().into()
-    }
-}
 
 /// The one `TextArea`'s configuration.
 #[derive(Clone, PartialEq)]

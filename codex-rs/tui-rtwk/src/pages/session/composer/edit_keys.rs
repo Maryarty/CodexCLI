@@ -449,7 +449,8 @@ fn composer_key(
         if !submits {
             return None;
         }
-        // a held Enter repeat never submits a draft or jumps back from scrollback
+        // a held Enter repeat never submits a draft or jumps back from scrollback (only reported
+        // repeats: deliberate consecutive Enters in tests arrive 0 ms apart, inside `repeat_gap`)
         if focus.key_repeat() == KeyRepeat::Reported {
             return Some(true);
         }
@@ -511,7 +512,7 @@ impl StatefulWidget for DraftKeys {
     fn create_state(&self) -> DraftKeysState {
         DraftKeysState {
             focus: None,
-            awaiting_fresh: Rc::new(Cell::new(true)),
+            awaiting_fresh: Rc::new(Cell::new(!self.c.node.has_primary_focus())),
         }
     }
 }
@@ -531,7 +532,7 @@ impl State for DraftKeysState {
         {
             let node: Rc<dyn Listenable> = Rc::new(w.c.node.clone());
             listening.set(&node);
-            self.awaiting_fresh.set(true);
+            self.awaiting_fresh.set(!w.c.node.has_primary_focus());
         }
     }
 
@@ -592,10 +593,10 @@ fn draft_key(
     kcx: KeyCx<'_>,
 ) -> bool {
     let repeat = focus.key_repeat();
-    if repeat == KeyRepeat::Reported && awaiting_fresh.get() {
+    if repeat.is_repeat() && awaiting_fresh.get() {
         return true;
     }
-    if repeat == KeyRepeat::Press {
+    if !repeat.is_repeat() {
         awaiting_fresh.set(false);
     }
     page_key(c, gate, km, focus, banner, overlay, key, kcx)
@@ -653,7 +654,7 @@ fn page_key(
             .and_then(|digit| digit.parse::<usize>().ok())
             .filter(|n| (1..=keys.actions).contains(n))
         {
-            if focus.key_repeat() == KeyRepeat::Reported {
+            if focus.key_repeat().is_repeat() {
                 return true;
             }
             banner.options.set(row - 1);
@@ -675,6 +676,8 @@ fn page_key(
         return false;
     }
     if pressed_fixed(OPEN_SHORTCUTS, key) {
+        // Only reported repeats: rapid `? ?` toggles arrive 10 ms apart in `KEY_PACE_MS` tests,
+        // inside rtwk's 60 ms `repeat_gap`.
         if focus.key_repeat() == KeyRepeat::Reported {
             return true;
         }
@@ -687,7 +690,7 @@ fn page_key(
         && agents_key_available(c, km)
         && !pressed(km, CHAT_EDIT_QUEUED_MESSAGE, key)
     {
-        if focus.key_repeat() == KeyRepeat::Reported {
+        if focus.key_repeat().is_repeat() {
             return true;
         }
         kcx.invoke(AgentsIntent);

@@ -47,7 +47,7 @@ pub(super) fn hs<S: 'static>(cx: &mut Cx<'_, S>) -> Rc<Hs> {
 /// Ctrl+C: during the provisional chat it clears or quits; else the side conversation ends, a
 /// feature takes it, the turn stops, or the app quits (`on_ctrl_c`).
 pub(super) fn ctrl_c<S: 'static>(ui: &ThreadUi, cx: &mut Cx<'_, S>) {
-    if cx.key_repeat() == KeyRepeat::Reported {
+    if cx.key_repeat().is_repeat() {
         return;
     }
     let hs = hs(cx);
@@ -83,9 +83,6 @@ pub(super) fn ctrl_c<S: 'static>(ui: &ThreadUi, cx: &mut Cx<'_, S>) {
 
 /// Ctrl+D: a feature takes it, or the app quits on an empty draft while nothing runs.
 pub(super) fn ctrl_d<S: 'static>(ui: &ThreadUi, cx: &mut Cx<'_, S>) {
-    if cx.key_repeat() == KeyRepeat::Reported {
-        return;
-    }
     let hs = hs(cx);
     if send::provisional(cx) {
         if ui.composer.text.text().is_empty() {
@@ -118,6 +115,8 @@ fn feature_takes<S: 'static>(key: PageKey, ui: &ThreadUi, cx: &mut Cx<'_, S>, hs
 /// page over another, the backtrack's priming. The questions' editor and the locks take Esc
 /// themselves.
 pub(super) fn escape<S: 'static>(s: &St, cx: &mut Cx<'_, S>) {
+    // Only reported repeats are ignored here: `Esc Esc` backtrack double-taps can arrive within
+    // rtwk's 60 ms `repeat_gap` (e.g. two kitty press reports in one read or `KEY_PACE_MS = 10`).
     if cx.key_repeat() == KeyRepeat::Reported {
         return;
     }
