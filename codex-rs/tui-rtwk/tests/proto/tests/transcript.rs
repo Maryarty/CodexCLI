@@ -43,7 +43,9 @@ struct Cells {
 impl Cells {
     fn new(n: u64) -> Rc<Cells> {
         let c = Cells::default();
-        *c.items.borrow_mut() = (0..n).map(|i| (i, format!("item {i}"), format!("item {i}\n  detail {i}"))).collect();
+        *c.items.borrow_mut() = (0..n)
+            .map(|i| (i, format!("item {i}"), format!("item {i}\n  detail {i}")))
+            .collect();
         Rc::new(c)
     }
     fn bump(&self, at: usize) {
@@ -51,10 +53,17 @@ impl Cells {
         self.revision.set(self.revision.get() + 1);
     }
     fn push(&self, id: u64) {
-        self.items.borrow_mut().push((id, format!("item {id}"), format!("item {id}\n  detail {id}")));
+        self.items.borrow_mut().push((
+            id,
+            format!("item {id}"),
+            format!("item {id}\n  detail {id}"),
+        ));
     }
     fn prepend(&self, id: u64) {
-        self.items.borrow_mut().insert(0, (id, format!("older {id}"), format!("older {id}\n  detail")));
+        self.items.borrow_mut().insert(
+            0,
+            (id, format!("older {id}"), format!("older {id}\n  detail")),
+        );
         self.bump(0);
     }
     fn stream(&self, at: usize, text: &str) {
@@ -77,7 +86,11 @@ impl Cells {
     /// What the item draws: one row compact, two detailed.
     fn text(&self, i: usize) -> String {
         let items = self.items.borrow();
-        if self.detailed.get() { items[i].2.clone() } else { items[i].1.clone() }
+        if self.detailed.get() {
+            items[i].2.clone()
+        } else {
+            items[i].1.clone()
+        }
     }
     /// What the item selects: its first line (an item's text is one line for the selection).
     fn selectable(&self, i: usize) -> String {
@@ -115,17 +128,28 @@ fn view(s: &Transcript, cx: &mut ViewCx<'_, '_, Transcript>) -> AnyWidget {
         .controller(s.selection.clone())
         .on_copy(cx.on_with(|s: &mut Transcript, text: String, _| s.copies.push(text)));
     // the interaction is a policy over the same list: its keys and enabled actions, not a widget
-    let keys = Shortcuts::new([("v", AnyIntent::new(SelectItem))], Focus::new(area).focus_node(s.node.clone()));
+    let keys = Shortcuts::new(
+        [("v", AnyIntent::new(SelectItem))],
+        Focus::new(area).focus_node(s.node.clone()),
+    );
     let body = Actions::new(keys).action(
         CallbackAction::new(cx.on_with(|s: &mut Transcript, _: SelectItem, _| {
             let len = s.cells.selectable(s.cursor).len();
-            if let Some((from, to)) = s.list.selection_point(s.cursor, 0).zip(s.list.selection_point(s.cursor, len)) {
+            if let Some((from, to)) = s
+                .list
+                .selection_point(s.cursor, 0)
+                .zip(s.list.selection_point(s.cursor, len))
+            {
                 s.selection.select_between(from, to);
             }
         }))
         .enabled(s.interaction == Interaction::Selecting),
     );
-    column![Expanded::new(1, body), Text::new(format!("{:?} {:?}", s.presentation, s.interaction))].into()
+    column![
+        Expanded::new(1, body),
+        Text::new(format!("{:?} {:?}", s.presentation, s.interaction))
+    ]
+    .into()
 }
 
 fn start(n: u64, stick_to_end: bool) -> Tester {
@@ -178,14 +202,22 @@ fn drag(t: &mut Tester, from: (u16, u16), to: (u16, u16)) {
 fn p_t1_one_list_element_through_every_mode_and_change() {
     let mut t = start(50, false);
     let e = list(&t);
-    for i in [Interaction::Finding, Interaction::Selecting, Interaction::Reading] {
+    for i in [
+        Interaction::Finding,
+        Interaction::Selecting,
+        Interaction::Reading,
+    ] {
         set(&mut t, move |s| s.interaction = i);
         assert_eq!(list(&t), e, "{i:?}");
     }
     presentation(&mut t, Presentation::Detailed);
     assert_eq!(list(&t), e);
     set(&mut t, |s| s.interaction = Interaction::Finding);
-    assert_eq!(list(&t), e, "finding in the detailed view: the two dimensions combine");
+    assert_eq!(
+        list(&t),
+        e,
+        "finding in the detailed view: the two dimensions combine"
+    );
     presentation(&mut t, Presentation::Compact);
     set(&mut t, |s| s.cells.push(50));
     set(&mut t, |s| s.cells.stream(50, "item 50 streaming"));
@@ -202,13 +234,20 @@ fn p_t2_a_mouse_selection_survives_a_change_of_interaction_and_presentation() {
     let mut t = start(50, false);
     drag(&mut t, (0, 1), (5, 3));
     assert_eq!(selected(&t), "item 1\nitem 2\nitem 3");
-    for i in [Interaction::Selecting, Interaction::Finding, Interaction::Reading] {
+    for i in [
+        Interaction::Selecting,
+        Interaction::Finding,
+        Interaction::Reading,
+    ] {
         set(&mut t, move |s| s.interaction = i);
         assert_eq!(selected(&t), "item 1\nitem 2\nitem 3", "{i:?}");
     }
     presentation(&mut t, Presentation::Detailed);
     let after = selected(&t);
-    assert!(after.starts_with("item 1"), "kept on its first item: {after:?}");
+    assert!(
+        after.starts_with("item 1"),
+        "kept on its first item: {after:?}"
+    );
     t.finish();
 }
 
@@ -223,7 +262,10 @@ fn p_t3_the_keyboard_selects_through_the_same_controller_when_its_mode_enables_i
     set(&mut t, |s| s.cursor = 4);
     t.press("v");
     t.pump();
-    assert!(!t.read_app(|s: &Transcript| s.selection.has_selection()), "reading: v does nothing");
+    assert!(
+        !t.read_app(|s: &Transcript| s.selection.has_selection()),
+        "reading: v does nothing"
+    );
     let e = list(&t);
     set(&mut t, |s| s.interaction = Interaction::Selecting);
     t.press("v");
@@ -242,11 +284,17 @@ fn p_t4_search_jumps_and_selects_on_the_same_list() {
     set(&mut t, |s| s.interaction = Interaction::Finding);
     let m = t.read_app(|s: &Transcript| {
         // the search is the app's, over its own texts
-        let item = (0..s.cells.count()).find(|i| s.cells.selectable(*i).contains("item 150")).expect("a match");
+        let item = (0..s.cells.count())
+            .find(|i| s.cells.selectable(*i).contains("item 150"))
+            .expect("a match");
         let len = s.cells.selectable(item).len();
         s.list.jump_to_index(item);
-        let (from, to) = (s.list.selection_point(item, 0), s.list.selection_point(item, len));
-        s.selection.select_between(from.expect("laid out"), to.expect("laid out"));
+        let (from, to) = (
+            s.list.selection_point(item, 0),
+            s.list.selection_point(item, len),
+        );
+        s.selection
+            .select_between(from.expect("laid out"), to.expect("laid out"));
         item
     });
     t.pump();
@@ -269,9 +317,17 @@ fn p_t5_streaming_follows_the_end_and_keeps_a_selection() {
     assert_eq!(sel, "item 22\nitem 23");
     for k in 0..5u64 {
         set(&mut t, move |s| s.cells.push(30 + k));
-        set(&mut t, move |s| s.cells.stream(30 + k as usize, &format!("item {} streamed", 30 + k)));
+        set(&mut t, move |s| {
+            s.cells
+                .stream(30 + k as usize, &format!("item {} streamed", 30 + k))
+        });
     }
-    assert_eq!(t.lines()[9].trim_end(), "item 34 streamed", "{:?}", t.lines());
+    assert_eq!(
+        t.lines()[9].trim_end(),
+        "item 34 streamed",
+        "{:?}",
+        t.lines()
+    );
     assert_eq!(selected(&t), sel);
     assert_eq!(list(&t), e);
     t.finish();
@@ -298,7 +354,12 @@ fn p_t6_history_loaded_before_keeps_the_selection_not_the_item_at_the_top_gap_p1
     // rows put before it move the text under it, and the app selects again (it knows where its
     // items went); the retired item-keyed selection kept "item 22\nitem 23".
     assert_eq!(selected(&t), "\nitem 18\nitem 1", "kept on its bytes");
-    assert_eq!(t.lines()[0].trim_end(), "item 17", "gap P1 closed? {:?}", t.lines());
+    assert_eq!(
+        t.lines()[0].trim_end(),
+        "item 17",
+        "gap P1 closed? {:?}",
+        t.lines()
+    );
     set(&mut t, |s| s.list.jump_to_index(23));
     assert_eq!(t.lines()[0].trim_end(), "item 20");
     t.finish();
