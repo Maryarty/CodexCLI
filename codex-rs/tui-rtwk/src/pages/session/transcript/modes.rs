@@ -82,6 +82,9 @@ pub struct TranscriptModes {
     /// the page once it is confirmed ([`retire`](Self::retire)).
     epoch: Rc<Cell<u64>>,
     retired: Rc<ChangeNotifier>,
+    /// Whether the latest completed mouse drag ended before its press origin, so the first
+    /// keyboard arrow extension swaps caret and anchor to keep moving the release endpoint.
+    backwards_drag: Rc<Cell<bool>>,
 }
 
 impl PartialEq for TranscriptModes {
@@ -104,7 +107,18 @@ impl TranscriptModes {
             point: Rc::new(ValueNotifier::new(None)),
             epoch: Rc::new(Cell::new(0)),
             retired: Rc::new(ChangeNotifier::new()),
+            backwards_drag: Rc::new(Cell::new(false)),
         }
+    }
+
+    /// Records whether the latest mouse selection drag ended before its press origin.
+    pub fn set_backwards_drag(&self, backwards: bool) {
+        self.backwards_drag.set(backwards);
+    }
+
+    /// Consumes the backwards-drag flag for the first keyboard extension after a mouse drag.
+    pub fn take_backwards_drag(&self) -> bool {
+        self.backwards_drag.replace(false)
     }
 
     /// The reading surface now: what a copy asked on it carries (`CopyJob::at`).
@@ -132,6 +146,7 @@ impl TranscriptModes {
         if self.mode.value() != mode {
             if mode == Mode::Select {
                 self.point.set_value(None);
+                self.backwards_drag.set(false);
                 self.area.clear_decorations();
                 self.activity.leave();
                 self.copy.end();
@@ -153,12 +168,14 @@ impl TranscriptModes {
     pub fn let_go(&self) {
         self.area.clear();
         self.point.set_value(None);
+        self.backwards_drag.set(false);
     }
 
     /// Nothing marked, nothing held, nothing in focus.
     fn clear(&self) {
         self.select.end(&self.area);
         self.point.set_value(None);
+        self.backwards_drag.set(false);
         self.area.clear_decorations();
         self.activity.leave();
         self.copy.end();

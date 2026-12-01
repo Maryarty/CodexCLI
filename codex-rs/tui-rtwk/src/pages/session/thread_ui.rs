@@ -9,7 +9,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use rtwk::Key;
+use rtwk::{GlobalKey, Key};
 use rtwk::foundation::{ChangeNotifier, Listenable, ValueNotifier};
 use rtwk::scroll::{ListController, ScrollController};
 
@@ -435,6 +435,8 @@ impl Modes {
 pub struct Follow {
     /// The scroll view's: it keeps to the end.
     scroll: ScrollController,
+    /// Stable identity of the scroll view across `WheelPolicy` changes and for viewport queries.
+    scroll_key: GlobalKey,
     /// What names the items of the lazy list (visible items, points, jumps): the list's own
     /// controller, apart from the scroll view's.
     list: ListController,
@@ -464,6 +466,7 @@ impl Default for Follow {
     fn default() -> Self {
         Follow {
             scroll: ScrollController::with(0, true),
+            scroll_key: GlobalKey::new(),
             list: ListController::new(),
             unseen: Rc::new(ValueNotifier::new(false)),
             moved: Rc::new(ValueNotifier::new(0)),
@@ -500,6 +503,11 @@ impl Follow {
     /// The controller of the transcript's scroll view.
     pub fn scroll(&self) -> ScrollController {
         self.scroll.clone()
+    }
+
+    /// The stable `GlobalKey` of the transcript's scroll view.
+    pub fn scroll_key(&self) -> GlobalKey {
+        self.scroll_key.clone()
     }
 
     /// The controller of the transcript's lazy list: the items on screen, their points, the jump
@@ -616,6 +624,7 @@ impl Follow {
     /// The reader goes back to `reading`, as the list is next laid out.
     pub fn resume(&self, reading: Reading) {
         self.parked.set(None);
+        self.last_reading.set(reading);
         match reading {
             Reading::Tail => self.jump_to_latest(),
             Reading::At { item, rows } => {
@@ -697,6 +706,7 @@ impl Follow {
     /// Back to the last row.
     pub fn jump_to_latest(&self) {
         self.parked.set(None);
+        self.last_reading.set(Reading::Tail);
         self.cancel_beginning();
         self.release();
         self.moving();

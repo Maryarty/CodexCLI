@@ -94,6 +94,8 @@ pub struct SelectableState {
     published: Option<(u64, Arc<()>)>,
     /// Where a left press started with no range held; a release there leaves none.
     empty_press: Option<(i32, i32)>,
+    /// Where the latest primary press began, to detect backwards drags on release.
+    drag_origin: Option<(i32, i32)>,
     /// Whether that press may open a link when released.
     link_press: bool,
     /// Where a press that may leave a point to hold was (a plain click, the mode reading).
@@ -202,6 +204,8 @@ impl State for SelectableState {
                 // what is under the cursor is no longer what was pressed
                 w.modes.retire();
                 self.empty_press = None;
+                self.drag_origin = None;
+                w.modes.set_backwards_drag(false);
                 self.link_press = false;
                 self.link_released = false;
                 self.point_press = None;
@@ -347,6 +351,8 @@ impl SelectableState {
         }
         w.modes.retire();
         w.modes.point.set_value(None);
+        w.modes.set_backwards_drag(false);
+        self.drag_origin = Some((press.screen_x, press.screen_y));
         self.published = None;
         self.primary_epoch = (read::<TuiSettings, _>(cx).primary_selection
             && self.in_front(cx, false))
@@ -373,6 +379,11 @@ impl SelectableState {
             .empty_press
             .take()
             .is_some_and(|cell| cell == (release.screen_x, release.screen_y));
+        let backwards = self
+            .drag_origin
+            .take()
+            .is_some_and(|(ox, oy)| (release.screen_y, release.screen_x) < (oy, ox));
+        w.modes.set_backwards_drag(backwards);
         self.link_released = std::mem::take(&mut self.link_press)
             && at_origin
             && link_modifiers(release.modifiers)

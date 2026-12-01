@@ -20,7 +20,6 @@
 //! inside a tall item shows the item (`list.ensure_index_visible`: rtwk gives the list no rect
 //! inside an item).
 
-use std::cell::Cell;
 use std::rc::Rc;
 
 use pulldown_cmark::{CodeBlockKind, Event, Parser, Tag, TagEnd};
@@ -191,12 +190,6 @@ pub struct CopyController {
     pub target: Rc<ValueNotifier<Option<usize>>>,
     /// The stops, cut when the mode began.
     walk: Rc<ValueNotifier<Rc<[Target]>>>,
-    /// Whether the active target's item has been replaced since the walk was cut.
-    stale: Rc<Cell<bool>>,
-    /// The transcript viewport's latest `(width, height)` in cells (set by `Rows`).
-    viewport: Rc<Cell<(usize, usize)>>,
-    /// The viewport's text measurement handle (`rtwk::text::segmenter_of`).
-    measure: Rc<Cell<Measure>>,
 }
 
 impl Default for CopyController {
@@ -204,57 +197,22 @@ impl Default for CopyController {
         CopyController {
             target: Rc::new(ValueNotifier::new(None)),
             walk: Rc::new(ValueNotifier::new(Rc::from([]))),
-            stale: Rc::new(Cell::new(false)),
-            viewport: Rc::new(Cell::new((0, 0))),
-            measure: Rc::new(Cell::new(Measure::default())),
         }
     }
 }
 
 impl CopyController {
-    /// Records the transcript viewport's dimensions in cells so target reveal can place blocks
-    /// inside the oracle's central context band.
-    pub fn set_viewport(&self, width: i32, height: i32, seg: Measure) {
-        self.viewport.set((
-            usize::try_from(width).unwrap_or(0),
-            usize::try_from(height).unwrap_or(0),
-        ));
-        self.measure.set(seg);
-    }
-
-    /// The transcript viewport's latest width in cells, if known.
-    pub(super) fn viewport_width(&self) -> Option<(usize, Measure)> {
-        let (width, _) = self.viewport.get();
-        (width > 0).then_some((width, self.measure.get()))
-    }
-
-    /// Checks whether the active target's item revision changed since copy mode began; if so,
-    /// clears its visual highlight while keeping the frozen payload intact.
-    pub fn sync_revisions(&self, transcript: &Transcript) {
-        let Some(target) = self.current() else {
-            self.stale.set(false);
-            return;
-        };
-        let is_stale = target
-            .item
-            .as_ref()
-            .is_some_and(|item| transcript.item_revision(item) != target.revision);
-        self.stale.set(is_stale);
-    }
-
     /// Cuts the walk and puts the cursor on its last stop: the whole response, which is there (and
     /// copies nothing) when the thread has none.
     pub fn begin(&self, cutter: Cutter, doc: &Doc) {
         let walk = walk_of(cutter, doc);
         let last = walk.len().saturating_sub(1);
-        self.stale.set(false);
         self.walk.set_value(walk.into());
         self.go(doc, last);
     }
 
     /// Ends the mode: nothing is marked.
     pub fn end(&self) {
-        self.stale.set(false);
         self.walk.set_value(Rc::from([]));
         self.target.set_value(None);
     }
@@ -301,50 +259,44 @@ impl CopyController {
 
     /// What the cell of `item` fills: the target's mark, when the target is in it and its
     /// revision still matches the frozen copy source.
-    pub fn fill_of(&self, item: &ItemKey) -> Option<Fill> {
-        if self.stale.get() {
-            return None;
-        }
+    pub fn fill_of(&self, item: &ItemKey, revision: Option<u64>) -> Option<Fill> {
         self.current()
-            .filter(|t| t.item.as_ref() == Some(item))
+            .filter(|t| t.item.as_ref() == Some(item) && t.revision == revision)
             .map(|t| t.fill)
     }
 
-    /// The cursor to stop `to`, its row shown inside the oracle's context band.
+    /// The cursor to stop `to`, revealing whole-row targets immediately (block targets are
+    /// positioned once the transcript viewport width is queried).
     fn go(&self, doc: &Doc, to: usize) {
         self.target.set_value(Some(to));
-        self.sync_revisions(doc.transcript);
         let Some(target) = self.current() else {
             return;
         };
+        if matches!(target.fill, Fill::Block(_)) {
+            return;
+        }
         let Some(item) = target.item.as_ref() else {
             return;
         };
         let Some(row) = doc.plan.position(&rtwk::Key::value(item.clone())) else {
             return;
         };
-        if let Fill::Block(block_idx) = target.fill
-            && let (width, height) = self.viewport.get()
-            && height > 0
-            && width > 0
-            && let Some((first_row, last_row)) =
-                block_span(doc, row, block_idx, width, self.measure.get())
-        {
-            reveal_block(doc.list, row, first_row, last_row, height);
-            return;
-        }
-        let tall_shown = doc
-            .list
-            .visible_items()
-            .is_some_and(|seen| seen.first == row && seen.last == row);
-        if !tall_shown {
-            doc.list.ensure_index_visible(row);
-        }
+        reveal_row(doc.list, row);
+    }
+}
+
+/// Ensures item `row` is visible without disturbing a tall item that already spans the viewport.
+pub fn reveal_row(list: &ListController, row: usize) {
+    let tall_shown = list
+        .visible_items()
+        .is_some_and(|seen| seen.first == row && seen.last == row);
+    if !tall_shown {
+        list.ensure_index_visible(row);
     }
 }
 
 /// Oracle `reveal_copy_context` for a block `(first_row..=last_row)` inside item `row`.
-fn reveal_block(
+pub fn reveal_block(
     list: &ListController,
     row: usize,
     first_row: usize,
@@ -390,23 +342,46 @@ fn reveal_block(
     list.jump_to_index_rows(row, first_row.saturating_sub(inset));
 }
 
-/// Row span `(first_row, last_row)` of top-level Markdown block `block_idx` inside `plan.rows[row]`.
-fn block_span(
-    doc: &Doc,
-    row_idx: usize,
-    block_idx: usize,
-    width: usize,
-    seg: Measure,
-) -> Option<(usize, usize)> {
+/// Snapshot of an item's lead rows and Markdown source so its block row span can be measured
+/// against the live viewport width.
+pub struct BlockMetrics {
+    lead: usize,
+    source: String,
+}
+
+impl BlockMetrics {
+    /// Row span `(first_row, last_row)` of top-level Markdown block `block_idx` at `width`.
+    pub fn span(&self, block_idx: usize, width: usize, seg: Measure) -> Option<(usize, usize)> {
+        let text_width = width.saturating_sub(3).max(1);
+        let blocks = parse_markdown(&self.source);
+        if block_idx >= blocks.len() {
+            return None;
+        }
+        let mut y = self.lead;
+        for (i, block) in blocks.iter().enumerate() {
+            if i > 0 {
+                y += 1;
+            }
+            let h = block_rows(seg, block, text_width);
+            if i == block_idx {
+                return Some((y, y + h.saturating_sub(1)));
+            }
+            y += h;
+        }
+        None
+    }
+}
+
+/// Extracts [`BlockMetrics`] for `plan.rows[row_idx]`, when it holds a Markdown-bearing item.
+pub fn block_metrics(transcript: &Transcript, plan: &Plan, row_idx: usize) -> Option<BlockMetrics> {
     let Row::Cell {
         at, joins, first, ..
-    } = doc.plan.rows.get(row_idx)?
+    } = plan.rows.get(row_idx)?
     else {
         return None;
     };
     let head = at.first()?;
-    let (_, item) = doc
-        .transcript
+    let (_, item) = transcript
         .get(head.index)
         .filter(|(k, _)| **k == head.key)?;
     let (lead, source): (usize, String) = match item {
@@ -422,23 +397,7 @@ fn block_span(
         Item::Agent { text, .. } | Item::Plan { text } => (usize::from(!first), text.clone()),
         _ => return None,
     };
-    let text_width = width.saturating_sub(3).max(1);
-    let blocks = parse_markdown(&source);
-    if block_idx >= blocks.len() {
-        return None;
-    }
-    let mut y = lead;
-    for (i, block) in blocks.iter().enumerate() {
-        if i > 0 {
-            y += 1;
-        }
-        let h = block_rows(seg, block, text_width);
-        if i == block_idx {
-            return Some((y, y + h.saturating_sub(1)));
-        }
-        y += h;
-    }
-    None
+    Some(BlockMetrics { lead, source })
 }
 
 /// Number of rows occupied by a prompt `Row::Cell` before any trailing completion separator

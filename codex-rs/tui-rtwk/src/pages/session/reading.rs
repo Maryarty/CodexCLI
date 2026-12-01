@@ -646,7 +646,7 @@ fn begin_copy<S: 'static>(reader: &Reader, cx: &mut Cx<'_, S>, cutter: copy::Cut
     reader.ui.follow.jump_to_latest();
 }
 
-fn run_copy<S: 'static>(reader: &Reader, cx: &mut Cx<'_, S>, step: copy::Step) {
+fn run_copy<S: State + 'static>(reader: &Reader, cx: &mut Cx<'_, S>, step: copy::Step) {
     let thread = read::<ThreadModel, _>(cx);
     let list = reader.ui.follow.list();
     let doc = copy::Doc {
@@ -657,7 +657,8 @@ fn run_copy<S: 'static>(reader: &Reader, cx: &mut Cx<'_, S>, step: copy::Step) {
     };
     let keyed = reader.modes.copy.run(&doc, step);
     match keyed {
-        copy::Keyed::Pass | copy::Keyed::Taken => {}
+        copy::Keyed::Pass => {}
+        copy::Keyed::Taken => reveal_copy_block(reader, &thread, cx),
         copy::Keyed::Copy { payload, whole } => {
             let settings = read::<TuiSettings, _>(cx);
             let job = CopyJob::selected(payload, true, &settings, false).following();
@@ -670,6 +671,66 @@ fn run_copy<S: 'static>(reader: &Reader, cx: &mut Cx<'_, S>, step: copy::Step) {
             reader.ui.follow.jump_to_latest();
         }
     }
+}
+
+/// Positions a `Fill::Block` copy target inside the viewport's context band using the scroll
+/// view's live dimensions (`ScrollController::try_position` + `request_viewport` render width).
+fn reveal_copy_block<S: State + 'static>(
+    reader: &Reader,
+    thread: &ThreadModel,
+    cx: &mut Cx<'_, S>,
+) {
+    let Some(target) = reader.modes.copy.current() else {
+        return;
+    };
+    let copy::Fill::Block(block_idx) = target.fill else {
+        return;
+    };
+    let Some(item) = target.item.as_ref() else {
+        return;
+    };
+    let Some(row) = reader.plan.position(&rtwk::Key::value(item.clone())) else {
+        return;
+    };
+    let list = reader.ui.follow.list();
+    let height = reader
+        .ui
+        .follow
+        .scroll()
+        .try_position()
+        .ok()
+        .and_then(|p| usize::try_from(p.viewport_dimension()).ok())
+        .unwrap_or(0);
+    let Some(scroll_eid) = cx.global_key_element(&reader.ui.follow.scroll_key()) else {
+        copy::reveal_row(&list, row);
+        return;
+    };
+    let Some(metrics) = copy::block_metrics(thread.transcript(), &reader.plan, row) else {
+        copy::reveal_row(&list, row);
+        return;
+    };
+    if height == 0 {
+        copy::reveal_row(&list, row);
+        return;
+    }
+    let seg = rtwk::text::segmenter_of(cx);
+    let _ = cx.request_viewport(
+        move |viewport| {
+            let width = viewport
+                .render_object_of(scroll_eid)
+                .map(|ro| usize::try_from(viewport.render_tree().size(ro).w).unwrap_or(0))
+                .unwrap_or(0);
+            if width > 0
+                && let Some((first_row, last_row)) = metrics.span(block_idx, width, seg)
+            {
+                copy::reveal_block(&list, row, first_row, last_row, height);
+            } else {
+                copy::reveal_row(&list, row);
+            }
+            true
+        },
+        cx.callback_with(|_, _, _| Rebuild::No),
+    );
 }
 
 /// What a key does to the selection the reader holds (oracle `handle_selection_key`): copy it (and
@@ -1107,11 +1168,15 @@ fn take_selection(env: &Env, key: &KeyPress, kcx: KeyCx<'_>) -> bool {
             None => {}
         }
         if let Some(dir) = meaning(SELECTION_ARROWS, key) {
+            let backwards = env.modes.take_backwards_drag();
             env.modes.retire();
             if env.modes.area.caret_selection() != CaretSelection::Exclusive {
                 env.modes.area.set_caret_selection(CaretSelection::Exclusive);
             }
             env.modes.area.enter_caret();
+            if backwards {
+                env.modes.area.swap_ends();
+            }
             env.modes.area.move_caret(dir, true);
             return true;
         }

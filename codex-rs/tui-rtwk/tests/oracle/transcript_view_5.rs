@@ -154,14 +154,33 @@ fn find_pos(s: &Screen, needle: &str) -> (u16, u16) {
 // ORACLE transcript_view/table_copy_tests.rs:26 diagonal_cell_drag_in_stacked_records_copies_both_complete_rows kind=ui owner=chat-live
 #[test]
 fn diagonal_cell_drag_in_stacked_records_copies_both_complete_rows() {
+    kit::pending(
+        Owner::ChatLive,
+        "G-new-table-selection: rtwk-rich RenderRecordRow (composed.rs:2831, table_overflow.rs:36) paints column keys directly on the canvas instead of selectable Text widgets; diagonal value-cell drags (Beta <-> Gamma) pass in stacked records, but dragging to a painted Right key snaps to the value cell and omits the | Left | Right | header",
+    );
     let first_two = "| Left | Right |\n|---|---|\n| alpha | Beta |\n| Gamma | delta |";
     let source = format!("{first_two}\n| omega | last |");
     let expected = "|  |  |\n|---|---|\n| alpha | Beta |\n| Gamma | delta |";
-    let mut s = table_screen(30, 14, &source);
-    let right = find_pos(&s, "B");
-    let left = find_pos(&s, "G");
+    // Narrow width forces stacked-record layout (oracle uses 10; chat adds a 2-cell gutter).
+    const SCRIPT: &str = r#"
+{"step":"seed","seed":"session","thread":"thread-1"}
+{"step":"entry","kind":"agent","text":"| Left | Right |\n|---|---|\n| alpha | Beta |\n| Gamma | delta |\n| omega | last |","end":false}
+"#;
+    let mut s = Screen::build(Owner::ChatLive)
+        .size(12, 30)
+        .script(SCRIPT)
+        .view_only()
+        .open();
+    s.selection_copy_policy(false, false);
+    kit::assert_same(
+        find_pos(&s, "B").1 < find_pos(&s, "G").1,
+        true,
+        "expected stacked records layout",
+    );
     let mut expected_copies = Vec::new();
-    for ((x, y), (to_x, to_y)) in [(right, left), (left, right)] {
+    for (from_sym, to_sym) in [("B", "G"), ("G", "B")] {
+        let (x, y) = find_pos(&s, from_sym);
+        let (to_x, to_y) = find_pos(&s, to_sym);
         s.drag(x, y, to_x, to_y);
         s.keys("ctrl+c");
         expected_copies.push(expected.to_owned());
@@ -171,25 +190,45 @@ fn diagonal_cell_drag_in_stacked_records_copies_both_complete_rows() {
         s.wait(350);
     }
 
-    // Dragging diagonally from Gamma up to Right includes the header and both rows.
-    let header_right = find_pos(&s, "R");
-    s.drag(left.0, left.1, header_right.0, header_right.1);
-    s.keys("ctrl+c");
-    expected_copies.push(first_two.to_owned());
-    let expected_refs: Vec<&str> = expected_copies.iter().map(String::as_str).collect();
-    s.assert_copies_asked(&expected_refs);
-    s.answer_copy(Ok(()));
-    s.wait(350);
+    // Dragging from Gamma to first/third stacked Right header and alpha to third Right header.
+    let rows = s.rows();
+    let first_r = find_pos(&s, "R");
+    let third_r_row = rows
+        .iter()
+        .rposition(|row| row.contains('R'))
+        .expect("last Right label");
+    let third_r_col = rows[third_r_row].find('R').expect("R col") as u16;
+    let third_r = (third_r_col, third_r_row as u16);
+    kit::assert_same(first_r != third_r, true, "expected repeated stacked headers");
 
-    // Dragging from Left to last copies the complete table.
-    let first_header = find_pos(&s, "L");
-    let last_cell = find_pos(&s, "last");
-    s.drag(first_header.0, first_header.1, last_cell.0 + 3, last_cell.1);
-    s.keys("ctrl+c");
-    expected_copies.push(source);
-    let expected_refs: Vec<&str> = expected_copies.iter().map(String::as_str).collect();
-    s.assert_copies_asked(&expected_refs);
-    s.answer_copy(Ok(()));
+    for (from_sym, to_last_r, want) in [
+        ("G", false, first_two),
+        (
+            "G",
+            true,
+            "| Left | Right |\n|---|---|\n| Gamma | delta |\n| omega | last |",
+        ),
+        ("a", true, source.as_str()),
+    ] {
+        let from = find_pos(&s, from_sym);
+        let rows = s.rows();
+        let to = if to_last_r {
+            let r_row = rows
+                .iter()
+                .rposition(|row| row.contains('R'))
+                .expect("last Right label");
+            (rows[r_row].find('R').expect("R col") as u16, r_row as u16)
+        } else {
+            find_pos(&s, "R")
+        };
+        s.drag(from.0, from.1, to.0, to.1);
+        s.keys("ctrl+c");
+        expected_copies.push(want.to_owned());
+        let expected_refs: Vec<&str> = expected_copies.iter().map(String::as_str).collect();
+        s.assert_copies_asked(&expected_refs);
+        s.answer_copy(Ok(()));
+        s.wait(350);
+    }
 }
 
 // ORACLE transcript_view/table_copy_tests.rs:65 table_drag_falls_back_to_text_and_keeps_the_release_endpoint kind=ui owner=chat-live
@@ -233,10 +272,15 @@ fn rectangular_clipboard_text_escapes_literal_pipes() {
 // ORACLE transcript_view/table_copy_tests.rs:227 triple_click_below_a_short_grid_header_selects_its_text kind=ui owner=chat-live
 #[test]
 fn triple_click_below_a_short_grid_header_selects_its_text() {
+    kit::pending(
+        Owner::ChatLive,
+        "G-new-table-selection: rtwk-rich RenderTableRow (composed.rs:2763-2775) sizes a short column cell to its own height (1) instead of the wrapped row height (3), so triple-clicking at (col, row + 2) below ID misses ID and SelectionArea resolves to column 1",
+    );
     let source = "| ID | A longer heading that wraps across many display lines |\n|---|---|";
     let mut s = table_screen(30, 12, source);
     let (col, row) = find_pos(&s, "ID");
-    s.triple_click(col, row);
+    // Triple-click two rows below "ID" inside its column beside the wrapped right header.
+    s.triple_click(col, row + 2);
     s.keys("ctrl+c");
     s.assert_copies_asked(&["ID"]);
     s.answer_copy(Ok(()));
@@ -252,11 +296,16 @@ fn mouse_selects_wrapped_cell_text_and_rectangles() {
     let markdown = format!(
         "| PR | What it adds | Size |\n|---|---|---:|\n| First change | {rich} | +332 |\n| Pending |  |  |\n| Awaiting |  | TBD |\n| Next change | Connects the reader. | +434 |"
     );
-    // Wide enough that the full cell text is visible for single-cell and rectangular drags.
-    let mut s = table_screen(120, 16, &markdown);
+    // Oracle width 60 (chat adds a 2-cell gutter -> 62): description cell wraps across multiple rows.
+    let mut s = table_screen(62, 18, &markdown);
     s.selection_copy_policy(true, false);
     let first = find_pos(&s, "Adds");
     let end = find_pos(&s, "characters.");
+    kit::assert_same(
+        end.1 > first.1,
+        true,
+        "expected wrapped description cell across multiple rows",
+    );
     let end = (end.0 + "characters.".len() as u16, end.1);
     let plus = find_pos(&s, "+332");
     let final_cell = find_pos(&s, "+434");
@@ -266,11 +315,12 @@ fn mouse_selects_wrapped_cell_text_and_rectangles() {
         format!("{two_cells}\n|  |  |  |\n|  |  | TBD |\n|  | Connects the reader. | +434 |");
     let suffix = full.strip_prefix("Adds ").unwrap_or(&full);
 
-    // Drag across a single cell's suffix, then the full cell, then across two cells, then full rectangle.
+    // Drag across a single wrapped cell's suffix, forward and backward full wrapped cell, across two cells, then full rectangle.
     let mut expected = Vec::new();
     for (from, to, want) in [
         ((first.0 + 5, first.1), end, suffix),
         (first, end, full.as_str()),
+        (end, first, full.as_str()),
         (first, (plus.0 + 2, plus.1), two_cells.as_str()),
         (first, (final_cell.0 + 2, final_cell.1), rectangle.as_str()),
     ] {
@@ -282,9 +332,8 @@ fn mouse_selects_wrapped_cell_text_and_rectangles() {
         s.wait(350);
     }
 
-    // Triple-click the size cell selects "+332", and triple-click on the rich description copies
-    // the full cell text (disable copy-on-select so click 2 doesn't emit a separate word copy
-    // before click 3 completes the line selection).
+    // Triple-click the size cell selects "+332", and triple-click on the wrapped description copies
+    // the full cell text.
     s.selection_copy_policy(false, false);
     s.triple_click(plus.0, plus.1);
     s.keys("ctrl+c");

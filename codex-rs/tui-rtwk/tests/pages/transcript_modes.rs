@@ -1602,13 +1602,17 @@ mod copy {
                 .iter()
                 .filter_map(|row| match row {
                     codex_tui_rtwk::pages::session::transcript::plan::Row::Cell { at, .. } => {
-                        Some(at[0].key.clone())
+                        let key = at[0].key.clone();
+                        let rev = d.transcript.item_revision(&key);
+                        Some((key, rev))
                     }
                     _ => None,
                 })
                 .collect::<Vec<_>>()
         });
-        let fill = |item| MODES.with(|m| m.copy.fill_of(item));
+        let fill = |(item, rev): &(codex_tui_core::threads::ItemKey, Option<u64>)| {
+            MODES.with(|m| m.copy.fill_of(item, *rev))
+        };
         let marks = || items.iter().map(fill).collect::<Vec<_>>();
         // on the whole latest response: its row, no other
         let only_latest: Vec<_> = marks().into_iter().flatten().collect();

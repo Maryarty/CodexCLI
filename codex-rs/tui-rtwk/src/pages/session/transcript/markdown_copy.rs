@@ -310,7 +310,12 @@ fn follow(
             Some("\n\n") => "\n\n",
             _ => node.before,
         };
-        rest = rest.strip_prefix(sep)?;
+        rest = if node.copy.table && nodes[first].copy.table {
+            rest.strip_prefix("\n\n")
+                .or_else(|| rest.strip_prefix("\n"))?
+        } else {
+            rest.strip_prefix(sep)?
+        };
         if let Some(after) = rest.strip_prefix(node.text.as_str()) {
             found.push((at, 0..node.text.len()));
             if after.is_empty() {

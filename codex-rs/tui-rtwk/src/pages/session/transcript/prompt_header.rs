@@ -16,7 +16,7 @@ use rtwk::layout::{BoxWidget, EdgeInsets, Padding, SizedBox};
 use rtwk::provider::{read, select};
 use rtwk::scroll::ListController;
 use rtwk::style::{Attrs, Span};
-use rtwk::text::{Text, TextOverflow};
+use rtwk::text::{Text, TextOverflow, segmenter_of};
 use rtwk::{
     AnyWidget, Cx, Handler, LayoutBuilder, Rebuild, State, StatefulWidget, StatelessWidget,
     impl_widget,
@@ -134,19 +134,28 @@ impl_widget!(stateless eq PromptHeader);
 impl StatelessWidget for PromptHeader {
     fn build(&self, _: &mut Cx<'_>) -> AnyWidget {
         let (list, detailed) = (self.list.clone(), self.detailed);
-        ListenableBuilder::new(
-            Rc::new(self.list.visible_items_listenable()),
-            move |_, _| match list.visible_items() {
-                Some(seen) => Pinning {
-                    list: list.clone(),
-                    top: seen.first,
-                    rows_above: usize::try_from(seen.first_rows_above).unwrap_or(0),
-                    detailed,
-                }
-                .into(),
-                None => SizedBox::shrink().into(),
-            },
-        )
+        LayoutBuilder::new(move |_, room| {
+            if room.max_width < MIN_WIDTH || room.max_height < MIN_HEIGHT {
+                return SizedBox::shrink().into();
+            }
+            let width = usize::try_from(room.max_width).unwrap_or(0);
+            let list = list.clone();
+            ListenableBuilder::new(
+                Rc::new(list.visible_items_listenable()),
+                move |_, _| match list.visible_items() {
+                    Some(seen) => Pinning {
+                        list: list.clone(),
+                        top: seen.first,
+                        rows_above: usize::try_from(seen.first_rows_above).unwrap_or(0),
+                        width,
+                        detailed,
+                    }
+                    .into(),
+                    None => SizedBox::shrink().into(),
+                },
+            )
+            .into()
+        })
         .into()
     }
 }
@@ -157,6 +166,7 @@ struct Pinning {
     list: ListController,
     top: usize,
     rows_above: usize,
+    width: usize,
     detailed: bool,
 }
 
@@ -182,10 +192,12 @@ impl State for PinState {
 
     fn build(&self, w: &Pinning, cx: &mut Cx<'_, Self>) -> AnyWidget {
         let plan = read::<Plan, _>(cx);
-        let (top, rows_above, detailed, list) = (w.top, w.rows_above, w.detailed, w.list.clone());
-        let width = read::<TranscriptModes, _>(cx).copy.viewport_width();
+        let (top, rows_above, width, detailed, list) =
+            (w.top, w.rows_above, w.width, w.detailed, w.list.clone());
+        let seg = segmenter_of(cx);
+        let viewport = (width > 0).then_some((width, seg));
         let Some(pin) = select::<ThreadModel, Option<Pinned>, _>(cx, move |t| {
-            pinned_at(t, &plan.rows, top, rows_above, width, detailed)
+            pinned_at(t, &plan.rows, top, rows_above, viewport, detailed)
         }) else {
             return SizedBox::shrink().into();
         };
@@ -213,16 +225,10 @@ impl State for PinState {
                 list.jump_to_index(row);
             }
         });
-        LayoutBuilder::new(move |_, room| {
-            if room.max_width < MIN_WIDTH || room.max_height < MIN_HEIGHT {
-                return SizedBox::shrink().into();
-            }
-            let line = Padding::new(EdgeInsets::only(0, 0, 1, 0), line.clone());
-            GestureDetector::new()
-                .on_tap(jump.clone())
-                .child(BoxWidget::new().style(surface.clone()).child(line))
-                .into()
-        })
-        .into()
+        let line = Padding::new(EdgeInsets::only(0, 0, 1, 0), line);
+        GestureDetector::new()
+            .on_tap(jump)
+            .child(BoxWidget::new().style(surface).child(line))
+            .into()
     }
 }

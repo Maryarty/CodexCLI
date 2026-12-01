@@ -34,7 +34,7 @@ use rtwk::{AnyWidget, Cx, Handler, State, StatefulWidget, impl_widget};
 use rtwk_rich::markdown::{
     Block, Definitions, Fence, FenceBuilders, LinkDestinations, MarkdownLinkTap, MarkdownStream,
     MarkdownTheme, MarkdownView, MdBlock, MdExtensions, MdInline, MdList, MdListItem, MdText,
-    MermaidLinks, MermaidOptions,
+    MermaidLinks, MermaidOptions, TableOverflow,
 };
 
 use codex_tui_core::app::facts::{Rendering, TuiSettings};
@@ -354,6 +354,7 @@ impl State for MarkdownState {
             .theme(widget.theme.clone())
             .hyperlink_schemes(schemes)
             .link_destinations(destinations)
+            .table_overflow(TableOverflow::Records)
             .mermaid(
                 MermaidOptions::new()
                     .copy(CopyMode::Source)

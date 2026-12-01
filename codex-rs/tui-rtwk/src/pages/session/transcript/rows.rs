@@ -254,7 +254,7 @@ impl RowView {
                 .is_some_and(|(marked, _)| marked == *key),
             streaming,
             streamed_shell_output_lines: lines,
-            fill: copy.fill_of(key),
+            fill: copy.fill_of(key, tr.item_revision(key)),
             rest: items
                 .iter()
                 .skip(1)
