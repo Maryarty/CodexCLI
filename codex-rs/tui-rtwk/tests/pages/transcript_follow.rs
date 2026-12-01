@@ -634,4 +634,33 @@ fn repeated_transition_keys_do_not_retrigger_reading_modes() {
     s.assert_contains("v mark · enter/q close");
     s.keys("escape");
     s.assert_absent("v mark · enter/q close");
+    // Guessed repeat (10 ms apart, within rtwk's 60 ms repeat gap): first Esc clears the mark,
+    // second Esc is suppressed as a guessed repeat and stays in select mode.
+    s.keys("leader [");
+    s.keys("v");
+    s.keys("escape escape");
+    s.assert_contains("v mark · enter/q close");
+    s.keys("escape");
+    s.assert_absent("v mark · enter/q close");
+}
+
+#[test]
+fn repeated_escape_and_f4_keep_activity_focus() {
+    const DISCLOSABLE: &str = r#"{"step":"seed","seed":"session","thread":"thread-1"}
+{"step":"entry","kind":"exec","turn":"t1","item":"c1","command":"echo visible\necho hidden","exit":0}
+"#;
+    let mut s = Screen::build(Owner::ChatLive)
+        .size(80, 14)
+        .script(DISCLOSABLE)
+        .open();
+    // Rapid F4 (10 ms apart -> KeyRepeat::Guessed) enters activity mode once and does not toggle
+    // right back out.
+    s.keys("f4 f4");
+    s.assert_contains("esc back");
+    // Repeated Esc while a disclosure is focused neither leaves activity nor replays Esc onto the
+    // composer.
+    s.key_repeat("escape");
+    s.assert_contains("esc back");
+    s.keys("escape");
+    s.assert_absent("esc back");
 }

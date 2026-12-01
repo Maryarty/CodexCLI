@@ -385,7 +385,7 @@ impl State for ModeActionsState {
         Actions::new(w.child.clone())
             .action(CallbackAction::new(cx.callback_with::<FindIntent>(
                 |s: &mut Self, _, cx| {
-                    if cx.key_repeat() != KeyRepeat::Reported
+                    if !cx.key_repeat().is_repeat()
                         && let Some(reader) = s.reader(cx)
                     {
                         begin_find(&reader, cx);
@@ -396,7 +396,7 @@ impl State for ModeActionsState {
             .action(CallbackAction::new(cx.callback_with::<FindVerbIntent>(
                 |s: &mut Self, intent, cx| {
                     let once = matches!(intent.0, find::Verb::Accept | find::Verb::Cancel);
-                    if (!once || cx.key_repeat() != KeyRepeat::Reported)
+                    if (!once || !cx.key_repeat().is_repeat())
                         && let Some(reader) = s.reader(cx)
                     {
                         run_find(&reader, cx, intent.0);
@@ -407,7 +407,7 @@ impl State for ModeActionsState {
             .action(when(
                 CallbackAction::new(cx.callback_with::<SelectTranscriptIntent>(
                     |s: &mut Self, _, cx| {
-                        if cx.key_repeat() != KeyRepeat::Reported
+                        if !cx.key_repeat().is_repeat()
                             && let Some(reader) = s.reader(cx)
                         {
                             begin_select(&reader, cx);
@@ -420,7 +420,7 @@ impl State for ModeActionsState {
             .action(CallbackAction::new(cx.callback_with::<SelectVerbIntent>(
                 |s: &mut Self, intent, cx| {
                     let once = !matches!(intent.0, select::Verb::Go(..) | select::Verb::RepeatFind(_));
-                    if (!once || cx.key_repeat() != KeyRepeat::Reported)
+                    if (!once || !cx.key_repeat().is_repeat())
                         && let Some(reader) = s.reader(cx)
                     {
                         run_select(&reader, cx, intent.0);
@@ -431,7 +431,7 @@ impl State for ModeActionsState {
             .action(CallbackAction::new(cx.callback_with::<CopyStepIntent>(
                 |s: &mut Self, intent, cx| {
                     let once = matches!(intent.0, copy::Step::Copy | copy::Step::Leave);
-                    if (!once || cx.key_repeat() != KeyRepeat::Reported)
+                    if (!once || !cx.key_repeat().is_repeat())
                         && let Some(reader) = s.reader(cx)
                     {
                         run_copy(&reader, cx, intent.0);
@@ -441,7 +441,7 @@ impl State for ModeActionsState {
             )))
             .action(CallbackAction::new(
                 cx.callback_with::<FocusActivityIntent>(|s: &mut Self, _, cx| {
-                    if cx.key_repeat() != KeyRepeat::Reported
+                    if !cx.key_repeat().is_repeat()
                         && let Some(reader) = s.reader(cx)
                     {
                         focus_activity(&reader);
@@ -944,7 +944,7 @@ fn first(env: &Env, key: &KeyPress, _: KeyCx<'_>) -> bool {
 /// types them) and its Find key (`/`).
 fn take_reader(env: &Env, key: &KeyPress, kcx: KeyCx<'_>) -> bool {
     if pressed(&env.keymap, PAGER_FIND, key) {
-        if env.focus.key_repeat() != KeyRepeat::Reported {
+        if !env.focus.key_repeat().is_repeat() {
             kcx.invoke(FindIntent);
         }
         return true;
@@ -961,7 +961,7 @@ fn take_reader(env: &Env, key: &KeyPress, kcx: KeyCx<'_>) -> bool {
         return false;
     };
     let once = matches!(msg, pager::Msg::Close | pager::Msg::Action);
-    if !once || env.focus.key_repeat() != KeyRepeat::Reported {
+    if !once || !env.focus.key_repeat().is_repeat() {
         kcx.invoke(PagerIntent(msg));
     }
     true
@@ -984,7 +984,7 @@ fn take_workspace(env: &Env, key: &KeyPress, kcx: KeyCx<'_>) -> bool {
     let Some(msg) = side_pane::single(&env.keymap, key) else {
         return false;
     };
-    if env.focus.key_repeat() != KeyRepeat::Reported {
+    if !env.focus.key_repeat().is_repeat() {
         kcx.invoke(WorkspaceIntent(msg));
     }
     true
@@ -995,6 +995,9 @@ fn take_close_details(env: &Env, key: &KeyPress, kcx: KeyCx<'_>) -> bool {
     if is_escape(key) || !pressed(&env.keymap, PAGER_CLOSE_TRANSCRIPT, key) {
         return false;
     }
+    // Only suppress terminal-reported repeats here: two Ctrl+T presses within one frame
+    // (`pager_nav::two_ctrl_t_presses_before_the_next_frame_keep_the_compact_position`) arrive
+    // 1 ms apart as `KeyRepeat::Guessed` and must still toggle back to compact mode.
     if env.focus.key_repeat() != KeyRepeat::Reported {
         kcx.invoke(crate::pages::session::intents::CloseTranscriptIntent);
     }
@@ -1003,7 +1006,7 @@ fn take_close_details(env: &Env, key: &KeyPress, kcx: KeyCx<'_>) -> bool {
 
 /// The presets menu takes its keys; any other closes it and goes on (`hud::Step::Other`).
 fn take_presets(env: &Env, key: &KeyPress, kcx: KeyCx<'_>) -> bool {
-    if env.focus.key_repeat() == KeyRepeat::Reported {
+    if env.focus.key_repeat().is_repeat() {
         return true;
     }
     let step = hud::Step::of(key);
@@ -1032,13 +1035,13 @@ fn take_browse(env: &Env, key: &KeyPress, kcx: KeyCx<'_>) -> bool {
                     | browse::Browse::Details
                     | browse::Browse::Pager(pager::Msg::Close | pager::Msg::Action)
             );
-            if !once || env.focus.key_repeat() != KeyRepeat::Reported {
+            if !once || !env.focus.key_repeat().is_repeat() {
                 kcx.invoke(BrowseIntent(step));
             }
             true
         }
         None => {
-            if env.focus.key_repeat() == KeyRepeat::Reported {
+            if env.focus.key_repeat().is_repeat() {
                 return true;
             }
             env.ui.modes.leave_browsing();
@@ -1067,7 +1070,7 @@ fn take_held(env: &Env, key: &KeyPress, kcx: KeyCx<'_>) -> bool {
     let Some(held) = meaning(HELD, key) else {
         return false;
     };
-    if env.focus.key_repeat() != KeyRepeat::Reported {
+    if !env.focus.key_repeat().is_repeat() {
         kcx.invoke(SelectionIntent(held));
     }
     true
@@ -1096,7 +1099,7 @@ fn take_selection(env: &Env, key: &KeyPress, kcx: KeyCx<'_>) -> bool {
         match meaning(HELD, key) {
             Some(Held::Copy) if !range => {}
             Some(held) => {
-                if env.focus.key_repeat() != KeyRepeat::Reported {
+                if !env.focus.key_repeat().is_repeat() {
                     kcx.invoke(SelectionIntent(held));
                 }
                 return true;

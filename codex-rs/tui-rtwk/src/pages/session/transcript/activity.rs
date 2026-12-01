@@ -376,7 +376,7 @@ impl StatelessWidget for ActivityKeys {
         // (the other does nothing); F4 (the page toggles the walk) and Ctrl+Z (the root stops the
         // app) go up as they are; any other lets go of the stop and is pressed anew, to the
         // composer (oracle `handle_disclosure_key`: ordinary text resumes composing).
-        let (activity, km) = (self.activity.clone(), keymap(cx));
+        let (activity, km, focus) = (self.activity.clone(), keymap(cx), cx.focus_manager());
         let binding = AppBinding::maybe_of(cx);
         let group = Focus::new(self.child.clone())
             .focus_node(self.activity.group.clone())
@@ -387,6 +387,9 @@ impl StatelessWidget for ActivityKeys {
                     return KeyEventResult::Ignored;
                 }
                 if pressed(&km, LIST_MOVE_LEFT, &key) || pressed(&km, LIST_MOVE_RIGHT, &key) {
+                    return KeyEventResult::Handled;
+                }
+                if focus.key_repeat().is_repeat() && pressed(&km, LIST_CANCEL, &key) {
                     return KeyEventResult::Handled;
                 }
                 if pressed(&km, GLOBAL_FOCUS_ACTIVITY, &key) {
