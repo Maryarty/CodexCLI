@@ -12,11 +12,8 @@
 //! (`AutoVisible`); rtwk has no hook for a list's window at layout time, so
 //! that is gap G39b (`parity/select-dialog.md`), not a window of ours.
 
-use std::borrow::Cow;
-use std::ops::Range;
 use std::rc::Rc;
 
-use linkify::{LinkFinder, LinkKind};
 use rtwk::controls::SelectionController;
 use rtwk::foundation::ListenableBuilder;
 use rtwk::gestures::{GestureDetector, PointerEvent};
@@ -32,6 +29,9 @@ use rtwk_core::unicode::grapheme_boundaries;
 use super::list::{Role, Row, Span as Run};
 
 use crate::widgets::measure::{self, Measure};
+use crate::widgets::url_text::{
+    breakable_urls_text, linked_spans_from, linked_text, web_url_ranges,
+};
 
 const ELLIPSIS: &str = "\u{2026}";
 
@@ -43,130 +43,13 @@ fn max_line_width(seg: Measure, text: &str) -> usize {
         .unwrap_or(0)
 }
 
-/// Byte ranges and destinations of `http://` / `https://` URLs in `text`.
-fn web_url_ranges(text: &str) -> Vec<(Range<usize>, String)> {
-    if !text.contains("http://") && !text.contains("https://") {
-        return Vec::new();
-    }
-    let mut finder = LinkFinder::new();
-    finder.kinds(&[LinkKind::Url]);
-    finder
-        .spans(text)
-        .filter_map(|span| {
-            span.kind()?;
-            let raw = span.as_str();
-            let parsed = url::Url::parse(raw).ok()?;
-            (matches!(parsed.scheme(), "http" | "https") && parsed.host().is_some())
-                .then(|| (span.start()..span.end(), raw.to_owned()))
-        })
-        .collect()
-}
-
-/// Inserts zero-width break opportunities (`U+200B`, dropped when painted by rtwk) where URLs
-/// break beyond `LineBreaks::all()`: after `://` and after `?`.
-fn breakable_url(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len() + 4);
-    let bytes = raw.as_bytes();
-    let mut i = 0;
-    while i < raw.len() {
-        if raw[i..].starts_with("://") {
-            out.push_str("://");
-            i += 3;
-            if i < bytes.len() && bytes[i] != b'/' {
-                out.push('\u{200B}');
-            }
-            continue;
-        }
-        let Some(ch) = raw[i..].chars().next() else {
-            break;
-        };
-        out.push(ch);
-        i += ch.len_utf8();
-        if ch == '?'
-            && raw[i..]
-                .chars()
-                .next()
-                .is_some_and(|next| !next.is_whitespace())
-        {
-            out.push('\u{200B}');
-        }
-    }
-    out
-}
-
-/// Returns `text` with `breakable_url` applied to any web URLs inside it, for height measurement.
-fn breakable_urls_text(text: &str) -> Cow<'_, str> {
-    let urls = web_url_ranges(text);
-    if urls.is_empty() {
-        return Cow::Borrowed(text);
-    }
-    let mut out = String::with_capacity(text.len() + urls.len() * 4);
-    let mut at = 0;
-    for (range, _) in urls {
-        out.push_str(&text[at..range.start]);
-        out.push_str(&breakable_url(&text[range.clone()]));
-        at = range.end;
-    }
-    out.push_str(&text[at..]);
-    Cow::Owned(out)
-}
-
-/// Splits `text` into plain and linked `Span`s for `urls`; when `breakable` is true, inserts
-/// zero-width break opportunities into URL display text while keeping link destinations complete.
-fn linked_spans_from(
-    text: &str,
-    urls: &[(Range<usize>, String)],
-    style: &Style,
-    breakable: bool,
-) -> Vec<Span> {
-    if text.is_empty() {
-        return Vec::new();
-    }
-    if urls.is_empty() {
-        return vec![Span::styled(text.to_owned(), style.clone())];
-    }
-    let mut out = Vec::new();
-    let mut at = 0;
-    for (range, dest) in urls {
-        if range.start > at {
-            out.push(Span::styled(text[at..range.start].to_owned(), style.clone()));
-        }
-        let raw = &text[range.clone()];
-        let span = if breakable {
-            Span::styled(breakable_url(raw), style.clone().link(dest.as_str())).copy_as(raw)
-        } else {
-            Span::styled(raw.to_owned(), style.clone().link(dest.as_str()))
-        };
-        out.push(span);
-        at = range.end;
-    }
-    if at < text.len() {
-        out.push(Span::styled(text[at..].to_owned(), style.clone()));
-    }
-    out
-}
-
 /// Renders wrapped text via rtwk's `Text` layout with `LineBreaks::all()` and optional hanging
 /// indent, preserving complete URL destinations across wrapped lines.
 fn rich_block(text: &str, style: Style, indent: usize) -> AnyWidget {
     let indent = u16::try_from(indent).unwrap_or(u16::MAX);
-    let urls = web_url_ranges(text);
-    if urls.is_empty() {
-        Text::new(text.to_owned())
-            .style(style)
-            .wrap(TextWrap::Word)
-            .line_breaks(LineBreaks::all())
-            .continuation_indent(indent)
-            .into()
-    } else {
-        let spans = linked_spans_from(text, &urls, &style, true);
-        Text::rich(spans)
-            .style(style)
-            .wrap(TextWrap::Word)
-            .line_breaks(LineBreaks::all())
-            .continuation_indent(indent)
-            .into()
-    }
+    linked_text(text, style, LineBreaks::all(), true)
+        .continuation_indent(indent)
+        .into()
 }
 
 /// Truncates `spans` to `max_width` cells on one line, preserving full URL destinations on

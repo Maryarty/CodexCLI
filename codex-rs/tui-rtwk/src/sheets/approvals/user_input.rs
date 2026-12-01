@@ -656,7 +656,7 @@ impl UserInputViewState {
                 tokens.error(),
             ));
         }
-        let text = super::present::linked_text(
+        let text = crate::widgets::url_text::linked_text(
             &question.text,
             if answered {
                 Style::new()

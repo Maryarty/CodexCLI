@@ -961,7 +961,8 @@ fn async_questions_reject_blank_answers_but_allow_explicit_skip() {
 #[test]
 fn expanded_question_yields_mouse_to_terminal_for_links() {
     // oracle: a question titled with a long URL yields mouse capture via `YieldMouse` while
-    // expanded so the terminal handles link clicks, and restores it when collapsed.
+    // expanded so the terminal handles link clicks, restores it when collapsed or covered by a
+    // modal/route, and yields again when uncovered or re-expanded.
     let url = "https://example.com/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/r2/overview";
     let mut s = Screen::build(Owner::DialogsPane)
         .size(100, 24)
@@ -969,15 +970,32 @@ fn expanded_question_yields_mouse_to_terminal_for_links() {
         .open();
     s.assert_contains("? 1 question");
     s.assert_absent("Type your answer");
+    s.assert_mouse_captured();
+
     s.keys("alt+up");
     s.assert_contains(&format!("  {url}"));
     s.assert_contains("Type your answer");
+    s.assert_mouse_yielded();
+
     s.keys("alt+down");
     s.assert_contains("? 1 question");
     s.assert_absent("Type your answer");
+    s.assert_mouse_captured();
+
     s.keys("alt+up");
     s.assert_contains(&format!("  {url}"));
     s.assert_contains("Type your answer");
+    s.assert_mouse_yielded();
+
+    // Opening a modal dialog above the session page restores mouse tracking while covered,
+    // and closing it yields mouse tracking again for the still-expanded question.
+    s.feed(r#"{"step":"request","message":{"method":"item/commandExecution/requestApproval","id":1,"params":{"kind":"command","itemId":"call-1","approvalId":"call-1","environmentId":null,"command":"echo hi","cwd":"/tmp","reason":null,"proposedExecpolicyAmendment":null,"threadId":"thread-1","turnId":"turn-1","startedAtMs":0}}}"#);
+    s.assert_contains("Would you like to run the following command?");
+    s.assert_mouse_captured();
+
+    s.keys("esc");
+    s.assert_contains(&format!("  {url}"));
+    s.assert_mouse_yielded();
 }
 
 // ORACLE chatwidget/tests/questions_tests.rs:694 question_queue_key_does_not_steer_the_running_turn kind=ui owner=dialogs-pane

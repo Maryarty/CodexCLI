@@ -266,7 +266,7 @@ fn revealed(update: &PlanUpdate, tokens: &Tokens, strings: &Strings) -> AnyWidge
         .main_axis_size(MainAxisSize::Min)
         .cross_axis_alignment(CrossAxisAlignment::Stretch);
     if let Some(note) = update.note() {
-        let breaks = super::decision::adaptive_breaks(note);
+        let breaks = crate::widgets::url_text::adaptive_breaks(note);
         body = body.child(
             Text::new(note.to_owned())
                 .style(tokens.dim().attrs(Attrs::DIM | Attrs::ITALIC))
@@ -281,7 +281,7 @@ fn revealed(update: &PlanUpdate, tokens: &Tokens, strings: &Strings) -> AnyWidge
     }
     for step in &update.steps {
         let (mark, style) = marker(step, tokens);
-        let breaks = super::decision::adaptive_breaks(&step.text);
+        let breaks = crate::widgets::url_text::adaptive_breaks(&step.text);
         body = body.child(
             Row::new()
                 .cross_axis_alignment(CrossAxisAlignment::Start)

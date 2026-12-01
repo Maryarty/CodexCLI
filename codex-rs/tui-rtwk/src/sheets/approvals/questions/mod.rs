@@ -26,8 +26,10 @@ use rtwk::foundation::{Listenable, Listening};
 use rtwk::gestures::YieldMouse;
 use rtwk::layout::{
     Alignment, BoxWidget, Column, CrossAxisAlignment, EdgeInsets, Expanded, MainAxisAlignment,
-    MainAxisSize, OverflowBox, Padding, Row, SizedBox, SizedOverflowBox,
+    MainAxisSize, OverflowBox, Padding, Positioned, Row, SizedBox, SizedOverflowBox, Stack,
+    StackFit,
 };
+use rtwk::navigation::Route;
 use rtwk::provider::read;
 use rtwk::scroll::{NeverScrollableScrollPhysics, ScrollController, SingleChildScrollView};
 use rtwk::style::{Span, Style};
@@ -960,9 +962,21 @@ impl State for AsyncState {
         } else {
             focus.autofocus().into()
         };
+        let route_in_front = Route::is_current_of(cx) || Route::maybe_of(cx).is_none();
         // Expanded questions yield mouse tracking to the terminal so long URL titles remain
-        // terminal-clickable; collapsing unmounts this widget and restores mouse tracking.
-        YieldMouse::new(editor).into()
+        // terminal-clickable, except while a modal dialog or route covers this page. Keeping
+        // `YieldMouse` in a zero-sized positioned sibling lets it mount/unmount without
+        // remounting `editor` (preserving focus and draft controllers across modal transitions).
+        let mouse_guard: AnyWidget = if route_in_front {
+            YieldMouse::new(SizedBox::shrink()).into()
+        } else {
+            SizedBox::shrink().into()
+        };
+        Stack::new()
+            .fit(StackFit::Passthrough)
+            .child(editor)
+            .child(Positioned::new(mouse_guard).width(0).height(0))
+            .into()
     }
 }
 

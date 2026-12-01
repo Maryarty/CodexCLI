@@ -78,7 +78,7 @@ pub fn cell(command: Option<&str>, stdin: &str, tokens: &Tokens, strings: &Strin
         .cross_axis_alignment(CrossAxisAlignment::Stretch)
         .child(Text::rich(spans));
     for (index, line) in stdin.lines().enumerate() {
-        let breaks = super::decision::adaptive_breaks(line);
+        let breaks = crate::widgets::url_text::adaptive_breaks(line);
         column = column.child(glyph_row(
             glyph(index, strings),
             Text::new(line.to_owned())

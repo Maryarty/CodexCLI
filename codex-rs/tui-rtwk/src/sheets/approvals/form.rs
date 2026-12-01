@@ -397,7 +397,7 @@ impl State for FormViewState {
                 tokens.dim(),
             ));
         }
-        let prompt = super::present::linked_text(
+        let prompt = crate::widgets::url_text::linked_text(
             &prompt_text(s, form, elicitation, self.current),
             if answered {
                 Style::new()

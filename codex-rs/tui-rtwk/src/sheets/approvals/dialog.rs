@@ -289,7 +289,9 @@ impl State for RequestDialogState {
         let spans = |pieces: &[Piece]| -> Vec<Span> {
             pieces
                 .iter()
-                .flat_map(|piece| present::linked_spans(&piece.text, &tone(piece.tone), false))
+                .flat_map(|piece| {
+                    crate::widgets::url_text::linked_spans(&piece.text, &tone(piece.tone), false)
+                })
                 .collect()
         };
         // The oracle's bottom pane: a blank row, the question in bold, the
@@ -306,7 +308,13 @@ impl State for RequestDialogState {
         if let Some(title) = &body.title {
             header.push(Block {
                 widget: inset(
-                    present::linked_text(title, tokens.bold(), LineBreaks::empty(), false).into(),
+                    crate::widgets::url_text::linked_text(
+                        title,
+                        tokens.bold(),
+                        LineBreaks::empty(),
+                        false,
+                    )
+                    .into(),
                 ),
                 text: title.clone(),
             });

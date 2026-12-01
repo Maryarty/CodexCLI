@@ -47,11 +47,6 @@ impl StatelessWidget for DecisionCell {
 }
 
 impl DecisionCell {
-    /// URL-preserving `LineBreaks` matching the oracle's `adaptive_wrap_line`.
-    pub(crate) fn adaptive_breaks(text: &str) -> rtwk::text::LineBreaks {
-        super::present::adaptive_breaks(text)
-    }
-
     /// Text nodes in the same order as the decision widget.
     pub(crate) fn texts(decided: &Decided, s: &Strings) -> Vec<String> {
         let (mark, spans) = decision_parts(decided, s, None);
@@ -157,7 +152,7 @@ fn review_parts(line: &ReviewLine, s: &Strings, dim: Style, red: Style) -> Vec<S
 
 /// The mark and the words under its two-column hanging indent.
 fn cell(mark: Span, spans: Vec<Span>) -> AnyWidget {
-    let breaks = super::present::adaptive_breaks(&joined(&spans));
+    let breaks = crate::widgets::url_text::adaptive_breaks(&joined(&spans));
     Row::new()
         .cross_axis_alignment(CrossAxisAlignment::Start)
         .child(SizedBox::new(

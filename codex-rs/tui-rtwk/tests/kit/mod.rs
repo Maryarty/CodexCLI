@@ -87,6 +87,8 @@ pub use workspace::{Workspace, workspace};
 pub use worktrees::{Checkout, Held};
 
 use rtwk_core::input::{Mods, MouseKind};
+#[allow(unused_imports)]
+pub use rtwk_core::terminal::MouseTracking;
 
 use crate::common::Harness;
 
@@ -967,6 +969,49 @@ impl Screen {
         assert!(
             before.0 != self.rows(),
             "the screen did not change:\n{}",
+            self.text()
+        );
+    }
+
+    /// Current terminal mouse tracking mode (`MouseTracking::Off` while `YieldMouse` is mounted).
+    pub fn mouse_tracking(&self) -> MouseTracking {
+        use rtwk_core::terminal::MouseTrackingBackend as _;
+        self.h.t.terminal().mouse_tracking()
+    }
+
+    /// Whether a `YieldMouse` widget is currently mounted in the widget tree.
+    pub fn has_yield_mouse(&self) -> bool {
+        rtwk_test::find::by_type::<rtwk::gestures::YieldMouse>().count(&self.h.t) > 0
+    }
+
+    /// Asserts that mouse tracking is active on the terminal and no `YieldMouse` is mounted.
+    pub fn assert_mouse_captured(&self) {
+        let tracking = self.mouse_tracking();
+        assert_ne!(
+            tracking,
+            MouseTracking::Off,
+            "expected mouse tracking to be active, got {tracking:?}\n{}",
+            self.text()
+        );
+        assert!(
+            !self.has_yield_mouse(),
+            "expected no YieldMouse widget mounted while mouse tracking is active\n{}",
+            self.text()
+        );
+    }
+
+    /// Asserts that mouse tracking is yielded to the terminal (`MouseTracking::Off` via `YieldMouse`).
+    pub fn assert_mouse_yielded(&self) {
+        let tracking = self.mouse_tracking();
+        assert_eq!(
+            tracking,
+            MouseTracking::Off,
+            "expected mouse tracking to be yielded (Off), got {tracking:?}\n{}",
+            self.text()
+        );
+        assert!(
+            self.has_yield_mouse(),
+            "expected a YieldMouse widget to be mounted while mouse tracking is yielded\n{}",
             self.text()
         );
     }
