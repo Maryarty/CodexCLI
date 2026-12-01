@@ -11,19 +11,22 @@
 //!   streamed delta rebuilds the row it changes and not the list;
 //! - each row ([`RowView`]) selects its own items.
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use rtwk::binding::{AppBinding, ScreenMode};
-use rtwk::foundation::{ChangeNotifier, ListenableBuilder, Listening};
+use rtwk::foundation::{ChangeNotifier, Listenable, ListenableBuilder, Listening, VoidCallback};
+use rtwk::gestures::{Listener, PointerEvent, SelectionAreaController, SelectionPoint};
 use rtwk::layout::{Align, Alignment, Positioned, Stack, StackFit};
 use rtwk::provider::{read, select, watch};
 use rtwk::scroll::{
     ListView, OverscrollNotification, ScrollBehavior, ScrollConfiguration, ScrollNotification,
     SingleChildScrollView,
 };
+use rtwk::text::segmenter_of;
 use rtwk::{
-    AnyWidget, Cx, GlobalKey, NotificationListener, Rebuild, State, StatefulWidget,
-    StatelessWidget, impl_widget,
+    AnyWidget, Cx, GlobalKey, LayoutBuilder, NotificationListener, Rebuild, State, StatefulWidget,
+    StatelessWidget, impl_widget, map_static,
 };
 
 use codex_tui_core::app::facts::TuiSettings;
@@ -39,7 +42,7 @@ use super::rows::{RowView, Seen, region_text};
 use super::selection::Selectable;
 use crate::app::view::Hs;
 use crate::pages::session::blossom;
-use crate::pages::session::thread_ui::{Parked, Reading, ThreadUi};
+use crate::pages::session::thread_ui::{Follow, Parked, Reading, ThreadUi};
 
 #[derive(Clone)]
 pub struct Transcript {
@@ -155,6 +158,11 @@ impl StatefulWidget for Rows {
             scroll_key: GlobalKey::new(),
             top: Rc::new(ChangeNotifier::new()),
             top_listening: None,
+            follow: self.ui.follow.clone(),
+            visible_listener: None,
+            drag_origin: Rc::new(Cell::new(None)),
+            backwards_drag: Rc::new(Cell::new(None)),
+            caret_listener: None,
         }
     }
 }
@@ -167,6 +175,19 @@ struct RowsState {
     /// Notified when a scroll notification reaches the first row (`TOP_SLACK`).
     top: Rc<ChangeNotifier>,
     top_listening: Option<Listening>,
+    /// The thread's scroll controller, kept so `dispose` can park the last reading position after
+    /// child scrollables have already detached.
+    follow: Follow,
+    /// Listener on `ListController::visible_items_listenable` keeping the last reading current.
+    visible_listener: Option<(Rc<dyn Listenable>, VoidCallback)>,
+    /// Screen `(x, y)` where the latest primary mouse drag began.
+    drag_origin: Rc<Cell<Option<(i32, i32)>>>,
+    /// Endpoints `(start, end)` of a backwards mouse drag so the first keyboard arrow extension
+    /// moves the release endpoint (`start`) instead of `end`.
+    backwards_drag: Rc<Cell<Option<(SelectionPoint, SelectionPoint)>>>,
+    /// Caret listener on `SelectionAreaController` that redirects the first arrow step after a
+    /// backwards mouse drag to the release endpoint.
+    caret_listener: Option<(SelectionAreaController, Rc<dyn Fn()>)>,
 }
 
 /// What the list's scroll tells the list.
@@ -174,38 +195,137 @@ struct RowsState {
 enum Msg {
     /// The reader is at the first row: an older page, when there is one.
     Top,
+    PointerDown(PointerEvent),
+    PointerUp(PointerEvent),
 }
 
 /// The cells from the first row that count as being at it.
 const TOP_SLACK: i64 = 3;
 
+impl RowsState {
+    fn attach_visible_listener(&mut self, follow: &Follow) {
+        if let Some((source, cb)) = self.visible_listener.take() {
+            source.remove_listener(&cb);
+        }
+        let source = follow.list().visible_items_listenable();
+        let tracked = follow.clone();
+        let cb: VoidCallback = Rc::new(move || {
+            tracked.note_place();
+        });
+        source.add_listener(cb.clone());
+        self.visible_listener = Some((source, cb));
+    }
+
+    fn attach_caret_listener(&mut self, area: &SelectionAreaController) {
+        if let Some((old, cb)) = self.caret_listener.take() {
+            old.remove_caret_listener(&cb);
+        }
+        let tracked = area.clone();
+        let backwards = self.backwards_drag.clone();
+        let cb: Rc<dyn Fn()> = Rc::new(move || {
+            let Some((orig_start, orig_end)) = backwards.get() else {
+                return;
+            };
+            let Some(now_caret) = tracked.caret() else {
+                return;
+            };
+            // Only rewrite when `enter_caret` + `move_caret` anchored at `orig_start` instead of
+            // the backwards release endpoint (`orig_start` as focus, `orig_end` as anchor).
+            if tracked.anchor() != Some(orig_start) {
+                backwards.set(None);
+                return;
+            }
+            if now_caret == orig_end {
+                return;
+            }
+            backwards.set(None);
+            let moved_left = now_caret.object == orig_end.object
+                && now_caret.offset < orig_end.offset;
+            let next_offset = if moved_left {
+                orig_start.offset.saturating_sub(1)
+            } else {
+                let step = tracked.text().chars().next().map_or(1, char::len_utf8);
+                orig_start.offset.saturating_add(step)
+            };
+            tracked.select_between(
+                orig_end,
+                SelectionPoint {
+                    object: orig_start.object,
+                    offset: next_offset,
+                },
+            );
+        });
+        area.add_caret_listener(cb.clone());
+        self.caret_listener = Some((area.clone(), cb));
+    }
+
+    fn resume_parked(&mut self, follow: &Follow) {
+        if let Some(parked) = follow.take_parked()
+            && matches!(parked, Reading::At { .. })
+        {
+            follow.resume(parked);
+        }
+    }
+}
+
 impl State for RowsState {
     type Widget = Rows;
     type Msg = Msg;
 
-    fn init_state(&mut self, _: &Rows, cx: &mut Cx<'_, Self>) {
+    fn init_state(&mut self, w: &Rows, cx: &mut Cx<'_, Self>) {
         self.top_listening = Some(Listening::new(cx, self.top.clone(), Msg::Top));
+        self.follow = w.ui.follow.clone();
+        self.resume_parked(&w.ui.follow);
+        self.attach_visible_listener(&w.ui.follow);
+        self.attach_caret_listener(&w.ui.reader.area);
     }
 
     fn dispose(&mut self) {
         if let Some(listening) = &self.top_listening {
             listening.cancel();
         }
+        if let Some((source, cb)) = self.visible_listener.take() {
+            source.remove_listener(&cb);
+        }
+        if let Some((area, cb)) = self.caret_listener.take() {
+            area.remove_caret_listener(&cb);
+        }
+        self.follow.park_last();
     }
 
-    fn update(&mut self, msg: Msg, _: &Rows, cx: &mut Cx<'_, Self>) -> Rebuild {
-        if let Some(listening) = &self.top_listening {
-            listening.handled();
-        }
-        let thread = read::<ThreadModel, _>(cx);
-        let ask = match msg {
+    fn update(&mut self, msg: Msg, w: &Rows, cx: &mut Cx<'_, Self>) -> Rebuild {
+        match msg {
             Msg::Top => {
-                thread.can_load_history() && thread.history_state() != HistoryState::Loading
+                if let Some(listening) = &self.top_listening {
+                    listening.handled();
+                }
+                let thread = read::<ThreadModel, _>(cx);
+                if thread.can_load_history() && thread.history_state() != HistoryState::Loading {
+                    let hs = read::<Hs, _>(cx);
+                    cx.emit(&hs.load_history, thread.id().clone());
+                }
             }
-        };
-        if ask {
-            let hs = read::<Hs, _>(cx);
-            cx.emit(&hs.load_history, thread.id().clone());
+            Msg::PointerDown(press) => {
+                if press.button == 0 {
+                    self.drag_origin.set(Some((press.screen_x, press.screen_y)));
+                    self.backwards_drag.set(None);
+                }
+            }
+            Msg::PointerUp(release) => {
+                if release.button == 0
+                    && let Some((ox, oy)) = self.drag_origin.take()
+                {
+                    let backwards = (release.screen_y, release.screen_x) < (oy, ox);
+                    if backwards
+                        && let (Some(start), Some(end)) =
+                            (w.ui.reader.area.start(), w.ui.reader.area.end())
+                    {
+                        self.backwards_drag.set(Some((start, end)));
+                    } else {
+                        self.backwards_drag.set(None);
+                    }
+                }
+            }
         }
         Rebuild::No
     }
@@ -215,6 +335,7 @@ impl State for RowsState {
     fn did_change_dependencies(&mut self, w: &Rows, cx: &mut Cx<'_, Self>) {
         let thread = read::<ThreadModel, _>(cx);
         let items = thread.transcript();
+        w.ui.reader.copy.sync_revisions(items);
         let tail = items
             .item_keys()
             .last()
@@ -246,6 +367,14 @@ impl State for RowsState {
     /// blank row above it and has one now: a reader at the top keeps its text where it was and
     /// the new blank row goes above the window.
     fn did_update_widget(&mut self, old: &Rows, w: &Rows, _: &mut Cx<'_, Self>) {
+        if !Rc::ptr_eq(&old.ui, &w.ui) {
+            self.follow.park_last();
+            self.follow = w.ui.follow.clone();
+            self.backwards_drag.set(None);
+            self.resume_parked(&w.ui.follow);
+            self.attach_visible_listener(&w.ui.follow);
+            self.attach_caret_listener(&w.ui.reader.area);
+        }
         // a history that was replaced has no range that is the reader's, nor rows it holds
         if old.plan.replaced_by(&w.plan) {
             w.ui.reader.let_go();
@@ -312,8 +441,19 @@ impl State for RowsState {
             },
         );
         let scroll = AnyWidget::from(scroll).with_key(&self.scroll_key);
+        let copy = this.ui.reader.copy.clone();
+        let sized: AnyWidget = LayoutBuilder::new(move |cx, room| {
+            copy.set_viewport(room.max_width, room.max_height, segmenter_of(cx));
+            scroll.clone()
+        })
+        .into();
+        let tracked: AnyWidget = Listener::new()
+            .on_pointer_down(map_static!(cx, PointerEvent => Msg, Msg::PointerDown))
+            .on_pointer_up(map_static!(cx, PointerEvent => Msg, Msg::PointerUp))
+            .child(sized)
+            .into();
         if this.shrink {
-            return WheelPolicy { child: scroll }.into();
+            return WheelPolicy { child: tracked }.into();
         }
         // a short thread sits at the bottom of the window (at the top: `starts_at_top`), a long
         // one fills it
@@ -323,7 +463,7 @@ impl State for RowsState {
             Alignment::BOTTOM_LEFT
         };
         WheelPolicy {
-            child: Align::new(at, scroll).into(),
+            child: Align::new(at, tracked).into(),
         }
         .into()
     }

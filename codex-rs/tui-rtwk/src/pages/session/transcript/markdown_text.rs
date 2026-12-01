@@ -20,10 +20,11 @@
 //! text (the `Gap` of `cells::text`).
 
 use std::ops::Range;
+use std::sync::Arc;
 
-use rtwk_rich::markdown::{Block, MdBlock, MdInline};
+use rtwk_rich::markdown::{Block, MdAlign, MdBlock, MdInline};
 
-use super::markdown_copy::{self, Inline, Line};
+use super::markdown_copy::{self, Inline, Line, TableCell};
 use crate::widgets::markdown::math;
 
 /// One `Text` leaf of a `MarkdownView`.
@@ -118,6 +119,8 @@ struct Walk {
     width: Option<usize>,
     /// The top-level block being walked.
     top: usize,
+    /// Number of tables walked so far (gives each table a distinct `table_id`).
+    tables: usize,
     /// The quotes and list items around the block being walked, outermost first.
     frames: Vec<Frame>,
 }
@@ -157,6 +160,7 @@ impl Walk {
             marked,
             width,
             top: 0,
+            tables: 0,
             frames: Vec::new(),
         };
         walk.blocks(blocks, "\n\n")?;
@@ -341,22 +345,53 @@ impl Walk {
                 }
             }
             MdBlock::Table(table) => {
-                // the header's cells, a blank row, then the cells of the rows: a node a cell
+                // the header's cells, a blank row, then the cells of the rows: a node a cell,
+                // carrying its inline formatting and table cell coordinates for rectangular copy.
+                let table_id = self.tables;
+                self.tables += 1;
+                let alignments: Arc<[&'static str]> = table
+                    .align
+                    .iter()
+                    .map(|align| match align {
+                        MdAlign::None => "---",
+                        MdAlign::Left => ":---",
+                        MdAlign::Center => ":---:",
+                        MdAlign::Right => "---:",
+                    })
+                    .collect();
                 let first_node = self.nodes.len();
                 let top = self.frames.is_empty().then_some(self.top);
-                for (at, cell) in table.header.iter().enumerate() {
+                for (col, cell) in table.header.iter().enumerate() {
                     let start = self.nodes.len();
-                    self.leaf(inline_text(cell)?, Line::cell());
-                    if at > 0 {
+                    let mut built = built(cell)?;
+                    built.line.table = true;
+                    built.line.table_cell = Some(TableCell {
+                        table_id,
+                        row: 0,
+                        col,
+                        alignments: Arc::clone(&alignments),
+                    });
+                    self.inline_leaf(built);
+                    if col > 0 {
                         self.nodes[start].before = "\n";
                     }
                 }
                 let mut first = true;
-                for cell in table.rows.iter().flatten() {
-                    let start = self.nodes.len();
-                    self.leaf(inline_text(cell)?, Line::cell());
-                    self.nodes[start].before = if first { "\n\n" } else { "\n" };
-                    first = false;
+                for (body_row, row) in table.rows.iter().enumerate() {
+                    for (col, cell) in row.iter().enumerate() {
+                        let start = self.nodes.len();
+                        let mut built = built(cell)?;
+                        built.line.table = true;
+                        built.line.table_cell = Some(TableCell {
+                            table_id,
+                            row: body_row + 1,
+                            col,
+                            alignments: Arc::clone(&alignments),
+                        });
+                        self.inline_leaf(built);
+                        self.nodes[start].before = if first { "\n\n" } else { "\n" };
+                        first = false;
+                    }
                 }
                 if self.nodes.len() > first_node {
                     self.found.push(Found {
@@ -373,10 +408,6 @@ impl Walk {
         }
         Some(())
     }
-}
-
-fn inline_text(inlines: &[MdInline]) -> Option<String> {
-    built(inlines).map(|built| built.text)
 }
 
 /// The text of `inlines` and what it is wrapped in, byte by byte.

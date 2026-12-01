@@ -15,10 +15,20 @@
 //! and no more, so the node is found by its text). A selection that runs over more than one
 //! message, or over a table, is left plain.
 
+use std::collections::BTreeMap;
 use std::ops::Range;
 
 use super::markdown_text::Node;
 use std::sync::Arc;
+
+/// Where a node sits in its Markdown table, for single-cell and rectangular table copy.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TableCell {
+    pub table_id: usize,
+    pub row: usize,
+    pub col: usize,
+    pub alignments: Arc<[&'static str]>,
+}
 
 /// What a run of a node's text is wrapped in, outermost first.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -37,6 +47,7 @@ pub struct Line {
     pub item_prefix: String,
     pub code: bool,
     pub table: bool,
+    pub table_cell: Option<TableCell>,
     pub heading: usize,
     pub hard_breaks: Vec<usize>,
     pub(crate) runs: Vec<(Range<usize>, Vec<Inline>)>,
@@ -107,6 +118,17 @@ impl Line {
 
     /// The Markdown of `range` of `text`, its later lines starting with `continuation`.
     fn render(&self, text: &str, range: Range<usize>, depth: usize, continuation: &str) -> String {
+        self.render_in(text, range, depth, continuation, false)
+    }
+
+    fn render_in(
+        &self,
+        text: &str,
+        range: Range<usize>,
+        depth: usize,
+        continuation: &str,
+        in_table_cell: bool,
+    ) -> String {
         let mut out = String::new();
         let first = self.runs.partition_point(|(run, _)| run.end <= range.start);
         let mut runs = self.runs[first..]
@@ -130,8 +152,13 @@ impl Line {
             }
             match mark {
                 Some(Inline::Code) => {
-                    let content = &text[start..end];
-                    let fence = fence(content, 1);
+                    let raw = &text[start..end];
+                    let content = if in_table_cell {
+                        std::borrow::Cow::Owned(raw.replace('|', "\\|"))
+                    } else {
+                        std::borrow::Cow::Borrowed(raw)
+                    };
+                    let fence = fence(&content, 1);
                     let padded = (content.starts_with(['`', ' ']) || content.ends_with(['`', ' ']))
                         && !content.chars().all(|ch| ch == ' ');
                     let padding = if padded { " " } else { "" };
@@ -141,7 +168,8 @@ impl Line {
                     );
                 }
                 Some(mark) => {
-                    let body = self.render(text, start..end, depth + 1, continuation);
+                    let body =
+                        self.render_in(text, start..end, depth + 1, continuation, in_table_cell);
                     let trimmed = body.trim();
                     if trimmed.is_empty() {
                         out.push_str(&body);
@@ -268,8 +296,21 @@ fn follow(
     to: Option<usize>,
 ) -> Option<Vec<(usize, Range<usize>)>> {
     let mut found = vec![(first, start..nodes[first].text.len())];
+    let mut pending_sep: Option<&str> = None;
     for (at, node) in nodes.iter().enumerate().skip(first + 1) {
-        rest = rest.strip_prefix(node.before)?;
+        // SelectionArea omits empty Text widgets (e.g. empty table cells); skip them while
+        // preserving a "\n\n" gap between header and body rows.
+        if node.copy.table && node.text.is_empty() {
+            if pending_sep != Some("\n\n") {
+                pending_sep = Some(node.before);
+            }
+            continue;
+        }
+        let sep = match pending_sep.take() {
+            Some("\n\n") => "\n\n",
+            _ => node.before,
+        };
+        rest = rest.strip_prefix(sep)?;
         if let Some(after) = rest.strip_prefix(node.text.as_str()) {
             found.push((at, 0..node.text.len()));
             if after.is_empty() {
@@ -512,6 +553,124 @@ pub fn web(destination: &str) -> bool {
         .is_some_and(|host| !host.is_empty() && !host.chars().any(char::is_control))
 }
 
+/// Rectangular and single-cell table copy output: `(plain_override, markdown_selection)`.
+struct TableCopy {
+    plain: Option<String>,
+    markdown: Option<String>,
+}
+
+/// Formats a selection that lies entirely inside one Markdown table (oracle `markdown_copy/table.rs`):
+/// - a single cell keeps its plain text literal and offers inline Markdown when not a code span;
+/// - a multi-cell mouse drag (`!keyboard`) formats the bounding rectangle of complete cells as a
+///   GFM pipe table with escaped literal pipes (`\|` / `\\`) for both plain and Markdown flavours;
+/// - a keyboard-adjusted multi-cell selection (`keyboard`) falls back to plain text.
+fn table_copy(
+    nodes: &[Node],
+    found: &[(usize, Range<usize>)],
+    keyboard: bool,
+) -> Option<TableCopy> {
+    let first_meta = nodes.get(found.first()?.0)?.copy.table_cell.as_ref()?;
+    let last_meta = nodes.get(found.last()?.0)?.copy.table_cell.as_ref()?;
+    if first_meta.table_id != last_meta.table_id {
+        return None;
+    }
+    if !found.iter().all(|(idx, _)| {
+        nodes
+            .get(*idx)
+            .and_then(|n| n.copy.table_cell.as_ref())
+            .is_some_and(|cell| cell.table_id == first_meta.table_id)
+    }) {
+        return None;
+    }
+    // Single-cell selection: keep plain text unchanged, offer inline Markdown unless literal code.
+    if let [(idx, range)] = found {
+        let node = &nodes[*idx];
+        if node.copy.is_literal(range) {
+            return Some(TableCopy {
+                plain: None,
+                markdown: None,
+            });
+        }
+        let mut md = node.copy.render_in(&node.text, range.clone(), 0, "", false);
+        md.retain(|ch| !ch.is_control() || matches!(ch, '\n' | '\t'));
+        let plain = &node.text[range.clone()];
+        return Some(TableCopy {
+            plain: None,
+            markdown: (md != plain).then_some(md),
+        });
+    }
+    // Keyboard-adjusted selection across table cells falls back to plain text.
+    if keyboard {
+        return Some(TableCopy {
+            plain: None,
+            markdown: None,
+        });
+    }
+    // Rectangular table selection spanning the bounding box of the anchor and head cells.
+    let table_id = first_meta.table_id;
+    let alignments = &first_meta.alignments;
+    let col_count = alignments.len();
+    let row_lo = first_meta.row.min(last_meta.row);
+    let row_hi = first_meta.row.max(last_meta.row);
+    let col_lo = first_meta.col.min(last_meta.col);
+    let col_hi = first_meta.col.max(last_meta.col);
+
+    let mut plain_cells: BTreeMap<(usize, usize), String> = BTreeMap::new();
+    let mut md_cells: BTreeMap<(usize, usize), String> = BTreeMap::new();
+    for node in nodes {
+        let Some(meta) = &node.copy.table_cell else {
+            continue;
+        };
+        if meta.table_id != table_id {
+            continue;
+        }
+        if (row_lo..=row_hi).contains(&meta.row) && (col_lo..=col_hi).contains(&meta.col) {
+            let plain = node.text.replace('\\', "\\\\").replace('|', "\\|");
+            let mut md = node
+                .copy
+                .render_in(&node.text, 0..node.text.len(), 0, "", true);
+            md.retain(|ch| !ch.is_control() || matches!(ch, '\n' | '\t'));
+            plain_cells.insert((meta.row, meta.col), plain);
+            md_cells.insert((meta.row, meta.col), md);
+        }
+    }
+
+    let format_grid = |cells: &BTreeMap<(usize, usize), String>| -> String {
+        let mut rows: BTreeMap<usize, Vec<&str>> = BTreeMap::new();
+        rows.insert(0, vec![""; col_count]);
+        for row in row_lo..=row_hi {
+            rows.entry(row).or_insert_with(|| vec![""; col_count]);
+        }
+        for ((row, col), text) in cells {
+            if *col < col_count {
+                rows.entry(*row).or_insert_with(|| vec![""; col_count])[*col] = text.as_str();
+            }
+        }
+        let mut out = String::new();
+        for (row, values) in rows {
+            if !out.is_empty() {
+                out.push('\n');
+            }
+            out.push_str(&format!("| {} |", values.join(" | ")));
+            if row == 0 {
+                out.push_str("\n|");
+                for alignment in alignments.iter() {
+                    out.push_str(alignment);
+                    out.push('|');
+                }
+            }
+        }
+        out
+    };
+
+    let plain = format_grid(&plain_cells);
+    let markdown = format_grid(&md_cells);
+    Some(TableCopy {
+        plain: Some(plain),
+        markdown: Some(markdown),
+    })
+}
+
 /// `job` with the Markdown of what `area` selects, when that is a rich selection inside one message
 /// of the thread (an assistant answer or a plan): the oracle also offers words with no formatting as
 /// Markdown (an HTML paragraph of them); here they stay plain text, which pastes the same. The
@@ -534,26 +693,44 @@ pub fn marked<S: 'static>(
     let rendering = read::<TuiSettings, _>(cx).rendering;
     let cwd = thread.screen_slots().chat.cwd.clone();
     let (from, to) = (area.start().map(|p| p.offset), area.end().map(|p| p.offset));
-    let source = thread
-        .transcript()
-        .iter()
-        .filter_map(|(_, item)| match item {
-            Item::Agent { text, .. } | Item::Plan { text } => Some(text),
-            _ => None,
-        })
-        .find_map(|text| {
-            let blocks = crate::pages::session::cells::citation::blocks_of(
-                text,
-                false,
-                cwd.as_deref(),
-                cells,
-                rendering,
-            );
-            serialize(&super::markdown_text::nodes(&blocks)?, &job.text, from, to)
-        })
-        .filter(|source| *source != job.text);
-    if let Some(source) = source {
-        job = job.markdown(source);
+    let keyboard = area.caret().is_some();
+    for (_, item) in thread.transcript().iter() {
+        let (Item::Agent { text, .. } | Item::Plan { text }) = item else {
+            continue;
+        };
+        let blocks = crate::pages::session::cells::citation::blocks_of(
+            text,
+            false,
+            cwd.as_deref(),
+            cells,
+            rendering,
+        );
+        let Some(nodes) = super::markdown_text::nodes(&blocks) else {
+            continue;
+        };
+        let Some(found) = locate(&nodes, &job.text, from, to) else {
+            continue;
+        };
+        if let Some(table) = table_copy(&nodes, &found, keyboard) {
+            if let Some(plain) = table.plain {
+                job.text = plain;
+            }
+            if let Some(markdown) = table.markdown {
+                job = job.markdown(markdown);
+            }
+            return job;
+        }
+        let lines: Vec<Selected<'_>> = found
+            .iter()
+            .map(|(at, range)| Selected {
+                node: &nodes[*at],
+                range: (range.start, range.end),
+            })
+            .collect();
+        if let Some(source) = selection(&lines).filter(|source| *source != job.text) {
+            job = job.markdown(source);
+        }
+        return job;
     }
     job
 }

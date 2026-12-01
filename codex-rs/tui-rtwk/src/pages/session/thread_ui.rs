@@ -453,6 +453,11 @@ pub struct Follow {
     /// the rows the thread brings after it stay out of the list until the reader goes to the end
     /// (the control, a key, the wheel, a submit). Clearing the range does not end it.
     held: Rc<ValueNotifier<Option<Key>>>,
+    /// Where the reader stood when its `Rows` unmounted (e.g. switching to another thread), so
+    /// remounting resumes there instead of resetting to the tail.
+    parked: Rc<Cell<Option<Reading>>>,
+    /// Latest settled reading position observed while mounted.
+    last_reading: Rc<Cell<Reading>>,
 }
 
 impl Default for Follow {
@@ -464,6 +469,8 @@ impl Default for Follow {
             moved: Rc::new(ValueNotifier::new(0)),
             beginning: Rc::new(ValueNotifier::new(None)),
             held: Rc::new(ValueNotifier::new(None)),
+            parked: Rc::new(Cell::new(None)),
+            last_reading: Rc::new(Cell::new(Reading::Tail)),
         }
     }
 }
@@ -475,6 +482,8 @@ impl PartialEq for Follow {
             && Rc::ptr_eq(&self.moved, &other.moved)
             && Rc::ptr_eq(&self.beginning, &other.beginning)
             && Rc::ptr_eq(&self.held, &other.held)
+            && Rc::ptr_eq(&self.parked, &other.parked)
+            && Rc::ptr_eq(&self.last_reading, &other.last_reading)
     }
 }
 
@@ -520,6 +529,12 @@ impl Follow {
         if self.beginning.with(|at| at.is_some_and(|at| at != below)) {
             self.cancel_beginning();
         }
+        self.note_place();
+    }
+
+    /// Records the current reading position while the list is still attached.
+    pub fn note_place(&self) {
+        self.last_reading.set(self.place());
     }
 
     /// The wheel (or a key) went past the last row: past the last of the rows held it goes on to
@@ -583,8 +598,24 @@ impl Follow {
         })
     }
 
+    /// Parks the latest reading position across an unmount of the transcript list so returning to
+    /// the thread resumes where the reader left it.
+    pub fn park_last(&self) {
+        self.parked.set(Some(self.last_reading.get()));
+    }
+
+    /// Takes the reading position parked on the previous unmount, if any.
+    pub fn take_parked(&self) -> Option<Reading> {
+        let parked = self.parked.take();
+        if let Some(reading) = parked {
+            self.last_reading.set(reading);
+        }
+        parked
+    }
+
     /// The reader goes back to `reading`, as the list is next laid out.
     pub fn resume(&self, reading: Reading) {
+        self.parked.set(None);
         match reading {
             Reading::Tail => self.jump_to_latest(),
             Reading::At { item, rows } => {
@@ -665,6 +696,7 @@ impl Follow {
 
     /// Back to the last row.
     pub fn jump_to_latest(&self) {
+        self.parked.set(None);
         self.cancel_beginning();
         self.release();
         self.moving();

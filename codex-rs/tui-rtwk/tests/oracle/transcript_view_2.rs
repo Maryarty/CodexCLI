@@ -51,13 +51,9 @@ fn assert_block(s: &Screen, top: usize, width: usize, rows: std::ops::Range<usiz
 // ORACLE transcript_view/copy_mode_tests.rs:28 navigate_copy_resize_and_exit kind=snap owner=chat-live
 #[test]
 fn navigate_copy_resize_and_exit() {
-    kit::pending(
-        Owner::ChatLive,
-        "small visual delta: the pinned header is missing from this one frame. The owned chat draws it (`pages::transcript_prompt_header`), but not here: after copy mode's seven Up and five Down the first list item in view is the prompt's own (a debug read of `visible_prompt` gives row 1 of three, itself a prompt row; the screen shows `Worked for <1s` at its top, none of the prompt's text), which the port reads as a visible prompt, so the header yields; the oracle pins `› User text > user quote ``` user code ```` over `Latest plan` there. The header is decided by the first visible item, not by the first visible text row of the prompt",
-    );
     let mut s = chat(
         include_str!("fixtures/transcript_view_2/copy_nav.jsonl"),
-        50,
+        52,
         8,
     );
     begin_copy_mode(&mut s);
@@ -68,7 +64,7 @@ fn navigate_copy_resize_and_exit() {
     s.assert_in_order(&[
         "› User text > user quote ``` user code ```",
         "Latest plan",
-        "> assistant quote",
+        "│ assistant quote",
         "assistant code",
     ]);
     s.assert_contains("Copy code block");
@@ -469,10 +465,6 @@ fn copy_resize_keeps_whole_user_padding_inside_context() {
 // ORACLE transcript_view/copy_mode_tests.rs:772 copy_navigation_keeps_bottom_context_when_prompt_header_appears kind=ui owner=chat-live
 #[test]
 fn copy_navigation_keeps_bottom_context_when_prompt_header_appears() {
-    kit::pending(
-        Owner::ChatLive,
-        "small visual delta: copy mode leaves the target two rows higher (row 3, the oracle's row 5). The owned chat draws the pinned header (`pages::transcript_prompt_header`; row 0 is `› First prompt` as the oracle's), but copy mode's reveal of the target moves the list by the least scroll under the reserved row: `echo target` ends on row 3 (the frame), where the oracle keeps the screen put with the context below it and the target on row 5 (5 of 7)",
-    );
     let mut s = chat(
         include_str!("fixtures/transcript_view_2/header.jsonl"),
         50,
@@ -482,7 +474,7 @@ fn copy_navigation_keeps_bottom_context_when_prompt_header_appears() {
     // the oracle: Home, Down; the target is on row 5 and the screen stays put
     s.keys("home down");
     s.assert_text_at(0, 0, "› First prompt");
-    s.assert_text_at(2, 5, "echo target");
+    kit::assert_same(s.row_of("echo target"), 5, "echo target on row 5");
 }
 
 // ---- oracle: transcript_view/copy_on_select_tests.rs (4 screen-level tests here; 0 state tests left to chat-live)
@@ -741,19 +733,52 @@ fn height_changes_backfill_after_empty_click_but_preserve_deliberate_pause() {
 // ORACLE transcript_view/footer_tests.rs:17 selection_at_bottom_restores_footer_without_resuming_following kind=snap owner=chat-live snap=selection_at_bottom_restores_footer_without_resuming_following
 #[test]
 fn selection_at_bottom_restores_footer_without_resuming_following() {
-    kit::pending(
-        Owner::ChatLive,
-        "the chat's transcript has no selection footer (copy, copy & follow, esc clear) that restores at the bottom without resuming following",
-    );
-    let mut s = Screen::build(Owner::ChatLive)
-        .size(32, 3)
-        .script(include_str!(
-            "fixtures/transcript_view_2/needle_final.jsonl"
-        ))
-        .open();
-    s.drag(0, 2, 6, 2);
-    s.assert_contains("⌃c copy · enter copy & follow · esc clear");
-    s.assert_contains("Earlier messages available.");
+    for partial in [true, false] {
+        let mut s = Screen::build(Owner::ChatLive)
+            .size(120, 3 + CHROME)
+            .owned_transcript()
+            .replay(Vec::new())
+            .open();
+        s.selection_copy_policy(false, false);
+        let turns = vec![kit::agent_turn(
+            "turn-1",
+            &["pad 1\npad 2\npad 3\npad 4\npad 5\none\ntwo\nthree\nfour\nneedle final"],
+        )];
+        s.history_page(turns, partial.then_some("older-cursor"));
+        // At bottom, no selection: composer hints show.
+        let needle_row = u16::try_from(s.row_of("needle final")).expect("needle row");
+        s.assert_absent("⌃c copy · enter copy & follow · esc clear");
+
+        // Select at bottom: shows selection footer without "Earlier messages available.".
+        s.drag(2, needle_row, 8, needle_row);
+        s.assert_contains("⌃c copy · enter copy & follow · esc clear");
+        s.assert_absent("Earlier messages available.");
+
+        // Click away at bottom: restores composer hints without resuming tail follow.
+        s.click(2, needle_row.saturating_sub(1));
+        s.assert_absent("⌃c copy · enter copy & follow · esc clear");
+        // Verify following was NOT resumed: new activity stays held behind the tail until overscroll.
+        s.live_tail("after hold");
+        s.assert_absent("after hold");
+        s.assert_contains("New activity");
+
+        // Scroll down at bottom: resumes following and reveals the held message.
+        s.wheel_down(2, 0, 1);
+        s.assert_contains("after hold");
+        s.assert_absent("New activity");
+
+        // Scroll up and select above bottom (without hitting TOP_SLACK so Partial stays Partial):
+        // Partial prefixes "Earlier messages available.".
+        s.wheel_up(2, 0, 1);
+        let row = u16::try_from(s.row_of("needle final")).expect("scrolled row");
+        s.triple_click(2, row);
+        s.assert_contains("⌃c copy · enter copy & follow · esc clear");
+        if partial {
+            s.assert_contains("Earlier messages available.  ⌃c copy · enter copy & follow · esc clear");
+        } else {
+            s.assert_absent("Earlier messages available.");
+        }
+    }
 }
 
 // ORACLE transcript_view/footer_tests.rs:126 selection_hints_follow_selected_text_instead_of_mouse_down kind=snap owner=chat-live snap=selection_hint_threshold

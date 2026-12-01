@@ -385,6 +385,7 @@ pub fn footer<S: 'static>(
             return keys.clone();
         }
         let unseen = follow.unseen();
+        let at_tail = follow.at_tail();
         let (key_style, dim, look) = (key_style.clone(), dim.clone(), look.clone());
         let way_back = way_back.clone();
         let hint: AnyWidget = LayoutBuilder::new(move |cx, constraints| {
@@ -402,7 +403,7 @@ pub fn footer<S: 'static>(
                 i32::try_from(cells).unwrap_or(i32::MAX) <= constraints.max_width
             };
             let candidates: Vec<Vec<Span>> = if selected {
-                selection_candidates(table, &look, state, unseen)
+                selection_candidates(table, &look, state, unseen, at_tail)
             } else {
                 history::candidates(
                     table,
@@ -452,6 +453,7 @@ fn selection_candidates(
     look: &history::Look,
     state: HistoryState,
     news: bool,
+    at_tail: bool,
 ) -> Vec<Vec<Span>> {
     let hint = |pairs: &[(&'static str, &'static str)]| {
         let mut spans = Vec::new();
@@ -466,9 +468,10 @@ fn selection_candidates(
         }
         spans
     };
-    // Give news or the pending page room before falling back to selection hints alone.
+    // When above the tail (or with unseen news or a pending history load), prefix history/news
+    // before falling back to selection hints alone (oracle `footer.rs:123-139`).
     let mut candidates = Vec::new();
-    if news || history::pending(state) {
+    if !at_tail || news || history::pending(state) {
         candidates.push(history::whole(
             table,
             look,

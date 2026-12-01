@@ -130,49 +130,176 @@ fn empty_selected_rows_keep_copy_spacing_without_newline_highlights() {
     s.assert_snap("empty_selected_rows_keep_copy_spacing_without_newline_highlights");
 }
 
+fn table_screen(width: u16, height: u16, markdown: &str) -> Screen {
+    let mut s = live_plain(
+        width,
+        height,
+        &[
+            item_line(
+                "item/completed",
+                message_item_without_phase("table-msg", markdown),
+            ),
+            completed_line(0),
+        ],
+    );
+    s.selection_copy_policy(false, false);
+    s
+}
+
+/// Screen cell `(col, row)` of the first occurrence of `needle` inside the transcript rows.
+fn find_pos(s: &Screen, needle: &str) -> (u16, u16) {
+    s.find(needle)
+}
+
 // ORACLE transcript_view/table_copy_tests.rs:26 diagonal_cell_drag_in_stacked_records_copies_both_complete_rows kind=ui owner=chat-live
 #[test]
 fn diagonal_cell_drag_in_stacked_records_copies_both_complete_rows() {
-    kit::pending(
-        kit::Owner::ChatLive,
-        "oracle 0.172 (new test, the re-pin carries no feature work): copying table cells: drag and triple-click selections, rectangles, escaped literal pipes",
-    );
+    let first_two = "| Left | Right |\n|---|---|\n| alpha | Beta |\n| Gamma | delta |";
+    let source = format!("{first_two}\n| omega | last |");
+    let expected = "|  |  |\n|---|---|\n| alpha | Beta |\n| Gamma | delta |";
+    let mut s = table_screen(30, 14, &source);
+    let right = find_pos(&s, "B");
+    let left = find_pos(&s, "G");
+    let mut expected_copies = Vec::new();
+    for ((x, y), (to_x, to_y)) in [(right, left), (left, right)] {
+        s.drag(x, y, to_x, to_y);
+        s.keys("ctrl+c");
+        expected_copies.push(expected.to_owned());
+        let expected_refs: Vec<&str> = expected_copies.iter().map(String::as_str).collect();
+        s.assert_copies_asked(&expected_refs);
+        s.answer_copy(Ok(()));
+        s.wait(350);
+    }
+
+    // Dragging diagonally from Gamma up to Right includes the header and both rows.
+    let header_right = find_pos(&s, "R");
+    s.drag(left.0, left.1, header_right.0, header_right.1);
+    s.keys("ctrl+c");
+    expected_copies.push(first_two.to_owned());
+    let expected_refs: Vec<&str> = expected_copies.iter().map(String::as_str).collect();
+    s.assert_copies_asked(&expected_refs);
+    s.answer_copy(Ok(()));
+    s.wait(350);
+
+    // Dragging from Left to last copies the complete table.
+    let first_header = find_pos(&s, "L");
+    let last_cell = find_pos(&s, "last");
+    s.drag(first_header.0, first_header.1, last_cell.0 + 3, last_cell.1);
+    s.keys("ctrl+c");
+    expected_copies.push(source);
+    let expected_refs: Vec<&str> = expected_copies.iter().map(String::as_str).collect();
+    s.assert_copies_asked(&expected_refs);
+    s.answer_copy(Ok(()));
 }
 
 // ORACLE transcript_view/table_copy_tests.rs:65 table_drag_falls_back_to_text_and_keeps_the_release_endpoint kind=ui owner=chat-live
 #[test]
 fn table_drag_falls_back_to_text_and_keeps_the_release_endpoint() {
-    kit::pending(
-        kit::Owner::ChatLive,
-        "oracle 0.172 (new test, the re-pin carries no feature work): copying table cells: drag and triple-click selections, rectangles, escaped literal pipes",
+    let mut s = table_screen(
+        40,
+        16,
+        "| A | B |\n|---|---|\n| alpha | Beta |\n| Gamma | delta |\n\nParagraph.",
     );
+    let (x, y) = find_pos(&s, "d");
+    let (period, last) = find_pos(&s, ".");
+    s.drag(x, y, period + 1, last);
+    s.keys("ctrl+c");
+    s.assert_copy_asked("delta\n\nParagraph.");
+    s.answer_copy(Ok(()));
+    s.wait(350);
+
+    // Drag backwards from `d` to `a`, release, then adjust the release endpoint right by one char.
+    let (left, top) = find_pos(&s, "a");
+    s.drag(x + 4, y, left, top);
+    s.keys("right");
+    s.keys("ctrl+c");
+    s.assert_copy_asked("lpha\nBeta\nGamma\ndelta");
+    s.answer_copy(Ok(()));
 }
 
 // ORACLE transcript_view/table_copy_tests.rs:91 rectangular_clipboard_text_escapes_literal_pipes kind=ui owner=chat-live
 #[test]
 fn rectangular_clipboard_text_escapes_literal_pipes() {
-    kit::pending(
-        kit::Owner::ChatLive,
-        "oracle 0.172 (new test, the re-pin carries no feature work): copying table cells: drag and triple-click selections, rectangles, escaped literal pipes",
-    );
+    let mut s = table_screen(40, 14, "| A | B |\n|---|---|\n| a\\|b | Value |");
+    let (x, y) = find_pos(&s, "a|b");
+    let (right, row) = find_pos(&s, "Value");
+    s.drag(x, y, right + 1, row);
+    s.keys("ctrl+c");
+    let expected = "|  |  |\n|---|---|\n| a\\|b | Value |";
+    s.assert_copies_asked(&[expected]);
+    s.answer_copy(Ok(()));
 }
 
 // ORACLE transcript_view/table_copy_tests.rs:227 triple_click_below_a_short_grid_header_selects_its_text kind=ui owner=chat-live
 #[test]
 fn triple_click_below_a_short_grid_header_selects_its_text() {
-    kit::pending(
-        kit::Owner::ChatLive,
-        "oracle 0.172 (new test, the re-pin carries no feature work): copying table cells: drag and triple-click selections, rectangles, escaped literal pipes",
-    );
+    let source = "| ID | A longer heading that wraps across many display lines |\n|---|---|";
+    let mut s = table_screen(30, 12, source);
+    let (col, row) = find_pos(&s, "ID");
+    s.triple_click(col, row);
+    s.keys("ctrl+c");
+    s.assert_copies_asked(&["ID"]);
+    s.answer_copy(Ok(()));
 }
 
 // ORACLE transcript_view/table_copy_tests.rs:339 mouse_selects_wrapped_cell_text_and_rectangles kind=snap owner=chat-live snap=codex_tui__transcript_view__markdown_copy_tests__tables__mouse_drag_selects_only_the_wrapped_table_cell snap=codex_tui__transcript_view__markdown_copy_tests__tables__mouse_selects_wrapped_cell_text_and_rectangles
 #[test]
 fn mouse_selects_wrapped_cell_text_and_rectangles() {
-    kit::pending(
-        kit::Owner::ChatLive,
-        "oracle 0.172 (new test, the re-pin carries no feature work): copying table cells: drag and triple-click selections, rectangles, escaped literal pipes",
+    let rich =
+        "Adds **cell selection** for a viewer who reads the room history with 界 characters.";
+    let full = rich.replace("**", "");
+    let table_header = "|  |  |  |\n|---|---|---:|";
+    let markdown = format!(
+        "| PR | What it adds | Size |\n|---|---|---:|\n| First change | {rich} | +332 |\n| Pending |  |  |\n| Awaiting |  | TBD |\n| Next change | Connects the reader. | +434 |"
     );
+    // Wide enough that the full cell text is visible for single-cell and rectangular drags.
+    let mut s = table_screen(120, 16, &markdown);
+    s.selection_copy_policy(true, false);
+    let first = find_pos(&s, "Adds");
+    let end = find_pos(&s, "characters.");
+    let end = (end.0 + "characters.".len() as u16, end.1);
+    let plus = find_pos(&s, "+332");
+    let final_cell = find_pos(&s, "+434");
+
+    let two_cells = format!("{table_header}\n|  | {full} | +332 |");
+    let rectangle =
+        format!("{two_cells}\n|  |  |  |\n|  |  | TBD |\n|  | Connects the reader. | +434 |");
+    let suffix = full.strip_prefix("Adds ").unwrap_or(&full);
+
+    // Drag across a single cell's suffix, then the full cell, then across two cells, then full rectangle.
+    let mut expected = Vec::new();
+    for (from, to, want) in [
+        ((first.0 + 5, first.1), end, suffix),
+        (first, end, full.as_str()),
+        (first, (plus.0 + 2, plus.1), two_cells.as_str()),
+        (first, (final_cell.0 + 2, final_cell.1), rectangle.as_str()),
+    ] {
+        s.drag(from.0, from.1, to.0, to.1);
+        expected.push(want.to_owned());
+        let refs: Vec<&str> = expected.iter().map(String::as_str).collect();
+        s.assert_copies_asked(&refs);
+        s.answer_copy(Ok(()));
+        s.wait(350);
+    }
+
+    // Triple-click the size cell selects "+332", and triple-click on the rich description copies
+    // the full cell text (disable copy-on-select so click 2 doesn't emit a separate word copy
+    // before click 3 completes the line selection).
+    s.selection_copy_policy(false, false);
+    s.triple_click(plus.0, plus.1);
+    s.keys("ctrl+c");
+    expected.push("+332".to_owned());
+    let refs: Vec<&str> = expected.iter().map(String::as_str).collect();
+    s.assert_copies_asked(&refs);
+    s.answer_copy(Ok(()));
+    s.wait(350);
+
+    s.triple_click(first.0, first.1);
+    s.keys("ctrl+c");
+    expected.push(full);
+    let refs: Vec<&str> = expected.iter().map(String::as_str).collect();
+    s.assert_copies_asked(&refs);
+    s.answer_copy(Ok(()));
 }
 
 // ---- oracle: transcript_view/text_tabs_tests.rs (5 screen-level tests here; 0 state tests left to chat-live)
@@ -1599,17 +1726,104 @@ fn live_search_group_keeps_its_summary_in_the_parked_pane() {
 // ORACLE transcript_view_tests.rs:987 cached_mutable_history_prevents_reusing_painted_geometry kind=ui owner=chat-live
 #[test]
 fn cached_mutable_history_prevents_reusing_painted_geometry() {
-    kit::pending(
-        kit::Owner::ChatLive,
-        "oracle 0.172 (new test, the re-pin carries no feature work): the transcript never reuses painted geometry of cached mutable history; collapsing a tool group refills the viewport",
+    // A streaming/mutable cell before a static tail must never reuse stale painted geometry when
+    // its content or height changes across frames and scrolls; once only static history remains,
+    // scrolling reuses stable rows cleanly.
+    let mut s = live_plain(
+        36,
+        16,
+        &[
+            notify_line(
+                "item/agentMessage/delta",
+                serde_json::json!({
+                    "threadId": "thread-1",
+                    "turnId": "turn-1",
+                    "itemId": "mutable-1",
+                    "delta": "version 1 row 1\nversion 1 row 2"
+                }),
+            ),
+            item_line(
+                "item/completed",
+                message_item_without_phase("static-tail", "static tail"),
+            ),
+        ],
     );
+    s.assert_in_order(&["version 1 row 1", "version 1 row 2", "static tail"]);
+    // Mutate the cached cell in place with a different height and content.
+    s.feed(&item_line(
+        "item/completed",
+        message_item_without_phase(
+            "mutable-1",
+            "version 2 row 1\nversion 2 row 2\nversion 2 row 3\nversion 2 row 4",
+        ),
+    ));
+    s.assert_absent("version 1 row 1");
+    s.assert_in_order(&[
+        "version 2 row 1",
+        "version 2 row 2",
+        "version 2 row 3",
+        "version 2 row 4",
+        "static tail",
+    ]);
+    // Static-only history after replacement paints and scrolls cleanly.
+    let mut static_only = live_plain(
+        36,
+        16,
+        &[item_line(
+            "item/completed",
+            message_item_without_phase("static-only", "static tail"),
+        )],
+    );
+    static_only.assert_contains("static tail");
+    static_only.wheel_up(2, 1, 2);
+    static_only.assert_contains("static tail");
 }
 
 // ORACLE transcript_view_tests.rs:1442 collapsing_tool_group_refills_viewport kind=snap owner=chat-live snap=collapsing_tool_group_refills_viewport
 #[test]
 fn collapsing_tool_group_refills_viewport() {
-    kit::pending(
-        kit::Owner::ChatLive,
-        "oracle 0.172 (new test, the re-pin carries no feature work): the transcript never reuses painted geometry of cached mutable history; collapsing a tool group refills the viewport",
+    let mut lines = vec![
+        item_line("item/started", user_item("Check the field notes")),
+        item_line(
+            "item/completed",
+            message_item_without_phase(
+                "msg-1",
+                "Opened the field notes\nChecking dates and locations\nChecking names and totals",
+            ),
+        ),
+    ];
+    for id in 1..=6 {
+        lines.push(item_line(
+            "item/completed",
+            search_item(&format!("lookup-{id}"), &format!("field note {id}")),
+        ));
+    }
+    lines.push(item_line(
+        "item/completed",
+        message_item_without_phase("msg-2", "Checking the last source"),
+    ));
+    // 52 cols wide, 8 rows of transcript (+ 5 rows chrome = 13) matching the oracle's 52x8 view.
+    let mut s = live_with(52, 13, &lines);
+    let initial_top = s.row_of("Checking dates and locations");
+    s.assert_contains("⌕ 6 tool calls");
+    s.assert_contains("Checking the last source");
+
+    // Focus the activity disclosure with F4 and expand the 6 tool calls.
+    s.keys("f4 enter");
+    s.wait(300);
+    // Scroll up so the expanded header is in view (pausing tail follow), then collapse in place.
+    s.wheel_up(2, 2, 1);
+    s.assert_contains("▾ 6 tool calls");
+    s.keys("enter");
+    s.wait(300);
+    // Collapsing refills the viewport from above (same top rows as initial) and keeps activity
+    // focus active without leaving empty trailing rows.
+    s.assert_contains("⌕ 6 tool calls");
+    s.assert_contains("Checking the last source");
+    s.assert_contains("enter expand");
+    kit::assert_same(
+        s.row_of("Checking dates and locations"),
+        initial_top,
+        "collapsing tool group refills viewport from above",
     );
 }

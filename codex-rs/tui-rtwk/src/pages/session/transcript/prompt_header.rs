@@ -48,10 +48,34 @@ pub struct Pinned {
 /// a prompt itself (it gives its own context) or when only the session heading is before it
 /// (the compact transcript stops at it, as the oracle stops at the cleared screen's header).
 pub fn pinned(t: &ThreadModel, rows: &[Row], first: usize, detailed: bool) -> Option<Pinned> {
-    if prompt_of(t, rows.get(first)?).is_some() {
-        return None;
-    }
-    let (row, (text, spoken)) = rows[..first]
+    pinned_at(t, rows, first, 0, None, detailed)
+}
+
+/// Like [`pinned`], also pinning `rows[first]` itself when it is a prompt whose own content rows
+/// have all scrolled above the viewport (leaving only its trailing turn completion separator in
+/// view).
+fn pinned_at(
+    t: &ThreadModel,
+    rows: &[Row],
+    first: usize,
+    first_rows_above: usize,
+    viewport: Option<(usize, crate::widgets::measure::Measure)>,
+    detailed: bool,
+) -> Option<Pinned> {
+    let first_row = rows.get(first)?;
+    let search_end = if prompt_of(t, first_row).is_some() {
+        let scrolled_past_prompt = viewport
+            .and_then(|(w, seg)| super::copy::prompt_own_rows(t.transcript(), first_row, w, seg))
+            .is_some_and(|own| first_rows_above >= own);
+        if scrolled_past_prompt {
+            first + 1
+        } else {
+            return None;
+        }
+    } else {
+        first
+    };
+    let (row, (text, spoken)) = rows[..search_end]
         .iter()
         .enumerate()
         .rev()
@@ -116,6 +140,7 @@ impl StatelessWidget for PromptHeader {
                 Some(seen) => Pinning {
                     list: list.clone(),
                     top: seen.first,
+                    rows_above: usize::try_from(seen.first_rows_above).unwrap_or(0),
                     detailed,
                 }
                 .into(),
@@ -131,6 +156,7 @@ impl StatelessWidget for PromptHeader {
 struct Pinning {
     list: ListController,
     top: usize,
+    rows_above: usize,
     detailed: bool,
 }
 
@@ -156,9 +182,10 @@ impl State for PinState {
 
     fn build(&self, w: &Pinning, cx: &mut Cx<'_, Self>) -> AnyWidget {
         let plan = read::<Plan, _>(cx);
-        let (top, detailed, list) = (w.top, w.detailed, w.list.clone());
+        let (top, rows_above, detailed, list) = (w.top, w.rows_above, w.detailed, w.list.clone());
+        let width = read::<TranscriptModes, _>(cx).copy.viewport_width();
         let Some(pin) = select::<ThreadModel, Option<Pinned>, _>(cx, move |t| {
-            pinned(t, &plan.rows, top, detailed)
+            pinned_at(t, &plan.rows, top, rows_above, width, detailed)
         }) else {
             return SizedBox::shrink().into();
         };
