@@ -59,7 +59,7 @@ pub fn mcp(call: &McpCall, env: &Env<'_>, inline_room: Option<Room>) -> Parts {
     if let Some(verb) = preview.verb {
         spans.extend([Span::styled(verb, tokens.bold()), Span::new(INLINE_GAP)]);
     }
-    spans.push(Span::styled(call.title(), tokens.accent()));
+    spans.push(Span::styled(compact_title(call, strings), tokens.accent()));
     Parts::Rows(Rows {
         mark,
         header: Text::rich(spans)
@@ -463,6 +463,14 @@ pub(super) fn environment_suffix(call: &McpCall, strings: &Strings) -> Option<St
         .map(|id| strings.label(strings.mcp_environment, id))
 }
 
+fn compact_title(call: &McpCall, strings: &Strings) -> String {
+    let mut title = call.title();
+    if let Some(env) = environment_suffix(call, strings) {
+        title.push_str(&env);
+    }
+    title
+}
+
 fn invocation_inline(
     call: &McpCall,
     args: &str,
@@ -540,7 +548,7 @@ pub(super) fn mcp_texts(call: &McpCall, env: &TextEnv<'_>, room: Room, inline: b
         }
     } else {
         let preview = mcp_preview(call, s, inline.then_some(room));
-        let title = call.title();
+        let title = compact_title(call, s);
         parts.push(Part::text(match preview.verb {
             Some(verb) => format!("{verb}{INLINE_GAP}{title}"),
             None => title,
@@ -655,4 +663,75 @@ pub(super) fn dynamic_texts(call: &DynamicCall, env: &TextEnv<'_>, room: Room) -
         }));
     }
     parts
+}
+
+#[cfg(test)]
+mod tests {
+    use codex_tui_core::threads::McpCall;
+    use rtwk_rich::highlight::SyntaxTheme;
+    use serde_json::json;
+
+    use crate::app::theme::{self, Tokens};
+
+    use super::super::strings::EN as CELLS;
+    use super::super::text::{Env as TextEnv, Room};
+    use super::super::tool_rows::{Env, Parts};
+    use super::{compact_title, mcp, mcp_texts};
+
+    fn sample_call(environment_id: Option<&str>) -> McpCall {
+        McpCall {
+            server: "docs".to_owned(),
+            environment_id: environment_id.map(str::to_owned),
+            tool: "search".to_owned(),
+            arguments: json!({"q": "x"}),
+            result: None,
+        }
+    }
+
+    #[test]
+    fn compact_mcp_title_includes_environment_suffix() {
+        let plain = sample_call(None);
+        assert_eq!(compact_title(&plain, &CELLS), "docs.search");
+
+        let with_env = sample_call(Some("a"));
+        assert_eq!(
+            compact_title(&with_env, &CELLS),
+            "docs.search (environment a)"
+        );
+
+        let text_env = TextEnv {
+            cells: &CELLS,
+            chat: &crate::pages::session::strings::EN,
+            expanded: false,
+            detailed: false,
+        };
+        let parts = mcp_texts(&with_env, &text_env, Room::default(), false);
+        assert!(
+            parts
+                .iter()
+                .any(|part| !part.gutter && part.text == "Calling docs.search (environment a)"),
+            "{parts:?}"
+        );
+
+        let tokens = Tokens::new(theme::data());
+        let syntax = SyntaxTheme::default();
+        let env = Env {
+            strings: &CELLS,
+            tokens: &tokens,
+            syntax: &syntax,
+            detailed: false,
+            expanded: false,
+            inline: false,
+        };
+        let Parts::Rows(rows) = mcp(&with_env, &env, None) else {
+            panic!("expected compact MCP rows");
+        };
+        let mut tester = rtwk_test::Tester::with(rtwk_test::Options::new().size(60, 2));
+        tester.pump_widget(rows.header);
+        assert!(
+            tester.screen().contains("Calling docs.search (environment a)"),
+            "{}",
+            tester.screen()
+        );
+    }
 }

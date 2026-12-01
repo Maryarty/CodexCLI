@@ -25,6 +25,7 @@ mod inlines;
 pub(crate) mod math;
 
 use std::collections::BTreeSet;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use rtwk::gestures::CopyMode;
@@ -199,25 +200,79 @@ struct TextParse {
     view: MarkdownView,
 }
 
+/// The link-shaped [`MarkdownView`] of a parsed block slice: reused across rebuilds for as long
+/// as the source `Rc<[Block]>`, definitions, and [`LinkDisplay`] stay the same, so
+/// `MarkdownViewState` keeps its `Rc::ptr_eq` snapshot cache instead of deep-cloning the AST in
+/// `build()`.
+struct ShapedBlocks {
+    source: Rc<[Block]>,
+    definitions: Definitions,
+    link_display: LinkDisplay,
+    view: MarkdownView,
+}
+
 #[doc(hidden)]
 #[derive(Default)]
 pub struct MarkdownState {
     math: bool,
+    link_display: LinkDisplay,
     parsed: Option<TextParse>,
+    shaped: Option<ShapedBlocks>,
 }
 
 impl MarkdownState {
-    /// Parses `text` under the math preference `math` when either changed.
-    fn sync(&mut self, widget: &Markdown, math: bool) {
+    /// Parses `text` under `math` and shapes link destinations for `link_display` when any input
+    /// changed.
+    fn sync(&mut self, widget: &Markdown, math: bool, link_display: LinkDisplay) {
         self.math = math;
+        self.link_display = link_display;
         match &widget.content {
-            Content::View(_) => {
+            Content::View(parsed) => {
                 self.parsed = None;
+                if widget.reader {
+                    self.shaped = None;
+                } else if let Some(blocks) = parsed.blocks.as_ref() {
+                    self.shape_blocks(blocks, &parsed.definitions, link_display);
+                } else {
+                    self.shaped = None;
+                }
             }
             Content::Source(text) => {
-                let _ = self.view_of(text, math);
+                let parsed = self.view_of(text, math);
+                if widget.reader {
+                    self.shaped = None;
+                } else if let Some(blocks) = parsed.blocks.as_ref() {
+                    self.shape_blocks(blocks, &parsed.definitions, link_display);
+                } else {
+                    self.shaped = None;
+                }
             }
         }
+    }
+
+    fn shape_blocks(
+        &mut self,
+        blocks: &Rc<[Block]>,
+        definitions: &Definitions,
+        link_display: LinkDisplay,
+    ) {
+        if let Some(last) = &self.shaped
+            && last.link_display == link_display
+            && Rc::ptr_eq(&last.source, blocks)
+            && last.definitions == *definitions
+        {
+            return;
+        }
+        let view = MarkdownView::blocks(
+            inlines::with_link_destinations(blocks, link_display),
+            definitions.clone(),
+        );
+        self.shaped = Some(ShapedBlocks {
+            source: Rc::clone(blocks),
+            definitions: definitions.clone(),
+            link_display,
+            view,
+        });
     }
 
     /// The view of `text` under the math preference `math`, parsed once for as long as both stay.
@@ -254,20 +309,16 @@ impl State for MarkdownState {
 
     fn did_change_dependencies(&mut self, widget: &Markdown, cx: &mut Cx<'_, Self>) {
         let math = math_preference(cx);
-        if self.parsed.is_none() || self.math != math {
-            self.sync(widget, math);
-        }
+        let link_display = crate::app::theme::Tokens::link_display(cx);
+        self.sync(widget, math, link_display);
     }
 
     fn did_update_widget(&mut self, _old: &Markdown, widget: &Markdown, _cx: &mut Cx<'_, Self>) {
-        self.sync(widget, self.math);
+        self.sync(widget, self.math, self.link_display);
     }
 
     fn build(&self, widget: &Markdown, cx: &mut Cx<'_, Self>) -> AnyWidget {
-        // Read as the oracle reads it, once for the run (a `LazyLock`): the host's fact comes at
-        // startup, and a message drawn before it is drawn again as its parent rebuilds. A tree
-        // with no app above it (a widget on its own) has the oracle's default.
-        let link_display = crate::app::theme::Tokens::link_display(cx);
+        let link_display = self.link_display;
         let mermaid_links = if widget.reader {
             MermaidLinks::Hidden
         } else {
@@ -279,27 +330,23 @@ impl State for MarkdownState {
         // Only a web address is a hyperlink, as the oracle's `web_destination` has it: a
         // `mailto:` link shows its destination and is no hyperlink.
         let schemes = BTreeSet::from(["http".to_string(), "https".to_string()]);
-        let parsed = match &widget.content {
-            Content::View(parsed) => parsed.clone(),
-            Content::Source(_) => match &self.parsed {
-                Some(cached) => cached.view.clone(),
-                None => return AnyWidget::default(),
-            },
-        };
-        let (parsed, destinations) = if widget.reader {
-            (parsed, LinkDestinations::Hidden)
-        } else if let Some(blocks) = parsed.blocks.as_deref() {
-            (
-                MarkdownView::blocks(
-                    inlines::with_link_destinations(blocks, link_display),
-                    parsed.definitions.clone(),
-                ),
-                LinkDestinations::Hidden,
-            )
+        let (parsed, destinations) = if let Some(shaped) = &self.shaped {
+            (shaped.view.clone(), LinkDestinations::Hidden)
         } else {
-            let destinations = match link_display {
-                LinkDisplay::WithDestination => LinkDestinations::Suffix,
-                LinkDisplay::LabelOnly => LinkDestinations::Auto,
+            let parsed = match &widget.content {
+                Content::View(parsed) => parsed.clone(),
+                Content::Source(_) => match &self.parsed {
+                    Some(cached) => cached.view.clone(),
+                    None => return AnyWidget::default(),
+                },
+            };
+            let destinations = if widget.reader {
+                LinkDestinations::Hidden
+            } else {
+                match link_display {
+                    LinkDisplay::WithDestination => LinkDestinations::Suffix,
+                    LinkDisplay::LabelOnly => LinkDestinations::Auto,
+                }
             };
             (parsed, destinations)
         };
@@ -549,5 +596,76 @@ mod tests {
         selection.select_all();
         t.pump();
         assert_eq!(selection.text(), body);
+    }
+
+    #[test]
+    fn shaped_blocks_cache_reuses_allocation_until_input_or_link_display_changes() {
+        use std::rc::Rc;
+
+        use codex_tui_core::data::links::LinkDisplay;
+
+        use super::{reader, themed};
+
+        let mut state = MarkdownState::default();
+        let first_view = view("see [docs](https://example.com)", true);
+        let first_widget = themed(first_view.clone(), MarkdownTheme::default());
+        state.sync(&first_widget, true, LinkDisplay::WithDestination);
+        let first_blocks = state
+            .shaped
+            .as_ref()
+            .and_then(|shaped| shaped.view.blocks.clone())
+            .expect("shaped blocks");
+
+        // Re-syncing the same Rc<[Block]> and LinkDisplay keeps the exact shaped allocation.
+        state.sync(&first_widget, true, LinkDisplay::WithDestination);
+        let same_blocks = state
+            .shaped
+            .as_ref()
+            .and_then(|shaped| shaped.view.blocks.clone())
+            .expect("shaped blocks");
+        assert!(Rc::ptr_eq(&first_blocks, &same_blocks));
+
+        // Flipping LinkDisplay reshapes.
+        state.sync(&first_widget, true, LinkDisplay::LabelOnly);
+        let label_only = state
+            .shaped
+            .as_ref()
+            .and_then(|shaped| shaped.view.blocks.clone())
+            .expect("shaped blocks");
+        assert!(!Rc::ptr_eq(&first_blocks, &label_only));
+
+        // A new source allocation reshapes.
+        let second_widget = themed(
+            view("see [docs](https://example.com)", true),
+            MarkdownTheme::default(),
+        );
+        state.sync(&second_widget, true, LinkDisplay::LabelOnly);
+        let second_blocks = state
+            .shaped
+            .as_ref()
+            .and_then(|shaped| shaped.view.blocks.clone())
+            .expect("shaped blocks");
+        assert!(!Rc::ptr_eq(&label_only, &second_blocks));
+
+        // Source text caches both the parse and the shaped blocks across syncs.
+        let src = source("see [docs](https://example.com)", MarkdownTheme::default());
+        state.sync(&src, true, LinkDisplay::WithDestination);
+        let src_first = state
+            .shaped
+            .as_ref()
+            .and_then(|shaped| shaped.view.blocks.clone())
+            .expect("shaped blocks");
+        state.sync(&src, true, LinkDisplay::WithDestination);
+        let src_again = state
+            .shaped
+            .as_ref()
+            .and_then(|shaped| shaped.view.blocks.clone())
+            .expect("shaped blocks");
+        assert!(Rc::ptr_eq(&src_first, &src_again));
+
+        // Reader mode bypasses shaping.
+        let reader_widget = reader(first_view, MarkdownTheme::default());
+        state.sync(&reader_widget, true, LinkDisplay::WithDestination);
+        assert!(state.shaped.is_none());
     }
 }
