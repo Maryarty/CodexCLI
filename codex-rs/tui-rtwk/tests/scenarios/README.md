@@ -81,3 +81,4 @@ JSONL: a header, then steps (the full grammar is in `tests/support/script.rs`).
 | --- | --- | --- |
 | `text-100.jsonl` | prompt, streamed answer (600 deltas), `/quit` | oracle green; codex-rtwk streams the answer; all three checkpoints differ (gaps `VS2`: the chat is the skeleton's) |
 | `agents.jsonl` | `codex agents --no-daemon` with three saved sessions: overview, move, help, filters, Ctrl+C | oracle green; codex-rtwk skipped until it has the `agents` entry (agents-live) |
+| `session_page.jsonl` | Session Page acceptance: startup, type/send, stream answer, scroll, select/copy, Find, F4 fold/unfold, side pane open/close, Esc ladder, too-small window, `/quit` | oracle & oracle-stability green; parity green with expected gaps listed in `HANDOVER-sp-page.md` |

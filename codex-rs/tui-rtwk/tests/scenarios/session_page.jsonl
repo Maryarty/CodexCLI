@@ -1,0 +1,86 @@
+{"scenario":"session_page","mock":"long-transcript","size":[110,30],"oracle_args":["-c","analytics.enabled=false","-c","tui.disable_paste_burst=true","-c","tui.animations=false","-c","features.tui_workspace=true","-c","tui.collapse_turn_details=true"],"rtwk_args":["--no-daemon","-c","analytics.enabled=false","-c","tui.disable_paste_burst=true","-c","tui.animations=false","-c","features.tui_workspace=true","-c","tui.collapse_turn_details=true"],"timeout_ms":30000}
+{"check":"startup","until":"← for agents","gap":"host/startup: Tip row in startup banner, 'fast' in status line before turn, missing 1-warning badge"}
+{"send":"Run all the checks."}
+{"sleep_ms":300}
+{"check":"typed","gap":"host/startup+composer: Tip row, composer/status line shifted 1 row down without warning footer row, 'fast' in status line"}
+{"key":"enter"}
+{"check":"streamed-answer","until":"END-long-transcript","gap":"host/status: status line omits '· Mock scenario' thread name; 1 warning vs oracle 2 warnings"}
+{"key":"pageup"}
+{"sleep_ms":300}
+{"check":"scrolled-up","gap":"sp-r2-transcript+footer: 1-row PageUp offset, warning badge omitted in scrolled footer, missing thread name"}
+{"key":"ctrl-x"}
+{"sleep_ms":100}
+{"send":"["}
+{"sleep_ms":400}
+{"check":"select-open","gap":"sp-r2-transcript: 1-row scroll offset, follow control shown in gap during select, composer cursor visible vs hidden, missing thread name"}
+{"send":"k"}
+{"sleep_ms":150}
+{"send":"v"}
+{"sleep_ms":150}
+{"send":"lll"}
+{"sleep_ms":300}
+{"check":"select-range","gap":"sp-r2-transcript: 1-row scroll offset, follow control in gap, composer cursor visible vs oracle hidden at select point, missing thread name"}
+{"send":"y"}
+{"sleep_ms":300}
+{"check":"select-copied","gap":"sp-r2-transcript+copy: y keeps select mark active and shows no 'Copied N chars' feedback in gap; 1-row scroll offset, cursor visible"}
+{"send":"q"}
+{"sleep_ms":300}
+{"check":"select-closed","gap":"sp-r2-transcript+copy: 1-row scroll offset, follow control instead of copy feedback, warning badge omitted in scrolled footer, missing thread name"}
+{"send":"\u001bOR"}
+{"sleep_ms":300}
+{"send":"step 12"}
+{"sleep_ms":400}
+{"check":"find-query","gap":"sp-r2-transcript (G-new-sel-reveal): Find lacks height/3 context scroll around match, follow control instead of copy feedback, missing thread name"}
+{"key":"enter"}
+{"sleep_ms":300}
+{"check":"find-reading","gap":"sp-r2-transcript (G-new-sel-reveal): Find context scroll differs, reading footer omits '? shortcuts' and warning badge, follow control instead of copy feedback"}
+{"key":"esc"}
+{"sleep_ms":300}
+{"check":"find-closed","gap":"host/status+copy: no copy feedback in gap, missing thread name in status line, 1 warning vs 2 warnings"}
+{"key":"alt->"}
+{"sleep_ms":300}
+{"send":"\u001bOS"}
+{"sleep_ms":400}
+{"check":"activity-focused","gap":"sp-r2-transcript: pinned prompt stays on row 1 shifting fold row by 1, follow control instead of copy feedback, missing thread name"}
+{"key":"enter"}
+{"sleep_ms":400}
+{"check":"activity-unfolded","gap":"sp-r2-transcript: Enter switches footer to 'enter collapse' but turn-details fold remains visually collapsed instead of expanding tool calls"}
+{"key":"enter"}
+{"sleep_ms":400}
+{"check":"activity-folded","gap":"sp-r2-transcript: pinned prompt shifts fold row by 1, follow control instead of copy feedback, missing thread name"}
+{"key":"esc"}
+{"sleep_ms":300}
+{"check":"activity-closed","gap":"sp-r2-transcript+footer: pinned prompt shifts fold row by 1, follow control in gap, warning badge omitted in scrolled footer, missing thread name"}
+{"key":"ctrl-x"}
+{"sleep_ms":100}
+{"send":"s"}
+{"sleep_ms":500}
+{"check":"side-pane-open","gap":"sp-dock: sidebar chooser heading/marker/subtitle/footer differ; passive main pane keeps placeholder/footer and 1-row transcript offset"}
+{"key":"esc"}
+{"sleep_ms":400}
+{"check":"side-pane-closed","gap":"sp-r2-transcript+footer: 1-row transcript offset, follow control instead of copy feedback, warning badge omitted in scrolled footer, missing thread name"}
+{"send":"?"}
+{"sleep_ms":300}
+{"check":"esc-ladder-shortcuts","gap":"sp-slot+G-new-enhanced-keys: ShortcutOverlay 1 row higher, '⌃j' vs '⇧enter' newline label, follow control stays in gap, 1-row transcript offset"}
+{"key":"esc"}
+{"sleep_ms":300}
+{"check":"esc-ladder-after-overlay","gap":"sp-r2-transcript+footer: 1-row transcript offset, warning badge omitted in scrolled footer, missing thread name"}
+{"key":"esc"}
+{"sleep_ms":300}
+{"check":"esc-ladder-primed","gap":"host/status: status line omits '· Mock scenario' thread name"}
+{"key":"esc"}
+{"sleep_ms":400}
+{"check":"esc-ladder-browsing","gap":"sp-r2-transcript: browsing rows shifted 1 row down, follow control shown in gap, composer cursor visible vs hidden, missing thread name"}
+{"key":"esc"}
+{"sleep_ms":400}
+{"check":"esc-ladder-restored","gap":"sp-r2-transcript+footer: 1-row transcript offset, warning badge omitted in scrolled footer, missing thread name"}
+{"resize":[110,3]}
+{"sleep_ms":300}
+{"check":"too-small","gap":"sp-page: TooSmall blanks screen below 4 rows whereas oracle fullscreen renders composer prompt at height 3"}
+{"resize":[110,30]}
+{"sleep_ms":300}
+{"check":"restored-size","gap":"sp-r2-transcript+footer: 1-row transcript offset, warning badge omitted in scrolled footer, missing thread name"}
+{"send":"/quit"}
+{"sleep_ms":300}
+{"key":"enter"}
+{"wait_exit":true,"gap":"host/exit: codex-rtwk prints no token-usage / resume summary on exit"}

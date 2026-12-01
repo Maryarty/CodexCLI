@@ -178,3 +178,22 @@ fn footer_parity() {
 fn footer_oracle_is_stable() {
     oracle_is_stable("footer");
 }
+
+#[test]
+#[ignore = "pty scenario: run with `~/.cache/rtwk/acargo nextest run --run-ignored only --test scenarios`"]
+fn session_page_oracle() {
+    let run = oracle_alone("session_page");
+    assert_eq!(run.exit_code, Some(0));
+}
+
+#[test]
+#[ignore = "pty scenario: run with `~/.cache/rtwk/acargo nextest run --run-ignored only --test scenarios`"]
+fn session_page_parity() {
+    parity("session_page");
+}
+
+#[test]
+#[ignore = "pty scenario: run with `~/.cache/rtwk/acargo nextest run --run-ignored only --test scenarios`"]
+fn session_page_oracle_is_stable() {
+    oracle_is_stable("session_page");
+}
