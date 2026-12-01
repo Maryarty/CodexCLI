@@ -637,7 +637,13 @@ impl State for PickerState {
                 selection: self.cursor.clone(),
                 list: self.scroll.clone(),
                 max_rows: list.max_rows(),
-                styles: RowStyles::of_theme(&tokens),
+                styles: {
+                    let mut styles = RowStyles::of_theme(&tokens);
+                    if list.plain {
+                        styles.description = Style::new().attrs(Attrs::DIM);
+                    }
+                    styles
+                },
                 single_line: list.single_line,
                 name_width: list.name_column_width,
                 hide_description_below: list.hide_description_below.map(usize::from),
@@ -653,8 +659,8 @@ impl State for PickerState {
                         s.reason_alone
                     },
                     reason_close: s.reason_close,
-                    mark_on: s.mark_on,
-                    mark_off: s.mark_off,
+                    mark_on: if list.plain { "" } else { s.mark_on },
+                    mark_off: if list.plain { "" } else { s.mark_off },
                     section_break: s.section_break,
                 },
             })

@@ -2333,7 +2333,7 @@ fn apply_event(
                     &resolved.request_id,
                 );
                 if app.requests.contains(&key) {
-                    remove_request(app, &key);
+                    remove_request(app, &key, fx);
                 }
                 return;
             }
@@ -2515,6 +2515,7 @@ fn apply_event(
                             }),
                             request: Rc::from(request),
                         });
+                    select::sync_covered(app, fx);
                 }
             }
         }
@@ -3698,7 +3699,7 @@ fn apply_intent(app: &mut CodexApp, intent: Intent, fx: &mut AppFx) {
         Intent::CycleBackend => consent::switch(app, fx),
         Intent::DismissRequest(key) => {
             if app.requests.contains(&key) {
-                remove_request(app, &key);
+                remove_request(app, &key, fx);
                 fx.commands.push(Command::RejectRequest { key });
             }
         }
@@ -4050,11 +4051,12 @@ fn with_banner(
     }
 }
 
-fn remove_request(app: &mut CodexApp, key: &RequestKey) {
+fn remove_request(app: &mut CodexApp, key: &RequestKey, fx: &mut AppFx) {
     app.effects.verifications.remove(key);
     Rc::make_mut(&mut app.requests)
         .entries
         .retain(|entry| &entry.key != key);
+    select::sync_covered(app, fx);
 }
 
 fn resolve_request(
@@ -4076,7 +4078,7 @@ fn resolve_request(
     let Some(result) = requests::answer(&entry.request, entry.prompt.as_deref(), answer) else {
         return false;
     };
-    remove_request(app, &key);
+    remove_request(app, &key, fx);
     if let Some(recorded) = recorded {
         let ev = ThreadEv::Screen(ScreenThreadEv::Approvals(recorded));
         apply_thread(app, &key.thread, ev, fx);
@@ -4180,7 +4182,7 @@ fn cancel_requests(app: &mut CodexApp, fx: &mut AppFx) {
         return;
     };
     for entry in queued {
-        remove_request(app, &entry.key);
+        remove_request(app, &entry.key, fx);
     }
     let cancel = current
         .prompt

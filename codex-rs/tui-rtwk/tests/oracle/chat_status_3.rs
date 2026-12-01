@@ -123,10 +123,6 @@ fn status_surface_preview_lines_live_only_snapshot() {
 // ORACLE chatwidget/tests/status_surface_previews.rs:155 status_line_setup_popup_live_only_snapshot kind=snap owner=ui-pane snap=status_line_setup_popup_live_only
 #[test]
 fn status_line_setup_popup_live_only_snapshot() {
-    kit::pending(
-        kit::Owner::UiPane,
-        "oracle 0.172 changed the test body and the snapshot status_line_setup_popup_live_only; the port fails: status_line_setup_popup_live_only: ours (right) differs from the oracle (left)",
-    );
     bottom_popup(
         include_str!("fixtures/chat_status_3/preview_live.jsonl"),
         "/statusline",
@@ -298,19 +294,38 @@ fn terminal_title_setup_popup_thread_usage_snapshot() {
 // ORACLE chatwidget/tests/status_surface_previews.rs:174 status_line_setup_popup_cloud_hides_create kind=snap owner=ui-pane snap=status_line_setup_popup_native_cloud
 #[test]
 fn status_line_setup_popup_cloud_hides_create() {
-    kit::pending(
-        kit::Owner::UiPane,
-        "oracle 0.172 (new test, the re-pin carries no feature work): status and title previews when the project root is missing, the status line setup popup hides Create in cloud threads",
-    );
+    const CLOUD: &str = r#"{"step":"seed","seed":"session","thread":"thread-1"}
+{"step":"screen","dir":"chat","ev":{"status":{"model":"GPT-5.6-Sol","cwd":"/tmp/project","statusline_extensions":true,"cloud":true}}}"#;
+    bottom_popup(CLOUD, "/statusline", "status_line_setup_popup_native_cloud");
 }
 
 // ORACLE chatwidget/tests/status_surface_previews.rs:560 missing_project_root_uses_different_status_and_title_preview_sources kind=snap owner=ui-pane
 #[test]
 fn missing_project_root_uses_different_status_and_title_preview_sources() {
-    kit::pending(
-        kit::Owner::UiPane,
-        "oracle 0.172 (new test, the re-pin carries no feature work): status and title previews when the project root is missing, the status line setup popup hides Create in cloud threads",
-    );
+    const LOCAL: &str = r#"{"step":"seed","seed":"session","thread":"thread-1"}
+{"step":"screen","dir":"chat","ev":{"status":{"cwd":"/tmp/project","items":["project-name"],"terminal_title":["project-name"]}}}"#;
+    let mut s = Screen::build(Owner::UiPane)
+        .size(100, 24)
+        .script(LOCAL)
+        .open();
+    s.type_text("/statusline");
+    s.keys("enter");
+    s.assert_has_row("  my-project");
+    s.keys("esc");
+    s.type_text("/title");
+    s.keys("enter");
+    s.assert_has_row("  project");
+    s.keys("esc");
+
+    const REMOTE: &str = r#"{"step":"seed","seed":"session","thread":"thread-1"}
+{"step":"screen","dir":"chat","ev":{"status":{"cwd":"D:\\workspace\\remote","cloud":true,"terminal_title":["project-name"]}}}"#;
+    let mut remote = Screen::build(Owner::UiPane)
+        .size(100, 24)
+        .script(REMOTE)
+        .open();
+    remote.type_text("/title");
+    remote.keys("enter");
+    remote.assert_has_row("  remote");
 }
 
 // ---- oracle: chatwidget/tests/subagent_activity_tests.rs (2 screen-level tests here; 1 state tests left to ui-pane)
@@ -659,19 +674,51 @@ fn hook_status_reflows_without_displacing_controls_or_details() {
 // ORACLE status_indicator_widget.rs:352 static_bidi_headers_only_schedule_clock_ticks_without_progress kind=ui owner=ui-pane
 #[test]
 fn static_bidi_headers_only_schedule_clock_ticks_without_progress() {
-    kit::pending(
-        kit::Owner::UiPane,
-        "oracle 0.172 (new test, the re-pin carries no feature work): the status indicator adds an ellipsis when its details overflow and schedules clock ticks only for static bidi headers",
-    );
+    for (entry, animates) in [
+        ("working_row_bidi_hebrew_no_progress", false),
+        ("working_row_bidi_arabic_no_progress", false),
+        ("working_row_effects_shimmer", true),
+        ("working_row_bidi_hebrew_progress", true),
+    ] {
+        let mut s = Screen::build(Owner::UiPane)
+            .size(80, 2)
+            .terminal_colors(0xf0_f0_f0, 0x10_10_10)
+            .entry("chat", entry)
+            .first_frame()
+            .open();
+        let sub_second = s.builds_during(|s| {
+            s.wait(500);
+        });
+        if animates {
+            kit::assert_differs(sub_second, 0, entry);
+        } else {
+            kit::assert_same(sub_second, 0, entry);
+            s.wait(600);
+            s.assert_contains("(1s •");
+        }
+    }
 }
 
 // ORACLE status_indicator_widget.rs:562 details_overflow_adds_ellipsis kind=snap owner=ui-pane
 #[test]
 fn details_overflow_adds_ellipsis() {
-    kit::pending(
-        kit::Owner::UiPane,
-        "oracle 0.172 (new test, the re-pin carries no feature work): the status indicator adds an ellipsis when its details overflow and schedules clock ticks only for static bidi headers",
-    );
+    let ascii = Screen::build(Owner::UiPane)
+        .size(6, 4)
+        .entry("chat", "working_row_details_overflow_ascii")
+        .first_frame()
+        .open();
+    let rows = ascii.rows();
+    kit::assert_same(rows.len(), 4, "header plus three details rows");
+    kit::assert_same(rows[3].ends_with('…'), true, "last details row ends with ellipsis");
+
+    let cjk = Screen::build(Owner::UiPane)
+        .size(10, 4)
+        .entry("chat", "working_row_details_overflow_cjk")
+        .first_frame()
+        .open();
+    cjk.assert_row(1, "  └ 界界界");
+    cjk.assert_row(2, "    界界界");
+    cjk.assert_row(3, "    界界…");
 }
 
 // ---- oracle: status_indicator_widget/effects_tests.rs (1 screen-level tests here; 0 state tests left to ui-pane)
@@ -710,8 +757,38 @@ fn shimmer_and_progress_are_independent_and_obey_master_switch() {
 // ORACLE chatwidget/statusline_reader_tests.rs:27 statusline_resource_requires_one_matching_json_text_item kind=snap owner=ui-pane
 #[test]
 fn statusline_resource_requires_one_matching_json_text_item() {
-    kit::pending(
-        kit::Owner::UiPane,
-        "oracle 0.172 (new test, the re-pin carries no feature work): a status-line resource needs exactly one matching JSON text item",
+    use crate::kit::statusline_resource::{ReadIssue, UiTree, decode_tree};
+    use codex_app_server_protocol::McpResourceContent;
+    use serde_json::json;
+
+    let uri = "ui://provider/footer";
+    let content = |value| serde_json::from_value::<McpResourceContent>(value).expect("valid item");
+    let text = |mime: &str, body: &str| content(json!({"uri": uri, "mimeType": mime, "text": body}));
+    let item = text("APPLICATION/JSON; charset=utf-8", "null");
+    kit::assert_same(
+        decode_tree(uri, std::slice::from_ref(&item)),
+        Ok(UiTree(None)),
+        "matching JSON text item with charset parameter decodes",
     );
+    let wrong_uri =
+        content(json!({"uri": "ui://wrong", "mimeType": "application/json", "text": "null"}));
+    let blob = content(json!({"uri": uri, "mimeType": "application/json", "blob": "bnVsbA=="}));
+    for (contents, expected) in [
+        (vec![], ReadIssue::Envelope),
+        (vec![item.clone(), item], ReadIssue::Envelope),
+        (vec![wrong_uri], ReadIssue::Uri),
+        (
+            vec![content(json!({"uri": uri, "text": "null"}))],
+            ReadIssue::Mime,
+        ),
+        (vec![blob], ReadIssue::Envelope),
+        (vec![text("text/plain", "null")], ReadIssue::Mime),
+        (vec![text("application/json", "{")], ReadIssue::Tree),
+    ] {
+        kit::assert_same(
+            decode_tree(uri, &contents),
+            Err(expected),
+            "invalid statusline resource rejected with expected issue",
+        );
+    }
 }

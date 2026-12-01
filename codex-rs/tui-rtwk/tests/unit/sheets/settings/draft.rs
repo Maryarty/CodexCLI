@@ -223,8 +223,8 @@ fn memories_toggles_flip_and_enter_saves_both_switches() {
     assert_eq!(asking.reset(), Some(Edit::MemoriesReset));
 }
 
-/// Enter sends what differs from the config and closes only when nothing does; Esc saves
-/// what changed (`save_changes`, `on_ctrl_c`).
+/// Enter sends what differs from the config and closes only when nothing does; Esc discards
+/// unsaved toggles (`save_changes`, `experimental_features_cancel_discards_toggle`).
 #[test]
 fn the_features_save_what_the_user_flipped() {
     let dialog = features();
@@ -245,10 +245,7 @@ fn the_features_save_what_the_user_flipped() {
         draft.save(&dialog),
         Saving::Write(Edit::FeaturesSave(updates.clone()))
     );
-    assert_eq!(
-        draft.close(&dialog),
-        Some(Edit::FeaturesSave(updates.clone()))
-    );
+    assert_eq!(draft.close(&dialog), None);
     let shown: Vec<(String, bool)> = draft
         .view(&dialog)
         .features

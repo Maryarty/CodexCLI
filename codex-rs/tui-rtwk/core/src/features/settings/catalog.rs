@@ -240,6 +240,12 @@ impl ThemePicker {
 /// (`STATUS_LINE_USE_THEME_COLORS_ITEM_ID`).
 pub const USE_THEME_COLORS: &str = "use_theme_colors";
 
+/// The id of the status-line setup's "Choose a status line provider" action row.
+pub const CHOOSE_STATUSLINE_PROVIDER: &str = "choose_statusline_provider";
+
+/// The id of the status-line setup's "Create a custom status line" action row.
+pub const CREATE_CUSTOM_STATUSLINE: &str = "create_custom_statusline";
+
 /// One row of the status-line setup (`MultiSelectItem`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SetupItem {
@@ -253,6 +259,8 @@ pub struct SetupItem {
     pub section_break_after: bool,
     /// What the preview shows when the runtime has no value for the item.
     pub placeholder: String,
+    /// Action row (no checkbox, Enter activates instead of toggling).
+    pub action: bool,
 }
 
 /// Which surface a setup configures.
@@ -354,7 +362,12 @@ impl Setup {
         let values = self
             .items
             .iter()
-            .filter(|item| item.enabled && item.id != USE_THEME_COLORS && item.id != ACTIVITY)
+            .filter(|item| {
+                !item.action
+                    && item.enabled
+                    && item.id != USE_THEME_COLORS
+                    && item.id != ACTIVITY
+            })
             .map(|item| {
                 self.values
                     .get(&item.id)
@@ -841,6 +854,7 @@ pub(super) fn setup(
             orderable: false,
             section_break_after: true,
             placeholder: String::new(),
+            action: false,
         });
     }
     let item = |entry: &CatalogueItem, enabled: bool| SetupItem {
@@ -851,6 +865,7 @@ pub(super) fn setup(
         orderable: true,
         section_break_after: false,
         placeholder: entry.placeholder.clone(),
+        action: false,
     };
     let mut used: Vec<&str> = Vec::new();
     for id in selected {

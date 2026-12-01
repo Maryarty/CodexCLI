@@ -111,7 +111,7 @@ fn recall<S: State>(input: &str, ui: &ThreadUi, cx: &mut Cx<'_, S>, hs: &Hs) {
     let message = UserMessage::text(input);
     if thread.is_running() {
         let queued =
-            ScreenThreadIntent::Chat(chat::ThreadIntent::Queue(Queued::of(message, false)));
+            ScreenThreadIntent::Chat(chat::ThreadIntent::Queue(Queued::recalled(message)));
         cx.emit(&hs.thread_screen, (thread.id().clone(), queued));
     } else {
         let deferred = Some(DeferredLine::Preset(&message));

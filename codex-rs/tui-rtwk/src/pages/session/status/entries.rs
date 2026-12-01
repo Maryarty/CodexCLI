@@ -25,6 +25,8 @@ struct WorkingRow {
     progress: bool,
     /// The interrupt key after the elapsed label; none while the turn cannot be interrupted.
     hint: bool,
+    /// Custom header text; none uses the default "Working" label.
+    header: Option<&'static str>,
     /// The details under the header; the flag keeps their case.
     details: Option<(&'static str, bool)>,
     /// The background-terminal summary after the label.
@@ -38,6 +40,7 @@ impl WorkingRow {
         shimmer: true,
         progress: true,
         hint: true,
+        header: None,
         details: None,
         terminal: false,
         hook: None,
@@ -64,7 +67,10 @@ impl StatelessWidget for WorkingRow {
                 .flatten(),
             spinner,
             shimmer,
-            header: crate::l10n::strings::of(cx).chat.working.to_string(),
+            header: self
+                .header
+                .unwrap_or(crate::l10n::strings::of(cx).chat.working)
+                .to_string(),
             details: self.details.map(|(text, preserve)| {
                 if preserve {
                     StatusDetails::preserved(
@@ -211,6 +217,51 @@ pub fn debug_entries() -> Vec<DebugEntry> {
             "the master switch off, shimmer and progress on",
             WorkingRow {
                 animations: false,
+                ..WorkingRow::DEFAULT
+            }
+        ),
+        row!(
+            "working_row_details_overflow_ascii",
+            "overflowing ascii details capped at three lines with ellipsis",
+            WorkingRow {
+                animations: false,
+                details: Some(("abcd abcd abcd abcd", false)),
+                ..WorkingRow::DEFAULT
+            }
+        ),
+        row!(
+            "working_row_details_overflow_cjk",
+            "overflowing wide CJK details capped at three lines with ellipsis",
+            WorkingRow {
+                animations: false,
+                details: Some(("界界界界界界界界界界界界界界界界界界界界", true)),
+                ..WorkingRow::DEFAULT
+            }
+        ),
+        row!(
+            "working_row_bidi_hebrew_no_progress",
+            "Hebrew header with shimmer on and progress off",
+            WorkingRow {
+                progress: false,
+                header: Some("שלום עולם"),
+                ..WorkingRow::DEFAULT
+            }
+        ),
+        row!(
+            "working_row_bidi_arabic_no_progress",
+            "Arabic-Indic numeral header with shimmer on and progress off",
+            WorkingRow {
+                progress: false,
+                header: Some("Checking lines ١٢-٣٤"),
+                ..WorkingRow::DEFAULT
+            }
+        ),
+        row!(
+            "working_row_bidi_hebrew_progress",
+            "Hebrew header with shimmer and progress on",
+            WorkingRow {
+                progress: true,
+                header: Some("שלום עולם"),
                 ..WorkingRow::DEFAULT
             }
         ),

@@ -204,6 +204,18 @@ fn fixture_entries() -> Vec<DebugEntry> {
             "the full-access confirmation of a cyber model",
             "fixtures/permissions_cyber_full_access"
         ),
+        DebugEntry {
+            name: "permissions_full_access",
+            description: "the full-access confirmation of a standard model",
+            script: include_str!("fixtures/permissions_full_access.jsonl"),
+            open: EntryOpen::Route(permissions::seeded),
+        },
+        DebugEntry {
+            name: "permissions_cyber_full_access_ask",
+            description: "the full-access confirmation of a cyber model recommending Ask for approval",
+            script: include_str!("fixtures/permissions_cyber_full_access_ask.jsonl"),
+            open: EntryOpen::Route(permissions::seeded),
+        },
         list_entry!(
             "secondary_action",
             "one row with a secondary action (key s)",
@@ -539,6 +551,36 @@ fn fixture_entries() -> Vec<DebugEntry> {
             "hard_breaks",
             "a two-line name, a two-line description",
             "fixtures/hard_breaks"
+        ),
+        list_entry!(
+            "automatic_shortcuts_stop_at_nine",
+            "ten numbered rows starting on the ninth",
+            "fixtures/automatic_shortcuts_stop_at_nine"
+        ),
+        list_entry!(
+            "exact_fit",
+            "one row whose description fits the width exactly",
+            "fixtures/exact_fit"
+        ),
+        list_entry!(
+            "fuzzy_emoji",
+            "two fuzzy-matched emoji rows aligned with descriptions",
+            "fixtures/fuzzy_emoji"
+        ),
+        list_entry!(
+            "wrap_halfwidth",
+            "a two-column wrapped row with halfwidth sound marks",
+            "fixtures/wrap_halfwidth"
+        ),
+        list_entry!(
+            "hard_breaks_two_col",
+            "a two-column wrapped row with hard line breaks in name and description",
+            "fixtures/hard_breaks_two_col"
+        ),
+        list_entry!(
+            "wrapped_urls",
+            "a two-column wrapped row with complete URL links in label and description",
+            "fixtures/wrapped_urls"
         ),
     ]
 }

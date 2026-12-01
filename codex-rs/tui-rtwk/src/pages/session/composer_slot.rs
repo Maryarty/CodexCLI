@@ -13,6 +13,7 @@ use rtwk::layout::{EdgeInsets, Padding, SizedBox};
 use rtwk::provider::{read, select};
 use rtwk::{AnyWidget, Cx, Handler, Rebuild, State, StatefulWidget, StatelessWidget, impl_widget};
 
+use codex_tui_core::app::facts::TuiSettings;
 use codex_tui_core::app::{CloudSwitch, ConnectionState, NewSession, Session, SessionSlice};
 use codex_tui_core::features::FeatureStates;
 use codex_tui_core::ids::{BackendId, ThreadId};
@@ -536,9 +537,10 @@ fn footer(cx: &mut Cx<'_>, ui: &Rc<ThreadUi>, presentation: Presentation) -> Any
                 )
             });
             // Enter on the startup draft confirmed it: it goes when the session is ready
+            let workspace_enabled = select::<TuiSettings, bool, _>(cx, |s| s.workspace_enabled);
             let hint_override = notices::composer_hint_override(
                 strings,
-                overlay == Overlay::Presets,
+                overlay == Overlay::Presets && !workspace_enabled,
                 new_failed,
                 ui.composer.draft.is_confirmed() && starting,
             );

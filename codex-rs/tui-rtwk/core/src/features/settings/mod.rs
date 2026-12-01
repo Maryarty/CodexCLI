@@ -27,6 +27,7 @@ pub mod persist;
 pub mod resume;
 pub mod rpcs;
 mod seed;
+pub mod statusline_resource;
 
 use std::collections::BTreeMap;
 
@@ -593,6 +594,7 @@ impl State {
                 orderable: false,
                 section_break_after: false,
                 placeholder: skill.name,
+                action: false,
             })
             .collect();
         self.offer(Offer::Setup(Setup {

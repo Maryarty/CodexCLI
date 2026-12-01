@@ -116,6 +116,11 @@ pub struct Item {
     /// Runs drawn after the row's number and before its name, each in its
     /// role (`name_prefix_spans`).
     pub prefix_spans: Vec<Span>,
+    /// Character indices in `name` to bold (fuzzy-match highlights: `match_indices`).
+    pub match_indices: Option<Vec<usize>>,
+    /// Hanging indent for wrapped rows; when set on a plain described row, wraps both columns
+    /// (`GenericDisplayRow::wrap_indent`).
+    pub wrap_indent: Option<usize>,
 }
 
 impl Item {
@@ -267,6 +272,9 @@ pub struct List {
     /// plain, all in the terminal's own foreground as an explicit colour, so that a terminal's
     /// separate bold colour cannot wash the title out; the default colour where it is unknown.
     pub banner: bool,
+    /// Raw rows without a cursor mark or number gutter (`selection_popup_common::render_rows`);
+    /// when `initial` is unset, no row starts highlighted.
+    pub plain: bool,
 }
 
 impl Default for List {
@@ -299,6 +307,7 @@ impl Default for List {
             panel: false,
             numbered_rows: None,
             banner: false,
+            plain: false,
         }
     }
 }
@@ -324,6 +333,10 @@ pub struct Row {
     pub section_break: bool,
     /// The runs between the prefix and the name (`Item::prefix_spans`).
     pub prefix_spans: Vec<Span>,
+    /// Character indices in `name` to bold (fuzzy-match highlights).
+    pub match_indices: Option<Vec<usize>>,
+    /// Hanging indent for wrapped rows (`GenericDisplayRow::wrap_indent`).
+    pub wrap_indent: Option<usize>,
 }
 
 impl List {
@@ -522,7 +535,7 @@ impl Browse<'_> {
             .filter(|index| enabled_at(*index))
             .or_else(|| initial.filter(|index| enabled_at(*index)))
             .or_else(|| {
-                (!self.list.searchable)
+                (!self.list.searchable && !self.list.plain)
                     .then(|| {
                         items
                             .iter()
@@ -530,6 +543,9 @@ impl Browse<'_> {
                     })
                     .flatten()
             });
+        if self.list.plain && wanted.is_none() {
+            return None;
+        }
         wanted
             .and_then(|index| visible.iter().position(|v| *v == index))
             .or_else(|| (0..visible.len()).find(|pos| self.enabled(visible, *pos)))
@@ -626,7 +642,8 @@ impl Browse<'_> {
             return None;
         }
         let number = usize::try_from(key.to_digit(10)?).ok()?;
-        if number == 0 {
+        let limit = self.list.numbered_rows.unwrap_or(9);
+        if number == 0 || number > limit {
             return None;
         }
         items
@@ -675,7 +692,9 @@ impl Browse<'_> {
             .filter_map(|(pos, index)| items.get(*index).map(|item| (pos, item)))
             .map(|(pos, item)| {
                 let disabled = item.is_disabled();
-                let gutter = if self.list.searchable {
+                let gutter = if self.list.plain {
+                    String::new()
+                } else if self.list.searchable {
                     " ".to_string()
                 } else if !self.list.numbered {
                     item.shortcut
@@ -686,8 +705,10 @@ impl Browse<'_> {
                     format!("    {label}. ")
                 } else {
                     number += 1;
-                    if self.list.numbered_rows.is_some_and(|rows| number > rows) {
-                        format!("{:w$}", "", w = number_width + 3)
+                    let limit = self.list.numbered_rows.unwrap_or(9);
+                    if number > limit {
+                        let width = number.to_string().len();
+                        format!(" {:w$}", "", w = width + 2)
                     } else {
                         format!(" {number}. ")
                     }
@@ -708,6 +729,8 @@ impl Browse<'_> {
                     reason: item.disabled_reason.clone(),
                     section_break: item.section_break_after && pos + 1 < visible.len(),
                     prefix_spans: item.prefix_spans.clone(),
+                    match_indices: item.match_indices.clone(),
+                    wrap_indent: item.wrap_indent,
                 }
             })
             .collect()

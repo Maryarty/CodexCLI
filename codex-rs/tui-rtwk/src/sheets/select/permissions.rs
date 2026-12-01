@@ -37,7 +37,7 @@ use super::centered;
 use super::strings::{self, Strings};
 use crate::app::debug::seeded::Seeded;
 use crate::app::view::Hs;
-use crate::widgets::picker::list::{Item, List, Role, Span};
+use crate::widgets::picker::list::{Columns, Item, List, Role, Span};
 use crate::widgets::picker::{Event, Picker};
 use crate::widgets::sheet::bottom;
 
@@ -320,11 +320,19 @@ fn list(page: &Page, sandbox: Sandbox, s: &Strings) -> List {
             full_access_header(cyber.as_ref(), s),
         ),
     };
+    let confirmation = matches!(page.heading, permissions::Heading::FullAccess { .. });
     List {
         title: Some(title),
         subtitle,
         header,
         standard_hint: true,
+        panel: confirmation,
+        columns: if confirmation {
+            Columns::AutoAllRows
+        } else {
+            Columns::default()
+        },
+        hide_description_below: confirmation.then_some(24),
         items: page.rows.iter().map(|row| item(row, sandbox, s)).collect(),
         footer_note: (sandbox.elevate_hint && page.rows.iter().any(is_mode_row))
             .then(|| s.elevate_hint.to_owned()),

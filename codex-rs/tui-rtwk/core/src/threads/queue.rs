@@ -42,9 +42,20 @@ pub enum Queued {
     Command(UserMessage),
     /// A `!` line of the composer's shell mode: run when its turn comes.
     Shell(UserMessage),
+    /// A recalled preset queued while a turn runs without clearing the composer draft.
+    Recalled(Box<Queued>),
 }
 
 impl Queued {
+    /// A recalled preset queued without consuming the composer draft.
+    pub fn recalled(message: UserMessage) -> Queued {
+        Queued::Recalled(Box::new(Queued::of(message, false)))
+    }
+
+    /// Whether queuing this item preserves the current composer draft.
+    pub fn preserves_draft(&self) -> bool {
+        matches!(self, Queued::Recalled(_))
+    }
     /// The kind the queue key gives `message` typed in the composer (`queued_input_action`):
     /// `shell` is the composer being in shell mode. A line led by a space is not a command.
     pub fn of(message: UserMessage, shell: bool) -> Queued {
@@ -84,6 +95,7 @@ impl Queued {
             | Queued::Command(message)
             | Queued::Shell(message) => message,
             Queued::Unconfirmed { message, .. } => message,
+            Queued::Recalled(inner) => inner.message(),
         }
     }
 
@@ -91,6 +103,7 @@ impl Queued {
     pub fn shown(&self) -> &str {
         match self {
             Queued::Literal(_, Some(label)) => label,
+            Queued::Recalled(inner) => inner.shown(),
             _ => &self.message().text,
         }
     }
@@ -103,6 +116,7 @@ impl Queued {
             | Queued::Command(message)
             | Queued::Shell(message) => message,
             Queued::Unconfirmed { message, .. } => *message,
+            Queued::Recalled(inner) => inner.into_message(),
         }
     }
 }
@@ -402,7 +416,7 @@ pub(super) fn apply(
         return Ok(());
     }
     match intent {
-        // Tab: the line waits behind the running turn.
+        // Tab / recalled preset: the line waits behind the running turn.
         Chat::Queue(message) => enqueue(model, message, fx),
         // The screen ran the queued command it was handed: the rule of the next item reads what
         // it opened (`submit_queued_slash_prompt`).
@@ -529,6 +543,10 @@ fn release(model: &mut ThreadModel, fx: &mut ThreadFx<'_>) {
 /// A message to the queue, behind the running turn; with none running and
 /// nothing older waiting it goes out at once.
 pub(super) fn enqueue(model: &mut ThreadModel, message: Queued, fx: &mut ThreadFx<'_>) {
+    let message = match message {
+        Queued::Recalled(inner) => *inner,
+        other => other,
+    };
     let busy = model.busy();
     model.queue.push(message);
     model.last_submit = Some(fx.mint());
@@ -640,6 +658,9 @@ pub(super) fn send_next(model: &mut ThreadModel, fx: &mut ThreadFx<'_>) {
                     fx,
                 );
                 return;
+            }
+            Queued::Recalled(inner) => {
+                model.queue.insert(0, *inner);
             }
         }
     }

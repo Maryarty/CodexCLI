@@ -778,7 +778,10 @@ impl Page {
             HookTrust::Untrusted => s.hooks_suffix_new,
             HookTrust::Managed | HookTrust::Trusted => "",
         };
-        let base = if on {
+        let reverse = on && !tokens.has_terminal_bg();
+        let base = if reverse {
+            Style::new().attrs(Attrs::BOLD | Attrs::REVERSE)
+        } else if on {
             tokens.selected()
         } else if review {
             tokens.warning()
@@ -788,7 +791,7 @@ impl Page {
             Style::new()
         };
         let number = base.clone().attrs(Attrs::DIM);
-        Row::new()
+        let row = Row::new()
             .child(Text::line(format!("{marker}{check}")).style(base.clone()))
             .child(SizedBox::new(
                 Some(i32::try_from(index_width).unwrap_or(2)),
@@ -802,9 +805,13 @@ impl Page {
             ))
             .child(Expanded::new(
                 1,
-                dots_end(format!("{}{title}{suffix}", s.indent), base),
-            ))
-            .into()
+                dots_end(format!("{}{title}{suffix}", s.indent), base.clone()),
+            ));
+        if reverse {
+            BoxWidget::new().style(base).child(row).into()
+        } else {
+            row.into()
+        }
     }
 
     // ---- the details of the hook under the cursor

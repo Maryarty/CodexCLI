@@ -385,6 +385,9 @@ pub struct Profiles {
     /// How many times the account or the scope changed: a menu open on the catalog compares it to
     /// the one it opened under and goes when they differ (`invalidate_permission_discovery`).
     pub scope: u64,
+    /// Another modal (e.g. an approval request) currently covers the picker: an inline
+    /// `/permissions <profile>` pick waits until the covering modal closes.
+    pub covered: bool,
 }
 
 impl Profiles {

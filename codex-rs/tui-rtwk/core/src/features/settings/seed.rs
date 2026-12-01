@@ -225,6 +225,7 @@ pub fn seed(value: serde_json::Value) -> Result<Fact, SeedError> {
                     orderable: false,
                     section_break_after: false,
                     placeholder: String::new(),
+                    action: false,
                 })
                 .collect(),
             values: BTreeMap::new(),

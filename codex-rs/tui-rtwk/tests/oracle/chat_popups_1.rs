@@ -191,13 +191,15 @@ fn bedrock_ultrafast_slash_command_selects_and_clears_tier() {
 // ORACLE chatwidget/tests/collaboration_catalog_tests.rs:61 collaboration_catalog_unavailable_preserves_task_and_plan_input kind=ui owner=dialogs-pane
 #[test]
 fn collaboration_catalog_unavailable_preserves_task_and_plan_input() {
-    kit::pending(
-        Owner::DialogsPane,
-        "no seed for an empty collaboration-mode catalog and no /plan command in the port; the visible half is the composer keeping `/plan keep my draft` after Enter (the active mode is state, not drawn)",
-    );
-    let mut s = Screen::build(Owner::DialogsPane).live().open();
+    let mut s = Screen::build(Owner::DialogsPane)
+        .live()
+        .collaboration_catalog(serde_json::json!({"data": []}))
+        .open();
     s.type_text("/plan keep my draft").keys("enter");
     s.assert_contains("/plan keep my draft");
+    s.assert_contains("Plan mode unavailable right now.");
+    s.assert_absent("Plan mode (");
+    s.assert_no_turn();
 }
 
 // ---- oracle: chatwidget/tests/copy_export_picker_tests.rs (3 screen-level tests here; 2 state tests left to dialogs-pane)
@@ -222,27 +224,64 @@ fn completed_response_copy_preserves_markdown_line_endings() {
 // ORACLE chatwidget/tests/copy_export_picker_tests.rs:62 copy_export_picker_custom_keys_preserve_payloads_and_composer_draft kind=ui owner=dialogs-pane
 #[test]
 fn copy_export_picker_custom_keys_preserve_payloads_and_composer_draft() {
-    kit::pending(
-        Owner::DialogsPane,
-        "no copy picker, transcript export popup or export file prompt in the port, and no seed for a Terminal transcript with a long last response; the list keys f3 and f2 need the keymap seed (kit: `.keymap`, pending)",
-    );
     let mut s = Screen::build(Owner::DialogsPane)
         .size(80, 24)
         .live()
         .keymap(&[("list.accept", "f3"), ("list.cancel", "f2")])
         .open();
+    let source = "A long preview with 日本語 and cafe\u{301}; keep all of it. ".repeat(4);
+    let delta = serde_json::json!({
+        "step": "notify",
+        "message": {
+            "method": "item/agentMessage/delta",
+            "params": {
+                "threadId": "thread-1",
+                "turnId": "turn-1",
+                "itemId": "msg-1-0",
+                "delta": source,
+            }
+        }
+    });
+    s.feed(
+        r#"{"step":"notify","message":{"method":"turn/started","params":{"threadId":"thread-1","turn":{"id":"turn-1","rootTurnId":null,"items":[],"itemsView":"full","status":"inProgress","error":null,"startedAt":null,"completedAt":null,"durationMs":null}}}}"#,
+    );
+    s.feed(&delta.to_string());
+    s.feed(
+        r#"{"step":"notify","message":{"method":"turn/completed","params":{"threadId":"thread-1","turn":{"id":"turn-1","rootTurnId":null,"items":[],"itemsView":"summary","status":"completed","error":null,"startedAt":null,"completedAt":null,"durationMs":null}}}}"#,
+    );
+    // Presets recall `/copy` and `/export` over an existing composer draft without clearing it.
+    s.feed(
+        r#"{"step":"presets","slots":[{"slot":1,"input":"/copy","origin":"user"},{"slot":2,"input":"/export","origin":"user"}]}"#,
+    );
     s.type_text("Keep this draft");
-    // the last response is a long preview with 日本語 and a combining accent, repeated four times
-    s.type_text("/copy").keys("enter");
+    s.keys("ctrl+x p");
+    s.keys("1");
     s.assert_contains("...");
     s.assert_contains("f3 select · f2 back");
     s.keys("f3");
     s.assert_contains("Keep this draft");
-    s.type_text("/export").keys("enter");
+
+    s.keys("ctrl+x p");
+    s.keys("2");
+    s.assert_contains("Export conversation");
     s.keys("f2");
-    s.type_text("/export").keys("enter");
+    s.assert_absent("Export conversation");
+
+    s.keys("ctrl+x p");
+    s.keys("2");
     s.keys("down f3");
+    s.assert_contains("Save conversation");
     s.keys("esc");
+    s.assert_absent("Save conversation");
+    s.assert_contains("Keep this draft");
+
+    s.keys("ctrl+x p");
+    s.keys("2");
+    s.keys("down f3");
+    s.keys("ctrl+a ctrl+k");
+    s.paste("reviews/日本語 - result.md");
+    s.keys("enter");
+    s.assert_absent("Save conversation");
     s.assert_contains("Keep this draft");
 }
 
@@ -459,22 +498,32 @@ fn model_picker_opens_after_discovery_populates_an_empty_catalog() {
 // ORACLE chatwidget/tests/permission_picker_tests.rs:7 clipped_full_access_confirmation_discloses_hidden_warning_text kind=snap owner=dialogs-pane snap=clipped_full_access_confirmation
 #[test]
 fn clipped_full_access_confirmation_discloses_hidden_warning_text() {
-    kit::pending(
-        Owner::DialogsPane,
-        "no full-access confirmation in the port (the select dialog has the permissions menu only); no seed for a cyber-specialty model; the snapshot's frames are headed `specialty=None 40x10` / `specialty=Some(\"cyber\") 40x16`, a header the kit does not parse (kit gap)",
-    );
-    let mut s = Screen::build(Owner::DialogsPane).size(40, 10).live().open();
-    // the full-access confirmation for the current model (`open_full_access_confirmation`)
-    s.type_text("/permissions").keys("enter");
-    s.assert_contains("Yes, continue anyway");
-    s.assert_contains("[…");
-    s.assert_row(9, "enter select · esc back");
-    s.assert_snap_section("clipped_full_access_confirmation", "specialty=None 40x10");
-    s.resize(40, 16);
-    s.assert_snap_section(
-        "clipped_full_access_confirmation",
-        "specialty=Some(\"cyber\") 40x16",
-    );
+    let labels = ["specialty=None 40x10", "specialty=Some(\"cyber\") 40x16"];
+    for (entry, cyber, height, label) in [
+        ("permissions_full_access", false, 10, labels[0]),
+        ("permissions_cyber_full_access_ask", true, 16, labels[1]),
+    ] {
+        let mut s = Screen::build(Owner::DialogsPane)
+            .size(40, height)
+            .entry("select", entry)
+            .open();
+        s.assert_contains("Yes, continue anyway");
+        s.assert_contains("[…");
+        s.assert_row(usize::from(height - 1), "    enter select · esc back");
+        s.snap("clipped_full_access_confirmation")
+            .labelled(&labels)
+            .frame(label)
+            .assert();
+        s.resize(40, 30);
+        s.assert_absent("[…");
+        s.assert_contains_unwrapped("without your approval");
+        if cyber {
+            s.assert_contains_unwrapped("Cyber models carry a higher risk");
+            s.assert_contains_unwrapped("Ask for approval");
+        } else {
+            s.assert_contains_unwrapped("risk of data loss");
+        }
+    }
 }
 
 // ORACLE chatwidget/tests/permission_picker_tests.rs:64 permission_picker_retry_and_confirmation_follow_configured_bindings kind=ui owner=dialogs-pane

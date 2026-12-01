@@ -345,6 +345,11 @@ impl Tokens {
         Style::new().fg(Color::indexed(9))
     }
 
+    /// Whether the terminal answered its default background colour query.
+    pub fn has_terminal_bg(&self) -> bool {
+        self.terminal_bg.is_some()
+    }
+
     pub fn selected(&self) -> Style {
         self.data.accent.clone().attrs(Attrs::BOLD)
     }

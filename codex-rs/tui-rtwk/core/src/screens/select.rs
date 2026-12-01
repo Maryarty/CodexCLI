@@ -513,6 +513,9 @@ impl Model {
     /// not held.
     fn apply_inline(&mut self) -> bool {
         use permission_args::Inline;
+        if self.profiles.covered {
+            return false;
+        }
         let Some(discovery) = self.profiles.found.clone() else {
             return false;
         };
@@ -728,6 +731,8 @@ pub enum Ev {
     AppsNotified(Vec<apps::App>),
     /// An app was switched on or off (`update_connector_enabled`).
     AppSwitched { id: String, enabled: bool },
+    /// Whether a covering modal (e.g. an approval request) currently hides the picker.
+    Covered(bool),
 }
 
 /// A result returned when a model sheet closes.
@@ -997,6 +1002,12 @@ fn apply_ev(model: &mut Model, ev: Ev, fx: &mut AppFx) {
             model.apps.notified(apps);
         }
         Ev::AppSwitched { id, enabled } => model.apps.switched(&id, enabled),
+        Ev::Covered(covered) => {
+            model.profiles.covered = covered;
+            if !covered {
+                model.apply_inline();
+            }
+        }
         Ev::Fetched { request, result } => {
             // Another request, or none: the answer is not for the pickers.
             if model.catalog.pending != Some(request) {

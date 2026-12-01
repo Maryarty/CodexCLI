@@ -52,6 +52,8 @@ pub struct AppLinkPrompt {
     pub kind: Kind,
     /// The server that asked.
     pub server: String,
+    /// The environment of the server, when one was reported.
+    pub environment_id: Option<String>,
     /// The app (connector or plugin) the link is about; the elicitation's own id for a URL.
     pub app_id: String,
     /// The app's name, the dialog's title. Empty for a URL request: the dialog says what the
@@ -104,6 +106,7 @@ pub fn parse(params: &Params) -> Parsed {
             elicitation_id,
         } => from_url(
             &params.server_name,
+            params.environment_id.as_deref(),
             meta.as_ref(),
             message,
             url,
@@ -130,12 +133,13 @@ pub fn rejected(request: &ServerRequest) -> bool {
 
 fn from_url(
     server: &str,
+    environment_id: Option<&str>,
     meta: Option<&Value>,
     message: &str,
     url: &str,
     elicitation_id: &str,
 ) -> Parsed {
-    if server == APPS_SERVER {
+    if server == APPS_SERVER && environment_id.is_none() {
         // The apps server asks only for the sign-in of a connector, on a ChatGPT host.
         let Some(url) = external_url(url, true) else {
             return Parsed::Reject;
@@ -144,6 +148,7 @@ fn from_url(
             Some((app_id, name)) => Parsed::Link(AppLinkPrompt {
                 kind: Kind::Auth,
                 server: server.to_string(),
+                environment_id: None,
                 app_id,
                 name,
                 description: None,
@@ -157,6 +162,7 @@ fn from_url(
         Some(url) => Parsed::Link(AppLinkPrompt {
             kind: Kind::Url,
             server: server.to_string(),
+            environment_id: environment_id.map(str::to_string),
             app_id: elicitation_id.to_string(),
             name: String::new(),
             description: None,
@@ -235,6 +241,7 @@ fn from_suggestion(server: &str, meta: Option<&Value>, schema: &impl serde::Seri
         Some(url) => Parsed::Link(AppLinkPrompt {
             kind,
             server: server.to_string(),
+            environment_id: None,
             app_id: app_id.to_string(),
             name: name.to_string(),
             description: None,

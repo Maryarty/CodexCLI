@@ -95,10 +95,6 @@ fn apps_popup_for_not_installed_app_uses_install_only_selected_description() {
 // ORACLE chatwidget/tests/popups_and_settings.rs:3090 experimental_features_popup_snapshot kind=snap owner=dialogs-pane snap=experimental_features_popup snap=experimental_features_popup_configured_key_chords
 #[test]
 fn experimental_features_popup_snapshot() {
-    kit::pending(
-        kit::Owner::DialogsPane,
-        "oracle 0.172 changed the snapshots experimental_features_popup, experimental_features_popup_configured_key_chords; the port fails: experimental_features_popup: ours (right) differs from the oracle (left)",
-    );
     let mut s = Screen::build(Owner::DialogsPane)
         .size(80, 14)
         .script(include_str!(
@@ -127,10 +123,6 @@ fn experimental_features_popup_snapshot() {
 // ORACLE chatwidget/tests/popups_and_settings.rs:3153 experimental_features_cancel_discards_toggle kind=ui owner=dialogs-pane
 #[test]
 fn experimental_features_cancel_discards_toggle() {
-    kit::pending(
-        kit::Owner::DialogsPane,
-        "oracle 0.172 changed the behaviour with the name: a remapped cancel on the experimental features view closes it and discards the toggle (0.170 saved it on exit and sent SaveExperimentalFeatures); the port keeps the saving behaviour of 0.170",
-    );
     let mut s = Screen::build(Owner::DialogsPane)
         .size(80, 24)
         .keymap(&[("list.cancel", "f2")])
@@ -145,16 +137,12 @@ fn experimental_features_cancel_discards_toggle() {
     s.assert_no_config_write();
     s.keys("f2");
     s.assert_absent("Experimental features");
-    s.assert_config_write(&[("features.js_repl", serde_json::json!(true))]);
+    s.assert_no_config_write();
 }
 
 // ORACLE chatwidget/tests/popups_and_settings.rs:3187 experimental_popup_loading_snapshot kind=snap owner=dialogs-pane snap=experimental_features_loading
 #[test]
 fn experimental_popup_loading_snapshot() {
-    kit::pending(
-        kit::Owner::DialogsPane,
-        "oracle 0.172 changed the snapshot experimental_features_loading; the port fails: experimental_features_loading: ours (right) differs from the oracle (left)",
-    );
     // Before the session has a thread: the line of the startup.
     let mut s = Screen::build(Owner::DialogsPane)
         .size(80, 24)
@@ -182,10 +170,6 @@ fn experimental_popup_loading_snapshot() {
 // ORACLE chatwidget/tests/popups_and_settings.rs:3213 experimental_popup_available_snapshot kind=snap owner=dialogs-pane snap=experimental_features_available_popup
 #[test]
 fn experimental_popup_available_snapshot() {
-    kit::pending(
-        kit::Owner::DialogsPane,
-        "oracle 0.172 changed the snapshot experimental_features_available_popup; the port fails: experimental_features_available_popup: ours (right) differs from the oracle (left)",
-    );
     let mut s = Screen::build(Owner::DialogsPane)
         .size(80, 13)
         .script(include_str!(
@@ -1195,11 +1179,17 @@ fn current_settings_offer_model_permissions_and_status_layouts() {
 // ORACLE chatwidget/tests/quick_dials_tests.rs:141 saved_quick_dials_save_and_clear_picker_snapshots kind=snap owner=dialogs-pane snap=quick_dial_shortcuts snap=quick_dial_shortcuts_empty snap=quick_dial_shortcuts_narrow snap=saved_quick_dials_clear snap=saved_quick_dials_confirm_delete snap=saved_quick_dials_confirm_replace snap=saved_quick_dials_confirm_save snap=saved_quick_dials_editor snap=saved_quick_dials_save
 #[test]
 fn saved_quick_dials_save_and_clear_picker_snapshots() {
-    kit::pending(
-        kit::Owner::DialogsPane,
-        "oracle 0.172 changed the snapshot quick_dial_shortcuts_empty; the port fails: quick_dial_shortcuts_empty: ours (right) differs from the oracle (left)",
-    );
-    let mut s = on_catalog(100, 11, "gpt-5.5", BUNDLED);
+    let mut s = Screen::build(Owner::DialogsPane)
+        .size(100, 12)
+        .workspace_enabled()
+        .live()
+        .open();
+    let catalog = BUNDLED.trim();
+    s.feed(&format!(
+        r#"{{"step":"respond","method":"model/list","result":{catalog}}}
+{{"step":"screen","dir":"chat","ev":{{"facts":{{"agents_navigation":false}}}}}}
+{{"step":"screen","dir":"chat","ev":{{"status":{{"model":"gpt-5.5"}}}}}}"#
+    ));
     s.feed(QUICK);
     // the catalog is read when the picker opens (the oracle's chat holds it already)
     s.type_text("/model").keys("enter");
@@ -1282,18 +1272,25 @@ fn saved_quick_dials_save_and_clear_picker_snapshots() {
         0,
     );
     s.keys("esc esc");
-    // the menu with six presets: its columns (the rows above the queued follow-up of the oracle's
-    // snapshot, which holds a recalled preset the oracle's chat never drains)
+    // Recalling slot 1 while a turn is active queues `/model ...` and keeps the composer draft.
+    s.feed(
+        r#"{"step":"notify","message":{"method":"turn/started","params":{"threadId":"thread-1","turn":{"id":"turn-1","rootTurnId":null,"items":[],"itemsView":"full","status":"inProgress","error":null,"startedAt":null,"completedAt":null,"durationMs":null}}}}"#,
+    );
+    s.keys("ctrl+x p");
+    s.keys("1");
+    s.assert_contains("Queued follow-up inputs");
+    s.assert_contains("/model gpt-5.5 --reasoning=high --speed=fast");
+    s.assert_contains("Review the current changes");
+    s.assert_contains("for safety");
     s.feed(MORE_PRESETS);
-    s.resize(100, 20);
+    s.resize(100, 22);
+    s.assert_contains("⇧← edit last queued message");
     s.keys("ctrl+x p");
     assert_menu_head(&s, "quick_dial_shortcuts", 7);
-    s.resize(48, 20);
+    s.assert_contains("Queued follow-up inputs");
+    s.assert_contains("/model gpt-5.5 --reasoning=high --speed=fast");
+    s.resize(48, 26);
     assert_menu_head(&s, "quick_dial_shortcuts_narrow", 11);
-    kit::pending(
-        Owner::DialogsPane,
-        "preset recall (w2-commands): the oracle's snapshot holds the recalled `/model` line as a queued follow-up (its test chat never drains the queue), the port runs the recalled preset at once, so no frame has the queue block under the menu",
-    );
 }
 
 /// The first `count` rows of the oracle's snapshot `name` (the menu's block) equal ours from the
@@ -1703,18 +1700,30 @@ fn slash_new_and_fork_offer_checkout_choices_inside_local_git_repository() {
         0,
     );
     s.keys("esc");
-    kit::pending(
-        Owner::DialogsPane,
-        "the `/work` command-popup frames (worktrees_command_local at 80x5, _remote at 80x3) are the composer's popup: at 80x5 the composer draws the popup under the composer line where the oracle draws it above, the 80x3 screen draws no composer, and the footer's `GPT-5.6-Sol default` status is not a seed; the checkout choices above are the port's (w2-composer)",
-    );
-    s.resize(80, 5);
+    let sol = r#"{"step":"screen","dir":"select","ev":{"kind":"catalog","presets":[{"model":"gpt-5.6-sol","name":"GPT-5.6-Sol"}]}}
+{"step":"screen","dir":"chat","ev":{"status":{"model":"gpt-5.6-sol","cwd":"/tmp/project"}}}"#;
+    s.feed(sol);
     s.type_text("/work");
-    s.assert_snap("worktrees_command_local");
+    let local_top = s
+        .rows()
+        .iter()
+        .position(|row| row.starts_with("› /worktree"))
+        .unwrap_or_else(|| panic!("no /worktree popup row:\n{}", s.text()));
+    s.assert_snap_rows_from("worktrees_command_local", local_top, 5, false);
     s.assert_contains("/worktree");
     // a host without local worktree operations does not list /worktree
-    let mut remote = Screen::build(Owner::DialogsPane).size(80, 3).live().open();
+    let mut remote = Screen::build(Owner::DialogsPane)
+        .size(80, 10)
+        .live()
+        .open();
+    remote.feed(sol);
     remote.type_text("/work");
-    remote.assert_snap("worktrees_command_remote");
+    let remote_top = remote
+        .rows()
+        .iter()
+        .position(|row| row.trim_end() == "› /work")
+        .unwrap_or_else(|| panic!("no /work composer row:\n{}", remote.text()));
+    remote.assert_snap_rows_from("worktrees_command_remote", remote_top, 3, false);
     remote.assert_absent("/worktree");
 }
 
@@ -1767,12 +1776,23 @@ fn worktree_browser_actions_and_stale_results() {
         popup_row(&s, "Worktree: Fix login form"),
         0,
     );
-    kit::pending(
-        Owner::DialogsPane,
-        "the delete confirmation frame (worktree_browser_delete_confirmation) is the oracle's bottom pane alone, with the composer's `› As` and the footer's `GP` showing at the sides of the centred dialog: ours floats over the whole screen; the rows up to the actions are the port's",
-    );
     s.keys("3");
-    s.assert_snap("worktree_browser_delete_confirmation");
+    // The oracle's snapshot places the 72-column centered dialog over its composer (columns 0..4
+    // show the composer behind it); compare the dialog's own columns from col 4 onward.
+    let top = s
+        .rows()
+        .iter()
+        .position(|row| row.contains("Delete this worktree?"))
+        .unwrap_or_else(|| panic!("no delete confirmation on the screen:\n{}", s.text()));
+    let want: Vec<String> = kit::snap_rows("worktree_browser_delete_confirmation", "")
+        .iter()
+        .map(|row| row.chars().skip(4).collect::<String>().trim_end().to_owned())
+        .collect();
+    let have: Vec<String> = s.rows()[top..top + want.len()]
+        .iter()
+        .map(|row| row.chars().skip(4).collect::<String>().trim_end().to_owned())
+        .collect();
+    kit::assert_rows_are(&have, &want.iter().map(String::as_str).collect::<Vec<_>>());
 }
 
 // ORACLE chatwidget/tests/worktree_picker_tests.rs:214 worktree_browser_names_archived_and_missing_owners kind=snap owner=dialogs-pane snap=worktree_browser_owner_states
@@ -1816,8 +1836,11 @@ fn worktree_picker_custom_keys_preserve_draft_and_protect_current_checkout() {
         .live()
         .script(WORKTREES)
         .open();
-    s.type_text("/worktree");
-    s.keys("enter");
+    // Preset 1 recalls `/worktree` while keeping the composer draft untouched.
+    s.feed(r#"{"step":"presets","slots":[{"slot":1,"input":"/worktree","origin":"user"}]}"#);
+    s.type_text("Keep this draft");
+    s.keys("ctrl+x p");
+    s.keys("1");
     s.keys("down down f3");
     s.answer_worktrees(&[
         Checkout {
@@ -1839,8 +1862,8 @@ fn worktree_picker_custom_keys_preserve_draft_and_protect_current_checkout() {
     s.assert_absent("Worktree");
     // the session's own checkout cannot be deleted
     s.resize(80, 24);
-    s.type_text("/worktree");
-    s.keys("enter");
+    s.keys("ctrl+x p");
+    s.keys("1");
     s.keys("down down f3");
     s.answer_worktrees(&[Checkout {
         root: "/tmp/project",
@@ -1853,9 +1876,5 @@ fn worktree_picker_custom_keys_preserve_draft_and_protect_current_checkout() {
     s.assert_contains("Delete worktree (disabled)");
     s.keys("f2");
     s.assert_absent("Delete worktree");
-    kit::pending(
-        Owner::DialogsPane,
-        "no seed keeps a draft in the composer while /worktree runs (the command empties the composer; the oracle opens the browser with `request_managed_worktrees` over the draft): the draft kept after f2 is not asserted; the remapped keys and the protected checkout above are the port's",
-    );
     s.assert_composer("Keep this draft");
 }

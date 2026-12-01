@@ -110,6 +110,16 @@ pub const EN: Strings = Strings {
     hint_close: " close",
 };
 
+impl Strings {
+    /// Formats `Server: <name>` or `Server: <name> (environment <env>)`.
+    pub fn server(&self, name: &str, environment: Option<&str>) -> String {
+        match environment {
+            Some(env) => format!("{}{name} (environment {env})", self.server_prefix),
+            None => format!("{}{name}", self.server_prefix),
+        }
+    }
+}
+
 static TABLES: Tables<Strings> = Tables::english(&EN);
 
 /// The table of the locale below `cx`.

@@ -5,7 +5,9 @@
 
 use std::collections::BTreeMap;
 
-use super::catalog::{CatalogueItem, setup};
+use super::catalog::{
+    CHOOSE_STATUSLINE_PROVIDER, CREATE_CUSTOM_STATUSLINE, CatalogueItem, SetupItem, setup,
+};
 use super::{Setup, SetupKind};
 use crate::screens::chat::{DEFAULT_STATUS_LINE_ITEMS, StatusFacts};
 
@@ -35,13 +37,40 @@ pub fn status_line(facts: &StatusFacts) -> Setup {
             .map(ToString::to_string)
             .collect(),
     };
-    setup(
+    let mut s = setup(
         SetupKind::StatusLine,
         Some(facts.colors),
         &selected,
         catalogue(&STATUS_LINE),
         values(facts, &STATUS_LINE),
-    )
+    );
+    if facts.statusline_extensions {
+        let mut actions = vec![SetupItem {
+            id: CHOOSE_STATUSLINE_PROVIDER.to_string(),
+            label: String::new(),
+            description: String::new(),
+            enabled: false,
+            orderable: false,
+            section_break_after: facts.cloud,
+            placeholder: String::new(),
+            action: true,
+        }];
+        if !facts.cloud {
+            actions.push(SetupItem {
+                id: CREATE_CUSTOM_STATUSLINE.to_string(),
+                label: String::new(),
+                description: String::new(),
+                enabled: false,
+                orderable: false,
+                section_break_after: true,
+                placeholder: String::new(),
+                action: true,
+            });
+        }
+        actions.extend(s.items);
+        s.items = actions;
+    }
+    s
 }
 
 /// `open_terminal_title_setup`.

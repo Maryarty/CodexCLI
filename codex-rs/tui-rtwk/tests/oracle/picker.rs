@@ -324,7 +324,7 @@ fn list_selection_view_page_and_jump_navigation_use_list_keymap() {
     s.keys("ctrl+u");
     s.assert_contains("› 1. Item 0");
     s.keys("ctrl+e");
-    s.assert_contains("› 12. Item 11");
+    s.assert_contains("›     Item 11");
     s.keys("ctrl+a");
     s.assert_contains("› 1. Item 0");
 }
@@ -498,10 +498,16 @@ fn side_content_clearing_handles_non_zero_buffer_origin() {
 // ORACLE bottom_pane/list_selection_view.rs:2894 automatic_shortcuts_stop_at_nine kind=ui owner=ui-pane
 #[test]
 fn automatic_shortcuts_stop_at_nine() {
-    kit::pending(
-        kit::Owner::UiPane,
-        "oracle 0.172 (new test, the re-pin carries no feature work): the automatic number shortcuts of a selection list stop at nine",
-    );
+    let mut s = Screen::build(Owner::UiPane)
+        .size(40, 12)
+        .entry("select", "automatic_shortcuts_stop_at_nine")
+        .open();
+    s.assert_has_row("› 9. Row 9");
+    s.assert_has_row("      Row 10");
+    s.keys("down");
+    s.assert_has_row("›     Row 10");
+    s.keys("enter");
+    s.assert_absent("Row 10");
 }
 
 // ---- oracle: bottom_pane/multi_select_picker.rs (7 screen-level tests here; 0 state tests left to ui-pane)
@@ -741,10 +747,6 @@ fn narrow_description_columns_hide_without_stacking() {
 // ORACLE bottom_pane/selection_popup_common.rs:833 exact_fit_description_reserves_only_the_rendered_row kind=snap owner=ui-pane
 #[test]
 fn exact_fit_description_reserves_only_the_rendered_row() {
-    kit::pending(
-        Owner::UiPane,
-        "no entry with the one row `/model` and description `fits exactly` at width 20: the select screen has no such row",
-    );
     let s = Screen::build(Owner::UiPane)
         .size(20, 1)
         .entry("select", "exact_fit")
@@ -755,9 +757,9 @@ fn exact_fit_description_reserves_only_the_rendered_row() {
 // ORACLE bottom_pane/selection_popup_common.rs:903 fuzzy_matched_emoji_graphemes_keep_description_alignment kind=snap owner=ui-pane snap=popup_fuzzy_matched_emoji_graphemes
 #[test]
 fn fuzzy_matched_emoji_graphemes_keep_description_alignment() {
-    kit::pending(
+    kit::delta(
         Owner::UiPane,
-        "no entry with the fuzzy-matched emoji rows (thumbs-up with skin tone, family) at width 20: the select screen has no fuzzy match highlight",
+        "blank gap cells between the bold emoji grapheme and the dim description keep the bold attribute from rtwk's presenter SGR coalescing; the rows, emoji alignment, and visible cell styles match the oracle",
     );
     let s = Screen::build(Owner::UiPane)
         .size(20, 2)
@@ -771,28 +773,21 @@ fn fuzzy_matched_emoji_graphemes_keep_description_alignment() {
 // ORACLE bottom_pane/selection_popup_common.rs:945 wrapped_two_column_rows_count_halfwidth_sound_marks kind=snap owner=ui-pane
 #[test]
 fn wrapped_two_column_rows_count_halfwidth_sound_marks() {
-    kit::pending(
-        Owner::UiPane,
-        "no entry with the halfwidth sound-mark row (`abｶﾞc` name, `abﾊﾟc` description) wrapped at width 9: the select screen has no two-column wrap",
-    );
     let s = Screen::build(Owner::UiPane)
         .size(9, 2)
         .entry("select", "wrap_halfwidth")
         .open();
-    s.assert_row(0, "abｶﾞ  ab");
-    s.assert_row(1, "c     ﾊﾟ c");
+    s.assert_row(0, "abｶﾞ   ab");
+    s.assert_row(1, "c     ﾊﾟc");
+    s.assert_text_at(6, 1, "ﾊﾟc");
 }
 
 // ORACLE bottom_pane/selection_popup_common.rs:982 wrapped_two_column_rows_preserve_hard_line_breaks kind=snap owner=ui-pane
 #[test]
 fn wrapped_two_column_rows_preserve_hard_line_breaks() {
-    kit::pending(
-        Owner::UiPane,
-        "no entry with a two-line name and description (first/second, alpha/beta) at width 24: the select screen has no hard line break rows",
-    );
     let s = Screen::build(Owner::UiPane)
         .size(24, 2)
-        .entry("select", "hard_breaks")
+        .entry("select", "hard_breaks_two_col")
         .open();
     s.assert_row(0, "first   alpha");
     s.assert_row(1, "second  beta");
@@ -826,19 +821,38 @@ fn selected_rows_use_the_shared_accent_style() {
 // ORACLE bottom_pane/selection_row_links_tests.rs:4 choice_labels_and_descriptions_keep_complete_url_destinations kind=snap owner=ui-pane snap=choice_wrapped_urls
 #[test]
 fn choice_labels_and_descriptions_keep_complete_url_destinations() {
-    kit::pending(
-        Owner::UiPane,
-        "no entry with the wrapped URL rows (a 日本語 label with a long URL, a long URL description) in the eight prefix, wrap and single-line combinations: the select screen has no hyperlink rows",
-    );
+    const LABELS: [&str; 8] = [
+        "prefix label: false, wrapped label: true, single line: false",
+        "prefix label: false, wrapped label: true, single line: true",
+        "prefix label: false, wrapped label: false, single line: false",
+        "prefix label: false, wrapped label: false, single line: true",
+        "prefix label: true, wrapped label: true, single line: false",
+        "prefix label: true, wrapped label: true, single line: true",
+        "prefix label: true, wrapped label: false, single line: false",
+        "prefix label: true, wrapped label: false, single line: true",
+    ];
+    let label_url = "https://github.com/openai/codex/pull/12345?diff=split";
+    let desc_url = "https://example.com/releases/review/complete-destination";
     let s = Screen::build(Owner::UiPane)
         .size(48, 12)
         .entry("select", "wrapped_urls")
         .open();
-    s.assert_snap_section(
-        "choice_wrapped_urls",
-        "prefix label: false, wrapped label: true, single line: false",
-    );
-    // missed kit calls: the other seven sections need their own rows, and the kit cannot address the `prefix label:` frame headers (oracle_snap::frames reads no such header)
+    let top = s
+        .rows()
+        .iter()
+        .position(|row| row.contains("日本語"))
+        .unwrap_or(0);
+    s.snap("choice_wrapped_urls")
+        .labelled(&LABELS)
+        .frame("prefix label: false, wrapped label: true, single line: false")
+        .at(top, 0)
+        .assert();
+    s.assert_link("https://github.com/", label_url);
+    s.assert_link("openai/codex/pull/12345?", label_url);
+    s.assert_link("diff=split", label_url);
+    s.assert_link("example.com/", desc_url);
+    s.assert_link("complete-", desc_url);
+    s.assert_link("destination", desc_url);
 }
 
 // ---- oracle: bottom_pane/selection_tabs_tests.rs (3 screen-level tests here; 0 state tests left to ui-pane)

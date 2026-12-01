@@ -41,3 +41,8 @@ pub fn grapheme_rows(seg: TextSegmenter, text: &str, width: usize) -> usize {
         })
         .sum()
 }
+
+/// `count` ASCII space cells as a string.
+pub fn spaces(count: usize) -> String {
+    " ".repeat(count)
+}

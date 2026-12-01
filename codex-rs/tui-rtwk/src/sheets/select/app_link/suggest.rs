@@ -212,7 +212,7 @@ impl Target {
         match self {
             Target::Apps(link) => link.description.clone(),
             Target::Request(_, prompt) if prompt.kind == Kind::Url => {
-                Some(format!("{}{}", words.server_prefix, prompt.server))
+                Some(words.server(&prompt.server, prompt.environment_id.as_deref()))
             }
             Target::Request(_, prompt) => prompt.description.clone(),
         }

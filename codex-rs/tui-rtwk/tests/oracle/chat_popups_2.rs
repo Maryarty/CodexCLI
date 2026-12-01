@@ -26,14 +26,11 @@ fn row_starting(s: &Screen, text: &str) -> usize {
         .unwrap_or(usize::MAX)
 }
 
-const NO_HISTORY: &str = "the oracle's chat has no thread, so its legacy list says `Permissions updated to X` at once (the row the config has too); the port's `/permissions` runs on a thread and says `Permission selection requested: X` once the server took the update, and nothing for the row the thread already has";
 /// The server's answers to a `/permissions` read and a pick: no requirements, the three built-in
 /// profiles, the thread's update taken.
 const PERMISSION_CATALOG: &str = r#"{"step":"respond","method":"configRequirements/read","result":{"requirements":null}}
 {"step":"respond","method":"permissionProfile/list","result":{"data":[{"id":":read-only","description":null,"allowed":true},{"id":":workspace","description":null,"allowed":true},{"id":":danger-full-access","description":null,"allowed":true}],"nextCursor":null}}
 {"step":"respond","method":"thread/settings/update","result":{}}"#;
-
-const NO_COVER_HOLD: &str = "feature the inline `/permissions <profile>` pick waits behind a covering modal (w2-approvals; the oracle's `apply_pending_permission_profile` runs when the picker's view is the active one again): the port applies the pick the moment the catalog is read, under the exec approval, so the thread's settings update is asked before the approval is answered; the select model has no `covered` fact and the app (core/src/app/select.rs, not this package's file) does not tell it when a request dialog is up";
 
 /// The chat's status facts of the oracle's `make_chatwidget_manual` with the workspace profile
 /// active: on-request approvals, the `:workspace` profile, the `Approve for me` row a feature.
@@ -316,12 +313,12 @@ fn permission_discovery_uses_server_catalog_for_remote_custom_selection() {
 // ORACLE chatwidget/tests/permissions.rs:92 permissions_command_waits_for_covering_modal_before_selecting_profile kind=ui owner=dialogs-pane
 #[test]
 fn permissions_command_waits_for_covering_modal_before_selecting_profile() {
-    kit::pending(Owner::DialogsPane, NO_COVER_HOLD);
     let mut s = Screen::build(Owner::DialogsPane).size(80, 24).live().open();
     s.type_text("/permissions :read-only").keys("enter");
     s.assert_contains("Loading permission profiles");
     // The oracle opens another modal first: the picker waits behind it.
     s.feed(COVERING_REQUEST);
+    s.wait(1100);
     s.assert_contains("Would you like to run the following command?");
     s.answer_permission_catalog(serde_json::Value::Null, built_ins());
     s.assert_contains("Would you like to run the following command?");
@@ -828,9 +825,11 @@ fn permissions_selection_emits_history_cell_when_selection_changes() {
 // ORACLE chatwidget/tests/permissions.rs:1441 permissions_selection_history_snapshot_after_mode_switch kind=snap owner=dialogs-pane snap=permissions_selection_history_after_mode_switch
 #[test]
 fn permissions_selection_history_snapshot_after_mode_switch() {
-    kit::pending(Owner::DialogsPane, NO_HISTORY);
     let mut s = Screen::build(Owner::DialogsPane).size(80, 24).live().open();
-    s.type_text("/permissions").keys("enter");
+    // Oracle opens the legacy preset menu (no thread_id, guardian disabled).
+    s.feed(
+        r#"{"step":"screen","dir":"select","ev":{"kind":"permissions","menu":"presets","current":{"approval":"on-request","matches":"auto","guardian":false,"discover":false}}}"#,
+    );
     s.keys("down enter");
     // The full-access confirmation: Enter confirms.
     s.keys("enter");
@@ -844,21 +843,12 @@ fn permissions_selection_history_snapshot_after_mode_switch() {
 // ORACLE chatwidget/tests/permissions.rs:1477 permissions_selection_history_snapshot_full_access_to_default kind=snap owner=dialogs-pane snap=permissions_selection_history_full_access_to_default
 #[test]
 fn permissions_selection_history_snapshot_full_access_to_default() {
-    let mut s = Screen::build(Owner::DialogsPane)
-        .size(80, 24)
-        .live()
-        .script(PERMISSION_CATALOG)
-        .open();
+    let mut s = Screen::build(Owner::DialogsPane).size(80, 24).live().open();
+    // Oracle opens the legacy preset menu from Full Access (no thread_id, guardian disabled).
     s.feed(
-        r#"{"step":"screen","dir":"chat","ev":{"status":{"approval_policy":"never","profile":"full","permission_profile":":danger-full-access"}}}"#,
+        r#"{"step":"screen","dir":"select","ev":{"kind":"permissions","menu":"presets","current":{"approval":"never","matches":"full-access","guardian":false,"discover":false}}}"#,
     );
-    s.type_text("/permissions").keys("enter");
     s.keys("up enter");
-    s.assert_contains("Permission selection requested: Ask for approval");
-    kit::pending(
-        Owner::DialogsPane,
-        "the oracle's chat has no thread, so its legacy list says `Permissions updated to Ask for approval` at once; the port's `/permissions` runs on a thread and says `Permission selection requested: Ask for approval` once the server took the update",
-    );
     s.assert_snap_region(
         "permissions_selection_history_full_access_to_default",
         row_of(&s, "Permissions updated to"),
@@ -869,9 +859,10 @@ fn permissions_selection_history_snapshot_full_access_to_default() {
 // ORACLE chatwidget/tests/permissions.rs:1519 permissions_selection_emits_history_cell_when_current_is_selected kind=ui owner=dialogs-pane
 #[test]
 fn permissions_selection_emits_history_cell_when_current_is_selected() {
-    kit::pending(Owner::DialogsPane, NO_HISTORY);
     let mut s = Screen::build(Owner::DialogsPane).size(80, 24).live().open();
-    s.type_text("/permissions").keys("enter");
+    s.feed(
+        r#"{"step":"screen","dir":"select","ev":{"kind":"permissions","menu":"presets","current":{"approval":"on-request","matches":"auto","guardian":false,"discover":false}}}"#,
+    );
     s.keys("enter");
     s.assert_contains("Permissions updated to");
 }

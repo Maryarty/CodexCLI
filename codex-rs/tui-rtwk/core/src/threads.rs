@@ -2730,9 +2730,15 @@ pub(crate) fn apply_with_receipt(
     fx: &mut ThreadFx<'_>,
     receipt: SubmitReceipt,
 ) {
+    let preserves_draft = matches!(
+        &ev,
+        ThreadEv::ScreenIntent(ScreenThreadIntent::Chat(
+            screens::chat::ThreadIntent::Queue(queued)
+        )) if queued.preserves_draft()
+    );
     let before = model.last_submit;
     apply_ev(model, ev, fx);
-    if receipt == SubmitReceipt::Composer && before != model.last_submit {
+    if receipt == SubmitReceipt::Composer && !preserves_draft && before != model.last_submit {
         model.composer_submit = model.last_submit;
     }
     if !model.slots.voice.captions_open() {

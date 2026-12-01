@@ -584,6 +584,15 @@ impl Open {
         })
     }
 
+    /// Enables the workspace setting (`tui.workspace_enabled`), keeping footer hints visible when
+    /// overlays such as the presets HUD open.
+    pub fn workspace_enabled(self) -> Open {
+        self.tui(TuiSettings {
+            workspace_enabled: true,
+            ..TuiSettings::default()
+        })
+    }
+
     /// A variable of the app's environment.
     pub fn env(mut self, name: &'static str, value: &'static str) -> Open {
         self.env.vars.push((name, value));

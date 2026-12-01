@@ -1212,7 +1212,7 @@ fn page_and_jump_keys_follow_the_keymap() {
         ("pagedown", "› 1. Item 0"),
         ("ctrl+d", "› 9. Item 8"),
         ("ctrl+u", "› 1. Item 0"),
-        ("ctrl+e", "› 12. Item 11"),
+        ("ctrl+e", "›     Item 11"),
         ("ctrl+a", "› 1. Item 0"),
     ] {
         h.press(key);

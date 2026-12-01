@@ -62,6 +62,13 @@ pub const EN: Strings = Strings {
     hint_join: " · ",
 };
 
+impl Strings {
+    /// The disclosure line shown when a picker header is elided (`[… N lines]`).
+    pub fn elided_lines(&self, count: u16) -> String {
+        format!("[… {count} lines]")
+    }
+}
+
 static TABLES: Tables<Strings> = Tables::english(&EN);
 
 /// The table of the locale below `cx`.

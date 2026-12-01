@@ -56,6 +56,9 @@ impl SetupDraft {
     pub fn toggle(&mut self, offered: &Setup, id: &str) -> Option<Edit> {
         let mut setup = self.view(offered);
         let item = setup.items.iter_mut().find(|item| item.id == id)?;
+        if item.action {
+            return None;
+        }
         item.enabled = !item.enabled;
         let enabled = item.enabled;
         self.keep(&setup);
@@ -97,7 +100,7 @@ impl SetupDraft {
             .view(offered)
             .items
             .into_iter()
-            .filter(|item| item.enabled)
+            .filter(|item| !item.action && item.enabled)
         {
             if item.id == USE_THEME_COLORS {
                 use_theme_colors = true;
@@ -232,14 +235,9 @@ impl FeaturesDraft {
         }
     }
 
-    /// Esc saves what changed and closes (`on_ctrl_c`); after a write that did not confirm it
-    /// only closes, so that it always can.
-    pub fn close(&self, offered: &Experimental) -> Option<Edit> {
-        if !offered.unconfirmed.is_empty() || offered.saving {
-            return None;
-        }
-        let updates = offered.updates(&self.flipped);
-        (!updates.is_empty()).then_some(Edit::FeaturesSave(updates))
+    /// Esc / cancel closes and discards unsaved toggles (`on_ctrl_c`).
+    pub fn close(&self, _offered: &Experimental) -> Option<Edit> {
+        None
     }
 }
 

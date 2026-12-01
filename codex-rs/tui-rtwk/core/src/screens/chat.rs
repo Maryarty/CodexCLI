@@ -158,6 +158,10 @@ pub struct StatusFacts {
     pub permissions: super::select::permissions::Facts,
     /// `multi_agent_v2.max_concurrent_threads_per_session`: an Ultra pick warns from 8 on.
     pub agent_threads: Option<usize>,
+    /// `Feature::TuiExtensionsStatusLine`: status-line setup shows provider actions.
+    pub statusline_extensions: bool,
+    /// `ThreadParamsMode::Cloud`: cloud threads hide the "Create a custom status line" action.
+    pub cloud: bool,
 }
 
 impl Default for StatusFacts {
@@ -197,6 +201,8 @@ impl Default for StatusFacts {
             notification_policy: NotificationPolicy::default(),
             permissions: Default::default(),
             agent_threads: None,
+            statusline_extensions: false,
+            cloud: false,
         }
     }
 }

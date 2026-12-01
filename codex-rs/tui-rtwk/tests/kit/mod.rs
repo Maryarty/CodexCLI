@@ -12,6 +12,9 @@
 #![allow(dead_code)]
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::disallowed_methods)]
 
+#[allow(unused_imports)]
+pub use codex_tui_core::features::settings::statusline_resource;
+
 #[allow(clippy::duplicate_mod)] // one helper, a module in each binary
 #[path = "../oracle_snap/mod.rs"]
 mod oracle_snap;

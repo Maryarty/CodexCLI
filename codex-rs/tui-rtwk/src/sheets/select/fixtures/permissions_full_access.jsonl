@@ -1,0 +1,4 @@
+# The full-access confirmation on a standard (non-cyber) model.
+# Oracle data: chatwidget/tests/permission_picker_tests.rs `clipped_full_access_confirmation_discloses_hidden_warning_text`
+{"step":"seed","seed":"session","thread":"thread-1"}
+{"step":"screen","dir":"select","ev":{"kind":"permissions","menu":"full_access","current":{"guardian":false,"cyber":false,"auto_available":false,"discover":false}}}

@@ -560,6 +560,32 @@ pub(super) struct ActivityState {
     blink: Option<AnimationController>,
 }
 
+/// Whether `text` contains a strong RTL character or an Arabic-Indic numeral, matching
+/// oracle `text_formatting::contains_rtl_or_arabic_number` (`BidiClass::R | AL | AN`).
+/// Per-character shimmer updates break terminal bidi shaping, so bidi-sensitive headers stay
+/// static in one span and schedule only the 1s clock tick when no progress bullet animates.
+fn contains_rtl_or_arabic_number(text: &str) -> bool {
+    text.chars().any(|ch| {
+        matches!(
+            ch as u32,
+            0x0590..=0x05FF
+                | 0x0600..=0x06FF
+                | 0x0700..=0x074F
+                | 0x0750..=0x077F
+                | 0x0780..=0x07BF
+                | 0x07C0..=0x085F
+                | 0x08A0..=0x08FF
+                | 0x200F
+                | 0xFB1D..=0xFB4F
+                | 0xFB50..=0xFDFF
+                | 0xFE70..=0xFEFF
+                | 0x10800..=0x10FFF
+                | 0x1E800..=0x1E95F
+                | 0x1EE00..=0x1EEFF
+        )
+    })
+}
+
 impl ActivityState {
     /// A clock that runs round `period` over and over.
     fn spin(period: Duration, cx: &mut Cx<'_, Self>) -> AnimationController {
@@ -573,7 +599,8 @@ impl ActivityState {
     fn configure_clocks(&mut self, w: &Activity, cx: &mut Cx<'_, Self>) {
         let colours = theme::terminal_colors(cx).is_some();
         let spinner = w.spinner == ActivityEffect::Animated;
-        if !(w.shimmer == ActivityEffect::Animated && colours) {
+        let static_bidi = contains_rtl_or_arabic_number(&w.header);
+        if !(w.shimmer == ActivityEffect::Animated && colours && !static_bidi) {
             self.shimmer.take().inspect(AnimationController::dispose);
         } else if self.shimmer.is_none() {
             self.shimmer = Some(Self::spin(Duration::from_secs(4), cx));
@@ -592,13 +619,13 @@ impl ActivityState {
 
     /// The header: plain; the sweep of `summary_shimmer` while the shimmer is
     /// on (each letter a blend of the terminal's colours, the band brightest),
-    /// dim and still where the colours are unknown.
+    /// dim and still where the colours are unknown or the header is bidi-sensitive.
     fn header(&self, w: &Activity, cx: &mut Cx<'_, Self>) -> AnyWidget {
         if w.shimmer == ActivityEffect::Off {
             return Text::line(w.header.clone()).into();
         }
         let colours = theme::terminal_colors(cx);
-        if w.shimmer == ActivityEffect::Still {
+        if w.shimmer == ActivityEffect::Still || contains_rtl_or_arabic_number(&w.header) {
             let base = colours.map_or_else(status::dim, |(fg, bg)| theme::blended(fg, bg, 0.5));
             return Text::line(w.header.clone()).style(base).into();
         }
@@ -708,7 +735,11 @@ impl State for ActivityState {
     }
 
     fn did_update_widget(&mut self, old: &Activity, w: &Activity, cx: &mut Cx<'_, Self>) {
-        if old.shimmer != w.shimmer || old.spinner != w.spinner {
+        if old.shimmer != w.shimmer
+            || old.spinner != w.spinner
+            || contains_rtl_or_arabic_number(&old.header)
+                != contains_rtl_or_arabic_number(&w.header)
+        {
             self.configure_clocks(w, cx);
         }
     }

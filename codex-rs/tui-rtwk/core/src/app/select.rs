@@ -1588,6 +1588,20 @@ fn ask_page(app: &mut CodexApp, ctx: select::Ctx, cursor: Option<String>, fx: &m
     ask(app, command, ctx, fx);
 }
 
+pub(super) fn sync_covered(app: &mut CodexApp, fx: &mut AppFx) {
+    let covered = !app.requests.entries.is_empty();
+    if app.screens.select.profiles.covered == covered {
+        return;
+    }
+    select::apply(
+        &mut Rc::make_mut(&mut app.screens).select,
+        select::Ev::Covered(covered),
+        fx,
+    );
+    picks(app, fx);
+    drain(app, fx);
+}
+
 fn discovered(
     app: &mut CodexApp,
     request: u64,

@@ -35,7 +35,8 @@ use rtwk::{AnyWidget, Cx, LayoutBuilder, Rebuild, State, StatefulWidget, impl_wi
 use crate::widgets::picker::list::normalize_paste;
 use codex_tui_core::features::FeatureStates;
 use codex_tui_core::features::settings::{
-    Offer, Setup, SetupItem, SetupKind, USE_THEME_COLORS, Which,
+    CHOOSE_STATUSLINE_PROVIDER, CREATE_CUSTOM_STATUSLINE, Offer, Setup, SetupItem, SetupKind,
+    USE_THEME_COLORS, Which,
 };
 use codex_tui_core::keymap::Keymap;
 
@@ -79,11 +80,15 @@ fn key_of(setup: &Setup, row: Entry) -> String {
     }
 }
 
-/// The name a row shows: the colour preference has a name of its own, a
-/// skill its display name.
+/// The name a row shows: the colour preference and status-line provider actions have names of
+/// their own, a skill its display name.
 fn name_of<'a>(s: &'a Strings, item: &'a SetupItem) -> &'a str {
     if item.id == USE_THEME_COLORS {
         s.use_theme_colors
+    } else if item.id == CHOOSE_STATUSLINE_PROVIDER {
+        s.status_choose_provider
+    } else if item.id == CREATE_CUSTOM_STATUSLINE {
+        s.status_create_custom
     } else {
         item.name()
     }
@@ -384,7 +389,15 @@ impl State for SetupState {
                 let widths: Rc<Vec<usize>> = Rc::new(
                     rows.iter()
                         .map(|row| match row {
-                            Entry::Item(index) => seg.width(name_of(s, &setup.items[*index])),
+                            Entry::Item(index) => {
+                                let item = &setup.items[*index];
+                                let w = seg.width(name_of(s, item));
+                                if item.action {
+                                    w.saturating_sub(4)
+                                } else {
+                                    w
+                                }
+                            }
                             // the rule counts as a name of its own width, less the check
                             // the names carry (`compute_desc_col`)
                             Entry::Break => seg.width(s.section_break).saturating_sub(4),
@@ -533,12 +546,34 @@ impl State for SetupState {
         ) {
             column = column.child(preview);
         }
-        let hint = if setup.kind == SetupKind::Skills {
-            super::keys::keyed(hint, &self.keys.get())
+        let keys = self.keys.get();
+        let default_hint = if setup.kind == SetupKind::Skills {
+            super::keys::keyed(hint, &keys)
         } else {
             hint.to_owned()
         };
-        column = column.child(Text::line(format!("{}{hint}", s.indent)).style(tokens.dim()));
+        let action_hint = super::keys::keyed(s.popup_hint, &keys);
+        let hint_widget = {
+            let cursor = self.cursor.clone();
+            let dim = tokens.dim();
+            ListenableBuilder::new(cursor.listenable(), move |_, _| {
+                let on_action = cursor.cursor().is_some_and(|id| {
+                    setup
+                        .items
+                        .iter()
+                        .any(|item| item.id == id && item.action)
+                });
+                let text = if on_action {
+                    &action_hint
+                } else {
+                    &default_hint
+                };
+                Text::line(format!("{}{text}", s.indent))
+                    .style(dim.clone())
+                    .into()
+            })
+        };
+        column = column.child(hint_widget);
         Dialog::bare(BoxWidget::new().style(Style::new()).child(column)).into()
     }
 }
@@ -555,6 +590,14 @@ fn item_row(
 ) -> AnyWidget {
     let item = &setup.items[index];
     let on = cursor.cursor().as_ref() == Some(&item.id);
+    if item.action {
+        let lead = if on { s.cursor_marker } else { s.indent };
+        let style = if on { tokens.selected() } else { Style::new() };
+        return Text::line(format!("{lead}{}", name_of(s, item)))
+            .style(style)
+            .overflow(TextOverflow::Ellipsis)
+            .into();
+    }
     let lead = format!(
         "{}{}",
         if on { s.cursor_marker } else { s.indent },

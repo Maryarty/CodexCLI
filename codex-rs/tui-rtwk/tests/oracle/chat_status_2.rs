@@ -1809,8 +1809,17 @@ fn inline_status_surface_commands_are_session_only_and_atomic() {
 // ORACLE chatwidget/tests/status_surface_command_tests.rs:29 built_in_statusline_accepts_a_second_enter kind=ui owner=ui-pane
 #[test]
 fn built_in_statusline_accepts_a_second_enter() {
-    kit::pending(
-        kit::Owner::UiPane,
-        "oracle 0.172 (new test, the re-pin carries no feature work): the built-in status line accepts a second Enter",
-    );
+    let mut s = Screen::build(Owner::UiPane).size(100, 24).live().open();
+    s.type_text("/statusline");
+    s.keys("enter");
+    s.assert_contains("Configure Status Line");
+    s.keys("enter");
+    s.assert_absent("Configure Status Line");
+    s.assert_config_write(&[
+        (
+            "tui.status_line",
+            serde_json::json!(["model-with-reasoning", "current-dir", "thread-name"]),
+        ),
+        ("tui.status_line_use_colors", serde_json::json!(true)),
+    ]);
 }

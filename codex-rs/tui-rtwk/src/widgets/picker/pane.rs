@@ -11,7 +11,7 @@
 use std::rc::Rc;
 
 use rtwk::layout::{Column, CrossAxisAlignment, EdgeInsets, MainAxisSize, Padding, SizedBox};
-use rtwk::style::{Span, Style};
+use rtwk::style::{Attrs, Span, Style};
 use rtwk::text::{Text, TextWrap, segmenter_of};
 use rtwk::{AnyWidget, LayoutBuilder};
 
@@ -20,6 +20,7 @@ use super::list::Side;
 
 use super::rows::Rows;
 use super::side;
+use super::strings;
 use crate::widgets::measure;
 
 /// Cells the popup keeps free on either side of its text.
@@ -67,14 +68,21 @@ impl Pane {
         let pane = Rc::new(self);
         LayoutBuilder::new(move |cx, constraints| {
             let seg = segmenter_of(cx);
+            let words = strings::of(cx);
             let width = usize::try_from(constraints.max_width).unwrap_or(0);
             let height = u16::try_from(constraints.max_height.max(0)).unwrap_or(u16::MAX);
-            pane.lay_out(seg, width, height)
+            pane.lay_out(seg, words, width, height)
         })
         .into()
     }
 
-    fn lay_out(&self, seg: measure::Measure, width: usize, height: u16) -> AnyWidget {
+    fn lay_out(
+        &self,
+        seg: measure::Measure,
+        words: &strings::Strings,
+        width: usize,
+        height: u16,
+    ) -> AnyWidget {
         let lines = |text: &str, room: usize| {
             u16::try_from(measure::rows(seg, text, room.max(1)).len().max(1)).unwrap_or(u16::MAX)
         };
@@ -146,7 +154,14 @@ impl Pane {
             .main_axis_size(MainAxisSize::Min)
             .cross_axis_alignment(CrossAxisAlignment::Stretch);
         // The header yields rows from its end: the paragraphs under the title first.
-        let mut left = at.header;
+        // When clipped without a search box, the last header row discloses the hidden lines
+        // (`[… N lines]`, oracle `list_selection_view.rs`).
+        let clipped = self.search.is_none() && at.header < sizes.header && at.header > 0;
+        let mut left = if clipped {
+            at.header.saturating_sub(1)
+        } else {
+            at.header
+        };
         let pieces = self
             .title
             .iter()
@@ -167,6 +182,13 @@ impl Pane {
                         .into(),
                 ));
             }
+        }
+        if clipped {
+            body = body.child(inset(
+                Text::line(words.elided_lines(sizes.header))
+                    .style(Style::new().attrs(Attrs::DIM))
+                    .into(),
+            ));
         }
         if left > 0 {
             // A tab with a shorter header keeps the room of the tallest.
