@@ -8,7 +8,7 @@
 use std::rc::Rc;
 
 use rtwk::animation::SpinnerFrames;
-use rtwk::binding::TerminalTitle;
+use rtwk::binding::{AppBinding, ScreenMode, TerminalTitle};
 use rtwk::foundation::{Listenable, ListenableBuilder};
 use rtwk::layout::{
     BoxWidget, Column, CrossAxisAlignment, EdgeInsets, Flexible, MainAxisSize, Row, SizedBox,
@@ -47,7 +47,7 @@ use crate::pages::session::thread_ui::{Overlay, OverlayController, ThreadUi, mer
 use crate::pages::session::transcript::TranscriptModes;
 use crate::pages::session::{transcript, window_title};
 use crate::sheets::approvals::PendingThreadsBanner;
-use crate::sheets::dialogs::{Panel, shortcut_panel};
+use crate::sheets::dialogs::{Panel, ShortcutView, shortcut_panel};
 use crate::sheets::pets::ambient;
 use crate::sheets::select::hud;
 use crate::widgets::status_line::{SEPARATOR, status_spans, thread_color};
@@ -177,7 +177,7 @@ impl StatelessWidget for Body {
             let top = column()
                 .child(BottomOverlay {
                     ui: ui.clone(),
-                    show: Overlay::Presets,
+                    show: OverlaySlot::Presets,
                 })
                 .child(StatusRow)
                 .child(QuestionNotice { ui: ui.clone() })
@@ -185,7 +185,7 @@ impl StatelessWidget for Body {
                 .child(EditWatch)
                 .child(BottomOverlay {
                     ui: ui.clone(),
-                    show: Overlay::Shortcuts,
+                    show: OverlaySlot::Shortcuts,
                 })
                 .child(BackendControl { ui: ui.clone() })
                 .child(PendingThreadsBanner);
@@ -224,24 +224,32 @@ impl StatelessWidget for Body {
 
 // ------------------------------------------------------------------------------- the leaves --
 
-leaf!(BottomOverlay, show: Overlay);
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum OverlaySlot {
+    Presets,
+    Shortcuts,
+}
+
+leaf!(BottomOverlay, show: OverlaySlot);
 
 /// The `/presets` menu over the pane, or the shortcut panel over the composer.
 impl StatelessWidget for BottomOverlay {
     fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
         let (ui, show) = (self.ui.clone(), self.show);
         // the panel over the composer gives way to a history search
-        let draft = (show == Overlay::Shortcuts).then(|| ui.draft_flags());
+        let draft = (show == OverlaySlot::Shortcuts).then(|| ui.draft_flags());
         let listen = Rc::new(<dyn Listenable>::merge([
             Some(OverlayController::listen(cx)),
             draft,
         ]));
         ListenableBuilder::new(listen, move |cx, _| {
-            let shown = OverlayController::of(cx).value() == show;
-            match show {
-                Overlay::Presets if shown => hud::view(cx),
-                Overlay::Shortcuts if shown && !ui.composer.history.searching() => {
-                    shortcuts(cx, &ui)
+            let current = OverlayController::of(cx).value();
+            match (show, current) {
+                (OverlaySlot::Presets, Overlay::Presets) => hud::view(cx),
+                (OverlaySlot::Shortcuts, Overlay::Shortcuts(view))
+                    if !ui.composer.history.searching() =>
+                {
+                    shortcuts(cx, &ui, view)
                 }
                 _ => SizedBox::shrink().into(),
             }
@@ -250,11 +258,13 @@ impl StatelessWidget for BottomOverlay {
     }
 }
 
-fn shortcuts<S: 'static>(cx: &mut Cx<'_, S>, ui: &ThreadUi) -> AnyWidget {
+fn shortcuts<S: 'static>(cx: &mut Cx<'_, S>, ui: &ThreadUi, view: ShortcutView) -> AnyWidget {
     let running = select::<ThreadModel, bool, _>(cx, ThreadModel::task_running);
     let starting = select::<SessionSlice, bool, _>(cx, |s| s.status == Session::Starting);
     let thread = read::<ThreadModel, _>(cx);
     let keymap = crate::keymap::keymap(cx);
+    let inline =
+        AppBinding::maybe_of(cx).is_some_and(|binding| binding.mode() == ScreenMode::Inline);
     // `set_esc_backtrack_hint`: the primed backtrack with a prompt to edit
     let targets = codex_tui_core::screens::backtrack::Targets::of(
         thread.transcript(),
@@ -270,6 +280,10 @@ fn shortcuts<S: 'static>(cx: &mut Cx<'_, S>, ui: &ThreadUi) -> AnyWidget {
         enhanced: false,
         modes: false,
         voice: false,
+        is_wsl: crate::services::clipboard::is_wsl_session(),
+        view,
+        leave_room: !inline,
+        overrides: &[],
     };
     let panel = panel.with_flags(cx);
     shortcut_panel(cx, panel).0

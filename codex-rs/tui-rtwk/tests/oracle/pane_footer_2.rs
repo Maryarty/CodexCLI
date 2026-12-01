@@ -268,10 +268,6 @@ fn voice_footer_rendering_preserves_text_and_styles() {
 // ORACLE bottom_pane/footer.rs:1271 footer_snapshots kind=snap owner=ui-pane snap=footer_active_agent_label snap=footer_composer_has_draft_queue_hint_enabled snap=footer_context_tokens_used snap=footer_ctrl_c_quit_idle snap=footer_esc_hint_idle snap=footer_esc_hint_primed snap=footer_mode_indicator_narrow_overlap_hides snap=footer_mode_indicator_running_hides_hint snap=footer_mode_indicator_wide snap=footer_shortcuts_collaboration_modes_enabled snap=footer_shortcuts_context_running snap=footer_shortcuts_default snap=footer_shortcuts_running snap=footer_shortcuts_shift_and_esc snap=footer_status_line_disabled_context_right snap=footer_status_line_enabled_mode_and_ide_context_right snap=footer_status_line_enabled_mode_right snap=footer_status_line_enabled_no_mode_right snap=footer_status_line_overrides_draft_idle snap=footer_status_line_overrides_shortcuts snap=footer_status_line_truncated_with_gap snap=footer_status_line_with_active_agent_label snap=footer_status_line_yields_to_queue_hint
 #[test]
 fn footer_snapshots() {
-    kit::pending(
-        kit::Owner::UiPane,
-        "oracle 0.172 changed the test body and the snapshots footer_shortcuts_collaboration_modes_enabled, footer_shortcuts_running, footer_shortcuts_shift_and_esc; the port fails: footer_shortcuts_shift_and_esc: ours (right) differs from the oracle (left)",
-    );
     // Each oracle snapshot is one `FooterProps` of the oracle's standalone footer; here one entry
     // draws the real `Footer` (or the overlay's panel) over the model its fixture script makes.
     let at = |name: &'static str, width: u16, height: u16| {

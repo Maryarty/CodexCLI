@@ -273,6 +273,9 @@ impl State for AloneState {
                     self.mode.set_value(Mode::Passive);
                     return Rebuild::No;
                 }
+                if c.text.text().is_empty() && c.draft.set_shell(false) {
+                    return Rebuild::No;
+                }
                 let running = read::<ThreadModel, _>(cx).is_running();
                 let empty_idle = c.text.text().is_empty() && !c.burst.in_burst();
                 if empty_idle && !c.draft.shell() && !running && self.mode.value() != Mode::Esc {

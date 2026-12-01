@@ -318,12 +318,19 @@ pub(super) fn vim_toggled<S: 'static>(cx: &mut Cx<'_, S>, on: bool) {
 
 /// `?`: the shortcut overlay above the composer.
 pub(super) fn toggle_shortcuts(overlay: &OverlayController) {
-    let next = if overlay.value() == Overlay::Shortcuts {
+    let next = if overlay.value().is_shortcuts() {
         Overlay::None
     } else {
-        Overlay::Shortcuts
+        Overlay::Shortcuts(crate::sheets::dialogs::ShortcutView::List)
     };
     overlay.set_value(next);
+}
+
+/// Tab / free F-key: switches the open shortcut overlay between List and Keyboard.
+pub(super) fn toggle_shortcut_view(overlay: &OverlayController) {
+    if let Some(view) = overlay.value().shortcut_view() {
+        overlay.set_value(Overlay::Shortcuts(view.other()));
+    }
 }
 
 pub(super) fn reasoning<S: 'static>(cx: &mut Cx<'_, S>, direction: Direction) {
@@ -344,7 +351,7 @@ pub(super) fn banner<S: 'static>(controller: &BannerController, cx: &mut Cx<'_, 
 
 /// `change_host`: the empty conversation moves to the next backend (not under the overlay).
 pub(super) fn change_host<S: 'static>(overlay: &OverlayController, cx: &mut Cx<'_, S>) {
-    if overlay.value() != Overlay::Shortcuts {
+    if !overlay.value().is_shortcuts() {
         let hs = hs(cx);
         cx.emit(&hs.cycle, ());
     }

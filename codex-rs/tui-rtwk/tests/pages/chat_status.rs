@@ -114,10 +114,10 @@ fn ctrl_o_in_the_warnings_copies_the_page_and_says_so() {
     s.assert_contains("Copied 9 chars to host clipboard");
 }
 
-/// With a draft in the composer the footer carries no shortcut hints (the
-/// oracle's `ComposerHasDraft`), and a footer with no label is no row
-/// (`footer_hint_height` is 0 when no label fits): the composer sits one row
-/// lower.
+/// With a draft in the composer the footer hides the shortcut hints (the
+/// oracle's `ComposerHasDraft`), while keeping the hint row reserved under a
+/// status line so the caret stays anchored (`composer_layout.rs`,
+/// `status_line_keeps_the_caret_anchored_while_typing`).
 #[test]
 fn a_draft_takes_the_shortcut_hints_and_their_row_away() {
     // the status line is on: the context meter is in it, not in the hints
@@ -128,7 +128,7 @@ fn a_draft_takes_the_shortcut_hints_and_their_row_away() {
     s.type_text("hi");
     s.assert_absent("? for shortcuts");
     s.assert_absent("for agents");
-    assert_eq!(prompt(&s), Some(before + 1), "{}", s.text());
+    assert_eq!(prompt(&s), Some(before), "{}", s.text());
 }
 
 fn status_script(model: &str) -> &'static str {

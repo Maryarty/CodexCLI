@@ -469,7 +469,11 @@ fn composer_key(
         kcx.invoke(QueueDraftIntent);
         return Some(true);
     }
-    plain(TAB).then_some(true)
+    // Let Tab bubble when the shortcut guide or another global/chat/pager keymap action claims it.
+    if plain(TAB) {
+        return Some(!crate::keymap::guide::ShortcutGuideKeys::tab_claimed_outside_queue(km));
+    }
+    None
 }
 
 // -------------------------------------------------------------------------- draft keys --

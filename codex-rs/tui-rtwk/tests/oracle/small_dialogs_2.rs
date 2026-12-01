@@ -366,12 +366,15 @@ fn reset_confirmation_keeps_both_choices_at_wrap_boundary() {
 // ORACLE bottom_pane/shortcut_overlay_tests.rs:75 shortcut_overlay_uses_runtime_bindings_and_wsl_paste kind=snap owner=dialogs-pane snap=shortcut_overlay_customized_wsl
 #[test]
 fn shortcut_overlay_uses_runtime_bindings_and_wsl_paste() {
-    kit::pending(
-        Owner::DialogsPane,
-        "the overlay reads the keymap (`.keymap(..)` seeds the ctrl+x chords and the unbound rows), but its Paste image key is the fixed `⌃v`: the oracle's `is_wsl` makes it `⌃⌥v` and no fact of the sheet says WSL (services/clipboard/machine.rs probes the process); `esc_backtrack_hint` (`esc` for Edit last message) is no seed either; no entry dialogs/shortcut_overlay_custom_wsl",
-    );
     let s = Screen::build(Owner::DialogsPane)
         .size(80, 21)
+        .keymap(&[
+            ("global.open_external_editor", "ctrl-x ctrl-e"),
+            ("composer.toggle_shortcuts", "ctrl-x h"),
+            ("editor.insert_newline", "shift-enter"),
+            ("composer.history_search_previous", ""),
+            ("chat.decrease_reasoning_effort", ""),
+        ])
         .entry("dialogs", "shortcut_overlay_custom_wsl")
         .open();
     s.assert_snap("shortcut_overlay_customized_wsl");
@@ -380,10 +383,6 @@ fn shortcut_overlay_uses_runtime_bindings_and_wsl_paste() {
 // ORACLE bottom_pane/shortcut_overlay_tests.rs:233 shortcut_overlay_clipping_preserves_customization_in_small_areas kind=snap owner=dialogs-pane snap=shortcut_overlay_customize_only
 #[test]
 fn shortcut_overlay_clipping_preserves_customization_in_small_areas() {
-    kit::pending(
-        Owner::DialogsPane,
-        "the footer props of this test (task running, agents key Left, customized keys, 28x1) are not a seed: no entry dialogs/shortcut_overlay_footer_small",
-    );
     let s = Screen::build(Owner::DialogsPane)
         .size(28, 1)
         .entry("dialogs", "shortcut_overlay_footer_small")
@@ -394,37 +393,107 @@ fn shortcut_overlay_clipping_preserves_customization_in_small_areas() {
 // ORACLE bottom_pane/shortcut_overlay_tests.rs:100 shortcut_overlay_leaves_remapped_tab_and_function_keys_available kind=ui owner=dialogs-pane
 #[test]
 fn shortcut_overlay_leaves_remapped_tab_and_function_keys_available() {
-    kit::pending(
-        kit::Owner::DialogsPane,
-        "oracle 0.172 (new test, the re-pin carries no feature work): the shortcut overlay draws a base keyboard diagram (falls back to the list, adapts to a probed or unknown terminal palette, keeps the diagram for keys outside the US layout, leaves remapped tab and function keys)",
-    );
+    let mut s = Screen::build(Owner::DialogsPane)
+        .size(80, 21)
+        .keymap(&[
+            ("global.open_transcript", "tab"),
+            ("vim_search.forward", "f1"),
+            ("composer.queue", ""),
+        ])
+        .entry("dialogs", "shortcut_overlay_footer_small")
+        .open();
+    s.assert_contains("F5: Keyboard");
+    s.assert_absent("Tab: Keyboard");
+    s.assert_absent("F1: Keyboard");
+    s.keys("tab");
+    s.assert_contains("F5: Keyboard");
+    s.keys("f1");
+    s.assert_contains("F5: Keyboard");
+    s.keys("f5");
+    s.assert_contains("Base");
+    s.assert_contains("F5: List");
+    s.keys("f5");
+    s.assert_contains("F5: Keyboard");
+    s.assert_absent("Base");
 }
 
 // ORACLE bottom_pane/shortcut_overlay_tests.rs:125 shortcut_overlay_draws_base_keyboard_and_falls_back_to_the_list kind=snap owner=dialogs-pane snap=shortcut_keyboard_base snap=shortcut_keyboard_roomy
 #[test]
 fn shortcut_overlay_draws_base_keyboard_and_falls_back_to_the_list() {
-    kit::pending(
-        kit::Owner::DialogsPane,
-        "oracle 0.172 (new test, the re-pin carries no feature work): the shortcut overlay draws a base keyboard diagram (falls back to the list, adapts to a probed or unknown terminal palette, keeps the diagram for keys outside the US layout, leaves remapped tab and function keys)",
-    );
+    let mut s = Screen::build(Owner::DialogsPane)
+        .size(80, 22)
+        .entry("dialogs", "shortcut_overlay_footer_small")
+        .open();
+    s.assert_row_of("Paste image", &["⌃v"], &[]);
+    s.keys("tab");
+    s.resize(80, 17);
+    s.assert_snap("shortcut_keyboard_base");
+    s.resize(96, 17);
+    s.assert_snap("shortcut_keyboard_roomy");
+    for (width, height) in [(70u16, 22u16), (82, 12)] {
+        s.resize(width, height);
+        s.assert_contains("Paste image");
+        s.assert_contains("Change mode");
+    }
 }
 
 // ORACLE bottom_pane/shortcut_overlay_tests.rs:155 shortcut_keyboard_adapts_to_probed_and_unknown_terminal_colors kind=ui owner=dialogs-pane
 #[test]
 fn shortcut_keyboard_adapts_to_probed_and_unknown_terminal_colors() {
-    kit::pending(
-        kit::Owner::DialogsPane,
-        "oracle 0.172 (new test, the re-pin carries no feature work): the shortcut overlay draws a base keyboard diagram (falls back to the list, adapts to a probed or unknown terminal palette, keeps the diagram for keys outside the US layout, leaves remapped tab and function keys)",
-    );
+    for colors in [
+        Some((0xe6_e6_e6, 0x14_14_14)),
+        Some((0x14_14_14, 0xf5_f5_f5)),
+        None,
+    ] {
+        let mut builder = Screen::build(Owner::DialogsPane)
+            .size(80, 17)
+            .entry("dialogs", "shortcut_overlay_footer_small");
+        if let Some((fg, bg)) = colors {
+            builder = builder.terminal_colors(fg, bg);
+        }
+        let mut s = builder.open();
+        s.keys("tab");
+        let grid = s.grid();
+        let panel_bg = grid.style(4, 3).bg;
+        let q_row = s.row_of("Q  W");
+        let q_col = s.rows()[q_row]
+            .chars()
+            .position(|c| c == 'Q')
+            .expect("Q keycap");
+        let cap = grid.style(q_col, q_row);
+        let esc_row = s.row_of("Esc");
+        let esc_col = s.rows()[esc_row]
+            .find("Esc")
+            .map(|b| s.rows()[esc_row][..b].chars().count())
+            .expect("Esc keycap");
+        let bound = grid.style(esc_col, esc_row);
+        if colors.is_some() {
+            kit::assert_differs(&panel_bg, &cap.bg, "panel vs cap background");
+            kit::assert_differs(&cap.bg, &bound.bg, "cap vs bound background");
+            kit::assert_differs(&panel_bg, &bound.bg, "panel vs bound background");
+        } else {
+            kit::assert_same(panel_bg.as_str(), "Reset", "unknown terminal panel bg");
+            kit::assert_same(&cap.bg, &panel_bg, "unknown terminal cap matches panel bg");
+            kit::assert_differs(&cap, &bound, "unknown terminal bound differs from cap");
+        }
+    }
 }
 
 // ORACLE bottom_pane/shortcut_overlay_tests.rs:198 shortcut_keyboard_keeps_diagram_for_keys_outside_us_layout kind=snap owner=dialogs-pane snap=shortcut_keyboard_off_diagram_keys
 #[test]
 fn shortcut_keyboard_keeps_diagram_for_keys_outside_us_layout() {
-    kit::pending(
-        kit::Owner::DialogsPane,
-        "oracle 0.172 (new test, the re-pin carries no feature work): the shortcut overlay draws a base keyboard diagram (falls back to the list, adapts to a probed or unknown terminal palette, keeps the diagram for keys outside the US layout, leaves remapped tab and function keys)",
-    );
+    let mut s = Screen::build(Owner::DialogsPane)
+        .size(80, 17)
+        .entry("dialogs", "shortcut_overlay_off_diagram")
+        .open();
+    s.keys("tab");
+    s.assert_snap("shortcut_keyboard_off_diagram_keys");
+
+    // Switching back keeps off-diagram bindings discoverable with their actions.
+    s.resize(80, 22);
+    s.keys("tab");
+    s.assert_row_of("Agents", &["f13"], &[]);
+    s.assert_row_of("Open transcript", &["é"], &[]);
 }
 
 // ---- oracle: bottom_pane/skills_toggle_view.rs (5 screen-level tests here; 1 state tests left to dialogs-pane)
@@ -679,28 +748,26 @@ fn warning_pages_wrap_and_scroll_long_diagnostics() {
 // ORACLE bottom_pane/warnings_view_tests.rs:101 scroll_hint_tracks_wheel_and_keys_across_wrapped_rows kind=ui owner=dialogs-pane
 #[test]
 fn scroll_hint_tracks_wheel_and_keys_across_wrapped_rows() {
-    kit::pending(
-        Owner::DialogsPane,
-        "the warnings viewer has no scroll hint: its footer holds keep, dismiss, copy and pages only (the oracle adds ` · ↑/z scroll` for the directions with rows left, by the configured list.move_up / list.move_down), its body scrolls by the toolkit's own keys and not by the list keymap, and the wheel is not limited to the body rows (needs the viewer's own offset and max offset: a ScrollController read by the footer)",
-    );
+    // The oracle renders at desired_height(84) = 13 (10 content rows + 2 padding + 1 footer).
     let mut s = Screen::build(Owner::DialogsPane)
-        .size(84, 10)
+        .size(84, 13)
         .script(include_str!(
             "fixtures/small_dialogs_2/warnings_word_wrap.jsonl"
         ))
         .keymap(&[("list.move_down", "z")])
         .open();
+    s.keys("f2");
     // rows 1 and height-1 are outside the scroll area: the wheel does nothing there
     s.wheel_down(2, 1, 1);
-    s.wheel_down(2, 9, 1);
-    s.assert_row_ends_with(9, " · z scroll");
+    s.wheel_down(2, 12, 1);
+    s.assert_row_ends_with(12, " · z scroll");
     s.keys("z");
-    s.assert_row_ends_with(9, " · ↑/z scroll");
+    s.assert_row_ends_with(12, " · ↑/z scroll");
     s.wheel_down(2, 3, 1);
-    s.assert_row_ends_with(9, " · ↑ scroll");
+    s.assert_row_ends_with(12, " · ↑ scroll");
     s.wheel_up(2, 3, 1);
-    s.assert_row_ends_with(9, " · z scroll");
-    s.resize(120, 10);
+    s.assert_row_ends_with(12, " · z scroll");
+    s.resize(120, 13);
     s.assert_absent("scroll");
 }
 

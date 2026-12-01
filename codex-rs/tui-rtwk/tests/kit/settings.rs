@@ -156,9 +156,13 @@ impl Screen {
 
     pub fn ambient_kitty_transfers(&mut self, millis: u64) -> usize {
         const TRANSMIT_AND_PLACE: &str = "\x1b_Ga=T";
-        let before = self.h.t.written().matches(TRANSMIT_AND_PLACE).count();
+        const PLACE: &str = "\x1b_Ga=p";
+        let placements = |written: &str| {
+            written.matches(TRANSMIT_AND_PLACE).count() + written.matches(PLACE).count()
+        };
+        let before = placements(&self.h.t.written());
         self.h.t.pump_for(crate::common::ms(millis));
-        self.h.t.written().matches(TRANSMIT_AND_PLACE).count() - before
+        placements(&self.h.t.written()) - before
     }
 
     pub fn ambient_frame_counts(&mut self, millis: u64) -> (u64, u64, u64) {

@@ -18,9 +18,9 @@ use codex_tui_core::features::FeatureStates;
 use codex_tui_core::keymap::actions::{
     CHAT_DECREASE_REASONING_EFFORT, CHAT_EDIT_QUEUED_MESSAGE, CHAT_INCREASE_REASONING_EFFORT,
     CHAT_INTERRUPT_TURN, CHAT_NEXT_PERMISSION_MODE, CHAT_PREVIOUS_PERMISSION_MODE,
-    CHAT_TOGGLE_VOICE, GLOBAL_FIND_TRANSCRIPT, GLOBAL_FOCUS_ACTIVITY, GLOBAL_OPEN_TRANSCRIPT,
-    GLOBAL_OPEN_WARNINGS, GLOBAL_SELECT_TRANSCRIPT, GLOBAL_TOGGLE_RAW_OUTPUT,
-    GLOBAL_TOGGLE_SIDE_CONVERSATION, VOICE_TOGGLE_VOICE_MUTE,
+    CHAT_TOGGLE_VOICE, COMPOSER_QUEUE, GLOBAL_FIND_TRANSCRIPT, GLOBAL_FOCUS_ACTIVITY,
+    GLOBAL_OPEN_TRANSCRIPT, GLOBAL_OPEN_WARNINGS, GLOBAL_SELECT_TRANSCRIPT,
+    GLOBAL_TOGGLE_RAW_OUTPUT, GLOBAL_TOGGLE_SIDE_CONVERSATION, VOICE_TOGGLE_VOICE_MUTE,
 };
 use codex_tui_core::keymap::{ActionId, Keymap, fixed};
 use codex_tui_core::screens::select::reasoning::Direction;
@@ -36,6 +36,7 @@ use super::side_pane;
 use crate::app::view::Hs;
 use crate::features::{self, KeyCx};
 use crate::pages::session::thread_ui::ThreadUi;
+use crate::sheets::dialogs::ShortcutGuideKeys;
 
 /// The keys of an action's ids, each bound to `intent`.
 fn bound<T: Intent + PartialEq + Clone>(
@@ -76,7 +77,7 @@ pub fn fixed_keys(keymap: &Keymap, workspace: bool, reader: bool) -> Vec<(KeyPre
     keys.extend(bound(keymap, &top, ScrollIntent(Scroll::Top)));
     let latest = [fixed::TRANSCRIPT_LATEST, fixed::TRANSCRIPT_LATEST_ALT];
     keys.extend(bound(keymap, &latest, ScrollIntent(Scroll::Latest)));
-    keys.extend(bound(keymap, &[fixed::TAB], QueueDraftIntent));
+    keys.extend(bound(keymap, &[COMPOSER_QUEUE], QueueDraftIntent));
     keys
 }
 
@@ -130,12 +131,19 @@ pub fn chat_keys(keymap: &Keymap) -> Vec<(KeyPress, AnyIntent)> {
 }
 
 /// The keys that win over the page's while their action is enabled and pass on while it is not:
-/// the configured turn binding (but the physical Escape, which runs the ladder) and the live
-/// call's microphone mute.
+/// the shortcut guide's List/Keyboard toggle, the configured turn binding (but the physical
+/// Escape, which runs the ladder), and the live call's microphone mute.
 pub fn overriding_keys(keymap: &Keymap) -> Vec<(KeyPress, AnyIntent)> {
+    let mut keys = Vec::new();
+    if let Some(view_key) = ShortcutGuideKeys::from_keymap(keymap).view_press() {
+        keys.push((view_key, AnyIntent::new(ToggleShortcutViewIntent)));
+    }
     let escape = crate::keymap::presses(keymap, fixed::ESCAPE);
-    let mut keys = bound(keymap, &[CHAT_INTERRUPT_TURN], InterruptTurnIntent);
-    keys.retain(|(key, _)| !escape.contains(key));
+    keys.extend(
+        bound(keymap, &[CHAT_INTERRUPT_TURN], InterruptTurnIntent)
+            .into_iter()
+            .filter(|(key, _)| !escape.contains(key)),
+    );
     keys.extend(bound(keymap, &[VOICE_TOGGLE_VOICE_MUTE], VoiceMuteIntent));
     keys
 }

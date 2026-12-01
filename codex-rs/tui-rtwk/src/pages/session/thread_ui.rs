@@ -22,6 +22,7 @@ use super::transcript::copy::CopyWish;
 use super::transcript::inline::Presented;
 use super::transcript_ui::{FirstPrompt, QuestionsHold};
 use crate::l10n::Lang;
+use crate::sheets::dialogs::ShortcutView;
 use crate::widgets::composer_sparkle::SparkleController;
 
 /// The controllers of one thread.
@@ -52,8 +53,21 @@ pub struct ThreadUi {
 pub enum Overlay {
     #[default]
     None,
-    Shortcuts,
+    Shortcuts(ShortcutView),
     Presets,
+}
+
+impl Overlay {
+    pub const fn is_shortcuts(self) -> bool {
+        matches!(self, Overlay::Shortcuts(_))
+    }
+
+    pub const fn shortcut_view(self) -> Option<ShortcutView> {
+        match self {
+            Overlay::Shortcuts(view) => Some(view),
+            _ => None,
+        }
+    }
 }
 
 /// The overlay a thread's bottom pane shows, shared by the widgets that read it and the keys that

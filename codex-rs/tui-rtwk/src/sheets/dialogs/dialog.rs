@@ -8,17 +8,19 @@
 use rtwk::focus::KeyBindings;
 use rtwk::overlay::close_dialog;
 use rtwk::provider::read;
+use rtwk::scroll::ScrollController;
 use rtwk::{AnyWidget, Cx, Rebuild, State, StatefulWidget, impl_widget};
 
 use codex_tui_core::keymap::actions::{
-    GLOBAL_COPY, GLOBAL_OPEN_WARNINGS, LIST_CANCEL, LIST_MOVE_LEFT, LIST_MOVE_RIGHT,
+    GLOBAL_COPY, GLOBAL_OPEN_WARNINGS, LIST_CANCEL, LIST_JUMP_BOTTOM, LIST_JUMP_TOP,
+    LIST_MOVE_DOWN, LIST_MOVE_LEFT, LIST_MOVE_RIGHT, LIST_MOVE_UP, LIST_PAGE_DOWN, LIST_PAGE_UP,
 };
 use codex_tui_core::screens::ScreenIntent;
 use codex_tui_core::screens::ScreenStates;
 use codex_tui_core::screens::dialogs::Intent;
 
 use super::shortcuts::ShortcutView;
-use super::warnings::{Pages, Turn};
+use super::warnings::{Pages, ScrollMove, Turn};
 use super::{shortcuts, strings, warnings};
 use crate::app::copy::CopyJob;
 use crate::app::view::Hs;
@@ -49,6 +51,8 @@ pub struct SmallDialogState {
     shortcuts: ShortcutView,
     /// The warnings viewer's pages (frozen when it opened).
     warnings: Option<Pages>,
+    /// The warnings body's scroll position (shared with the footer's scroll hint).
+    scroll: ScrollController,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -56,6 +60,7 @@ pub enum Msg {
     Close,
     Toggle,
     Turn(Turn),
+    Scroll(ScrollMove),
 }
 
 impl StatefulWidget for SmallDialog {
@@ -65,6 +70,7 @@ impl StatefulWidget for SmallDialog {
         SmallDialogState {
             shortcuts: ShortcutView::List,
             warnings: None,
+            scroll: ScrollController::new(),
         }
     }
 }
@@ -118,8 +124,14 @@ impl State for SmallDialogState {
                 let Some(pages) = &mut self.warnings else {
                     return Rebuild::No;
                 };
+                let before = pages.current();
                 match pages.turn(turn) {
-                    warnings::Outcome::Stay => Rebuild::Yes,
+                    warnings::Outcome::Stay => {
+                        if pages.current() != before {
+                            self.scroll.jump_to(0);
+                        }
+                        Rebuild::Yes
+                    }
                     warnings::Outcome::Copy(text) => {
                         // the clipboard verb (oracle `AppEvent::CopyWarning`); the page's
                         // gap shows what came of it
@@ -132,6 +144,23 @@ impl State for SmallDialogState {
                     }
                 }
             }
+            Msg::Scroll(mv) => {
+                if let Ok(pos) = self.scroll.try_position() {
+                    let offset = pos.pixels();
+                    let max = pos.max_scroll_extent();
+                    let page = pos.viewport_dimension().max(1);
+                    let next = match mv {
+                        ScrollMove::Up => (offset - 1).max(0),
+                        ScrollMove::Down => (offset + 1).min(max),
+                        ScrollMove::PageUp => (offset - page).max(0),
+                        ScrollMove::PageDown => (offset + page).min(max),
+                        ScrollMove::Top => 0,
+                        ScrollMove::Bottom => max,
+                    };
+                    pos.jump_to(next);
+                }
+                Rebuild::No
+            }
         }
     }
 
@@ -143,29 +172,38 @@ impl State for SmallDialogState {
                 Some(pages) => {
                     let keys = keymap(cx);
                     let mut named = Vec::new();
+                    let keep_filtered = |id, msg: Msg| {
+                        bindings(&keys, id, &cx.send(msg))
+                            .into_iter()
+                            .filter(|(name, _)| name != "k" && !name.starts_with("k "))
+                    };
                     named.extend(bindings(&keys, GLOBAL_OPEN_WARNINGS, &cx.send(Msg::Close)));
                     named.extend(bindings(
                         &keys,
                         GLOBAL_COPY,
                         &cx.send(Msg::Turn(Turn::Copy)),
                     ));
-                    // The list keymap's pages and cancel; plain k is the viewer's own (keep).
-                    named.extend(bindings(
-                        &keys,
-                        LIST_MOVE_LEFT,
-                        &cx.send(Msg::Turn(Turn::Previous)),
+                    // The list keymap's pages, scroll and cancel; plain k is the viewer's own (keep).
+                    named.extend(keep_filtered(LIST_MOVE_LEFT, Msg::Turn(Turn::Previous)));
+                    named.extend(keep_filtered(LIST_MOVE_RIGHT, Msg::Turn(Turn::Next)));
+                    named.extend(keep_filtered(LIST_MOVE_UP, Msg::Scroll(ScrollMove::Up)));
+                    named.extend(keep_filtered(LIST_MOVE_DOWN, Msg::Scroll(ScrollMove::Down)));
+                    named.extend(keep_filtered(LIST_PAGE_UP, Msg::Scroll(ScrollMove::PageUp)));
+                    named.extend(keep_filtered(
+                        LIST_PAGE_DOWN,
+                        Msg::Scroll(ScrollMove::PageDown),
                     ));
-                    named.extend(bindings(
-                        &keys,
-                        LIST_MOVE_RIGHT,
-                        &cx.send(Msg::Turn(Turn::Next)),
+                    named.extend(keep_filtered(LIST_JUMP_TOP, Msg::Scroll(ScrollMove::Top)));
+                    named.extend(keep_filtered(
+                        LIST_JUMP_BOTTOM,
+                        Msg::Scroll(ScrollMove::Bottom),
                     ));
-                    named.extend(
-                        bindings(&keys, LIST_CANCEL, &cx.send(Msg::Close))
-                            .into_iter()
-                            .filter(|(name, _)| name != "k" && !name.starts_with("k ")),
-                    );
-                    KeyBindings::new(first_of_each(named), warnings::build(pages, s, cx)).into()
+                    named.extend(keep_filtered(LIST_CANCEL, Msg::Close));
+                    KeyBindings::new(
+                        first_of_each(named),
+                        warnings::build(pages, &self.scroll, s, cx),
+                    )
+                    .into()
                 }
                 None => AnyWidget::default(),
             },

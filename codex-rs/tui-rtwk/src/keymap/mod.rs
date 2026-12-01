@@ -12,6 +12,7 @@
 //! `KeyCombo` is what the framework matches a key press against, so the quirks
 //! of a terminal (`ctrl+j` arriving as Enter) are rtwk's, in one place.
 
+pub mod guide;
 pub mod press;
 pub mod strings;
 

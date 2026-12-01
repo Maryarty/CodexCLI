@@ -336,7 +336,7 @@ fn composer(
     wired: &Wired,
 ) -> AnyWidget {
     let id = read::<ThreadModel, _>(cx).id().clone();
-    let shortcuts = OverlayController::of(cx).value() == Overlay::Shortcuts;
+    let shortcuts = OverlayController::of(cx).value().is_shortcuts();
     let focused = presentation.focused();
     let searching = ui.composer.history.searching();
     let drawn = slice::drawn(cx, &id);
@@ -541,7 +541,7 @@ fn footer(cx: &mut Cx<'_>, ui: &Rc<ThreadUi>, presentation: Presentation) -> Any
                 })
             });
             let slot = FooterSlot::new(ui.clone())
-                .shortcuts(overlay == Overlay::Shortcuts)
+                .shortcuts(overlay.is_shortcuts())
                 .hint_override(hint_override);
             // Ctrl+R's search and Vim's `/` query take the row while they are typed
             ComposerFooter {

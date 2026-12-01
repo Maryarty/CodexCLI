@@ -41,6 +41,9 @@ impl SessionPageScope {
         let control = host_control(cx);
         let (browsing, closable) = (ui.clone(), ui.clone());
         let modes = self.ui.reader.clone();
+        let guide_overlay = self.overlay.clone();
+        let guide_ui = ui.clone();
+        let guide_modes = self.ui.reader.clone();
         let (closing, browse) = (rest.clone(), rest.clone());
         Actions::new(child)
             .action(on(cx, |s, _: InterruptIntent, cx| act::ctrl_c(&s.ui, cx)))
@@ -59,6 +62,17 @@ impl SessionPageScope {
             .action(on(cx, |s, _: ShortcutsIntent, _| {
                 act::toggle_shortcuts(&s.overlay)
             }))
+            .action(when(
+                on(cx, |s, _: ToggleShortcutViewIntent, _| {
+                    act::toggle_shortcut_view(&s.overlay)
+                }),
+                move || {
+                    guide_overlay.value().is_shortcuts()
+                        && !guide_ui.composer.history.searching()
+                        && guide_modes.mode.value()
+                            == crate::pages::session::transcript::Mode::Reading
+                },
+            ))
             .action(
                 on(cx, |_, _: InterruptTurnIntent, cx| act::interrupt_turn(cx))
                     .enabled(can_interrupt),

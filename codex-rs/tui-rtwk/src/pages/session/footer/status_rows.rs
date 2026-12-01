@@ -40,10 +40,14 @@ pub struct StatusRows {
 
 impl_widget!(stateless eq StatusRows);
 
-/// The most rows the host leaves the footer: one while the pane is short, or the line would
-/// have none; the footer asks for two only when its width calls for them.
+/// The rows the host leaves the footer: `max` is one while the pane is short, or the line would
+/// have none; `min` is one when the status line fits below the cap so typing does not shift the
+/// composer caret vertically (`composer_layout.rs`).
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) struct FooterRows(pub i32);
+pub(super) struct FooterRows {
+    pub min: i32,
+    pub max: i32,
+}
 
 /// How many rows the line and the hints share (`FooterLayout::new`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -134,10 +138,28 @@ impl StatelessWidget for StatusRows {
                     ));
                 }
                 if let Some(footer) = &footer {
+                    let status_width =
+                        usize::try_from(constraints.max_width.saturating_sub(INDENT).max(1))
+                            .unwrap_or(1);
+                    let wanted_status = if spans.is_empty() {
+                        0
+                    } else {
+                        let text: String = spans.iter().map(|span| span.text.as_str()).collect();
+                        i32::try_from(crate::widgets::measure::rows(seg, &text, status_width).len())
+                            .unwrap_or(i32::MAX)
+                    };
+                    let min = i32::from(
+                        !spans.is_empty()
+                            && wanted_status > 0
+                            && wanted_status < rows.quarter.max(2).min(rows.whole),
+                    );
                     layout = layout.child(
-                        Provider::value(FooterRows(rows.footer))
-                            .update_should_notify(|old, new| old != new)
-                            .child(footer.clone()),
+                        Provider::value(FooterRows {
+                            min,
+                            max: rows.footer,
+                        })
+                        .update_should_notify(|old, new| old != new)
+                        .child(footer.clone()),
                     );
                 }
                 layout.into()

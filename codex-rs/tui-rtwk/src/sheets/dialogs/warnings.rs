@@ -3,21 +3,25 @@
 //! decisions) and `warnings_view_render.rs` (layout, footer).
 
 use std::collections::BTreeSet;
+use std::rc::Rc;
 
 use rtwk::binding::InputListener;
 use rtwk::focus::Focus;
+use rtwk::foundation::ListenableBuilder;
 use rtwk::layout::{
     BoxConstraints, BoxWidget, Column, ConstrainedBox, CrossAxisAlignment, EdgeInsets, Flexible,
     MainAxisSize, SizedBox, UNBOUNDED,
 };
 use rtwk::overlay::Dialog;
-use rtwk::scroll::SingleChildScrollView;
+use rtwk::scroll::{ScrollController, SingleChildScrollView};
 use rtwk::style::Theme;
 use rtwk::text::segmenter_of;
 use rtwk::widgets::Text;
 use rtwk::{AnyWidget, Cx, LayoutBuilder};
 
-use codex_tui_core::keymap::actions::{GLOBAL_COPY, LIST_CANCEL, LIST_MOVE_LEFT, LIST_MOVE_RIGHT};
+use codex_tui_core::keymap::actions::{
+    GLOBAL_COPY, LIST_CANCEL, LIST_MOVE_DOWN, LIST_MOVE_LEFT, LIST_MOVE_RIGHT, LIST_MOVE_UP,
+};
 use rtwk_core::input::{InputEvent, KeyKind};
 
 use codex_tui_core::keymap::fixed;
@@ -39,6 +43,17 @@ pub enum Turn {
     /// `k`: keep this one and show the next; on the last page, close.
     KeepAndNext,
     Copy,
+}
+
+/// Scrolling moves inside the warning body (`WarningsView::handle_key`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScrollMove {
+    Up,
+    Down,
+    PageUp,
+    PageDown,
+    Top,
+    Bottom,
 }
 
 /// What a `Turn` asks of the dialog.
@@ -82,6 +97,10 @@ impl Pages {
         self.entries.get(self.current)
     }
 
+    pub(super) fn current(&self) -> usize {
+        self.current
+    }
+
     pub(super) fn turn(&mut self, turn: Turn) -> Outcome {
         let last = self.entries.len().saturating_sub(1);
         match turn {
@@ -121,7 +140,12 @@ impl Pages {
     }
 }
 
-pub(super) fn build(warnings: &Pages, s: &Strings, cx: &mut Cx<'_, SmallDialogState>) -> AnyWidget {
+pub(super) fn build(
+    warnings: &Pages,
+    scroll: &ScrollController,
+    s: &Strings,
+    cx: &mut Cx<'_, SmallDialogState>,
+) -> AnyWidget {
     let tokens = Tokens::of(cx);
     let page = warnings.page();
     let title = match page {
@@ -131,10 +155,11 @@ pub(super) fn build(warnings: &Pages, s: &Strings, cx: &mut Cx<'_, SmallDialogSt
         None => s.warnings_title_empty.to_string(),
     };
     let details = page.map_or(s.no_warnings, |entry| entry.details.as_str());
-    // Keyed by the page: each page's body scrolls from its top.
-    let body =
-        AnyWidget::from(SingleChildScrollView::new(Text::new(details.to_string())).autofocus(true))
-            .with_key(warnings.current);
+    let body = AnyWidget::from(
+        SingleChildScrollView::new(Text::new(details.to_string()))
+            .controller(scroll.clone())
+            .can_request_focus(false),
+    );
     // Plain k belongs to this viewer, also where the keymap gives it to another action.
     let keys = crate::keymap::keymap(cx);
     let hint_key = |id| {
@@ -145,7 +170,7 @@ pub(super) fn build(warnings: &Pages, s: &Strings, cx: &mut Cx<'_, SmallDialogSt
         .filter_map(hint_key)
         .collect::<Vec<_>>()
         .join(s.hint_pages_join);
-    let hints: Vec<String> = [
+    let base_hints: Vec<String> = [
         Some(s.hint_keep.to_string()),
         Some(format!(
             "{} {}",
@@ -158,20 +183,44 @@ pub(super) fn build(warnings: &Pages, s: &Strings, cx: &mut Cx<'_, SmallDialogSt
     .into_iter()
     .flatten()
     .collect();
+    let scroll_up_key = hint_key(LIST_MOVE_UP);
+    let scroll_down_key = hint_key(LIST_MOVE_DOWN);
+    let scroll_join = s.hint_pages_join;
+    let scroll_label = s.hint_scroll;
     let separator = s.hint_separator;
     let dim = tokens.dim();
     let seg = segmenter_of(cx);
-    // The footer shows the hints that fit the width, in order; one that does not fit is
-    // left out and the next is tried (`warnings_view_render.rs`).
-    let hint = LayoutBuilder::new(move |_, constraints| {
-        let mut shown: Vec<&str> = Vec::new();
-        for hint in &hints {
-            shown.push(hint);
-            if seg.width(&shown.join(separator)) as i32 > constraints.max_width {
-                shown.pop();
-            }
+    let watched_scroll = scroll.clone();
+    // The footer tracks the body's scroll offset and max extent and shows the hints that fit
+    // the width, in order; one that does not fit is left out and the next is tried
+    // (`warnings_view_render.rs`).
+    let hint = ListenableBuilder::new(Rc::new(scroll.clone()), move |_, _| {
+        let (offset, max_offset) = watched_scroll
+            .try_position()
+            .map_or((0, 0), |pos| (pos.pixels(), pos.max_scroll_extent()));
+        let mut hints = base_hints.clone();
+        let scroll_keys = match (
+            scroll_up_key.as_deref().filter(|_| offset > 0),
+            scroll_down_key.as_deref().filter(|_| offset < max_offset),
+        ) {
+            (Some(up), Some(down)) => Some(format!("{up}{scroll_join}{down}")),
+            (up, down) => up.or(down).map(str::to_owned),
+        };
+        if let Some(keys) = scroll_keys {
+            hints.push(format!("{keys} {scroll_label}"));
         }
-        Text::line(shown.join(separator)).style(dim.clone()).into()
+        let dim = dim.clone();
+        LayoutBuilder::new(move |_, constraints| {
+            let mut shown: Vec<&str> = Vec::new();
+            for hint in &hints {
+                shown.push(hint);
+                if seg.width(&shown.join(separator)) as i32 > constraints.max_width {
+                    shown.pop();
+                }
+            }
+            Text::line(shown.join(separator)).style(dim.clone()).into()
+        })
+        .into()
     });
     // The panel (`render_menu_surface`): a blank row on top, the title, a blank row, the
     // body, a blank row, all inset two cells on the panel colour; the hint row is under it.
@@ -202,10 +251,10 @@ pub(super) fn build(warnings: &Pages, s: &Strings, cx: &mut Cx<'_, SmallDialogSt
         .child(
             BoxWidget::new()
                 .style(Theme::of(cx).background.clone())
-                .padding(EdgeInsets::only(2, 0, 0, 0))
+                .padding(EdgeInsets::only(2, 0, 2, 0))
                 .child(hint),
         );
-    let focus = Focus::new(Dialog::bare(column)).can_request_focus(false);
+    let focus = Focus::new(Dialog::bare(column)).autofocus();
     let focus = bind_fixed(focus, fixed::DISMISS, cx.send(Msg::Close));
     let focus = bind_fixed(
         focus,

@@ -49,10 +49,11 @@ const RIGHT_CLEAR: i32 = 1;
 
 /// Indents `row` within the vertical budget provided by `StatusRows`.
 pub(super) fn indented<S>(cx: &mut Cx<'_, S>, row: AnyWidget) -> AnyWidget {
-    let rows = Provider::<FooterRows>::maybe_of(cx, true).map_or(UNBOUNDED, |rows| rows.0);
+    let (min, max) = Provider::<FooterRows>::maybe_of(cx, true)
+        .map_or((0, UNBOUNDED), |rows| (rows.min, rows.max));
     Padding::new(
         EdgeInsets::only(INDENT, 0, RIGHT_CLEAR, 0),
-        ConstrainedBox::new(BoxConstraints::new(0, UNBOUNDED, 0, rows), row),
+        ConstrainedBox::new(BoxConstraints::new(0, UNBOUNDED, min, max), row),
     )
     .into()
 }

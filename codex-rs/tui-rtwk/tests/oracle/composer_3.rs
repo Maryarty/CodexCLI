@@ -795,10 +795,6 @@ fn left_respects_attachments_pastes_and_other_input_surfaces() {
 // ORACLE bottom_pane/chat_composer/agents_navigation_tests.rs:109 agents_navigation_hint_snapshots kind=snap owner=chat-live snap=agents_navigation_enabled snap=agents_navigation_help snap=agents_navigation_status
 #[test]
 fn agents_navigation_hint_snapshots() {
-    kit::pending(
-        kit::Owner::ChatLive,
-        "oracle 0.172 changed the snapshot agents_navigation_help; the port fails: agents_navigation_help: ours (right) differs from the oracle (left)",
-    );
     // oracle snapshot agents_navigation_enabled (80 wide)
     let s = Screen::build(Owner::ChatLive)
         .size(80, 9)

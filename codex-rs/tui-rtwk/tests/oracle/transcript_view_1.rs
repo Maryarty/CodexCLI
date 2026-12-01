@@ -1155,19 +1155,58 @@ fn footer_selection_defers_warning_clicks_and_preserves_the_draft() {
 // ORACLE app/owned_transcript_tests.rs:331 shortcut_action_list_leaves_room_for_the_owned_transcript kind=snap owner=chat-live
 #[test]
 fn shortcut_action_list_leaves_room_for_the_owned_transcript() {
-    kit::pending(
-        kit::Owner::ChatLive,
-        "oracle 0.172 (new test, the re-pin carries no feature work): app frames of the owned transcript: the clickable foreground follows mouse motion, the shortcut list and the 80x24 shortcut keyboard fit beside it, the redraw after a terminal shrink that sends no resize event",
-    );
+    let mut s = Screen::build(Owner::ChatLive)
+        .size(60, 24)
+        .owned_transcript()
+        .live()
+        .open();
+    s.live_tail("Conversation remains visible").commit_live_tail();
+    s.keys("?");
+    s.assert_in_order(&[
+        "Conversation remains visible",
+        "Keyboard shortcuts",
+        "… resize to see all",
+        "/keymap customize",
+        "Ask Codex to do anything",
+        "? / esc close",
+    ]);
+    s.keys("tab");
+    s.assert_contains("Conversation remains visible");
+    s.assert_contains("Keyboard unavailable");
 }
 
 // ORACLE app/owned_transcript_tests.rs:383 shortcut_keyboard_fits_in_owned_transcript_at_80x24 kind=snap owner=chat-live snap=shortcut_keyboard_owned_transcript
 #[test]
 fn shortcut_keyboard_fits_in_owned_transcript_at_80x24() {
-    kit::pending(
-        kit::Owner::ChatLive,
-        "oracle 0.172 (new test, the re-pin carries no feature work): app frames of the owned transcript: the clickable foreground follows mouse motion, the shortcut list and the 80x24 shortcut keyboard fit beside it, the redraw after a terminal shrink that sends no resize event",
-    );
+    let mut s = Screen::build(Owner::ChatLive)
+        .size(80, 24)
+        .owned_transcript()
+        .live()
+        .open();
+    s.feed(r#"{"step":"screen","dir":"chat","ev":{"status":{"model":"gpt-test","cwd":"/tmp/project","items":["model-with-reasoning","current-dir"]}}}"#);
+    s.keys("?");
+    s.keys("tab");
+    s.assert_help_snap("shortcut_keyboard_owned_transcript");
+
+    // While transcript Find is active (editing or accepted), the shortcut guide does not own Tab.
+    s.live_tail("needle").commit_live_tail();
+    s.keys("f3");
+    s.paste("needle");
+    s.assert_contains("Find: needle");
+    s.keys("tab");
+    s.assert_contains("Tab: List");
+
+    s.keys("enter");
+    s.assert_contains("esc latest");
+    s.keys("tab");
+    s.assert_contains("Tab: List");
+
+    // Dismissing Find returns view toggling to the shortcut guide.
+    s.keys("esc");
+    s.assert_contains("Base");
+    s.keys("tab");
+    s.assert_contains("Tab: Keyboard");
+    s.assert_absent("Base");
 }
 
 // ORACLE app/owned_transcript_tests.rs:2031 user_turn_redraw_handles_terminal_shrink_without_resize_event kind=ui owner=chat-live

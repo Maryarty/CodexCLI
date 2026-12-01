@@ -35,7 +35,7 @@ pub(crate) fn provisional<S: 'static>(cx: &mut Cx<'_, S>) -> bool {
 pub(super) fn changed<S: 'static>(cx: &mut Cx<'_, S>, ui: &ThreadUi) {
     ui.modes.leave_browsing();
     let overlay = OverlayController::of(cx);
-    if !ui.composer.text.text().is_empty() && overlay.value() == Overlay::Shortcuts {
+    if !ui.composer.text.text().is_empty() && overlay.value().is_shortcuts() {
         overlay.set_value(Overlay::None);
     }
 }

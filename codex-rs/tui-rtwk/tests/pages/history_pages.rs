@@ -45,7 +45,7 @@ fn partial(width: u16, n: usize) -> Screen {
 
 /// The reader goes up to the top row: the wheel up as far as the rows go.
 fn to_the_top(s: &mut Screen) {
-    for _ in 0..14 {
+    for _ in 0..16 {
         s.wheel_up(10, 10, 5);
     }
 }

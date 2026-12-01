@@ -21,7 +21,7 @@
 use std::rc::Rc;
 use std::time::Duration;
 
-use rtwk::binding::{AppBinding, Timer};
+use rtwk::binding::{AppBinding, InputListener, Timer};
 use rtwk::focus::FocusNode;
 use rtwk::foundation::{Listenable, Listening};
 use rtwk::layout::{CellPainter, CustomPaint};
@@ -29,6 +29,7 @@ use rtwk::provider::Provider;
 use rtwk::text::segmenter_of;
 use rtwk::{AnyWidget, Cx, Handler, Rebuild, State, StatefulWidget, impl_widget};
 use rtwk_core::canvas::Canvas;
+use rtwk_core::input::InputEvent;
 use rtwk_core::style::{Attrs, ColorMode};
 use rtwk_core::surface::BLANK;
 
@@ -181,9 +182,10 @@ pub enum Msg {
     Text,
     /// The next frame of the dots is due.
     Tick,
+    /// The terminal gained or lost window focus (`InputEvent::Focus`).
+    TerminalFocus(bool),
 }
 
-#[derive(Default)]
 pub struct SparkleState {
     timer: Option<Timer>,
     poke: Option<Listening>,
@@ -193,6 +195,21 @@ pub struct SparkleState {
     /// How long the dots have run as the last `judge` found them, or none while they are not on show:
     /// what `build` paints.
     shown: Option<Duration>,
+    /// Whether the terminal window currently holds focus (`set_sparkle_terminal_focus`).
+    terminal_focused: bool,
+}
+
+impl Default for SparkleState {
+    fn default() -> Self {
+        Self {
+            timer: None,
+            poke: None,
+            text: None,
+            foreground: None,
+            shown: None,
+            terminal_focused: true,
+        }
+    }
 }
 
 impl SparkleState {
@@ -304,6 +321,12 @@ impl State for SparkleState {
                 // the timer that brought it is spent
                 self.timer = None;
             }
+            Msg::TerminalFocus(focused) => {
+                if self.terminal_focused == focused {
+                    return Rebuild::No;
+                }
+                self.terminal_focused = focused;
+            }
         }
         self.judge(w, cx);
         Rebuild::Yes
@@ -318,9 +341,15 @@ impl State for SparkleState {
                 protected: i32::try_from(segmenter_of(cx).width(w.placeholder)).unwrap_or(i32::MAX),
             });
         }
-        Provider::value(w.ui.sparkle.clone())
-            .child(paint.child(w.child.clone()))
-            .into()
+        let tell = cx.local_sender();
+        let inner = Provider::value(w.ui.sparkle.clone()).child(paint.child(w.child.clone()));
+        InputListener::new(inner, move |event| {
+            if let InputEvent::Focus(focused) = event {
+                tell(Msg::TerminalFocus(*focused));
+            }
+            false
+        })
+        .into()
     }
 }
 
@@ -359,7 +388,8 @@ impl SparkleState {
             sparkle.stop_visible();
             return None;
         }
-        if !w.focus.has_focus()
+        if !self.terminal_focused
+            || !w.focus.has_focus()
             || w.hidden
             || !empty
             || sparkle.draft() == Draft::Command

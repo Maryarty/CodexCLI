@@ -70,7 +70,6 @@ fn plain(width: u16, height: u16) -> Screen {
 }
 
 const FIND_OVERRIDE_NA: &str = "a state the port cannot have: a hint override (`ctrl+c quit`) under the interactive Find footer: nothing sets one in the live chat (only the presets menu and the shutdown do, session/slot.rs), and Ctrl+C in Find cancels it; the footer's own precedence (flash over override over passive, `lead.rs`) has no key to drive it, and the oracle sets the override straight on the composer (`set_footer_hint_override`)";
-const FOCUS_REASON: &str = "G-new-focus: the terminal losing and regaining focus (`set_sparkle_terminal_focus`, crossterm's FocusLost/FocusGained): rtwk reports no terminal focus-in/out events (rtwk-gaps.md), so the deadline's behaviour across a focus loss cannot be driven; a running turn on a fresh task (`set_task_running`) has no seed either: a turn that ran ends the fresh task";
 const HELP_STATUS: &str = include_str!("fixtures/pane_footer_1/help_status.jsonl");
 const EXTENSION_NA: &str = "no live producer: the oracle's app never builds a ui_tree status row (only its tests); native wrap/row budget covered by native_wrap_tracks_agent_label_and_content_changes_at_the_same_width and status_survives_hints_feedback_and_queue";
 const ACTIVITY_NA: &str = "a state the port cannot have: the oracle supplies `ctrl+o t/f4 inspect activity` as a synthetic TranscriptFooter. The live footer producer uses activity hints while navigating a fold or when there is unseen activity. The remapped live disclosure and shortcut state are tested below; the synthetic passive row and concatenation remain separate";
@@ -776,11 +775,33 @@ fn commands_hide_a_started_sparkle_without_restarting_its_deadline() {
 // ORACLE bottom_pane/chat_composer/sparkle_tests.rs:1046 focus_startup_work_and_configuration_do_not_extend_a_started_deadline kind=ui owner=ui-pane
 #[test]
 fn focus_startup_work_and_configuration_do_not_extend_a_started_deadline() {
-    kit::pending(Owner::UiPane, FOCUS_REASON);
-    // (a running turn hides the dots and its end shows them at 15 s; the terminal losing focus at
-    // 16 s hides them and the focus back at 30 s does not restart the deadline: neither can be
-    // driven, see the reason); the starfield off, the animations off and a narrow composer
-    // (25 columns) draw no dots in the draft
+    // Startup work (MCP server startup on a fresh Astra task) hides the dots without starting
+    // their 15 s deadline; once startup finishes, the dots appear and a terminal focus loss hides
+    // them without extending the started deadline.
+    const ASTRA_STARTING: &str = concat!(
+        include_str!("fixtures/pane_footer_1/astra.jsonl"),
+        "\n",
+        r#"{"step":"notify","message":{"method":"mcpServer/startupStatus/updated","params":{"threadId":"thread-1","name":"alpha","status":"starting","error":null,"failureReason":null}}}"#
+    );
+    let mut s = Screen::build(Owner::UiPane)
+        .size(80, 24)
+        .script(ASTRA_STARTING)
+        .terminal_colors(FOREGROUND, BACKGROUND)
+        .open();
+    s.assert_no_dots();
+    s.wait(15_000);
+    s.assert_no_dots();
+    s.feed(r#"{"step":"notify","message":{"method":"mcpServer/startupStatus/updated","params":{"threadId":"thread-1","name":"alpha","status":"ready","error":null,"failureReason":null}}}"#);
+    s.assert_dots(true);
+    s.wait(1_000);
+    s.focus_out();
+    s.assert_no_dots();
+    s.wait(14_500);
+    s.focus_in();
+    s.assert_no_dots();
+
+    // The starfield off, the animations off and a narrow composer (25 columns) draw no dots in
+    // the draft.
     for script in [ASTRA_NO_STARFIELD, ASTRA_NO_ANIMATIONS] {
         let s = Screen::build(Owner::UiPane)
             .size(80, 24)
@@ -1176,10 +1197,6 @@ fn oversized_goal_yields_to_an_eligible_whole_hint_with_status_disabled() {
 // ORACLE bottom_pane/chat_composer/status_surface_tests.rs:913 shortcut_help_stays_above_the_prompt_and_bottom_status kind=snap owner=ui-pane snap=shortcut
 #[test]
 fn shortcut_help_stays_above_the_prompt_and_bottom_status() {
-    kit::pending(
-        kit::Owner::UiPane,
-        "oracle 0.172 changed the snapshot shortcut_help_above_wide; the port fails: shortcut_help_above_wide: ours (right) differs from the oracle (left)",
-    );
     // `?` opens the help above the prompt (`Keyboard shortcuts` above `Ask Codex`), the close row
     // `? / esc close` is the last row; the oracle renders at the height the composer wants, so
     // the narrow frame (30 rows of help) gets the rows to show them all
@@ -1332,10 +1349,6 @@ fn slash_popup_preserves_footer_and_selection_style() {
 // ORACLE bottom_pane/chat_composer/status_surface_tests.rs:1233 activity_shortcut_help_follows_runtime_binding kind=snap owner=ui-pane snap=activity_shortcut_help_follows_runtime_binding
 #[test]
 fn activity_shortcut_help_follows_runtime_binding() {
-    kit::pending(
-        kit::Owner::UiPane,
-        "oracle 0.172 changed the snapshot activity_shortcut_help_follows_runtime_binding; the port fails: activity_shortcut_help_follows_runtime_binding: ours (right) differs from the oracle (left)",
-    );
     // the help at 130 columns names the activity key from the runtime keymap: `f4`, `ctrl-x t`,
     // and no key at all (the row is gone); the test sets the keymap (`global.focus_activity`),
     // no key does. The oracle joined its three renders in one snapshot with `---` lines.
@@ -1361,10 +1374,18 @@ fn activity_shortcut_help_follows_runtime_binding() {
 // ORACLE bottom_pane/chat_composer/status_surface_tests.rs:131 status_line_keeps_the_caret_anchored_while_typing kind=ui owner=ui-pane
 #[test]
 fn status_line_keeps_the_caret_anchored_while_typing() {
-    kit::pending(
-        kit::Owner::UiPane,
-        "oracle 0.172 (new test, the re-pin carries no feature work): the status line keeps the caret anchored while typing",
-    );
+    let mut s = Screen::build(Owner::UiPane)
+        .size(48, 5)
+        .script(HELP_STATUS)
+        .open();
+    let mut rows = Vec::new();
+    for key in [None, Some("x"), Some("backspace")] {
+        if let Some(key) = key {
+            s.keys(key);
+        }
+        rows.push(s.grid().cursor.expect("composer cursor").1);
+    }
+    kit::assert_same(rows, vec![1, 1, 1], "caret stays anchored while typing");
 }
 
 // ---- oracle: bottom_pane/chat_composer/warning_notice_tests.rs (4 screen-level tests here; 0 state tests left to ui-pane)

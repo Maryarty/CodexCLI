@@ -137,7 +137,11 @@ pub fn parse_row(row: &str) -> (String, Vec<usize>) {
                         None => return raw,
                     }
                 }
-                Some((_, other)) => text.push(other),
+                Some((_, other @ ('\\' | '"'))) => text.push(other),
+                Some((_, other)) => {
+                    text.push('\\');
+                    text.push(other);
+                }
                 None => return raw,
             },
             c => text.push(c),

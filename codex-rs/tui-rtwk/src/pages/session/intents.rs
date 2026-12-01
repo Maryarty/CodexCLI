@@ -44,6 +44,8 @@ intents! {
     AgentsIntent;
     /// `?`: the shortcut overlay above the composer.
     ShortcutsIntent;
+    /// Tab / free F-key: toggles the open shortcut overlay between List and Keyboard.
+    ToggleShortcutViewIntent;
     /// A configured interrupt binding other than the physical Escape.
     InterruptTurnIntent;
     /// The reasoning effort a step down or up.
