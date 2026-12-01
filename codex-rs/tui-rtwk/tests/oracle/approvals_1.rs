@@ -611,10 +611,6 @@ fn question_options_reserve_wrapped_height_at_the_width_boundary() {
 // ORACLE bottom_pane/async_questions/state_tests.rs:446 question_other_excludes_clipped_options_at_the_width_boundary kind=snap owner=dialogs-pane snap=question_other_clipped_width_boundary
 #[test]
 fn question_other_excludes_clipped_options_at_the_width_boundary() {
-    kit::pending(
-        kit::Owner::DialogsPane,
-        "oracle 0.172 changed the test body and the snapshot question_other_clipped_width_boundary; the port fails: question_other_clipped_width_boundary: ours (right) differs from the oracle (left)",
-    );
     Screen::build(Owner::DialogsPane)
         .size(20, 2)
         .entry("approvals", "user_input_other_clipped")
@@ -625,25 +621,24 @@ fn question_other_excludes_clipped_options_at_the_width_boundary() {
 // ORACLE bottom_pane/async_questions/state_tests.rs:467 question_wrapped_options_and_other_share_the_text_indent kind=snap owner=dialogs-pane snap=question_clipped_choice_rejected snap=question_clipped_prompt snap=question_wrapped_named_option snap=question_wrapped_selected_option
 #[test]
 fn question_wrapped_options_and_other_share_the_text_indent() {
-    kit::pending(
-        kit::Owner::DialogsPane,
-        "oracle 0.172 changed the test body and the snapshot question_clipped_choice_rejected; the port fails: question_clipped_choice_rejected: ours (right) differs from the oracle (left)",
-    );
     Screen::build(Owner::DialogsPane)
         .size(36, 16)
         .entry("approvals", "user_input_wrapped_option")
         .open()
         .assert_snap("question_wrapped_named_option");
-    let mut s = Screen::build(Owner::DialogsPane)
+    let s = Screen::build(Owner::DialogsPane)
         .size(36, 10)
         .entry("approvals", "user_input_wrapped_options")
         .open();
     s.assert_snap("question_wrapped_selected_option");
-    // Enter on a choice the room cuts is refused: the footer says to expand the terminal.
-    s.resize(36, 6);
-    s.keys("enter");
-    s.resize(50, 8);
-    s.assert_snap("question_clipped_choice_rejected");
+    // Enter on a choice that has not been painted whole is refused: the footer says to scroll.
+    let mut clipped = Screen::build(Owner::DialogsPane)
+        .size(36, 6)
+        .entry("approvals", "user_input_wrapped_options")
+        .open();
+    clipped.keys("enter");
+    clipped.resize(50, 8);
+    clipped.assert_snap("question_clipped_choice_rejected");
     Screen::build(Owner::DialogsPane)
         .size(50, 3)
         .entry("approvals", "user_input_clipped_prompt")
@@ -730,40 +725,212 @@ fn oversized_question_ids_keep_questions_answerable_without_echoing_the_id() {
     );
 }
 
+const SEED_SESSION: &str = "{\"step\":\"seed\",\"seed\":\"session\",\"thread\":\"thread-1\"}\n";
+
+fn async_question_notify(title: &str, options: &[&str]) -> String {
+    let item = serde_json::json!({
+        "step": "notify",
+        "message": {
+            "method": "item/completed",
+            "params": {
+                "item": {
+                    "type": "agentMessage",
+                    "moderation": null,
+                    "id": "message",
+                    "text": title,
+                    "phase": "final_answer",
+                    "memoryCitation": null,
+                    "delivery": null,
+                    "questions": [{
+                        "title": title,
+                        "options": options,
+                    }],
+                    "startedAtMs": null,
+                    "completedAtMs": null,
+                },
+                "threadId": "thread-1",
+                "turnId": "turn-1",
+                "completedAtMs": 0,
+            }
+        }
+    });
+    format!("{item}\n")
+}
+
 // ORACLE bottom_pane/async_questions/state_tests.rs:386 horizontally_clipped_choice_cannot_be_submitted kind=ui owner=dialogs-pane
 #[test]
 fn horizontally_clipped_choice_cannot_be_submitted() {
-    kit::pending(
-        kit::Owner::DialogsPane,
-        "oracle 0.172 (new test, the re-pin carries no feature work): async questions: a horizontally clipped or oversized choice cannot be submitted before every line was shown, paging waits for the displayed choice, another question's answer keeps the displayed choice",
+    let notify = async_question_notify("Q", &["界", "x"]);
+    // Content width is 10 - 4 = 6: `› 1. 界` needs 7 cells (clipped), `  2. x` needs 6 (fits).
+    let mut s = Screen::build(Owner::DialogsPane)
+        .size(10, 14)
+        .script(SEED_SESSION)
+        .open();
+    s.feed(&notify);
+    s.keys("alt+up");
+    s.keys("enter");
+    kit::assert_same(s.turns().len(), 0, "horizontally clipped choice is rejected");
+    // A numbered shortcut still submits another choice that was fully painted.
+    s.keys("2");
+    let turns = s.turns();
+    kit::assert_same(turns.len(), 1, "unclipped numbered shortcut submits");
+    kit::assert_same(
+        turns[0].text.contains("\"answer\":\"x\""),
+        true,
+        "submitted choice 2",
+    );
+
+    // At width 12 (content width 8 >= 7), choice 1 fits and submits.
+    let mut s = Screen::build(Owner::DialogsPane)
+        .size(10, 14)
+        .script(SEED_SESSION)
+        .open();
+    s.feed(&notify);
+    s.keys("alt+up");
+    s.keys("enter");
+    kit::assert_same(s.turns().len(), 0, "still clipped at width 10");
+    s.resize(12, 14);
+    s.keys("enter");
+    let turns = s.turns();
+    kit::assert_same(turns.len(), 1, "submits once choice 1 fits horizontally");
+    kit::assert_same(
+        turns[0].text.contains("\"answer\":\"界\""),
+        true,
+        "submitted choice 1",
     );
 }
 
 // ORACLE bottom_pane/async_questions/state_tests.rs:659 resolving_another_question_preserves_the_displayed_choice kind=ui owner=dialogs-pane
 #[test]
 fn resolving_another_question_preserves_the_displayed_choice() {
-    kit::pending(
-        kit::Owner::DialogsPane,
-        "oracle 0.172 (new test, the re-pin carries no feature work): async questions: a horizontally clipped or oversized choice cannot be submitted before every line was shown, paging waits for the displayed choice, another question's answer keeps the displayed choice",
+    let mut s = Screen::build(Owner::DialogsPane)
+        .size(40, 12)
+        .script(include_str!(
+            "fixtures/chat_approvals_2/q_first_second.jsonl"
+        ))
+        .open();
+    s.keys("alt+up alt+up");
+    s.assert_contains("2 of 2");
+    s.assert_contains("Second");
+    s.assert_contains("Named");
+    s.feed(include_str!(
+        "fixtures/chat_approvals_2/q_desktop_reply.jsonl"
+    ));
+    s.assert_absent("2 of 2");
+    s.assert_contains("Second");
+    s.assert_contains("Named");
+    s.keys("enter");
+    let turns = s.turns();
+    kit::assert_same(
+        turns.len(),
+        1,
+        "displayed choice stays authorized after another question resolves",
+    );
+    kit::assert_same(
+        turns[0].text.contains("\"answer\":\"Named\""),
+        true,
+        "submitted preserved choice",
     );
 }
 
 // ORACLE bottom_pane/async_questions/state_tests.rs:711 scrolling_an_oversized_choice_preserves_selection_and_requires_reading_every_line kind=ui owner=dialogs-pane
 #[test]
 fn scrolling_an_oversized_choice_preserves_selection_and_requires_reading_every_line() {
-    kit::pending(
-        kit::Owner::DialogsPane,
-        "oracle 0.172 (new test, the re-pin carries no feature work): async questions: a horizontally clipped or oversized choice cannot be submitted before every line was shown, paging waits for the displayed choice, another question's answer keeps the displayed choice",
+    let long_choice = format!("Line 1.\n\n{}End of choice.", "More.\n\n".repeat(12));
+    let notify = async_question_notify(
+        "Second",
+        &["Preceding choice", &long_choice, "Second choice"],
+    );
+    let mut s = Screen::build(Owner::DialogsPane)
+        .size(40, 12)
+        .script(SEED_SESSION)
+        .open();
+    s.feed(&notify);
+    s.keys("alt+up down");
+    s.assert_contains("Line 1.");
+    s.assert_absent("End of choice.");
+
+    // Repeated page keys before painting must not authorize skipped middle lines.
+    s.keys_together("pagedown pagedown");
+    s.keys("enter");
+    kit::assert_same(
+        s.turns().len(),
+        0,
+        "skipped middle lines cannot authorize submit",
+    );
+
+    s.keys_together("pageup pageup");
+    s.keys("pagedown");
+    s.assert_absent("Line 1.");
+
+    for _ in 0..20 {
+        if s.text().contains("End of choice.") {
+            break;
+        }
+        s.keys("pagedown");
+    }
+    s.assert_contains("End of choice.");
+    s.assert_absent("› 3.");
+    s.assert_absent("› 4.");
+
+    // Returning to the start must not scroll above this choice or revoke submission.
+    for _ in 0..20 {
+        if s.text().contains("Line 1.") {
+            break;
+        }
+        s.keys("pageup");
+    }
+    s.assert_contains("› 2. Line 1.");
+    s.assert_absent("Preceding choice");
+
+    // A taller terminal does not invalidate lines already read at the same width.
+    s.resize(40, 13);
+    s.keys("enter");
+    let turns = s.turns();
+    kit::assert_same(turns.len(), 1, "submits after reading every line");
+    kit::assert_same(
+        turns[0].text.contains("End of choice."),
+        true,
+        "submitted the oversized choice",
+    );
+
+    // Selecting Other keeps inline editing visible on PageUp.
+    let mut other = Screen::build(Owner::DialogsPane)
+        .size(40, 12)
+        .script(SEED_SESSION)
+        .open();
+    other.feed(&notify);
+    other.keys("alt+up end");
+    other.paste("My answer");
+    other.keys("pageup");
+    other.assert_contains("My answer");
+    kit::assert_same(
+        other.grid().cursor.is_some(),
+        true,
+        "Other keeps its inline cursor",
     );
 }
 
 // ORACLE bottom_pane/async_questions/state_tests.rs:763 paging_waits_for_the_current_choice_to_be_rendered kind=ui owner=dialogs-pane
 #[test]
 fn paging_waits_for_the_current_choice_to_be_rendered() {
-    kit::pending(
-        kit::Owner::DialogsPane,
-        "oracle 0.172 (new test, the re-pin carries no feature work): async questions: a horizontally clipped or oversized choice cannot be submitted before every line was shown, paging waits for the displayed choice, another question's answer keeps the displayed choice",
-    );
+    let oversized = "Oversized choice.\n\n".repeat(20);
+    let notify = async_question_notify("Second", &["First choice", &oversized, "Third choice"]);
+    let mut s = Screen::build(Owner::DialogsPane)
+        .size(40, 12)
+        .script(SEED_SESSION)
+        .open();
+    s.feed(&notify);
+    s.keys("alt+up");
+    s.assert_contains("First choice");
+    // Down + PageDown before paint waits for the newly selected choice to be measured.
+    s.keys_together("down pagedown");
+    s.assert_contains("option 2/4");
+    s.assert_absent("Third choice");
+    // After painting, PageDown pages within the oversized choice without changing selection.
+    s.keys("pagedown");
+    s.assert_contains("option 2/4");
+    s.assert_absent("Third choice");
 }
 
 // ---- oracle: bottom_pane/mcp_server_elicitation.rs (10 screen-level tests here; 13 state tests left to dialogs-pane)
@@ -830,10 +997,6 @@ fn form_prompt_preserves_the_complete_wrapped_url_destination() {
 // ORACLE bottom_pane/mcp_server_elicitation.rs:2672 boolean_form_snapshot kind=snap owner=dialogs-pane snap=mcp_server_elicitation_boolean_form
 #[test]
 fn boolean_form_snapshot() {
-    kit::pending(
-        kit::Owner::DialogsPane,
-        "oracle 0.172 changed the test body and the snapshot mcp_server_elicitation_boolean_form; the port fails: mcp_server_elicitation_boolean_form: ours (right) differs from the oracle (left)",
-    );
     Screen::build(Owner::DialogsPane)
         .size(120, 16)
         .entry("approvals", "mcp_boolean_form")

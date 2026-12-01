@@ -15,18 +15,41 @@ pub fn rows(seg: TextSegmenter, text: &str, width: usize) -> usize {
     measure::rows(seg, text, width.max(1)).len().max(1)
 }
 
+/// The display width of each visual row `text` takes at `width` cells, one row at least.
+pub fn line_widths(seg: TextSegmenter, text: &str, width: usize) -> Vec<usize> {
+    let lines = measure::rows(seg, text, width.max(1));
+    if lines.is_empty() {
+        return vec![0];
+    }
+    lines.iter().map(|line| seg.width(line)).collect()
+}
+
 /// The rows of the Markdown `source` at `width` cells, as the view draws it: each block's text,
 /// and the blank row between two blocks. `math` is the `tui.rendering.math` preference the view
 /// draws under (`widgets::markdown::source`): the formula is measured as the text it is drawn as.
 pub fn markdown_rows(seg: TextSegmenter, source: &str, width: usize, math: bool) -> usize {
+    markdown_line_widths(seg, source, width, math).len()
+}
+
+/// The display width of each visual row of the Markdown `source` at `width` cells.
+pub fn markdown_line_widths(
+    seg: TextSegmenter,
+    source: &str,
+    width: usize,
+    math: bool,
+) -> Vec<usize> {
     let nodes = nodes_of(source, math, width);
     if nodes.is_empty() {
-        return 0;
+        return Vec::new();
     }
-    nodes
-        .iter()
-        .map(|node| usize::from(node.before == "\n\n") + rows(seg, &node.text, width))
-        .sum()
+    let mut out = Vec::new();
+    for node in nodes {
+        if node.before == "\n\n" {
+            out.push(0);
+        }
+        out.extend(line_widths(seg, &node.text, width));
+    }
+    out
 }
 
 fn nodes_of(source: &str, math: bool, width: usize) -> Vec<markdown_text::Node> {

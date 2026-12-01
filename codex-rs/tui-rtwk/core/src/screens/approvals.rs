@@ -105,6 +105,7 @@ pub struct PermissionsPrompt {
 pub struct ElicitationPrompt {
     pub thread_label: Option<String>,
     pub server: String,
+    pub environment_id: Option<String>,
     pub message: String,
     /// The form the request's schema asks (`Form::parse`); none: the oracle's plain approval
     /// (Server, message, and Accept / Decline / Cancel).
@@ -639,6 +640,7 @@ pub fn prompt_of(request: &ServerRequest) -> Option<Entry> {
             Prompt::Elicitation(ElicitationPrompt {
                 thread_label: None,
                 server: text("serverName").unwrap_or_default(),
+                environment_id: text("environmentId"),
                 message: text("message").unwrap_or_default(),
                 form: Form::parse(
                     params.get("_meta").filter(|meta| !meta.is_null()),

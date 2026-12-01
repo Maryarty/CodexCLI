@@ -64,6 +64,10 @@ pub(in crate::pages::session) fn edit_queued<S: 'static>(
     hs: &Hs,
 ) -> bool {
     let thread = read::<ThreadModel, _>(cx);
+    if thread.read_only() {
+        ui.questions.set_open(false);
+        return false;
+    }
     if asking(cx, thread.id()) > 0 && !ui.questions.is_open() {
         ui.questions.set_open(true);
         return true;
@@ -91,6 +95,10 @@ pub(super) fn question_outcome<S: 'static>(
     outcome: Outcome,
 ) {
     let thread = read::<ThreadModel, _>(cx);
+    if thread.read_only() {
+        ui.questions.set_open(false);
+        return;
+    }
     let resolve = |cx: &mut Cx<'_, S>, id: String| {
         let thread = thread.id().clone();
         crate::features::verb(cx, QuestionIntent::Resolve { thread, id });

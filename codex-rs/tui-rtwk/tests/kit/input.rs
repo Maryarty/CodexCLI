@@ -108,6 +108,16 @@ impl Screen {
         }
     }
 
+    /// Delivers space-separated keys into the input buffer without pumping frames between them,
+    /// then lets the app settle. Used to test key sequences arriving before the next paint.
+    pub fn keys_together(&mut self, keys: &str) -> &mut Screen {
+        for key in keys.split_whitespace() {
+            self.press_key(key);
+        }
+        self.h.advance(100);
+        self
+    }
+
     /// Delivers a key as the terminal reports it held down (the kitty
     /// protocol's repeat event): `k`, `down`, `ctrl+d`, `enter`, `esc`. One
     /// press of it is `keys`.

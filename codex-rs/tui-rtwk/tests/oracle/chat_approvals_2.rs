@@ -1278,8 +1278,25 @@ fn retried_question_answers_keep_separate_envelopes_and_order() {
 // ORACLE chatwidget/tests/questions_tests.rs:1179 archived_view_collapses_questions_and_retains_answers kind=ui owner=dialogs-pane
 #[test]
 fn archived_view_collapses_questions_and_retains_answers() {
-    kit::pending(
-        kit::Owner::DialogsPane,
-        "oracle 0.172 (new test, the re-pin carries no feature work): an archived view collapses the questions and retains the answers",
-    );
+    let mut s = Screen::build(Owner::DialogsPane)
+        .size(80, 24)
+        .script(include_str!("fixtures/chat_approvals_2/q_two.jsonl"))
+        .open();
+    s.keys("alt+up");
+    s.paste("kept answer");
+    s.assert_contains("Which way?");
+    s.assert_contains("kept answer");
+
+    // Entering a read-only view collapses the active questions editor without losing the draft.
+    s.becomes_foreign_writer();
+    s.assert_absent("kept answer");
+    s.assert_absent("enter submit");
+
+    // Leaving the read-only view keeps the questions collapsed; expanding restores the draft.
+    s.restore_writer();
+    s.assert_absent("kept answer");
+    s.keys("alt+up");
+    s.assert_contains("Which way?");
+    s.assert_contains("kept answer");
+    kit::assert_same(s.turns().len(), 0, "no answer was submitted");
 }

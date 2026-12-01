@@ -397,7 +397,7 @@ impl State for FormViewState {
                 tokens.dim(),
             ));
         }
-        let prompt = Text::new(prompt_text(s, form, &elicitation.message, self.current))
+        let prompt = Text::new(prompt_text(s, form, elicitation, self.current))
             .wrap(TextWrap::Word)
             .style(if answered {
                 Style::new()
@@ -508,11 +508,17 @@ fn text_input(input: &FieldInput) -> bool {
     matches!(input, FieldInput::Text)
 }
 
-/// The text above the input of field `index`: the request's message, the
-/// parameter lines of a tool approval, then the field's label and
-/// description (`current_prompt_text`, `format_tool_approval_display_message`).
-fn prompt_text(s: &Strings, form: &Form, message: &str, index: usize) -> String {
-    let message = message.trim();
+/// The text above the input of field `index`: the server/environment header
+/// (when an environment id is set), the request's message, the parameter lines
+/// of a tool approval, then the field's label and description
+/// (`current_prompt_text`, `format_tool_approval_display_message`).
+fn prompt_text(
+    s: &Strings,
+    form: &Form,
+    elicitation: &ElicitationPrompt,
+    index: usize,
+) -> String {
+    let message = elicitation.message.trim();
     let mut request = message.to_string();
     if !form.summary.is_empty() {
         let mut sections = Vec::new();
@@ -528,6 +534,10 @@ fn prompt_text(s: &Strings, form: &Form, message: &str, index: usize) -> String 
         );
         request = sections.join("\n\n");
         request.push('\n');
+    }
+    if let Some(env) = elicitation.environment_id.as_deref() {
+        let server = s.form_server_env(&elicitation.server, env);
+        request = format!("{server}\n\n{request}");
     }
     let Some(field) = form.fields.get(index) else {
         return request;

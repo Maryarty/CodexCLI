@@ -133,6 +133,7 @@ pub struct Strings {
     pub cancel_request: &'static str,
     pub bool_true: &'static str,
     pub bool_false: &'static str,
+    pub form_server_env: Msg<2>,
     pub param_line: Msg<2>,
     // bottom_pane/request_user_input: the options form.
     pub question_progress: Msg<2>,
@@ -370,13 +371,14 @@ pub const EN: Strings = Strings {
     cancel_request: "Cancel this request",
     bool_true: "True",
     bool_false: "False",
+    form_server_env: msg!("Server: {0} (environment {1})"),
     param_line: msg!("{0}: {1}"),
     question_progress: msg!("Question {0}/{1}"),
     aq_progress: msg!("{0} of {1}"),
     aq_placeholder: "Type your answer",
     aq_other: "Other",
     aq_other_named: "Other (write an answer)",
-    aq_expand: "Expand terminal to read the entire option",
+    aq_expand: "Scroll to read the entire option",
     aq_too_long: "Answer too long; shorten it before sending",
     aq_tip_submit: "submit",
     aq_tip_skip: "skip",
@@ -543,6 +545,14 @@ impl Strings {
     pub fn too_long(&self, limit: usize, actual: usize) -> Fmt<'_, 2> {
         let int = |n: usize| Arg::Int(u64::try_from(n).unwrap_or(u64::MAX));
         Fmt::new(self.too_long, [int(limit), int(actual)], &self.num)
+    }
+
+    pub fn form_server_env<'a>(&'a self, server: &'a str, environment: &'a str) -> Fmt<'a, 2> {
+        Fmt::new(
+            self.form_server_env,
+            [Arg::Text(server), Arg::Text(environment)],
+            &self.num,
+        )
     }
 
     pub fn param_line<'a>(&'a self, name: &'a str, value: &'a str) -> Fmt<'a, 2> {

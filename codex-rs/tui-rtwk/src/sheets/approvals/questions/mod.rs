@@ -12,6 +12,7 @@
 mod entries;
 mod layout;
 mod measure;
+mod options;
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
@@ -27,6 +28,7 @@ use rtwk::layout::{
     MainAxisSize, OverflowBox, Padding, Row, SizedBox, SizedOverflowBox,
 };
 use rtwk::provider::read;
+use rtwk::scroll::{NeverScrollableScrollPhysics, ScrollController, SingleChildScrollView};
 use rtwk::style::{Span, Style};
 use rtwk::text::{DefaultTextStyle, Text, TextWrap, segmenter_of};
 use rtwk::{AnyWidget, Cx, Handler, LayoutBuilder, Rebuild, State, StatefulWidget, impl_widget};
@@ -42,6 +44,8 @@ use codex_tui_core::keymap::actions::{
 use codex_tui_core::question_reply as reply;
 
 pub use entries::debug_entries;
+
+use options::OptionViewport;
 
 use super::strings::{self, Strings};
 use crate::app::theme::Tokens;
@@ -204,8 +208,6 @@ struct QState {
     id: String,
     /// The row the cursor is on (the `›` mark); Other is the row after the choices.
     selected: Option<usize>,
-    /// The first row of the choices that shows (kept between frames, as the oracle's scroll).
-    scroll_top: Rc<Cell<usize>>,
     c: ComposerControllers,
     learned: Rc<Cell<usize>>,
 }
@@ -213,14 +215,17 @@ struct QState {
 pub struct AsyncState {
     questions: Vec<QState>,
     current: usize,
-    /// The choices the last frame showed whole: the first and how many.
-    visible: Rc<Cell<(usize, usize)>>,
+    /// The options viewport: visual-line offset, visible choices, horizontal clipping, and read lines.
+    viewport: Rc<RefCell<OptionViewport>>,
+    /// Drives `SingleChildScrollView` to `viewport.offset` after layout.
+    scroll: ScrollController,
     flash: Option<&'static str>,
     flash_age: u32,
     timer: Option<Timer>,
     node: FocusNode,
     keymap: Rc<Keymap>,
     saved: Option<Rc<RefCell<Kept>>>,
+    host: Option<Host>,
     /// The editor has not told the parent that it is in front of the questions.
     unseen: bool,
     /// The answer on show: what it says when its text, its mode or its search change.
@@ -236,6 +241,8 @@ pub enum Msg {
     Edited,
     /// The frame that built the input is done: it takes the keys.
     FocusInput,
+    /// The frame that laid out the options is done: jump the scroll view to `viewport.offset`.
+    SyncScroll,
     /// A second of a flash passed.
     Tick,
 }
@@ -258,7 +265,6 @@ fn qstate(question: &AQuestion, parts: Parts, host: Option<&Host>) -> QState {
     let q = QState {
         id: question.id.clone(),
         selected: selected.unwrap_or_else(|| (!question.options.is_empty()).then_some(0)),
-        scroll_top: Rc::new(Cell::new(0)),
         c,
         learned,
     };
@@ -320,13 +326,15 @@ impl StatefulWidget for AsyncQuestions {
         AsyncState {
             questions,
             current: current.min(self.questions.len().saturating_sub(1)),
-            visible: Rc::new(Cell::new((0, 0))),
+            viewport: Rc::new(RefCell::new(OptionViewport::default())),
+            scroll: ScrollController::new(),
             flash: None,
             flash_age: 0,
             timer: None,
             node: FocusNode::new(),
             keymap: Rc::new(Keymap::defaults()),
             saved: self.saved.clone(),
+            host: self.host.clone(),
             unseen: true,
             heard: None,
         }
@@ -406,6 +414,9 @@ impl AsyncState {
     }
 
     fn select(&mut self, w: &AsyncQuestions, row: usize) {
+        if self.selected() != Some(row) {
+            self.viewport.borrow_mut().selected = None;
+        }
         if let Some(q) = self.questions.get_mut(self.current) {
             q.selected = Some(row);
         }
@@ -459,7 +470,7 @@ impl AsyncState {
                 self.leave_field();
                 self.current = at;
                 self.rehear();
-                self.visible.set((0, 0));
+                *self.viewport.borrow_mut() = OptionViewport::default();
                 self.after_select(w);
             }
             None => self.emit(w, Outcome::Edge { forward }, cx),
@@ -509,9 +520,8 @@ impl AsyncState {
             return;
         };
         let input = self.focus_is_input(w);
-        let (first, count) = self.visible.get();
         let at = state.selected.unwrap_or(0);
-        if !input && !(first..first + count).contains(&at) {
+        if !input && !self.viewport.borrow().option_fully_seen(at) {
             self.flash(s.aq_expand, cx);
             return;
         }
@@ -533,10 +543,31 @@ impl AsyncState {
         self.emit(w, Outcome::Submit { id, reply, queue }, cx);
     }
 
+    /// Pages within an oversized selected choice, or waits for the newly selected choice to be
+    /// measured before paging the list (oracle `page_content`).
+    fn page_content(&mut self, w: &AsyncQuestions, key: &KeyPress) -> bool {
+        if self.focus_is_input(w) {
+            return false;
+        }
+        let down = match list_action(&self.keymap, key) {
+            Some(a) if a == LIST_PAGE_UP => false,
+            Some(a) if a == LIST_PAGE_DOWN => true,
+            _ => return false,
+        };
+        if !self.options(w).is_empty() && self.viewport.borrow().selected != self.selected() {
+            return true;
+        }
+        let Some(rows) = self.viewport.borrow().selected_page(down) else {
+            return false;
+        };
+        self.viewport.borrow_mut().scroll(rows);
+        true
+    }
+
     /// A key the list reads: the cursor moves, the page moves, the jumps.
     fn list_key(&mut self, w: &AsyncQuestions, key: &KeyPress, cx: &mut Cx<'_, Self>) -> bool {
         let count = self.options(w).len() + 1;
-        let visible = self.visible.get().1.max(1);
+        let visible = self.viewport.borrow().visible.len().max(1);
         let Some(action) = list_action(&self.keymap, key) else {
             return false;
         };
@@ -601,6 +632,9 @@ impl AsyncState {
         }
         if pressed(&keymap, CHAT_PROMPT_STACK_BACK, key) {
             self.navigate(w, false, cx);
+            return;
+        }
+        if self.page_content(w, key) {
             return;
         }
         if options {
@@ -711,10 +745,17 @@ impl State for AsyncState {
         w: &AsyncQuestions,
         cx: &mut Cx<'_, Self>,
     ) {
+        self.host = w.host.clone();
         // The parent drops a question that was answered or skipped: the state follows by id.
+        let before = self.questions.get(self.current).map(|q| q.id.clone());
+        let kept_before = self
+            .questions
+            .iter()
+            .take(self.current)
+            .filter(|q| w.questions.iter().any(|next_q| next_q.id == q.id))
+            .count();
         let mut next = Vec::new();
         let mut arrived = false;
-        let before = self.questions.get(self.current).map(|q| q.id.clone());
         for question in w.questions.iter() {
             match self.questions.iter().position(|q| q.id == question.id) {
                 Some(at) => next.push(self.questions.remove(at)),
@@ -726,7 +767,15 @@ impl State for AsyncState {
             }
         }
         self.questions = next;
-        self.current = self.current.min(w.questions.len().saturating_sub(1));
+        let fallback = if kept_before < self.questions.len() {
+            kept_before
+        } else {
+            0
+        };
+        self.current = before
+            .as_deref()
+            .and_then(|id| self.questions.iter().position(|q| q.id == id))
+            .unwrap_or(fallback);
         for q in &self.questions {
             follow(&q.c, &q.learned, w.host.as_ref());
         }
@@ -739,6 +788,7 @@ impl State for AsyncState {
         // one and takes the focus once the frame has put it in the tree
         let now = self.questions.get(self.current).map(|q| q.id.clone());
         if before != now {
+            *self.viewport.borrow_mut() = OptionViewport::default();
             self.rehear();
         }
         if (arrived || before != now)
@@ -752,6 +802,7 @@ impl State for AsyncState {
         if let Some(heard) = &self.heard {
             heard.cancel();
         }
+        self.leave_field();
         if let Some(saved) = &self.saved {
             let mut saved = saved.borrow_mut();
             saved.current = self
@@ -765,9 +816,13 @@ impl State for AsyncState {
                 }
             }
         }
+        if let Some(Host(ui)) = &self.host {
+            ui.questions.set_open(false);
+        }
         if let Some(timer) = self.timer.take() {
             timer.cancel();
         }
+        self.scroll.dispose();
         self.node.set_on_key_event(None);
     }
 
@@ -813,6 +868,13 @@ impl State for AsyncState {
                 }
                 return Rebuild::No;
             }
+            Msg::SyncScroll => {
+                let target = i64::try_from(self.viewport.borrow().offset).unwrap_or(0);
+                if self.scroll.has_clients() {
+                    self.scroll.jump_to(target);
+                }
+                return Rebuild::No;
+            }
             Msg::Tick => {
                 self.flash_age += 1;
                 if self.flash_age >= 5 {
@@ -850,8 +912,10 @@ impl State for AsyncState {
             total: w.questions.len(),
             key: question.id.clone(),
             c: state.c.clone(),
-            scroll_top: Rc::clone(&state.scroll_top),
-            visible: Rc::clone(&self.visible),
+            viewport: Rc::clone(&self.viewport),
+            scroll: self.scroll.clone(),
+            sync_scroll: cx.map(|_: Duration| Msg::SyncScroll),
+            surface: surface.clone(),
             flash: self.flash,
             queued: w.queued,
             options_only: w.options_only,
@@ -913,8 +977,10 @@ struct View {
     /// What keys the answer's composer.
     key: String,
     c: ComposerControllers,
-    scroll_top: Rc<Cell<usize>>,
-    visible: Rc<Cell<(usize, usize)>>,
+    viewport: Rc<RefCell<OptionViewport>>,
+    scroll: ScrollController,
+    sync_scroll: Handler<Duration>,
+    surface: Style,
     flash: Option<&'static str>,
     queued: bool,
     options_only: bool,
@@ -1008,37 +1074,55 @@ impl View {
         format!("{mark} {}. ", at + 1)
     }
 
-    /// The rows of each choice at `width` (not Other).
-    fn choice_rows(&self, seg: Measure, width: usize) -> Vec<usize> {
+    /// The display width of each visual row of each choice at `width` (not Other).
+    fn choice_line_widths(&self, seg: Measure, width: usize) -> Vec<Vec<usize>> {
         self.options
             .iter()
             .enumerate()
             .map(|(at, label)| {
-                let indent = seg.width(&self.row_prefix(at));
+                let prefix = self.row_prefix(at);
+                let indent = seg.width(&prefix);
                 if width > indent {
-                    measure::markdown_rows(seg, label, width - indent, self.math).max(1)
+                    let mut lines =
+                        measure::markdown_line_widths(seg, label, width - indent, self.math);
+                    if lines.is_empty() {
+                        lines.push(0);
+                    }
+                    for w in &mut lines {
+                        *w += indent;
+                    }
+                    lines
                 } else {
-                    measure::rows(seg, &format!("{}{label}", self.row_prefix(at)), width)
+                    measure::line_widths(seg, &format!("{prefix}{label}"), width)
                 }
             })
             .collect()
     }
 
-    fn other_rows(&self, seg: Measure, width: usize) -> usize {
-        let indent = seg.width(&self.row_prefix(self.options.len()));
+    fn other_line_widths(&self, seg: Measure, width: usize) -> Vec<usize> {
+        let prefix = self.row_prefix(self.options.len());
+        let indent = seg.width(&prefix);
         if width > indent {
-            measure::rows(seg, &self.other_label(), width - indent)
+            let mut lines = measure::line_widths(seg, &self.other_label(), width - indent);
+            for w in &mut lines {
+                *w += indent;
+            }
+            lines
         } else {
-            measure::rows(
-                seg,
-                &format!(
-                    "{}{}",
-                    self.row_prefix(self.options.len()),
-                    self.other_label()
-                ),
-                width,
-            )
+            measure::line_widths(seg, &format!("{prefix}{}", self.other_label()), width)
         }
+    }
+
+    /// The rows of each choice at `width` (not Other).
+    fn choice_rows(&self, seg: Measure, width: usize) -> Vec<usize> {
+        self.choice_line_widths(seg, width)
+            .into_iter()
+            .map(|lines| lines.len())
+            .collect()
+    }
+
+    fn other_rows(&self, seg: Measure, width: usize) -> usize {
+        self.other_line_widths(seg, width).len()
     }
 
     fn other_prefix_width(&self, seg: Measure, width: u16) -> u16 {
@@ -1157,6 +1241,7 @@ impl View {
         let width = constraints.max_width.max(0);
         let height = constraints.max_height.max(0);
         if width == 0 || height == 0 {
+            *self.viewport.borrow_mut() = OptionViewport::default();
             return AnyWidget::default();
         }
         let (w16, h16) = (
@@ -1164,7 +1249,7 @@ impl View {
             rows_u16(usize::try_from(height).unwrap_or(0)),
         );
         if self.options_only {
-            return self.options_widget(seg, width, h16);
+            return self.options_widget(cx, seg, width, h16);
         }
         let facts = layout::Facts {
             has_options: self.has_options(),
@@ -1226,7 +1311,9 @@ impl View {
             column = column.child(blank(sections.spacer_after_question));
         }
         if sections.options > 0 {
-            column = column.child(self.options_widget(seg, width, sections.options));
+            column = column.child(self.options_widget(cx, seg, width, sections.options));
+        } else if self.has_options() {
+            *self.viewport.borrow_mut() = OptionViewport::default();
         }
         // the Vim mode stands right-aligned in the last spacer row above the footer, while the
         // input holds the focus and there is a row between them (`vim_mode_indicator_span`)
@@ -1344,11 +1431,70 @@ impl View {
         .into()
     }
 
+    /// Renders the scrollable choices list into `rows` rows at visual-line `offset`, updating
+    /// `self.viewport` and syncing `self.scroll` after layout.
+    fn scrollable_options(
+        &self,
+        cx: &mut Cx<'_>,
+        width: i32,
+        rows: u16,
+        selected: usize,
+        line_widths: &[Vec<usize>],
+        include_other: bool,
+    ) -> AnyWidget {
+        let w = usize::try_from(width).unwrap_or(0);
+        let available = usize::from(rows);
+        let (offset, bottom_padding) =
+            self.viewport
+                .borrow_mut()
+                .update(w, available, selected, line_widths);
+        if available == 0 {
+            return AnyWidget::default();
+        }
+        let count = self.options.len();
+        let mut column = Column::new()
+            .main_axis_size(MainAxisSize::Min)
+            .cross_axis_alignment(CrossAxisAlignment::Stretch);
+        if bottom_padding > 0 {
+            column = column.child(SizedBox::new(
+                None,
+                Some(i32::try_from(bottom_padding).unwrap_or(i32::MAX)),
+                None::<AnyWidget>,
+            ));
+        }
+        for (at, widths) in line_widths.iter().enumerate() {
+            let height = widths.len();
+            column = if at < count {
+                column.child(self.choice_widget(at, height))
+            } else if include_other {
+                column.child(self.other_widget(height))
+            } else {
+                column
+            };
+        }
+        let mut view = SingleChildScrollView::new(column)
+            .controller(self.scroll.clone())
+            .physics(Rc::new(NeverScrollableScrollPhysics::new()))
+            .can_request_focus(false)
+            .key_hints(false);
+        if !self.options_only {
+            view = view.style(self.surface.clone());
+        }
+        let target = i64::try_from(offset).unwrap_or(0);
+        let current = self.scroll.try_position().ok().map(|p| p.pixels());
+        if (offset > 0 || current != Some(target))
+            && let Some(binding) = AppBinding::maybe_of(cx)
+        {
+            binding.add_post_frame_callback(self.sync_scroll.clone());
+        }
+        SizedBox::new(Some(width), Some(px(rows)), Some(AnyWidget::from(view))).into()
+    }
+
     /// The choices (and Other) in the `rows` the layout gave them.
-    fn options_widget(&self, seg: Measure, width: i32, rows: u16) -> AnyWidget {
+    fn options_widget(&self, cx: &mut Cx<'_>, seg: Measure, width: i32, rows: u16) -> AnyWidget {
         let w16 = rows_u16(usize::try_from(width).unwrap_or(0));
         let available = usize::from(rows);
-        let choice = self.choice_rows(seg, usize::from(w16));
+        let choice_widths = self.choice_line_widths(seg, usize::from(w16));
         let count = self.options.len();
         if self.other_selected() {
             let prefix = self.other_prefix_width(seg, w16);
@@ -1356,23 +1502,8 @@ impl View {
                 .input_rows(seg, usize::from(w16.saturating_sub(prefix).max(1)))
                 .min(rows);
             let named = available - usize::from(input_rows);
-            // The choices from the first row that lets the rest fit, at least the last one.
-            let mut first = 0;
-            while first + 1 < count && choice[first..].iter().sum::<usize>() > named {
-                first += 1;
-            }
-            if count > 0 && choice[first..].iter().sum::<usize>() <= named {
-                self.visible.set((first, count - first));
-            } else {
-                self.visible.set((0, 0));
-            }
-            let mut column = Column::new()
-                .main_axis_size(MainAxisSize::Min)
-                .cross_axis_alignment(CrossAxisAlignment::Stretch);
-            let total: usize = choice.get(first..).map_or(0, |r| r.iter().sum());
-            for (at, rows) in choice.iter().enumerate().take(count).skip(first) {
-                column = column.child(self.choice_widget(at, *rows));
-            }
+            let named_widget =
+                self.scrollable_options(cx, width, rows_u16(named), count, &choice_widths, false);
             let mark = if i32::from(prefix) < i32::try_from(self.prefix_width(seg)).unwrap_or(0) {
                 "› ".to_owned()
             } else {
@@ -1397,7 +1528,7 @@ impl View {
                 .main_axis_size(MainAxisSize::Min)
                 .cross_axis_alignment(CrossAxisAlignment::Stretch);
             if named > 0 {
-                whole = whole.child(boxed(width, rows_u16(named), rows_u16(total), column));
+                whole = whole.child(named_widget);
             }
             return whole
                 .child(SizedBox::new(
@@ -1407,42 +1538,10 @@ impl View {
                 ))
                 .into();
         }
-        // The scroll: the first row the cursor's row fits under, from the last first row.
         let selected = self.selected.unwrap_or(0).min(count);
-        let mut heights = choice;
-        heights.push(self.other_rows(seg, usize::from(w16)));
-        let top = if heights.iter().sum::<usize>() <= available {
-            0
-        } else {
-            self.scroll_top.get()
-        };
-        let mut first = top.min(selected);
-        while first < selected && heights[first..=selected].iter().sum::<usize>() > available {
-            first += 1;
-        }
-        let mut used = 0;
-        let visible = heights[first..]
-            .iter()
-            .take_while(|h| {
-                used += **h;
-                used <= available
-            })
-            .count();
-        self.scroll_top.set(first);
-        // Other is not a choice that speaks for the user: the count of shown choices stops at it.
-        self.visible.set((first, visible));
-        let mut column = Column::new()
-            .main_axis_size(MainAxisSize::Min)
-            .cross_axis_alignment(CrossAxisAlignment::Stretch);
-        for (at, rows) in heights.iter().enumerate().skip(first) {
-            column = if at < count {
-                column.child(self.choice_widget(at, *rows))
-            } else {
-                column.child(self.other_widget(*rows))
-            };
-        }
-        let total: usize = heights[first..].iter().sum();
-        boxed(width, rows, rows_u16(total), column)
+        let mut widths = choice_widths;
+        widths.push(self.other_line_widths(seg, usize::from(w16)));
+        self.scrollable_options(cx, width, rows, selected, &widths, true)
     }
 
     fn row_style(&self, at: usize) -> Style {
