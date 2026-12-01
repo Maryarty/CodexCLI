@@ -14,7 +14,7 @@ use std::time::Duration;
 use rtwk::binding::{AppBinding, Timer};
 use rtwk::editing::TakeKey;
 use rtwk::focus::{Actions, AnyIntent, CallbackAction, Intent, Shortcuts};
-use rtwk::foundation::Listening;
+use rtwk::foundation::{ListenableBuilder, Listening, ValueNotifier};
 use rtwk::layout::{Column, CrossAxisAlignment, MainAxisSize};
 use rtwk::provider::read;
 use rtwk::style::Span;
@@ -161,8 +161,8 @@ impl_widget!(stateful eq Alone);
 
 /// What the footer is in and what ends it.
 pub struct AloneState {
-    /// What the footer is in (`FooterMode`).
-    mode: Mode,
+    /// What the footer is in (`FooterMode`), notified directly on key activity.
+    mode: Rc<ValueNotifier<Mode>>,
     /// `esc_backtrack_hint`: the Esc line (and the overlay's row) asks for one more press.
     esc_hint: bool,
     /// The end of the quit hint.
@@ -171,8 +171,6 @@ pub struct AloneState {
     text: Option<Listening>,
     /// Clears transient footer modes when another non-shortcut key reaches the field.
     activity: Option<TakeKey>,
-    /// TEMPORARY (G43): relays `ShortcutsIntent` from `DraftKeys` until `KeyCx::invoke` lands.
-    tell: Option<Rc<dyn Fn(AnyIntent)>>,
 }
 
 /// The footer's mode (`FooterMode`, for the ones a key or the app sets).
@@ -195,8 +193,8 @@ pub enum Msg {
     Changed,
     /// Enter: the oracle's harness composer clears with what it submitted.
     Submitted,
-    /// Any other key: the transient lines and the overlay go (`reset_mode_after_activity`).
-    Activity,
+    /// Esc unhandled by the composer's own layers.
+    Esc,
     /// `?` on an empty composer (`ShortcutsIntent` from `DraftKeys`).
     Shortcuts,
     /// The quit hint ran out.
@@ -207,19 +205,19 @@ impl StatefulWidget for Alone {
     type State = AloneState;
 
     fn create_state(&self) -> AloneState {
+        let initial = if self.quit_hint {
+            Mode::Quit
+        } else if self.esc_hint {
+            Mode::Esc
+        } else {
+            Mode::Passive
+        };
         AloneState {
-            mode: if self.quit_hint {
-                Mode::Quit
-            } else if self.esc_hint {
-                Mode::Esc
-            } else {
-                Mode::Passive
-            },
+            mode: Rc::new(ValueNotifier::new(initial)),
             esc_hint: self.esc_hint,
             quit_timer: None,
             text: None,
             activity: None,
-            tell: None,
         }
     }
 }
@@ -234,20 +232,12 @@ impl State for AloneState {
             w.ui.composer.text.listenable(),
             Msg::Changed,
         ));
-        let send = cx.local_sender();
-        self.activity = Some(Rc::new({
-            let send = send.clone();
-            move |_, key, _| {
-                if !is_escape(key) && !pressed_fixed(fixed::OPEN_SHORTCUTS, key) {
-                    send(Msg::Activity);
-                }
-                false
+        let mode = self.mode.clone();
+        self.activity = Some(Rc::new(move |_, key, _| {
+            if !is_escape(key) && !pressed_fixed(fixed::OPEN_SHORTCUTS, key) {
+                mode.set_value(Mode::Passive);
             }
-        }));
-        self.tell = Some(Rc::new(move |intent: AnyIntent| {
-            if intent.downcast_ref::<ShortcutsIntent>().is_some() {
-                send(Msg::Shortcuts);
-            }
+            false
         }));
         if w.quit_hint
             && let Some(binding) = AppBinding::maybe_of(cx)
@@ -265,8 +255,7 @@ impl State for AloneState {
         }
     }
 
-    fn update(&mut self, msg: Msg, w: &Alone, _: &mut Cx<'_, Self>) -> Rebuild {
-        let was = self.mode;
+    fn update(&mut self, msg: Msg, w: &Alone, cx: &mut Cx<'_, Self>) -> Rebuild {
         let c = &w.ui.composer;
         let empty = c.text.text().is_empty() && !c.draft.shell();
         match msg {
@@ -276,125 +265,126 @@ impl State for AloneState {
                     listening.handled();
                 }
                 if !empty {
-                    self.mode = Mode::Passive;
+                    self.mode.set_value(Mode::Passive);
                 }
             }
-            Msg::Activity => self.mode = Mode::Passive,
-            Msg::Shortcuts => match self.mode {
+            Msg::Esc => {
+                if self.mode.value() == Mode::Overlay {
+                    self.mode.set_value(Mode::Passive);
+                    return Rebuild::No;
+                }
+                let running = read::<ThreadModel, _>(cx).is_running();
+                let empty_idle = c.text.text().is_empty() && !c.burst.in_burst();
+                if empty_idle && !c.draft.shell() && !running && self.mode.value() != Mode::Esc {
+                    self.mode.set_value(Mode::Esc);
+                }
+            }
+            Msg::Shortcuts => match self.mode.value() {
                 Mode::Quit => {}
-                Mode::Overlay => self.mode = Mode::Passive,
+                Mode::Overlay => self.mode.set_value(Mode::Passive),
                 Mode::Passive | Mode::Esc => {
-                    self.mode = Mode::Overlay;
                     if w.esc_after_overlay {
                         self.esc_hint = true;
-                        self.mode = Mode::Esc;
+                        self.mode.set_value(Mode::Esc);
+                        return Rebuild::Yes;
                     }
+                    self.mode.set_value(Mode::Overlay);
                 }
             },
             Msg::QuitExpired => {
                 self.quit_timer = None;
-                if self.mode == Mode::Quit {
-                    self.mode = Mode::Passive;
+                if self.mode.value() == Mode::Quit {
+                    self.mode.set_value(Mode::Passive);
                 }
             }
             Msg::Submitted => {
                 clear_sent(&w.ui);
-                self.mode = Mode::Passive;
+                self.mode.set_value(Mode::Passive);
+                return Rebuild::Yes;
             }
         }
-        if was == self.mode && !matches!(msg, Msg::Submitted) {
-            Rebuild::No
-        } else {
-            Rebuild::Yes
-        }
+        Rebuild::No
     }
 
     fn build(&self, w: &Alone, cx: &mut Cx<'_, Self>) -> AnyWidget {
         let tokens = theme::Tokens::of(cx);
         let thread = read::<ThreadModel, _>(cx);
         let running = thread.is_running();
-        let hints: AnyWidget = match self.mode {
-            Mode::Quit => FooterSlot::quit(w.ui.clone()).into(),
-            Mode::Esc if self.esc_hint => FooterSlot::esc_primed(w.ui.clone()).into(),
-            Mode::Esc => FooterSlot::esc_idle(w.ui.clone()).into(),
-            Mode::Overlay => FooterSlot::new(w.ui.clone())
-                .agents(w.agents)
-                .shortcuts(true)
-                .into(),
-            Mode::Passive => FooterSlot::new(w.ui.clone())
-                .agents(w.agents)
-                .hint_override(w.hint_override.clone())
-                .flash(w.flash.clone())
-                .into(),
-        };
-        // the status line stands over the hints (`status_surface`); a search's row takes the
-        // place of both
-        let slot: AnyWidget = match &w.status {
-            Some(text) => Column::new()
-                .cross_axis_alignment(CrossAxisAlignment::Start)
-                .main_axis_size(MainAxisSize::Min)
-                .child(StatusRows {
-                    spans: vec![Span::styled(text.to_string(), tokens.dim())],
-                    composer: w.ui.composer.text.clone(),
-                    footer: None,
-                })
-                .child(hints)
-                .into(),
-            None => hints,
-        };
-        let panel = (self.mode == Mode::Overlay).then(|| {
-            shortcut_panel_fixed(
-                cx,
-                Panel {
-                    running,
-                    agents: w.agents,
-                    queue: w.queue,
-                    esc_primed: self.esc_hint,
-                    enhanced: w.enhanced,
-                    // the oracle's composer harness has neither the modes nor `/voice` on
-                    ..Panel::default()
+        let thread_id = thread.id().clone();
+        let on_esc = CallbackAction::new(cx.map(|_: AloneEsc| Msg::Esc));
+        let on_shortcuts = CallbackAction::new(cx.map(|_: ShortcutsIntent| Msg::Shortcuts));
+        let submit = cx.send(Msg::Submitted);
+        let mode_notifier = self.mode.clone();
+        let esc_hint = self.esc_hint;
+        let activity = self.activity.clone();
+        let w = w.clone();
+        let view = ListenableBuilder::new(mode_notifier.clone(), move |cx, _| {
+            let mode = mode_notifier.value();
+            let hints: AnyWidget = match mode {
+                Mode::Quit => FooterSlot::quit(w.ui.clone()).into(),
+                Mode::Esc if esc_hint => FooterSlot::esc_primed(w.ui.clone()).into(),
+                Mode::Esc => FooterSlot::esc_idle(w.ui.clone()).into(),
+                Mode::Overlay => FooterSlot::new(w.ui.clone())
+                    .agents(w.agents)
+                    .shortcuts(true)
+                    .into(),
+                Mode::Passive => FooterSlot::new(w.ui.clone())
+                    .agents(w.agents)
+                    .hint_override(w.hint_override.clone())
+                    .flash(w.flash.clone())
+                    .into(),
+            };
+            // the status line stands over the hints (`status_surface`); a search's row takes the
+            // place of both
+            let slot: AnyWidget = match &w.status {
+                Some(text) => Column::new()
+                    .cross_axis_alignment(CrossAxisAlignment::Start)
+                    .main_axis_size(MainAxisSize::Min)
+                    .child(StatusRows {
+                        spans: vec![Span::styled(text.to_string(), tokens.dim())],
+                        composer: w.ui.composer.text.clone(),
+                        footer: None,
+                    })
+                    .child(hints)
+                    .into(),
+                None => hints,
+            };
+            let panel = (mode == Mode::Overlay).then(|| {
+                shortcut_panel_fixed(
+                    cx,
+                    Panel {
+                        running,
+                        agents: w.agents,
+                        queue: w.queue,
+                        esc_primed: esc_hint,
+                        enhanced: w.enhanced,
+                        // the oracle's composer harness has neither the modes nor `/voice` on
+                        ..Panel::default()
+                    },
+                )
+            });
+            let chat = ChatComposer {
+                keys: Keys {
+                    c: w.ui.composer.clone(),
+                    thread: Some(thread_id.clone()),
+                    submit: Some(submit.clone()),
+                    gate: Some(Gate {
+                        running,
+                        edit_queued: false,
+                        queues: w.queue,
+                        ui: None,
+                    }),
+                    field: Field::default(),
+                    layers: Layers::CHAT,
+                    owner: (mode != Mode::Passive).then(|| activity.clone()).flatten(),
+                    under: None,
+                    restricted: None,
                 },
-            )
+                off: None,
+            };
+            StandaloneComposer { chat, slot, panel }.into()
         });
-        let chat = ChatComposer {
-            keys: Keys {
-                c: w.ui.composer.clone(),
-                thread: Some(thread.id().clone()),
-                tell: self.tell.clone().unwrap_or_else(|| Rc::new(|_| {})),
-                submit: Some(cx.send(Msg::Submitted)),
-                gate: Some(Gate {
-                    running,
-                    edit_queued: false,
-                    queues: w.queue,
-                    ui: None,
-                }),
-                field: Field::default(),
-                layers: Layers::CHAT,
-                owner: (self.mode != Mode::Passive)
-                    .then(|| self.activity.clone())
-                    .flatten(),
-                under: None,
-                restricted: None,
-            },
-            off: None,
-        };
-        let ui = w.ui.clone();
-        let on_esc = CallbackAction::new(cx.callback_with::<AloneEsc>(
-            move |s: &mut AloneState, _, _| {
-                if s.mode == Mode::Overlay {
-                    s.mode = Mode::Passive;
-                    return Rebuild::Yes;
-                }
-                let c = &ui.composer;
-                let empty = c.text.text().is_empty() && !c.burst.in_burst();
-                if empty && !c.draft.shell() && !running && s.mode != Mode::Esc {
-                    s.mode = Mode::Esc;
-                    return Rebuild::Yes;
-                }
-                Rebuild::No
-            },
-        ));
-        let body = Actions::new(StandaloneComposer { chat, slot, panel }).action(on_esc);
+        let body = Actions::new(view).action(on_esc).action(on_shortcuts);
         Shortcuts::new([("escape", AnyIntent::new(AloneEsc))], body).into()
     }
 }

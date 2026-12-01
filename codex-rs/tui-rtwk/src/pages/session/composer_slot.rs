@@ -389,7 +389,6 @@ fn composer(
         keys: Keys {
             c: ui.composer.clone(),
             thread: focused.then(|| id.clone()),
-            tell: Rc::new(|_| {}),
             submit: Some(wired.submit.clone()),
             gate: Some(crate::pages::session::composer::edit_keys::Gate {
                 running,
@@ -543,7 +542,6 @@ fn footer(cx: &mut Cx<'_>, ui: &Rc<ThreadUi>, presentation: Presentation) -> Any
                     c: ui.composer.clone(),
                     thread: Some(thread.id().clone()),
                     field: ui.composer.text.clone(),
-                    tell: Rc::new(|_| {}),
                     child: SizedBox::shrink().into(),
                 }),
                 slot: slot.into(),

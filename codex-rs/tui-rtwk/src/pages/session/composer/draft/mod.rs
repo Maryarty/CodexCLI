@@ -3,19 +3,12 @@
 //! [`DraftController`] per thread (mod.rs: `draft`); the text, its caret, selection and ordinary
 //! undo are the `TextEditingController`'s, the controller only keeps its own parts in step.
 //!
-//! **Elements** are ranges of the text, each with what it stands for. They follow the text by
-//! listening to it: an edit before an element moves it, an edit that cuts into one drops it (no
-//! half placeholder is left standing for a payload), and a caret or selection that lands inside
-//! one is moved to its edge. Undo and redo give the elements back without a graveyard: the
-//! controller remembers the elements of the recent texts that held any, and a text that comes
-//! back by undo finds its elements there. The numbering of the images follows the remote rows
-//! above the draft (`remote.listenable()`).
-//!
-//! When rtwk's `TextArea` and `TextField` take app `CaretStops` (`.caret_stops(..)`, row G12 of
-//! rtwk-gaps.md) the atoms stop being state: where a `[Pasted text #1]`, `[Image #2]` or mention
-//! is comes from the text, the caret and the deletes step over it as one stop, and `memo`,
-//! `busy` and the moving of the caret out of an element go. What stays this controller's, in
-//! `EditingKeys`, is the kill ring, the yank and shell mode's `!`.
+//! **Elements** are computed from the text against the draft's registered atom labels (large
+//! pastes, attached images, bound mentions): [`AtomStops`] wraps the field's own `CaretStops` via
+//! `TextArea::caret_stops` so the caret, selection, Backspace and Delete step over an atom whole,
+//! and an undo that brings a placeholder back into the text finds its payload immediately with no
+//! cached offsets or undo memo. The numbering of the images follows the remote rows above the
+//! draft (`remote.listenable()`).
 //!
 //! **Shell mode**: a `!` that stands first in the text leaves it and becomes the prompt; the entry
 //! and the message put it back in front.
@@ -26,27 +19,34 @@
 //! for the page — the file searches and the skills used — are its [`asks`](DraftController::asks),
 //! which `ComposerEffects` sends.
 //!
-//! Files: this one holds the state and what keeps it true (the elements, the kill ring, the
-//! editor's actions, shell mode, the startup confirmation); `sending.rs` what the draft becomes
-//! when it leaves (the message, the history entry, an entry put back); `hosts.rs` the neighbours'
-//! traits.
+//! Files: this one holds the state, [`AtomStops`], the kill ring, shell mode and the startup
+//! confirmation; `sending.rs` what the draft becomes when it leaves (the message, the history
+//! entry, an entry put back); `hosts.rs` the neighbours' traits.
 
 use std::cell::Cell;
 use std::cell::RefCell;
-use std::collections::VecDeque;
 use std::ops::Range;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::rc::Weak;
 use std::time::Duration;
 
+use rtwk::editing::CaretStops;
 use rtwk::editing::TextBuffer;
 use rtwk::editing::TextEditingController;
 use rtwk::editing::TextSelection;
+use rtwk::editing::editing_key;
+use rtwk::focus::KeyPress;
 use rtwk::foundation::ChangeNotifier;
 use rtwk::foundation::Listenable;
 use rtwk::foundation::VoidCallback;
 
+use codex_tui_core::keymap::fixed::FIELD_DELETE_BACKWARD;
+use codex_tui_core::keymap::fixed::FIELD_DELETE_FORWARD;
+use codex_tui_core::keymap::fixed::FIELD_LEFT;
+use codex_tui_core::keymap::fixed::FIELD_RIGHT;
+use codex_tui_core::keymap::fixed::FIELD_WORD_LEFT;
+use codex_tui_core::keymap::fixed::FIELD_WORD_RIGHT;
 use codex_tui_core::kit::mentions::session::ComposerBinding;
 use codex_tui_core::kit::paste::blockquote_paste;
 use codex_tui_core::kit::paste::large_paste;
@@ -54,6 +54,7 @@ use codex_tui_core::kit::paste::sanitize_paste;
 use codex_tui_core::kit::vim::EditorAction;
 use codex_tui_core::kit::vim::RegisterKind;
 
+use crate::keymap::press_for;
 use crate::l10n::Lang;
 use crate::pages::session::composer::strings::Strings;
 use crate::pages::session::composer::strings::table;
@@ -104,6 +105,179 @@ impl Element {
     }
 }
 
+/// A registered atom payload: its label in the draft text, what it stands for, and attach order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Atom {
+    label: Rc<str>,
+    what: What,
+    born: u64,
+}
+
+/// Scans `text` for non-overlapping occurrences of the registered `atoms`, picking the earliest
+/// match and breaking ties by longest label.
+fn scan(text: &str, atoms: &[Atom]) -> Vec<Element> {
+    if text.is_empty() || atoms.is_empty() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    let mut pos = 0;
+    while pos < text.len() {
+        let mut best: Option<(usize, usize, &Atom)> = None;
+        for atom in atoms {
+            if atom.label.is_empty() {
+                continue;
+            }
+            if let Some(rel) = text[pos..].find(&*atom.label) {
+                let start = pos + rel;
+                let len = atom.label.len();
+                let better = match best {
+                    None => true,
+                    Some((bstart, blen, _)) => start < bstart || (start == bstart && len > blen),
+                };
+                if better {
+                    best = Some((start, len, atom));
+                }
+            }
+        }
+        let Some((start, len, atom)) = best else {
+            break;
+        };
+        out.push(Element {
+            range: start..start + len,
+            label: atom.label.clone(),
+            what: atom.what.clone(),
+            born: atom.born,
+        });
+        pos = start + len;
+    }
+    out
+}
+
+/// Registers `atom` in `atoms`, replacing any earlier entry for the same label.
+fn register(atoms: &mut Vec<Atom>, atom: Atom) {
+    if let Some(existing) = atoms.iter_mut().find(|a| a.label == atom.label) {
+        *existing = atom;
+    } else {
+        atoms.push(atom);
+    }
+}
+
+// ------------------------------------------------------------------------- caret stops --
+
+/// A `CaretStops` layer over the field's own stops that treats the draft's atoms (`[Pasted Content
+/// ...]`, `[Image #n]`, bound mentions) as single stops, computed directly from the text.
+pub struct AtomStops {
+    own: Rc<dyn CaretStops>,
+    draft: DraftController,
+}
+
+impl AtomStops {
+    pub fn new(own: Rc<dyn CaretStops>, draft: DraftController) -> AtomStops {
+        AtomStops { own, draft }
+    }
+
+    /// Moves `to` (reached from `from`) out of any atom it fell strictly inside, in the direction
+    /// of travel.
+    fn out(&self, text: &TextBuffer, from: usize, to: usize) -> usize {
+        let all = text.text();
+        let Some(atom) = self.draft.inside_in(&all, to) else {
+            return to;
+        };
+        if to < from {
+            atom.start
+        } else if to > from {
+            atom.end
+        } else {
+            nearer(&atom, to)
+        }
+    }
+}
+
+impl CaretStops for AtomStops {
+    fn inner(&self) -> Option<&dyn CaretStops> {
+        Some(&*self.own)
+    }
+
+    fn left(&self, text: &TextBuffer, offset: usize) -> usize {
+        self.out(text, offset, self.own.left(text, offset))
+    }
+
+    fn right(&self, text: &TextBuffer, offset: usize) -> usize {
+        self.out(text, offset, self.own.right(text, offset))
+    }
+
+    fn word_left(&self, text: &TextBuffer, offset: usize) -> usize {
+        self.out(text, offset, self.own.word_left(text, offset))
+    }
+
+    fn word_right(&self, text: &TextBuffer, offset: usize) -> usize {
+        self.out(text, offset, self.own.word_right(text, offset))
+    }
+
+    fn selection_left(&self, text: &TextBuffer, selection: TextSelection) -> usize {
+        let to = self.own.selection_left(text, selection);
+        self.draft
+            .inside_in(&text.text(), to)
+            .map_or(to, |e| e.start)
+    }
+
+    fn selection_right(&self, text: &TextBuffer, selection: TextSelection) -> usize {
+        let to = self.own.selection_right(text, selection);
+        self.draft.inside_in(&text.text(), to).map_or(to, |e| e.end)
+    }
+
+    fn character_before(&self, text: &TextBuffer, offset: usize) -> usize {
+        self.out(text, offset, self.own.character_before(text, offset))
+    }
+
+    fn character_after(&self, text: &TextBuffer, offset: usize) -> usize {
+        self.out(text, offset, self.own.character_after(text, offset))
+    }
+
+    fn word_before(&self, text: &TextBuffer, offset: usize, blank_delimited: bool) -> usize {
+        self.out(
+            text,
+            offset,
+            self.own.word_before(text, offset, blank_delimited),
+        )
+    }
+
+    fn word_after(&self, text: &TextBuffer, offset: usize) -> usize {
+        self.out(text, offset, self.own.word_after(text, offset))
+    }
+
+    fn line_start(&self, text: &TextBuffer, offset: usize) -> usize {
+        self.out(text, offset, self.own.line_start(text, offset))
+    }
+
+    fn line_end(&self, text: &TextBuffer, offset: usize) -> usize {
+        self.out(text, offset, self.own.line_end(text, offset))
+    }
+
+    fn row_target(&self, text: &TextBuffer, from: usize, to: usize) -> usize {
+        let to = self.own.row_target(text, from, to);
+        self.draft
+            .inside_in(&text.text(), to)
+            .map_or(to, |e| nearer(&e, to))
+    }
+}
+
+/// Logical-line stops used when running an editing key outside `TextArea` (chords, Vim Insert,
+/// Emacs aliases not bound by rtwk's field).
+struct DraftLineStops;
+
+impl CaretStops for DraftLineStops {
+    fn line_start(&self, text: &TextBuffer, offset: usize) -> usize {
+        text.line_start(text.line_of(offset))
+    }
+
+    fn line_end(&self, text: &TextBuffer, offset: usize) -> usize {
+        text.line_end(text.line_of(offset))
+    }
+}
+
+// --------------------------------------------------------------------------- the state --
+
 /// What the last kill or yank holds: its text, the elements in it (their ranges relative to the
 /// text) and how it pastes. It is the Vim register and the next session's start.
 #[derive(Clone, Default)]
@@ -122,11 +296,11 @@ struct Confirmed {
 }
 
 struct St {
-    elements: Vec<Element>,
-    /// The text the elements are measured on.
+    atoms: Vec<Atom>,
+    /// The last text buffer observed by `sync`, to tell an insertion at offset 0 from a deletion.
     seen: TextBuffer,
-    /// The elements of the recent texts that held some, for the texts that undo brings back.
-    memo: VecDeque<(Rc<str>, Vec<Element>)>,
+    /// How many active atoms stood in `seen`, so removing or breaking one notifies listeners.
+    active_count: usize,
     next_seq: u64,
     kill: Kill,
     shell: bool,
@@ -143,10 +317,8 @@ struct Inner {
     plain: bool,
     lang: Lang,
     st: RefCell<St>,
-    /// Our own writes to the text are in progress: the listener leaves them to their author.
-    busy: Cell<bool>,
     /// Shell-prefix absorption is deferred to the caller (Vim Replace mode must tell the engine
-    /// before the `!` leaves the text).
+    /// before the `!` leaves the text, and restored drafts keep a literal leading `!`).
     defer_shell: Cell<bool>,
     /// What the page is asked for: the file search, a skill's usage (`ComposerEffects`).
     asks: Asks,
@@ -200,16 +372,15 @@ impl DraftController {
             plain,
             lang,
             st: RefCell::new(St {
-                elements: Vec::new(),
+                atoms: Vec::new(),
                 seen: text.buffer(),
-                memo: VecDeque::new(),
+                active_count: 0,
                 next_seq: 0,
                 kill: Kill::default(),
                 shell: false,
                 confirmed: None,
                 skill_space: None,
             }),
-            busy: Cell::new(false),
             defer_shell: Cell::new(false),
             asks: Asks::default(),
             rejected: Cell::new(0),
@@ -246,14 +417,16 @@ impl DraftController {
         self.0.keyed.get()
     }
 
+    /// `AtomStops` over logical-line stops, for editing actions run outside `TextArea`.
+    pub fn stops(&self) -> AtomStops {
+        AtomStops::new(Rc::new(DraftLineStops), self.clone())
+    }
+
     // ------------------------------------------------------------- following the text --
 
-    /// Brings the elements in step with the text and the caret in step with the elements.
+    /// Keeps shell mode, image numbering, skill-space and startup confirmation in step with text.
     fn sync(&self) {
         let i = &self.0;
-        if i.busy.get() {
-            return;
-        }
         let now = i.text.buffer();
         let (cut, moved, prefixed) = {
             let mut st = i.st.borrow_mut();
@@ -261,13 +434,9 @@ impl DraftController {
             if TextBuffer::ptr_eq(&before, &now) {
                 (false, false, false)
             } else {
-                let had = st.elements.len();
-                Self::follow(&mut st, &before, &now);
-                (
-                    st.elements.len() != had,
-                    true,
-                    Self::inserted_at_start(&before, &now),
-                )
+                let count = scan(&now.text(), &st.atoms).len();
+                let prev = std::mem::replace(&mut st.active_count, count);
+                (count != prev, true, Self::inserted_at_start(&before, &now))
             }
         };
         let mut shell = false;
@@ -293,7 +462,6 @@ impl DraftController {
         }
         // the remote rows above the draft count too: they change with no edit of the text
         let renumbered = self.renumber();
-        self.snap();
         // an edit withdraws the startup confirmation (it tells its own listeners)
         let withdrawn = moved && self.sync_confirmed();
         if (cut || shell || renumbered) && !withdrawn {
@@ -312,110 +480,12 @@ impl DraftController {
         start == 0 && new_end > 0
     }
 
-    /// The elements across the change from `before` to `now`: an element after it moves with
-    /// it, one it cut into is gone; a text that undo or redo brings back has its remembered
-    /// elements.
-    fn follow(st: &mut St, before: &TextBuffer, now: &TextBuffer) {
-        if st.elements.is_empty() && st.memo.is_empty() {
-            return;
-        }
-        let text = now.text();
-        let remembered = st
-            .memo
-            .iter()
-            .rev()
-            .find(|(t, _)| **t == *text)
-            .map(|(_, e)| e.clone());
-        if let Some(elements) = remembered {
-            st.elements = elements;
-            return;
-        }
-        let (start, old_end, new_end) = now
-            .change_since(before)
-            .unwrap_or_else(|| changed(&before.text(), &text));
-        let by = new_end as isize - old_end as isize;
-        st.elements = st
-            .elements
-            .iter()
-            .filter(|e| e.range.end <= start || e.range.start >= old_end)
-            .map(|e| {
-                if e.range.start >= old_end {
-                    e.moved(by)
-                } else {
-                    e.clone()
-                }
-            })
-            .filter(|e| text.get(e.range.clone()) == Some(&*e.label))
-            .collect();
-        Self::remember(st, text);
-    }
-
-    /// The elements as they stand in `text`, for the undo that comes back to it.
-    fn remember(st: &mut St, text: Rc<str>) {
-        if st.elements.is_empty() {
-            return;
-        }
-        st.memo.retain(|(t, _)| **t != *text);
-        if st.memo.len() == TextEditingController::UNDO_LIMIT {
-            st.memo.pop_front();
-        }
-        let elements = st.elements.clone();
-        st.memo.push_back((text, elements));
-    }
-
-    /// Our own change of the text: the listener leaves it, the elements are set by the caller
-    /// (`after`) against the new text.
-    fn write(
-        &self,
-        edit: impl FnOnce(&TextEditingController),
-        after: impl FnOnce(&mut Vec<Element>),
-    ) {
-        let i = &self.0;
-        // the elements as the edit leaves them, then ours
-        self.sync();
-        i.busy.set(true);
-        edit(&i.text);
-        i.busy.set(false);
-        let now = i.text.buffer();
-        let mut prefixed = false;
-        {
-            let mut st = i.st.borrow_mut();
-            let before = std::mem::replace(&mut st.seen, now.clone());
-            if !TextBuffer::ptr_eq(&before, &now) {
-                prefixed = Self::inserted_at_start(&before, &now);
-                let (start, old_end, new_end) = now
-                    .change_since(&before)
-                    .unwrap_or_else(|| changed(&before.text(), &now.text()));
-                let by = new_end as isize - old_end as isize;
-                let text = now.text();
-                st.elements = st
-                    .elements
-                    .iter()
-                    .filter(|e| e.range.end <= start || e.range.start >= old_end)
-                    .map(|e| {
-                        if e.range.start >= old_end {
-                            e.moved(by)
-                        } else {
-                            e.clone()
-                        }
-                    })
-                    .filter(|e| text.get(e.range.clone()) == Some(&*e.label))
-                    .collect();
-            }
-            after(&mut st.elements);
-            st.elements.sort_by_key(|e| e.range.start);
-            let text = now.text();
-            Self::remember(&mut st, text);
-        }
-        // a yank at the start puts the `!` there as typing does
-        if prefixed && !i.plain && !i.st.borrow().shell {
-            self.absorb_shell();
-        }
-        self.renumber();
-        self.snap();
-        // an edit of ours withdraws the startup confirmation as the listener's sync does
-        self.sync_confirmed();
-        i.changed.notify_listeners();
+    /// Runs `f` without absorbing a leading `!` into shell mode (for restored literal drafts).
+    fn without_shell_absorb<R>(&self, f: impl FnOnce() -> R) -> R {
+        let was = self.0.defer_shell.replace(true);
+        let out = f();
+        self.0.defer_shell.set(was);
+        out
     }
 
     /// A `!` that stands first leaves the text and is the prompt.
@@ -423,93 +493,75 @@ impl DraftController {
         let i = &self.0;
         let selection = i.text.selection();
         i.st.borrow_mut().shell = true;
-        self.write(
-            |text| {
-                text.replace(0, 1, "");
-                text.set_selection(TextSelection::new(
-                    selection.base_offset.saturating_sub(1),
-                    selection.extent_offset.saturating_sub(1),
-                ));
-            },
-            |_| {},
-        );
+        i.text.replace(0, 1, "");
+        i.text.set_selection(TextSelection::new(
+            selection.base_offset.saturating_sub(1),
+            selection.extent_offset.saturating_sub(1),
+        ));
     }
 
-    /// A caret inside an element goes to its nearer edge (the start on a tie); a selection that
-    /// cuts one grows to hold it whole.
-    fn snap(&self) {
+    // ------------------------------------------------------------------- the elements --
+
+    /// The ranges of the atomic elements in the current text, in order.
+    pub fn elements(&self) -> Vec<Range<usize>> {
+        self.all().into_iter().map(|e| e.range).collect()
+    }
+
+    /// The elements present in the current text, in order.
+    pub fn all(&self) -> Vec<Element> {
+        let text = self.0.text.text();
+        scan(&text, &self.0.st.borrow().atoms)
+    }
+
+    /// The element in `text` that holds `offset` strictly inside it.
+    fn inside_in(&self, text: &str, offset: usize) -> Option<Range<usize>> {
+        scan(text, &self.0.st.borrow().atoms)
+            .into_iter()
+            .find(|e| e.range.start < offset && offset < e.range.end)
+            .map(|e| e.range)
+    }
+
+    /// Aligns a pointer-placed caret or selection with atom boundaries (rtwk's `caret_stops`
+    /// applies to keyboard navigation and deletes, not mouse clicks/double-clicks/drags).
+    pub fn align_pointer_selection(&self) {
         let i = &self.0;
-        if i.st.borrow().elements.is_empty() {
+        if i.st.borrow().atoms.is_empty() {
             return;
         }
+        let text = i.text.text();
         let selection = i.text.selection();
-        let snapped = if selection.is_collapsed() {
-            match self.inside(selection.extent_offset) {
-                Some(e) => {
-                    let at = nearer(&e, selection.extent_offset);
-                    TextSelection::collapsed(at)
-                }
+        let aligned = if selection.is_collapsed() {
+            match self.inside_in(&text, selection.extent_offset) {
+                Some(e) => TextSelection::collapsed(nearer(&e, selection.extent_offset)),
                 None => selection,
             }
         } else {
             let (from, to) = (selection.start(), selection.end());
-            let from = self.inside(from).map_or(from, |e| e.start);
-            let to = self.inside(to).map_or(to, |e| e.end);
+            let from = self.inside_in(&text, from).map_or(from, |e| e.start);
+            let to = self.inside_in(&text, to).map_or(to, |e| e.end);
             if selection.base_offset <= selection.extent_offset {
                 TextSelection::new(from, to)
             } else {
                 TextSelection::new(to, from)
             }
         };
-        if snapped != selection {
-            i.text.set_selection(snapped);
+        if aligned != selection {
+            i.text.set_selection(aligned);
         }
     }
 
-    // ------------------------------------------------------------------- the elements --
-
-    /// The ranges of the atomic elements, in order.
-    pub fn elements(&self) -> Vec<Range<usize>> {
-        self.all().into_iter().map(|e| e.range).collect()
-    }
-
-    /// The elements with what they stand for, in order.
-    pub fn all(&self) -> Vec<Element> {
-        self.sync();
-        self.0.st.borrow().elements.clone()
-    }
-
-    /// The element that holds `offset` strictly inside it.
-    pub fn inside(&self, offset: usize) -> Option<Range<usize>> {
-        let st = self.0.st.borrow();
-        st.elements
-            .iter()
-            .find(|e| e.range.start < offset && offset < e.range.end)
-            .map(|e| e.range.clone())
-    }
-
-    /// The element that ends at `offset`.
-    pub fn ending_at(&self, offset: usize) -> Option<Range<usize>> {
-        let st = self.0.st.borrow();
-        st.elements
-            .iter()
-            .find(|e| e.range.end == offset)
-            .map(|e| e.range.clone())
-    }
-
-    /// The element that starts at `offset`.
-    pub fn starting_at(&self, offset: usize) -> Option<Range<usize>> {
-        let st = self.0.st.borrow();
-        st.elements
-            .iter()
-            .find(|e| e.range.start == offset)
-            .map(|e| e.range.clone())
-    }
-
-    /// `range` grown to hold the elements it cuts.
+    /// `range` grown to hold any atoms in the current text that it cuts.
     fn grown(&self, range: Range<usize>) -> Range<usize> {
-        let start = self.inside(range.start).map_or(range.start, |e| e.start);
-        let end = self.inside(range.end).map_or(range.end, |e| e.end);
+        let text = self.0.text.text();
+        let atoms = scan(&text, &self.0.st.borrow().atoms);
+        let start = atoms
+            .iter()
+            .find(|e| e.range.start < range.start && range.start < e.range.end)
+            .map_or(range.start, |e| e.range.start);
+        let end = atoms
+            .iter()
+            .find(|e| e.range.start < range.end && range.end < e.range.end)
+            .map_or(range.end, |e| e.range.end);
         start..end
     }
 
@@ -521,22 +573,21 @@ impl DraftController {
 
     fn put_at(&self, range: Range<usize>, label: &str, what: What) {
         let label: Rc<str> = Rc::from(label);
-        let stamp = {
+        {
             let mut st = self.0.st.borrow_mut();
             st.next_seq += 1;
-            st.next_seq
-        };
-        let start = range.start;
-        let element = Element {
-            range: start..start + label.len(),
-            label: label.clone(),
-            what,
-            born: stamp,
-        };
-        self.write(
-            |text| text.replace(range.start, range.end, &label),
-            |elements| elements.push(element),
-        );
+            let born = st.next_seq;
+            register(
+                &mut st.atoms,
+                Atom {
+                    label: label.clone(),
+                    what,
+                    born,
+                },
+            );
+        }
+        self.0.text.replace(range.start, range.end, &label);
+        self.0.changed.notify_listeners();
     }
 
     /// The label of a paste of `chars`: `[Pasted Content N chars]`, then ` #2`, ` #3`, ... past
@@ -584,11 +635,12 @@ impl DraftController {
     /// the remote rows first. Whether any label changed.
     fn renumber(&self) -> bool {
         let i = &self.0;
-        let elements = i.st.borrow().elements.clone();
+        let text = i.text.text();
+        let elements = scan(&text, &i.st.borrow().atoms);
         let mut order: Vec<usize> = (0..elements.len())
             .filter(|&k| matches!(elements[k].what, What::Image(_)))
             .collect();
-        order.sort_by_key(|&k| elements[k].born);
+        order.sort_by_key(|&k| (elements[k].born, elements[k].range.start));
         let remote = i.remote.len();
         let mut want: Vec<Option<String>> = vec![None; elements.len()];
         for (rank, &k) in order.iter().enumerate() {
@@ -600,29 +652,28 @@ impl DraftController {
         if want.iter().all(Option::is_none) {
             return false;
         }
-        let selection = i.text.selection();
-        i.busy.set(true);
-        for (k, label) in want.iter().enumerate().rev() {
+        let first = want.iter().position(Option::is_some).unwrap_or(0);
+        let last = want.iter().rposition(Option::is_some).unwrap_or(first);
+        let span_start = elements[first].range.start;
+        let span_end = elements[last].range.end;
+        let mut replacement = String::new();
+        let mut cursor = span_start;
+        let mut delta = 0isize;
+        let mut shifts: Vec<(usize, isize)> = Vec::new();
+        for (k, (e, label)) in elements.iter().zip(&want).enumerate() {
+            if k < first || k > last {
+                continue;
+            }
             if let Some(label) = label {
-                i.text
-                    .replace(elements[k].range.start, elements[k].range.end, label);
+                replacement.push_str(&text[cursor..e.range.start]);
+                replacement.push_str(label);
+                cursor = e.range.end;
+                delta += label.len() as isize - e.range.len() as isize;
+                shifts.push((e.range.end, delta));
             }
         }
-        // where each element and the caret stand after the labels changed
-        let mut delta = 0isize;
-        let mut shifts = Vec::new();
-        let mut placed = Vec::new();
-        for (e, label) in elements.iter().zip(&want) {
-            let start = e.range.start.saturating_add_signed(delta);
-            let label: Rc<str> = label.as_deref().map_or_else(|| e.label.clone(), Rc::from);
-            delta += label.len() as isize - (e.range.end - e.range.start) as isize;
-            shifts.push((e.range.end, delta));
-            placed.push(Element {
-                range: start..start + label.len(),
-                label,
-                ..e.clone()
-            });
-        }
+        replacement.push_str(&text[cursor..span_end]);
+        let selection = i.text.selection();
         let after = |offset: usize| {
             let by = shifts
                 .iter()
@@ -631,16 +682,25 @@ impl DraftController {
                 .map_or(0, |(_, d)| *d);
             offset.saturating_add_signed(by)
         };
+        // Update image labels in the registry before replacing in `text` so the re-entrant
+        // listener finds every image already numbered and stops.
+        {
+            let mut st = i.st.borrow_mut();
+            st.atoms.retain(|a| !matches!(a.what, What::Image(_)));
+            for (rank, &k) in order.iter().enumerate() {
+                let label = Rc::from(self.strings().image(remote + rank + 1));
+                st.atoms.push(Atom {
+                    label,
+                    what: elements[k].what.clone(),
+                    born: elements[k].born,
+                });
+            }
+        }
+        i.text.replace(span_start, span_end, &replacement);
         i.text.set_selection(TextSelection::new(
             after(selection.base_offset),
             after(selection.extent_offset),
         ));
-        i.busy.set(false);
-        let now = i.text.buffer();
-        let mut st = i.st.borrow_mut();
-        st.elements = placed;
-        st.seen = now.clone();
-        Self::remember(&mut st, now.text());
         true
     }
 
@@ -727,11 +787,73 @@ impl DraftController {
             return;
         }
         self.keep(range.clone(), kind);
-        self.write(|text| text.replace(range.start, range.end, ""), |_| {});
+        self.0.text.replace(range.start, range.end, "");
+    }
+
+    /// Kills the word before the caret into the kill ring.
+    pub fn kill_backward_word(&self) -> bool {
+        let buffer = self.0.text.buffer();
+        let at = self.0.text.selection().extent_offset;
+        self.kill(
+            buffer.word_start_before(at, false)..at,
+            RegisterKind::default(),
+        );
+        at > 0
+    }
+
+    /// Kills the word after the caret into the kill ring.
+    pub fn kill_forward_word(&self) -> bool {
+        let buffer = self.0.text.buffer();
+        let at = self.0.text.selection().extent_offset;
+        let len = buffer.len();
+        self.kill(at..buffer.word_end_after(at, false), RegisterKind::default());
+        at < len
+    }
+
+    /// Kills from the start of the line (or the preceding newline at BOL) to the caret.
+    pub fn kill_line_start(&self) -> bool {
+        let buffer = self.0.text.buffer();
+        let at = self.0.text.selection().extent_offset;
+        let bol = buffer.line_start(buffer.line_of(at));
+        let kind = RegisterKind::default();
+        if at == bol {
+            self.kill(bol.saturating_sub(1)..bol, kind);
+            bol > 0
+        } else {
+            self.kill(bol..at, kind);
+            true
+        }
+    }
+
+    /// Kills from the caret to the end of the line (or the trailing newline at EOL).
+    pub fn kill_line_end(&self) -> bool {
+        let buffer = self.0.text.buffer();
+        let at = self.0.text.selection().extent_offset;
+        let len = buffer.len();
+        let eol = buffer.line_end(buffer.line_of(at));
+        let kind = RegisterKind::default();
+        if at == eol {
+            self.kill(at..(eol + 1).min(len), kind);
+            at < len
+        } else {
+            self.kill(at..eol, kind);
+            true
+        }
+    }
+
+    /// Kills the whole current line (including its trailing newline) linewise into the kill ring.
+    pub fn kill_whole_line(&self) -> bool {
+        let buffer = self.0.text.buffer();
+        let at = self.0.text.selection().extent_offset;
+        let len = buffer.len();
+        let line = buffer.line_of(at);
+        let (bol, eol) = (buffer.line_start(line), buffer.line_end(line));
+        self.kill(bol..(eol + 1).min(len), RegisterKind::Linewise);
+        len > 0
     }
 
     /// The last kill goes back at the caret, its elements whole; `false` with nothing killed.
-    fn yank(&self) -> bool {
+    pub fn yank(&self) -> bool {
         let kill = self.0.st.borrow().kill.clone();
         if kill.text.is_empty() {
             return false;
@@ -743,23 +865,59 @@ impl DraftController {
 
     /// `kill` in place of `range`, the caret after it.
     fn insert_kill(&self, kill: &Kill, range: Range<usize>) {
-        let start = range.start;
-        let (text, held) = (kill.text.clone(), kill.elements.clone());
-        let stamp = {
+        let existing = self.all();
+        let mut insert_text = kill.text.clone();
+        let mut new_atoms = Vec::new();
+        let mut shift = 0isize;
+        let mut active_for_paste = existing;
+        let mut next_seq = self.0.st.borrow().next_seq;
+        for e in &kill.elements {
+            let from = e.range.start.saturating_add_signed(shift);
+            let to = e.range.end.saturating_add_signed(shift);
+            let label: Rc<str> = match &e.what {
+                What::Paste(_) => {
+                    let already = active_for_paste.iter().any(|o| o.label == e.label);
+                    if already {
+                        let base = e
+                            .label
+                            .rsplit_once(" #")
+                            .filter(|(_, n)| n.parse::<usize>().is_ok())
+                            .map_or(&*e.label, |(base, _)| base);
+                        Rc::from(Self::next_paste_label(&active_for_paste, base))
+                    } else {
+                        e.label.clone()
+                    }
+                }
+                _ => e.label.clone(),
+            };
+            if *label != *e.label && insert_text.get(from..to) == Some(&*e.label) {
+                insert_text.replace_range(from..to, &label);
+                shift += label.len() as isize - e.label.len() as isize;
+            }
+            next_seq += 1;
+            let born = next_seq;
+            active_for_paste.push(Element {
+                range: 0..label.len(),
+                label: label.clone(),
+                what: e.what.clone(),
+                born,
+            });
+            new_atoms.push(Atom {
+                label,
+                what: e.what.clone(),
+                born,
+            });
+        }
+        {
             let mut st = self.0.st.borrow_mut();
-            let first = st.next_seq + 1;
-            st.next_seq += held.len() as u64;
-            first
-        };
-        self.write(
-            |t| t.replace(range.start, range.end, &text),
-            |elements| {
-                elements.extend(held.iter().enumerate().map(|(n, e)| Element {
-                    born: stamp + n as u64,
-                    ..e.moved(start as isize)
-                }));
-            },
-        );
+            st.next_seq = next_seq;
+            for atom in new_atoms {
+                register(&mut st.atoms, atom);
+            }
+        }
+        self.0.text.replace(range.start, range.end, &insert_text);
+        self.renumber();
+        self.0.changed.notify_listeners();
     }
 
     /// The register of the composer before this one, or nothing for an empty one
@@ -774,131 +932,104 @@ impl DraftController {
         }
     }
 
-    // ------------------------------------------------------------------ the editor's actions --
+    // -------------------------------------------------------------- editing primitives --
 
-    /// What the editor's key does to the draft (oracle `textarea`): the deletes and kills take an
-    /// element whole, Backspace at the start of a shell draft leaves shell mode. `false`: it
-    /// changed nothing.
-    pub fn do_editor(&self, action: EditorAction) -> bool {
-        let text = &self.0.text;
-        let buffer = text.buffer();
-        let selection = text.selection();
+    /// Runs a standard rtwk editing key against `AtomStops` (for Emacs aliases not bound by
+    /// `TextArea`, completed chords, and Vim Insert actions).
+    pub fn run_field_key(&self, key: KeyPress) -> bool {
+        let stops = self.stops();
+        editing_key(&self.0.text, key, &|_| {}, &stops, false, None)
+    }
+
+    /// Runs one of the 16 editor actions on the draft (`AtomStops` for moves/deletes, kill ring
+    /// for kills/yank, shell exit on Backspace at offset 0). Shared by `EditKeys`, `EditorChords`,
+    /// and `VimDraft::editor`.
+    pub fn apply_editor_action(&self, action: EditorAction) -> bool {
+        let selection = self.0.text.selection();
         let at = selection.extent_offset;
-        let (line, len) = (buffer.line_of(at), buffer.len());
-        let (bol, eol) = (buffer.line_start(line), buffer.line_end(line));
-        let characters =
-            |from: usize, forward: bool| match (forward, self.inside_or_edge(from, forward)) {
-                (_, Some(to)) => to,
-                (true, None) => buffer.character_end_after(from),
-                (false, None) => buffer.character_start_before(from),
-            };
-        let delete = |range: Range<usize>| {
-            let range = self.grown(range);
-            if range.start < range.end {
-                self.write(|t| t.replace(range.start, range.end, ""), |_| {});
-                true
-            } else {
-                false
-            }
-        };
-        let kind = RegisterKind::default();
+        let field = |id| press_for(id).is_some_and(|key| self.run_field_key(key));
         match action {
-            EditorAction::DeleteBackward | EditorAction::DeleteForward
-                if !selection.is_collapsed() =>
-            {
-                delete(selection.start()..selection.end())
+            EditorAction::DeleteBackward if selection.is_collapsed() && at == 0 => {
+                self.set_shell(false)
             }
-            EditorAction::DeleteBackward if at == 0 => self.set_shell(false),
-            EditorAction::DeleteBackward => delete(characters(at, false)..at),
-            EditorAction::DeleteForward => delete(at..characters(at, true)),
-            EditorAction::DeleteBackwardWord => {
-                self.kill(buffer.word_start_before(at, false)..at, kind);
-                at > 0
+            EditorAction::DeleteBackward => {
+                let before = self.0.text.text().len();
+                field(FIELD_DELETE_BACKWARD) && self.0.text.text().len() != before
             }
-            EditorAction::DeleteForwardWord => {
-                self.kill(at..buffer.word_end_after(at, false), kind);
-                at < len
+            EditorAction::DeleteForward => {
+                let before = self.0.text.text().len();
+                field(FIELD_DELETE_FORWARD) && self.0.text.text().len() != before
             }
-            EditorAction::KillLineStart if at == bol => {
-                self.kill(bol.saturating_sub(1)..bol, kind);
-                bol > 0
-            }
-            EditorAction::KillLineStart => {
-                self.kill(bol..at, kind);
-                true
-            }
-            EditorAction::KillLineEnd if at == eol => {
-                self.kill(at..(eol + 1).min(len), kind);
-                at < len
-            }
-            EditorAction::KillLineEnd => {
-                self.kill(at..eol, kind);
-                true
-            }
-            EditorAction::KillLine => {
-                self.kill(bol..(eol + 1).min(len), RegisterKind::Linewise);
-                len > 0
-            }
+            EditorAction::DeleteBackwardWord => self.kill_backward_word(),
+            EditorAction::DeleteForwardWord => self.kill_forward_word(),
+            EditorAction::KillLineStart => self.kill_line_start(),
+            EditorAction::KillLine => self.kill_whole_line(),
+            EditorAction::KillLineEnd => self.kill_line_end(),
             EditorAction::Yank => self.yank(),
-            EditorAction::MoveLeft => {
-                self.go(if selection.is_collapsed() {
-                    characters(at, false)
-                } else {
-                    selection.start()
-                });
-                true
-            }
-            EditorAction::MoveRight => {
-                self.go(if selection.is_collapsed() {
-                    characters(at, true)
-                } else {
-                    selection.end()
-                });
-                true
-            }
-            EditorAction::MoveWordLeft => {
-                self.go(buffer.word_start_before(at, false));
-                true
-            }
-            EditorAction::MoveWordRight => {
-                self.go(buffer.word_end_after(at, false));
-                true
-            }
-            EditorAction::MoveUp | EditorAction::MoveDown => {
-                let up = matches!(action, EditorAction::MoveUp);
-                if (up && line == 0) || (!up && line + 1 >= buffer.line_count()) {
-                    return false;
-                }
-                let target = if up { line - 1 } else { line + 1 };
-                // the same number of characters from the start of the other line, or its end
-                let column =
-                    std::iter::successors(Some(bol), |&p| Some(buffer.character_end_after(p)))
-                        .take_while(|&p| p < at)
-                        .count();
-                let (start, end) = (buffer.line_start(target), buffer.line_end(target));
-                let to = (0..column).fold(start, |p, _| buffer.character_end_after(p).min(end));
-                self.go(to);
-                true
-            }
+            EditorAction::MoveLeft => field(FIELD_LEFT),
+            EditorAction::MoveRight => field(FIELD_RIGHT),
+            EditorAction::MoveUp => self.move_line_vertical(true),
+            EditorAction::MoveDown => self.move_line_vertical(false),
+            EditorAction::MoveWordLeft => field(FIELD_WORD_LEFT),
+            EditorAction::MoveWordRight => field(FIELD_WORD_RIGHT),
             EditorAction::MoveLineStart { move_up_at_bol } => {
-                let to = if at == bol && move_up_at_bol && line > 0 {
-                    buffer.line_start(line - 1)
-                } else {
-                    bol
-                };
-                self.go(to);
-                true
+                self.move_line_edge(false, move_up_at_bol)
             }
             EditorAction::MoveLineEnd { move_down_at_eol } => {
-                let to = if at == eol && move_down_at_eol && line + 1 < buffer.line_count() {
-                    buffer.line_end(line + 1)
-                } else {
-                    eol
-                };
-                self.go(to);
-                true
+                self.move_line_edge(true, move_down_at_eol)
             }
         }
+    }
+
+    /// Moves the caret one logical line up or down, landing outside any atom via `AtomStops`.
+    pub fn move_line_vertical(&self, up: bool) -> bool {
+        let buffer = self.0.text.buffer();
+        let at = self.0.text.selection().extent_offset;
+        let line = buffer.line_of(at);
+        if (up && line == 0) || (!up && line + 1 >= buffer.line_count()) {
+            return false;
+        }
+        let target = if up { line - 1 } else { line + 1 };
+        let bol = buffer.line_start(line);
+        let column = std::iter::successors(Some(bol), |&p| Some(buffer.character_end_after(p)))
+            .take_while(|&p| p < at)
+            .count();
+        let (start, end) = (buffer.line_start(target), buffer.line_end(target));
+        let raw = (0..column).fold(start, |p, _| buffer.character_end_after(p).min(end));
+        let to = self.stops().row_target(&buffer, at, raw);
+        self.0.text.set_selection(TextSelection::collapsed(to));
+        true
+    }
+
+    /// Moves the caret to the start or end of its line, optionally crossing to the neighbouring
+    /// line when already at that edge (Ctrl+A / Ctrl+E in Emacs/Vim).
+    pub fn move_line_edge(&self, end: bool, across_lines: bool) -> bool {
+        let buffer = self.0.text.buffer();
+        let at = self.0.text.selection().extent_offset;
+        let line = buffer.line_of(at);
+        let to = if end {
+            let eol = buffer.line_end(line);
+            if at == eol && across_lines && line + 1 < buffer.line_count() {
+                buffer.line_end(line + 1)
+            } else {
+                eol
+            }
+        } else {
+            let bol = buffer.line_start(line);
+            if at == bol && across_lines && line > 0 {
+                buffer.line_start(line - 1)
+            } else {
+                bol
+            }
+        };
+        self.0.text.set_selection(TextSelection::collapsed(to));
+        true
+    }
+
+    /// Whether the caret is collapsed at byte offset 0.
+    pub fn text_selection_at_start(&self) -> bool {
+        let sel = self.0.text.selection();
+        sel.is_collapsed() && sel.extent_offset == 0
     }
 
     /// A line break at the caret (`editor.insert_newline`).
@@ -906,28 +1037,13 @@ impl DraftController {
         self.0.text.insert("\n");
     }
 
-    /// The edge of the element a step from `from` crosses.
-    fn inside_or_edge(&self, from: usize, forward: bool) -> Option<usize> {
-        if forward {
-            self.starting_at(from).map(|e| e.end)
-        } else {
-            self.ending_at(from).map(|e| e.start)
-        }
-    }
-
-    fn go(&self, to: usize) {
-        self.0.text.set_selection(TextSelection::collapsed(to));
-    }
-
-    /// The selection grown to hold the elements it cuts (before a key that edits it).
+    /// Steps undo on the draft's controller; atoms are recomputed from the restored text.
     pub fn undo(&self) {
         self.0.text.undo();
-        self.sync();
     }
 
     pub fn redo(&self) {
         self.0.text.redo();
-        self.sync();
     }
 
     // ----------------------------------------------------------------------- mentions --
@@ -1027,7 +1143,6 @@ impl DraftController {
     /// An edit of the draft withdraws the confirmation; a move of the caret keeps it. Whether it
     /// was withdrawn.
     pub fn sync_confirmed(&self) -> bool {
-        // what is read of the confirmation is let go before the text is: its sync borrows the state
         let Some((shell, text)) = self
             .0
             .st
@@ -1077,6 +1192,5 @@ fn changed(a: &str, b: &str) -> (usize, usize, usize) {
     (head, a.len() - tail, b.len() - tail)
 }
 
-/// The elements of a history entry in its `text` (without the `skip` bytes of a `!`): its
 mod hosts;
 mod sending;

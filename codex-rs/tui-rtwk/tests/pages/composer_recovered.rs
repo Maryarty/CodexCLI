@@ -130,7 +130,6 @@ fn a_path_in_replace_mode_keeps_the_suffix_and_what_backspace_could_restore() {
         let keys = Keys {
             c: c.clone(),
             thread: None,
-            tell: Rc::new(|_| {}),
             submit: None,
             gate: None,
             field: Field::default(),

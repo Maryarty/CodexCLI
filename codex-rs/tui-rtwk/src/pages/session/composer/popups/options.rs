@@ -18,6 +18,7 @@ use rtwk::AnyWidget;
 use rtwk::BuildCx;
 use rtwk::Handler;
 use rtwk::controls::SelectionController;
+use rtwk::focus::Actions;
 use rtwk::focus::AnyIntent;
 use rtwk::foundation::ListenableBuilder;
 use rtwk::gestures::GestureDetector;
@@ -92,17 +93,17 @@ fn name_column(names: &[usize], width: usize) -> usize {
     (names.iter().copied().max().unwrap_or(0) + 2).min(most)
 }
 
-/// A tap handler per row: `pick(at)` as a key's accept does.
+/// A tap handler per row: `pick(at, cx)` as a key's accept does.
 fn taps(
     h: &mut Hooks<'_>,
     len: usize,
-    pick: impl Fn(usize) + Clone + 'static,
+    pick: impl Fn(usize, &mut BuildCx<'_>) + Clone + 'static,
 ) -> Rc<Vec<Handler<PointerEvent>>> {
     Rc::new(
         (0..len)
             .map(|at| {
                 let pick = pick.clone();
-                h.callback(move |_: PointerEvent, _| pick(at))
+                h.callback(move |_: PointerEvent, cx| pick(at, cx))
             })
             .collect(),
     )
@@ -155,24 +156,22 @@ fn part(
 // ---- the `/` popup ---------------------------------------------------------------------
 
 /// The slash popup above the field: the commands the typed name leaves, one row each. A tap on
-/// a row runs the command as Enter does: `tell` is told the page's `PickIntent`.
+/// a row runs the command as Enter does, invoking the page's `PickIntent` directly.
 pub struct SlashOptions {
     pub slash: SlashController,
-    pub tell: Rc<dyn Fn(AnyIntent)>,
 }
 
 impl SlashOptions {
     pub fn widget(self) -> AnyWidget {
-        let (slash, tell) = (self.slash, self.tell);
+        let slash = self.slash;
         HookBuilder::new(move |h| {
             let Some(shown) = use_value_listenable(h, slash.shown().clone()) else {
                 return closed();
             };
             let pick = slash.clone();
-            let tell = tell.clone();
-            let taps = taps(h, shown.rows.len(), move |at| {
+            let taps = taps(h, shown.rows.len(), move |at, cx| {
                 if let super::Slash::Run(line) = pick.accept(Some(at)) {
-                    tell(AnyIntent::new(PickIntent(line)));
+                    Actions::maybe_invoke(cx, &AnyIntent::new(PickIntent(line)));
                 }
             });
             let part = part(h, slash.highlight(), shown.rows.len(), taps);
@@ -199,7 +198,7 @@ impl MentionOptions {
                 return closed();
             };
             let pick = mentions.clone();
-            let taps = taps(h, shown.len(), move |at| {
+            let taps = taps(h, shown.len(), move |at, _| {
                 pick.accept(Some(at));
             });
             let part = part(h, mentions.highlight(), shown.len(), taps);

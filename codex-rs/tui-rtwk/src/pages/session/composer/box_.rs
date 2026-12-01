@@ -22,21 +22,22 @@ use rtwk::AnyWidget;
 use rtwk::Cx;
 use rtwk::Handler;
 use rtwk::Key;
-use rtwk::Rebuild;
-use rtwk::State;
-use rtwk::StatefulWidget;
 use rtwk::StatelessWidget;
 use rtwk::binding::AppBinding;
 use rtwk::editing::EditingKeys;
 use rtwk::editing::TakeKey;
 use rtwk::editing::TextArea;
 use rtwk::editing::TextEditingController;
+use rtwk::focus::Action;
+use rtwk::focus::ActionCx;
 use rtwk::focus::Actions;
-use rtwk::focus::AnyIntent;
 use rtwk::focus::{KeyCombo, KeyPress};
 use rtwk::foundation::Listenable;
 use rtwk::foundation::ListenableBuilder;
 use rtwk::gestures::IgnorePointer;
+use rtwk::gestures::Listener;
+use rtwk::gestures::PointerEvent;
+use rtwk::hooks::HookBuilder;
 use rtwk::impl_widget;
 use rtwk::layout::BoxConstraints;
 use rtwk::layout::BoxWidget;
@@ -79,12 +80,14 @@ use codex_tui_core::keymap::actions::VIM_NORMAL_MOVE_UP;
 
 use super::chords::EditorChords;
 use super::controllers::ComposerControllers;
+use super::draft::AtomStops;
 use super::draft::DraftController;
 use super::draft::What;
 use super::edit_keys::DraftKeys;
 use super::edit_keys::EditKeys;
 use super::edit_keys::Gate;
 use super::edit_keys::GlobalKeys;
+use super::edit_keys::SubmitDraftIntent;
 use super::effects::Asking;
 use super::effects::ComposerEffects;
 use super::history::HistoryKeys;
@@ -306,8 +309,6 @@ pub struct Keys {
     pub c: ComposerControllers,
     /// The thread of the clipboard's picture; none: no image.
     pub thread: Option<ThreadId>,
-    /// The page's intents (`PickIntent`, `QueueDraftIntent`, `VimToggledIntent`, the draft keys').
-    pub tell: Rc<dyn Fn(AnyIntent)>,
     /// Enter, or the key bound to submit; none: Enter breaks the line (the bare area).
     pub submit: Option<Handler<()>>,
     /// The page's keys of an empty draft; none outside the page.
@@ -332,7 +333,7 @@ fn same_take(a: &Option<TakeKey>, b: &Option<TakeKey>) -> bool {
     }
 }
 
-/// Equal when it is the same composer with the same wishes. `tell` is the box's own, not a prop.
+/// Equal when it is the same composer with the same wishes.
 impl PartialEq for Keys {
     fn eq(&self, other: &Keys) -> bool {
         self.c == other.c
@@ -347,43 +348,23 @@ impl PartialEq for Keys {
     }
 }
 
-/// Bridges `EditingKeys`'s submit callback (which has no `Cx`) to `Keys::submit` (`Handler<()>`).
-pub struct KeysState {
-    fire_submit: Option<Rc<dyn Fn()>>,
-}
+/// Forwards `SubmitDraftIntent` (invoked by `EditKeys` / `RestrictedKeys`) to `Keys::submit`.
+struct SubmitAction(Handler<()>);
 
-impl StatefulWidget for Keys {
-    type State = KeysState;
-
-    fn create_state(&self) -> KeysState {
-        KeysState { fire_submit: None }
+impl Action<SubmitDraftIntent> for SubmitAction {
+    fn invoke(&self, _: &SubmitDraftIntent, cx: &mut ActionCx<'_>) {
+        cx.emit(&self.0, ());
     }
 }
 
-impl_widget!(stateful eq Keys);
+impl_widget!(stateless eq Keys);
 
-impl State for KeysState {
-    type Widget = Keys;
-    type Msg = ();
-
-    fn init_state(&mut self, _: &Keys, cx: &mut Cx<'_, Self>) {
-        let send = cx.local_sender();
-        self.fire_submit = Some(Rc::new(move || send(())));
-    }
-
-    fn update(&mut self, (): (), w: &Keys, cx: &mut Cx<'_, Self>) -> Rebuild {
-        if let Some(submit) = &w.submit {
-            cx.emit(submit, ());
-        }
-        Rebuild::No
-    }
-
-    fn build(&self, w: &Keys, cx: &mut Cx<'_, Self>) -> AnyWidget {
+impl StatelessWidget for Keys {
+    fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
         // a layer is there while its controller is on: the stack is made again as one of them
         // moves (the field keeps its state by its `GlobalKey`)
-        let c = &w.c;
+        let c = &self.c;
         let sparkle = Provider::<SparkleController>::maybe_of(cx, false).map(|s| (*s).clone());
-        let submit = w.submit.is_some().then(|| self.fire_submit.clone()).flatten();
         // the draft is in it: shell mode's `!` takes the placeholder away
         let on: [Rc<dyn Listenable>; 4] = [
             Rc::new(c.draft.clone()),
@@ -392,8 +373,8 @@ impl State for KeysState {
             c.mentions.session().clone(),
         ];
         let on = <dyn Listenable>::merge(on.map(Some));
-        let me = w.clone();
-        ListenableBuilder::new(Rc::new(on), move |_, _| {
+        let me = self.clone();
+        let body: AnyWidget = ListenableBuilder::new(Rc::new(on), move |_, _| {
             // the mode shows in the caret
             let shape = if me.c.vim.enabled() {
                 match me.c.vim.mode() {
@@ -404,9 +385,13 @@ impl State for KeysState {
             } else {
                 CursorShape::TerminalDefault
             };
-            me.stack(shape, sparkle.clone(), submit.clone())
+            me.stack(shape, sparkle.clone())
         })
-        .into()
+        .into();
+        match &self.submit {
+            Some(submit) => Actions::new(body).action(SubmitAction(submit.clone())).into(),
+            None => body,
+        }
     }
 }
 
@@ -498,6 +483,7 @@ impl Keys {
                 true
             }
         };
+        let draft = c.draft.clone();
         let mut area = TextArea::new()
             .controller(c.text.clone())
             .focus_node(c.node.clone())
@@ -511,11 +497,26 @@ impl Keys {
             // the oracle draws the selection reversed
             .selection_style(Style::new().attrs(Attrs::REVERSE))
             .placeholder_style(Style::new().attrs(Attrs::DIM))
+            .caret_stops(move |own| Rc::new(AtomStops::new(own, draft.clone())))
             .on_paste(on_paste);
         // shell mode shows no placeholder
         if let Some(words) = self.field.placeholder.filter(|_| !c.draft.shell()) {
             area = area.placeholder(words);
         }
+        // rtwk's `caret_stops` applies to keys only, not mouse clicks/double-clicks/drags
+        let pointer_draft = c.draft.clone();
+        let area: AnyWidget = area.into();
+        let area: AnyWidget = HookBuilder::new(move |h| {
+            let d = pointer_draft.clone();
+            let align = h.callback(move |_: PointerEvent, _| d.align_pointer_selection());
+            Listener::new()
+                .on_pointer_down(align.clone())
+                .on_pointer_move(align.clone())
+                .on_pointer_up(align)
+                .child(area.clone())
+                .into()
+        })
+        .into();
         let area: AnyWidget = IgnorePointer::new()
             .ignoring(self.field.passive)
             .child(area)
@@ -524,13 +525,9 @@ impl Keys {
     }
 
     /// The layers, nearest the field (asked first) outwards as they are wrapped.
-    fn stack(
-        &self,
-        shape: CursorShape,
-        sparkle: Option<SparkleController>,
-        submit: Option<Rc<dyn Fn()>>,
-    ) -> AnyWidget {
+    fn stack(&self, shape: CursorShape, sparkle: Option<SparkleController>) -> AnyWidget {
         let (c, l) = (&self.c, self.layers);
+        let submits = self.submit.is_some();
         let mut w = self.area(shape, sparkle);
         w = TypingNote {
             draft: c.draft.clone(),
@@ -556,7 +553,7 @@ impl Keys {
             w = RestrictedKeys {
                 c: c.clone(),
                 mode,
-                submit: submit.clone(),
+                submits,
                 child: w,
             }
             .into();
@@ -566,7 +563,6 @@ impl Keys {
                 c: c.clone(),
                 thread: self.thread.clone(),
                 field: c.text.clone(),
-                tell: self.tell.clone(),
                 child: w,
             }
             .into();
@@ -578,7 +574,6 @@ impl Keys {
             w = DraftKeys {
                 c: c.clone(),
                 gate: gate.clone(),
-                tell: self.tell.clone(),
                 child: w,
             }
             .into();
@@ -605,7 +600,6 @@ impl Keys {
                 text: c.text.clone(),
                 slash: c.slash.clone(),
                 mentions: c.mentions.clone(),
-                tell: self.tell.clone(),
                 running: self.gate.as_ref().is_some_and(|gate| gate.running),
             }
             .over(w);
@@ -648,15 +642,14 @@ impl Keys {
         if l.vim && c.vim.enabled() {
             w = VimKeys {
                 vim: c.vim.clone(),
-                submits: self.submit.is_some(),
+                submits,
                 child: w,
             }
             .into();
         }
         w = EditKeys {
             c: c.clone(),
-            submit,
-            tell: self.tell.clone(),
+            submits,
             child: w,
         }
         .into();
@@ -806,9 +799,9 @@ impl StatelessWidget for ChatComposer {
 /// view; at most one is open), the voice strip, and the prompt surface around the composer, which
 /// the page may wrap (the sparkle).
 ///
-/// The box is where the composer's keys and popups reach the page: every intent they raise
-/// (`PickIntent`, `QueueDraftIntent`, the draft keys') comes to its state and is asked of the
-/// `Actions` above it (`intents::raise`), so `chat.keys.tell` is the box's and the page gives none.
+/// Intents raised by the composer's keys (`PickIntent`, `QueueDraftIntent`, `VimToggledIntent`,
+/// the draft keys') go straight to the `Actions` above the field via `KeyCx::invoke`; a tap on a
+/// slash row invokes `PickIntent` via `Actions::maybe_invoke`.
 #[derive(Clone, PartialEq)]
 pub struct ComposerBox {
     pub chat: ChatComposer,
@@ -817,7 +810,7 @@ pub struct ComposerBox {
     pub sparkle: Option<Sparkle>,
 }
 
-impl_widget!(stateful eq ComposerBox);
+impl_widget!(stateless eq ComposerBox);
 
 impl ComposerBox {
     /// Mounts this box as a column child. It is inflexible, so it asks for the whole axis: an open
@@ -828,37 +821,10 @@ impl ComposerBox {
     }
 }
 
-/// Nothing to keep beyond the G43 relay: turns what the keys raise into the page's `Actions`.
-pub struct BoxState {
-    tell: Option<Rc<dyn Fn(AnyIntent)>>,
-}
-
-impl StatefulWidget for ComposerBox {
-    type State = BoxState;
-
-    fn create_state(&self) -> BoxState {
-        BoxState { tell: None }
-    }
-}
-
-impl State for BoxState {
-    type Widget = ComposerBox;
-    type Msg = AnyIntent;
-
-    fn init_state(&mut self, _: &ComposerBox, cx: &mut Cx<'_, Self>) {
-        self.tell = Some(cx.local_sender());
-    }
-
-    fn update(&mut self, intent: AnyIntent, _: &ComposerBox, cx: &mut Cx<'_, Self>) -> Rebuild {
-        Actions::maybe_invoke(cx, &intent);
-        Rebuild::No
-    }
-
-    fn build(&self, w: &ComposerBox, cx: &mut Cx<'_, Self>) -> AnyWidget {
+impl StatelessWidget for ComposerBox {
+    fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
         let tokens = Tokens::of(cx);
-        let tell = self.tell.clone().unwrap_or_else(|| Rc::new(|_| {}));
-        let mut chat = w.chat.clone();
-        chat.keys.tell = tell.clone();
+        let chat = self.chat.clone();
         let keys = &chat.keys;
         let (mentions, slash, passive) = (
             keys.c.mentions.clone(),
@@ -869,7 +835,7 @@ impl State for BoxState {
             .style(tokens.prompt_surface(cx, false))
             .padding(EdgeInsets::only(0, 1, 1, 1))
             .child(ambient::reserve(chat));
-        let surface: AnyWidget = match &w.sparkle {
+        let surface: AnyWidget = match &self.sparkle {
             Some(sparkle) => {
                 let mut sparkle = sparkle.clone();
                 sparkle.child = surface.into();
@@ -877,7 +843,7 @@ impl State for BoxState {
             }
             None => surface.into(),
         };
-        let voice = w.voice.clone();
+        let voice = self.voice.clone();
         let surface = surface.with_key(Key::value("composer"));
         // the popups' rows are kept while Find has the keys and are not drawn (the oracle's
         // composer keeps `ActivePopup` under the footer)
@@ -897,7 +863,6 @@ impl State for BoxState {
                     .child(
                         SlashOptions {
                             slash: slash.clone(),
-                            tell: tell.clone(),
                         }
                         .widget(),
                     );

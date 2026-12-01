@@ -10,7 +10,7 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use rtwk::editing::{TextArea, TextEditingController};
-use rtwk::focus::AnyIntent;
+use rtwk::focus::{Action, ActionCx, Actions};
 use rtwk::layout::Column;
 use rtwk_test::{Options, Tester};
 
@@ -24,6 +24,7 @@ use codex_tui_rtwk::pages::session::composer::popups::options::{MentionOptions, 
 use codex_tui_rtwk::pages::session::composer::popups::{
     MentionController, MentionHost, MentionSources, PopupKeys, SlashController, SlashSetup,
 };
+use codex_tui_rtwk::pages::session::intents::PickIntent;
 
 /// A draft with atomic elements and nothing else.
 struct Draft {
@@ -65,6 +66,14 @@ struct Rig {
     told: Rc<RefCell<Vec<String>>>,
 }
 
+struct Picked(Rc<RefCell<Vec<String>>>);
+
+impl Action<PickIntent> for Picked {
+    fn invoke(&self, intent: &PickIntent, _cx: &mut ActionCx<'_>) {
+        self.0.borrow_mut().push(format!("{intent:?}"));
+    }
+}
+
 fn rig(width: u16) -> Rig {
     let text = TextEditingController::default();
     let draft = Rc::new(Draft {
@@ -75,15 +84,11 @@ fn rig(width: u16) -> Rig {
     let mentions = MentionController::new(text.clone(), draft);
     let slash = SlashController::new(text.clone(), mentions.clone());
     let told: Rc<RefCell<Vec<String>>> = Rc::default();
-    let log = told.clone();
-    let tell: Rc<dyn Fn(AnyIntent)> =
-        Rc::new(move |intent| log.borrow_mut().push(format!("{intent:?}")));
     let mut t = Tester::with(Options::new().size(width, 14));
     let field = PopupKeys {
         text: text.clone(),
         slash: slash.clone(),
         mentions: mentions.clone(),
-        tell: tell.clone(),
         running: false,
     }
     .over(
@@ -93,21 +98,23 @@ fn rig(width: u16) -> Rig {
             .autofocus(true),
     );
     t.pump_widget(
-        Column::new()
-            .child(
-                MentionOptions {
-                    mentions: mentions.clone(),
-                }
-                .widget(),
-            )
-            .child(
-                SlashOptions {
-                    slash: slash.clone(),
-                    tell,
-                }
-                .widget(),
-            )
-            .child(field),
+        Actions::new(
+            Column::new()
+                .child(
+                    MentionOptions {
+                        mentions: mentions.clone(),
+                    }
+                    .widget(),
+                )
+                .child(
+                    SlashOptions {
+                        slash: slash.clone(),
+                    }
+                    .widget(),
+                )
+                .child(field),
+        )
+        .action(Picked(told.clone())),
     );
     Rig {
         t,

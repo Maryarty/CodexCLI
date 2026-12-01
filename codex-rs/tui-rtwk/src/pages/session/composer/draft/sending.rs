@@ -21,9 +21,12 @@ use codex_tui_core::threads::LocalImage;
 use codex_tui_core::threads::TaskRef;
 use codex_tui_core::threads::UserMessage;
 
+use super::Atom;
 use super::DraftController;
 use super::Element;
 use super::What;
+use super::register;
+use super::scan;
 
 impl DraftController {
     // ------------------------------------------------------------------------ sending --
@@ -149,19 +152,17 @@ impl DraftController {
     /// remote image, no shell mode, no confirmation, and nothing left to undo.
     pub fn clear(&self) {
         let i = &self.0;
-        i.busy.set(true);
-        i.remote.set(Vec::new());
-        i.text.reset("");
-        i.busy.set(false);
         {
             let mut st = i.st.borrow_mut();
-            st.elements.clear();
-            st.memo.clear();
+            st.atoms.clear();
+            st.active_count = 0;
             st.shell = false;
             st.confirmed = None;
             st.skill_space = None;
-            st.seen = i.text.buffer();
         }
+        i.remote.set(Vec::new());
+        i.text.reset("");
+        i.st.borrow_mut().seen = i.text.buffer();
         i.changed.notify_listeners();
     }
 
@@ -177,25 +178,34 @@ impl DraftController {
         let i = &self.0;
         let skip = usize::from(shell);
         let text = entry.text[skip..].to_owned();
-        let mut elements = entry_elements(entry, &text, skip);
-        i.busy.set(true);
-        i.remote.set(entry.remote_image_urls.clone());
-        // a recalled entry is put in, not typed: no step to undo
-        i.text.reset(&text);
-        i.busy.set(false);
+        let elements = entry_elements(entry, &text, skip);
         {
             let mut st = i.st.borrow_mut();
-            for e in &mut elements {
-                st.next_seq += 1;
-                e.born = st.next_seq;
-            }
-            elements.sort_by_key(|e| e.range.start);
-            st.elements = elements;
-            st.memo.clear();
+            st.atoms.clear();
             st.shell = shell;
+        }
+        i.remote.set(entry.remote_image_urls.clone());
+        {
+            let mut st = i.st.borrow_mut();
+            for e in elements {
+                st.next_seq += 1;
+                let born = st.next_seq;
+                register(
+                    &mut st.atoms,
+                    Atom {
+                        label: e.label,
+                        what: e.what,
+                        born,
+                    },
+                );
+            }
+        }
+        // a recalled entry is put in, not typed: no step to undo, and a literal `!` stays literal
+        self.without_shell_absorb(|| i.text.reset(&text));
+        {
+            let mut st = i.st.borrow_mut();
             st.seen = i.text.buffer();
-            let text = i.text.text();
-            Self::remember(&mut st, text);
+            st.active_count = scan(&text, &st.atoms).len();
         }
         let end = text.len();
         let at = caret.map_or(end, |c| c.saturating_sub(skip).min(end));
@@ -236,47 +246,90 @@ impl DraftController {
             self.restore(entry);
             return;
         }
-        let mut prefix = entry.text.clone();
-        if !prefix.is_empty() && (!current.is_empty() || shell) {
-            prefix.push('\n');
-        }
-        if shell {
-            prefix.push('!');
-        }
-        let offset = prefix.len();
-        prefix.push_str(&current);
-        // the recovered elements first, the ones the draft held after them in the order they were
-        // attached
-        let mut elements = entry_elements(entry, &entry.text, 0);
-        let mut retained = self.all();
-        retained.sort_by_key(|e| e.born);
-        elements.extend(retained.into_iter().map(|e| e.moved(offset as isize)));
         let mut urls = entry.remote_image_urls.clone();
         urls.extend(i.remote.urls());
-        i.busy.set(true);
-        i.remote.set(urls);
-        i.text.set_text(&prefix);
-        i.busy.set(false);
+        let remote_count = urls.len();
+
+        // Renumber the entry's images and the draft's retained images into disjoint final labels
+        // before joining both strings, so two `[Image #1]` labels never collide.
+        let mut entry_elems = entry_elements(entry, &entry.text, 0);
+        let mut retained = self.all();
+        retained.sort_by_key(|e| e.range.start);
+
+        let mut next_image = remote_count;
+        let entry_text = rewrite_images(&entry.text, &mut entry_elems, &mut next_image, |n| {
+            self.strings().image(n)
+        })
+        .0;
+
+        // Order retained images by their original attach order for numbering.
+        let mut ret_img_order: Vec<usize> = (0..retained.len())
+            .filter(|&k| matches!(retained[k].what, What::Image(_)))
+            .collect();
+        ret_img_order.sort_by_key(|&k| retained[k].born);
+        let mut ret_labels: Vec<Option<String>> = vec![None; retained.len()];
+        for k in ret_img_order {
+            next_image += 1;
+            let label = self.strings().image(next_image);
+            if *retained[k].label != *label {
+                ret_labels[k] = Some(label);
+            }
+        }
+        let (current_text, ret_shifts) =
+            apply_rewrites(&current, &mut retained, &ret_labels);
+        let adjust_ret = |offset: usize| {
+            let by = ret_shifts
+                .iter()
+                .rev()
+                .find(|(end, _)| *end <= offset)
+                .map_or(0, |(_, d)| *d);
+            offset.saturating_add_signed(by)
+        };
+
+        let mut full = entry_text;
+        if !full.is_empty() && (!current_text.is_empty() || shell) {
+            full.push('\n');
+        }
+        if shell {
+            full.push('!');
+        }
+        let offset = full.len();
+        full.push_str(&current_text);
+
+        // Register all final atoms (recovered first, then retained in attach order).
+        retained.sort_by_key(|e| e.born);
         {
             let mut st = i.st.borrow_mut();
-            for e in &mut elements {
-                st.next_seq += 1;
-                e.born = st.next_seq;
-            }
-            elements.sort_by_key(|e| e.range.start);
-            st.elements = elements;
-            st.memo.clear();
+            st.atoms.clear();
             st.shell = false;
+            st.skill_space = st.skill_space.map(|at| adjust_ret(at) + offset);
+        }
+        i.remote.set(urls);
+        {
+            let mut st = i.st.borrow_mut();
+            for e in entry_elems.into_iter().chain(retained) {
+                st.next_seq += 1;
+                let born = st.next_seq;
+                register(
+                    &mut st.atoms,
+                    Atom {
+                        label: e.label,
+                        what: e.what,
+                        born,
+                    },
+                );
+            }
+        }
+        self.without_shell_absorb(|| i.text.set_text(&full));
+        {
+            let mut st = i.st.borrow_mut();
             st.seen = i.text.buffer();
-            st.skill_space = st.skill_space.map(|at| at + offset);
-            let text = i.text.text();
-            Self::remember(&mut st, text);
+            st.active_count = scan(&full, &st.atoms).len();
         }
         i.text.set_selection(TextSelection::new(
-            offset + selection.base_offset,
-            offset + selection.extent_offset,
+            offset + adjust_ret(selection.base_offset),
+            offset + adjust_ret(selection.extent_offset),
         ));
-        self.renumber();
         if let Some(row) = selected {
             i.remote.select(Some(entry.remote_image_urls.len() + row));
         }
@@ -332,10 +385,7 @@ impl DraftController {
         // last first, so the ranges before it stay valid
         for e in pastes.iter().rev() {
             let payload = e.payload();
-            self.write(
-                |text| text.replace(e.range.start, e.range.end, payload),
-                |_| {},
-            );
+            i.text.replace(e.range.start, e.range.end, payload);
             if caret >= e.range.end {
                 caret = caret + payload.len() - e.range.len();
             } else if caret > e.range.start {
@@ -376,6 +426,49 @@ impl DraftController {
     }
 }
 
+fn rewrite_images(
+    text: &str,
+    elements: &mut [Element],
+    next_image: &mut usize,
+    label_of: impl Fn(usize) -> String,
+) -> (String, Vec<(usize, isize)>) {
+    elements.sort_by_key(|e| e.range.start);
+    let mut want: Vec<Option<String>> = vec![None; elements.len()];
+    for (k, e) in elements.iter().enumerate() {
+        if matches!(e.what, What::Image(_)) {
+            *next_image += 1;
+            let label = label_of(*next_image);
+            if *e.label != *label {
+                want[k] = Some(label);
+            }
+        }
+    }
+    apply_rewrites(text, elements, &want)
+}
+
+fn apply_rewrites(
+    text: &str,
+    elements: &mut [Element],
+    want: &[Option<String>],
+) -> (String, Vec<(usize, isize)>) {
+    let mut out = String::with_capacity(text.len());
+    let mut cursor = 0;
+    let mut delta = 0isize;
+    let mut shifts = Vec::new();
+    for (e, label) in elements.iter_mut().zip(want) {
+        if let Some(label) = label {
+            out.push_str(&text[cursor..e.range.start]);
+            out.push_str(label);
+            cursor = e.range.end;
+            delta += label.len() as isize - e.range.len() as isize;
+            shifts.push((e.range.end, delta));
+            e.label = Rc::from(label.as_str());
+        }
+    }
+    out.push_str(&text[cursor..]);
+    (out, shifts)
+}
+
 fn binding_of(b: &ComposerBinding) -> MentionBinding {
     MentionBinding {
         sigil: b.sigil,
@@ -384,7 +477,7 @@ fn binding_of(b: &ComposerBinding) -> MentionBinding {
     }
 }
 
-/// The edge of `e` nearer to `offset` (the start on a tie).
+/// The elements of a history entry in its `text` (without the `skip` bytes of a `!`).
 fn entry_elements(entry: &HistoryEntry, text: &str, skip: usize) -> Vec<Element> {
     let mut images = entry.local_image_paths.iter();
     let mut elements = Vec::new();

@@ -50,11 +50,9 @@ struct Rig {
 fn rig() -> Rig {
     let c = ComposerControllers::new(Lang::En);
     let told: Rc<RefCell<Vec<AnyIntent>>> = Rc::default();
-    let sink = told.clone();
     let keys = Keys {
         c: c.clone(),
         thread: None,
-        tell: Rc::new(move |intent| sink.borrow_mut().push(intent)),
         submit: None,
         gate: Some(Gate::default()),
         field: Field::default(),
@@ -63,10 +61,15 @@ fn rig() -> Rig {
         under: None,
         restricted: None,
     };
-    // the page's keys, over the composer: what `chat_keys::fixed_keys` binds
+    // the page's keys, over the composer: what `chat_keys::fixed_keys` binds, and the `Actions`
+    // that receive both `Shortcuts` intents and `KeyCx::invoke` intents from `DraftKeys`
     let page = Shortcuts::new(
         [("ctrl+d", AnyIntent::new(QuitIntent))],
-        Actions::new(rtwk::AnyWidget::from(keys)).action::<QuitIntent, _>(Told(told.clone())),
+        Actions::new(rtwk::AnyWidget::from(keys))
+            .action::<QuitIntent, _>(Told(told.clone()))
+            .action::<ScrollIntent, _>(Told(told.clone()))
+            .action::<AgentsIntent, _>(Told(told.clone()))
+            .action::<ShortcutsIntent, _>(Told(told.clone())),
     );
     let mut t = Tester::with(Options::new().size(60, 6));
     t.pump_widget(

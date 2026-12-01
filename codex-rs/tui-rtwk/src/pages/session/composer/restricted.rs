@@ -8,8 +8,6 @@
 //! (Enter, Tab, the submit and queue keys) are its own and never queue. The walk, the popups and
 //! the image rows are not mounted at all (`Layers::RESTRICTED`).
 
-use std::rc::Rc;
-
 use rtwk::AnyWidget;
 use rtwk::Cx;
 use rtwk::StatelessWidget;
@@ -30,14 +28,15 @@ use crate::keymap::pressed;
 use crate::keymap::unmodified;
 
 use super::controllers::ComposerControllers;
+use super::edit_keys::SubmitDraftIntent;
 
 /// The restricted draft's keys.
 #[derive(Clone)]
 pub struct RestrictedKeys {
     pub c: ComposerControllers,
     pub mode: Restricted,
-    /// The page sends the draft (what Enter does in the chat).
-    pub submit: Option<Rc<dyn Fn()>>,
+    /// The page sends the draft (what Enter does in the chat) via `SubmitDraftIntent`.
+    pub submits: bool,
     pub child: AnyWidget,
 }
 
@@ -46,9 +45,9 @@ impl_widget!(stateless RestrictedKeys);
 impl StatelessWidget for RestrictedKeys {
     fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
         let km = keymap(cx);
-        let (c, mode, submit) = (self.c.clone(), self.mode, self.submit.clone());
+        let (c, mode, submits) = (self.c.clone(), self.mode, self.submits);
         EditingKeys::new(
-            yielding(move |text: &TextEditingController, key, _| {
+            yielding(move |text: &TextEditingController, key, kcx| {
                 // a lost connection leaves Ctrl+C to interrupt or quit
                 if mode == Restricted::Disconnected && pressed(&km, INTERRUPT_OR_QUIT, key) {
                     return false;
@@ -61,12 +60,8 @@ impl StatelessWidget for RestrictedKeys {
                     return false;
                 }
                 // the command must be on the screen before Enter runs it
-                if sends
-                    && !expanded
-                    && mode.dispatches(&text.text())
-                    && let Some(submit) = &submit
-                {
-                    submit();
+                if sends && !expanded && mode.dispatches(&text.text()) && submits {
+                    kcx.invoke(SubmitDraftIntent);
                 }
                 true
             }),

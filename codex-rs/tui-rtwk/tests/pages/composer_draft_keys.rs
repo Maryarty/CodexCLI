@@ -26,6 +26,10 @@ struct Rig {
 }
 
 fn rig() -> Rig {
+    rig_with(Keymap::defaults())
+}
+
+fn rig_with(km: Keymap) -> Rig {
     use rtwk::{AnyWidget, Cx, State, StatefulWidget, impl_widget};
     #[derive(Clone)]
     struct RigHost {
@@ -48,7 +52,6 @@ fn rig() -> Rig {
             Keys {
                 c: w.c.clone(),
                 thread: None,
-                tell: Rc::new(|_| {}),
                 submit: Some(cx.callback(move |_, ()| counted.set(counted.get() + 1))),
                 gate: None,
                 field: Field {
@@ -67,7 +70,7 @@ fn rig() -> Rig {
     let sent = Rc::new(Cell::new(0));
     let mut t = Tester::with(Options::new().size(60, 6));
     t.pump_widget(
-        Provider::value_shared(Rc::new(Keymap::defaults())).child(rtwk::AnyWidget::from(RigHost {
+        Provider::value_shared(Rc::new(km)).child(rtwk::AnyWidget::from(RigHost {
             c: c.clone(),
             sent: sent.clone(),
         })),
@@ -324,7 +327,6 @@ fn the_chat_composer_draws_the_prompt_the_placeholder_and_the_shell_mark() {
     let keys = Keys {
         c,
         thread: None,
-        tell: Rc::new(|_| {}),
         submit: None,
         gate: None,
         field: Field::default(),
@@ -355,7 +357,6 @@ fn a_lone_bang_is_shell_mode_with_no_placeholder() {
     let keys = Keys {
         c: c.clone(),
         thread: None,
-        tell: Rc::new(|_| {}),
         submit: None,
         gate: None,
         field: Field::default(),
@@ -382,7 +383,6 @@ fn the_history_search_takes_the_thumbnails_away() {
     let keys = Keys {
         c,
         thread: None,
-        tell: Rc::new(|_| {}),
         submit: None,
         gate: None,
         field: Field::default(),
@@ -501,7 +501,6 @@ fn the_box_raises_what_the_keys_ask_to_the_actions_above_it() {
     let keys = Keys {
         c: c.clone(),
         thread: None,
-        tell: Rc::new(|_| {}),
         submit: None,
         gate: None,
         field: Field::default(),
@@ -532,4 +531,90 @@ fn the_box_raises_what_the_keys_ask_to_the_actions_above_it() {
     t.press("f9");
     assert_eq!(seen.get(), Some(true));
     assert!(c.vim.enabled());
+}
+
+#[test]
+fn remapping_rtwk_native_editor_keys_runs_the_remapped_action() {
+    let km = Keymap::resolve(
+        &KeymapSpec::default()
+            .with("editor", "move_left", &["ctrl-b"])
+            .with("editor", "move_up", &["left"])
+            .with("editor", "move_line_start", &["ctrl-a"])
+            .with("editor", "move_line_end", &["home", "ctrl-e"]),
+    )
+    .expect("keymap");
+    let mut r = rig_with(km);
+    r.t.paste("abc\ndef");
+    r.t.pump_for(crate::common::ms(20));
+    // `left` is remapped to `move_up`: moves from line 2 end ("def|") to line 1 end ("abc|")
+    r.keys("left");
+    assert_eq!(r.c.text.selection().extent_offset, 3);
+    // `left` on line 1 does not fall through to TextArea's native Left
+    r.keys("left");
+    assert_eq!(r.c.text.selection().extent_offset, 3);
+    // move to line 1 start via `ctrl+a`, then `home` (remapped to `move_line_end`) jumps to EOL
+    r.keys("ctrl+a");
+    assert_eq!(r.c.text.selection().extent_offset, 0);
+    r.keys("home");
+    assert_eq!(r.c.text.selection().extent_offset, 3);
+}
+
+#[test]
+fn unbinding_default_editor_keys_does_not_revive_textarea_defaults() {
+    let km = Keymap::resolve(
+        &KeymapSpec::default()
+            .with("editor", "move_left", &[])
+            .with("editor", "move_line_start", &["home"])
+            .with("editor", "kill_line_end", &[]),
+    )
+    .expect("keymap");
+    let mut r = rig_with(km);
+    r.t.paste("hello");
+    r.t.pump_for(crate::common::ms(20));
+    // unbound `left` and `ctrl+a` do not move the caret
+    r.keys("left ctrl+a");
+    assert_eq!(r.c.text.selection().extent_offset, 5);
+    // `home` still moves to BOL; unbound `ctrl+k` does not kill to EOL
+    r.keys("home ctrl+k");
+    assert_eq!(r.c.text.selection().extent_offset, 0);
+    assert_eq!(r.says(), "hello");
+}
+
+#[test]
+fn ctrl_a_and_ctrl_e_cross_line_edges_while_home_and_end_stay_on_line() {
+    let mut r = rig();
+    r.t.paste("abc\ndef");
+    r.t.pump_for(crate::common::ms(20));
+    // Home stays on line 2 even when pressed twice
+    r.keys("home home");
+    assert_eq!(r.c.text.selection().extent_offset, 4);
+    // Ctrl+A at BOL of line 2 crosses to BOL of line 1
+    r.keys("ctrl+a");
+    assert_eq!(r.c.text.selection().extent_offset, 0);
+    // End stays on line 1 even when pressed twice
+    r.keys("end end");
+    assert_eq!(r.c.text.selection().extent_offset, 3);
+    // Ctrl+E at EOL of line 1 crosses to EOL of line 2
+    r.keys("ctrl+e");
+    assert_eq!(r.c.text.selection().extent_offset, 7);
+}
+
+#[test]
+fn ctrl_and_alt_word_arrows_jump_over_atoms_via_atom_stops() {
+    let mut r = rig();
+    r.t.type_text("hi ");
+    r.t.paste(&big());
+    r.t.type_text(" end");
+    r.t.pump_for(crate::common::ms(20));
+    let text = r.says();
+    let atom_start = text.find('[').expect("atom start");
+    let atom_end = text.find(']').expect("atom end") + 1;
+    // ctrl+left steps past "end", then jumps across the whole atom to atom_start
+    r.keys("ctrl+left");
+    assert_eq!(r.c.text.selection().extent_offset, atom_end + 1);
+    r.keys("alt+left");
+    assert_eq!(r.c.text.selection().extent_offset, atom_start);
+    // ctrl+right jumps across the whole atom to atom_end
+    r.keys("ctrl+right");
+    assert_eq!(r.c.text.selection().extent_offset, atom_end);
 }

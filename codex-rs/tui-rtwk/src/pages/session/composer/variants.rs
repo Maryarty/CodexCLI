@@ -17,7 +17,6 @@ use rtwk::StatefulWidget;
 use rtwk::StatelessWidget;
 use rtwk::binding::{AppBinding, Timer};
 use rtwk::editing::TakeKey;
-use rtwk::focus::AnyIntent;
 use rtwk::impl_widget;
 use rtwk::layout::BoxConstraints;
 use rtwk::layout::BoxWidget;
@@ -54,10 +53,6 @@ use super::strings;
 pub fn prompt(text: &'static str, style: Style) -> AnyWidget {
     let label = text.trim_end_matches(' ');
     Padding::new(EdgeInsets::only(0, 0, 1, 0), Text::line(label).style(style)).into()
-}
-
-fn deaf() -> Rc<dyn Fn(AnyIntent)> {
-    Rc::new(|_| {})
 }
 
 /// What the owner of a plain-text composer sets: the words of the empty draft (the chat's when
@@ -153,7 +148,6 @@ impl State for PlainComposerState {
         let keys: AnyWidget = Keys {
             c: w.c.clone(),
             thread: None,
-            tell: deaf(),
             submit: Some(cx.send(())),
             gate: None,
             field: Field {
@@ -309,7 +303,6 @@ impl StatelessWidget for BareComposer {
         Keys {
             c: self.c.clone(),
             thread: None,
-            tell: deaf(),
             submit: None,
             gate: None,
             field: Field {
@@ -350,7 +343,6 @@ impl StatelessWidget for StandaloneComposer {
     fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
         let surface = Tokens::of(cx).prompt_surface(cx, false);
         let chat = self.chat.clone();
-        let tell = chat.keys.tell.clone();
         let c = &chat.keys.c;
         let footer = ComposerFooter {
             history: c.history.clone(),
@@ -382,7 +374,6 @@ impl StatelessWidget for StandaloneComposer {
                 .child(
                     SlashOptions {
                         slash: slash.clone(),
-                        tell: tell.clone(),
                     }
                     .widget(),
                 );

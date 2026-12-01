@@ -9,7 +9,7 @@
 //! editor's keys above it would take Ctrl+P, Ctrl+N and Tab, all before any `Shortcuts` sees
 //! them. rtwk's own `Autocomplete` is first in the same order for the same reason (modal while
 //! its suggestions show); Tab and Esc alone could go up, and half a table on another door is
-//! two mechanisms. `PickIntent` goes to the page by the box's relay (G43).
+//! two mechanisms. `PickIntent` goes to the page via `KeyCx::invoke`.
 //!
 //! The domain is core's: `kit::mentions::session::MentionSession` (which popup, its rows, what a
 //! pick puts in the draft, what a dismissed token stays hidden for) and `commands::CommandPopup`
@@ -26,8 +26,8 @@ use std::rc::Weak;
 use rtwk::AnyWidget;
 use rtwk::controls::SelectionController;
 use rtwk::editing::EditingKeys;
+use rtwk::editing::KeyCx;
 use rtwk::editing::TextEditingController;
-use rtwk::focus::AnyIntent;
 use rtwk::focus::KeyPress;
 use rtwk::foundation::ChangeNotifier;
 use rtwk::foundation::Listenable;
@@ -759,15 +759,13 @@ pub fn key_of(key: &KeyPress) -> Option<PopupKey> {
         .map(|(_, meaning)| *meaning)
 }
 
-/// The popup's keys for the field below: while a popup is up they are the popup's, else the layer
-/// takes nothing (it stays mounted: the field under it keeps its identity). `tell` raises the
-/// page's intent (`PickIntent`, a command to run).
+/// The popup's keys for the field below, mounted only while a popup is open. Raises
+/// `PickIntent` via [`KeyCx::invoke`] when a slash command is chosen to run.
 #[derive(Clone)]
 pub struct PopupKeys {
     pub text: TextEditingController,
     pub slash: SlashController,
     pub mentions: MentionController,
-    pub tell: Rc<dyn Fn(AnyIntent)>,
     /// A turn is running: Tab on a command typed in full is the queue's (the line is queued);
     /// idle it is done with nothing changed.
     pub running: bool,
@@ -776,17 +774,17 @@ pub struct PopupKeys {
 impl PopupKeys {
     pub fn over(self, child: impl Into<AnyWidget>) -> AnyWidget {
         let text = self.text.clone();
-        EditingKeys::new(move |_, key, _| self.take(key), child)
+        EditingKeys::new(move |_, key, cx| self.take(key, cx), child)
             .controller(text)
             .into()
     }
 
-    fn take(&self, key: &KeyPress) -> bool {
+    fn take(&self, key: &KeyPress, cx: KeyCx<'_>) -> bool {
         let Some(meaning) = key_of(key) else {
             return false;
         };
         if self.slash.is_open() {
-            self.slash_key(meaning)
+            self.slash_key(meaning, cx)
         } else if self.mentions.is_open() {
             self.mention_key(meaning)
         } else {
@@ -794,7 +792,7 @@ impl PopupKeys {
         }
     }
 
-    fn slash_key(&self, meaning: PopupKey) -> bool {
+    fn slash_key(&self, meaning: PopupKey, cx: KeyCx<'_>) -> bool {
         let done = match meaning {
             PopupKey::Previous => {
                 self.slash.step(false);
@@ -818,7 +816,7 @@ impl PopupKeys {
         };
         match done {
             Slash::Run(line) => {
-                (self.tell)(AnyIntent::new(PickIntent(line)));
+                cx.invoke(PickIntent(line));
                 true
             }
             Slash::Taken => true,

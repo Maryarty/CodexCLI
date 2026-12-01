@@ -24,9 +24,10 @@ use super::super::popups::MentionHost;
 use super::super::vim::VimDraft;
 use crate::services::images::pasted_image;
 
+use super::Atom;
 use super::DraftController;
-use super::Element;
 use super::What;
+use super::register;
 
 impl Recall for DraftController {
     fn entry(&self) -> HistoryEntry {
@@ -94,111 +95,107 @@ impl VimDraft for DraftController {
     }
 
     /// The register's elements stand where the engine put its text from `start`: the labels are
-    /// there, the elements come back with them, with duplicate paste labels made unique (` #2`).
+    /// there, the elements come back with them, with duplicate paste and image labels made unique.
     fn paste_register_elements(&self, start: usize) {
-        self.sync();
         let kill = self.0.st.borrow().kill.clone();
         let i = &self.0;
-        let free = |range: &Range<usize>, all: &[Element]| {
-            all.iter()
-                .all(|o| o.range.end <= range.start || o.range.start >= range.end)
-        };
         let mut shift = 0isize;
         let mut added = false;
         for e in kill.elements {
             let from = start.saturating_add_signed(shift) + e.range.start;
             let to = from + (e.range.end - e.range.start);
-            let matches_and_free = {
-                let text = i.text.text();
-                let st = i.st.borrow();
-                text.get(from..to) == Some(&*e.label) && free(&(from..to), &st.elements)
-            };
-            if !matches_and_free {
+            if i.text.text().get(from..to) != Some(&*e.label) {
                 continue;
             }
+            let current = self.all();
+            let duplicate_elsewhere = current
+                .iter()
+                .any(|o| o.label == e.label && o.range != (from..to));
             let label: Rc<str> = match &e.what {
-                What::Paste(_) => {
+                What::Paste(_) if duplicate_elsewhere => {
                     let base = e
                         .label
                         .rsplit_once(" #")
                         .filter(|(_, n)| n.parse::<usize>().is_ok())
                         .map_or(&*e.label, |(base, _)| base);
-                    let st = i.st.borrow();
-                    Rc::from(Self::next_paste_label(&st.elements, base))
+                    Rc::from(Self::next_paste_label(&current, base))
+                }
+                What::Image(_) if duplicate_elsewhere => {
+                    let count = current
+                        .iter()
+                        .filter(|o| matches!(o.what, What::Image(_)))
+                        .count();
+                    let next = i.remote.len() + count + 1;
+                    Rc::from(self.strings().image(next))
                 }
                 _ => e.label.clone(),
             };
             let delta = label.len() as isize - (to - from) as isize;
+            {
+                let mut st = i.st.borrow_mut();
+                st.next_seq += 1;
+                let born = st.next_seq;
+                register(
+                    &mut st.atoms,
+                    Atom {
+                        label: label.clone(),
+                        what: e.what,
+                        born,
+                    },
+                );
+            }
             if delta != 0 || *label != *e.label {
                 let selection = i.text.selection();
-                i.busy.set(true);
                 i.text.replace(from, to, &label);
+                let len = i.text.text().len();
                 let adjust = |offset: usize| {
                     if offset >= to {
-                        offset.saturating_add_signed(delta).min(i.text.text().len())
+                        offset.saturating_add_signed(delta).min(len)
                     } else {
-                        offset.min(i.text.text().len())
+                        offset.min(len)
                     }
                 };
                 i.text.set_selection(TextSelection::new(
                     adjust(selection.base_offset),
                     adjust(selection.extent_offset),
                 ));
-                i.busy.set(false);
-                let mut st = i.st.borrow_mut();
-                for other in &mut st.elements {
-                    if other.range.start >= to {
-                        other.range = other.range.start.saturating_add_signed(delta)
-                            ..other.range.end.saturating_add_signed(delta);
-                    }
-                }
-                st.seen = i.text.buffer();
             }
             shift += delta;
-            let mut st = i.st.borrow_mut();
-            st.next_seq += 1;
-            let stamp = st.next_seq;
-            st.elements.push(Element {
-                range: from..from + label.len(),
-                label,
-                what: e.what,
-                born: stamp,
-            });
             added = true;
         }
-        if added {
-            let mut st = i.st.borrow_mut();
-            st.elements.sort_by_key(|e| e.range.start);
-            st.seen = i.text.buffer();
-            let text = i.text.text();
-            Self::remember(&mut st, text);
+        let renumbered = self.renumber();
+        if added || renumbered {
+            i.changed.notify_listeners();
         }
-        self.renumber();
     }
 
     fn editor(&self, action: EditorAction) -> bool {
-        self.do_editor(action)
+        self.apply_editor_action(action)
     }
 
     fn capture(&self) -> Rc<dyn Any> {
         let st = self.0.st.borrow();
-        Rc::new((st.elements.clone(), st.shell, self.0.remote.urls()))
+        Rc::new((st.atoms.clone(), st.shell, self.0.remote.urls()))
     }
 
     fn restore(&self, captured: &dyn Any) {
-        let Some((elements, shell, remote)) =
-            captured.downcast_ref::<(Vec<Element>, bool, Vec<String>)>()
+        let Some((atoms, shell, remote)) = captured.downcast_ref::<(Vec<Atom>, bool, Vec<String>)>()
         else {
             return;
         };
         let i = &self.0;
         {
             let mut st = i.st.borrow_mut();
-            st.elements = elements.clone();
+            st.atoms.clear();
             st.shell = *shell;
-            st.seen = i.text.buffer();
         }
         i.remote.set(remote.clone());
+        {
+            let mut st = i.st.borrow_mut();
+            st.atoms = atoms.clone();
+            st.seen = i.text.buffer();
+            st.active_count = super::scan(&i.text.text(), &st.atoms).len();
+        }
         i.changed.notify_listeners();
     }
 }
@@ -207,13 +204,10 @@ impl DraftController {
     /// The external editor left `text`: it is the draft now, the caret at its end, one step to
     /// undo.
     pub fn edited(&self, text: &str) {
-        self.write(
-            |t| {
-                t.replace(0, t.text().len(), text);
-                t.set_selection(TextSelection::collapsed(text.len()));
-            },
-            |_| {},
-        );
+        self.0.text.replace(0, self.0.text.text().len(), text);
+        self.0
+            .text
+            .set_selection(TextSelection::collapsed(text.len()));
     }
 }
 
@@ -252,13 +246,8 @@ impl MentionHost for DraftController {
             return false;
         };
         let start = range.start;
-        self.write(
-            |text| {
-                text.replace(range.start, range.end, "");
-                text.set_selection(TextSelection::collapsed(start));
-            },
-            |_| {},
-        );
+        self.0.text.replace(range.start, range.end, "");
+        self.0.text.set_selection(TextSelection::collapsed(start));
         DraftController::attach_image(self, file);
         true
     }

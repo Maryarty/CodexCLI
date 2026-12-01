@@ -15,14 +15,9 @@ use std::rc::Rc;
 use rtwk::AnyWidget;
 use rtwk::Cx;
 use rtwk::LayoutBuilder;
-use rtwk::Rebuild;
-use rtwk::State;
-use rtwk::StatefulWidget;
 use rtwk::StatelessWidget;
 use rtwk::editing::EditingKeys;
 use rtwk::editing::TextField;
-use rtwk::focus::Actions;
-use rtwk::focus::AnyIntent;
 use rtwk::focus::Focus;
 use rtwk::focus::FocusScope;
 use rtwk::focus::KeyEventResult;
@@ -136,7 +131,7 @@ pub struct HistorySearchFooter {
     pub global: Option<GlobalKeys>,
 }
 
-/// Equal when it is the same draft's search: the keys' field, relay and child are set by the row
+/// Equal when it is the same draft's search: the keys' field and child are set by the row
 /// itself.
 impl PartialEq for HistorySearchFooter {
     fn eq(&self, other: &Self) -> bool {
@@ -186,46 +181,14 @@ impl PartialEq for HistorySearchRow {
     }
 }
 
-impl_widget!(stateful eq HistorySearchRow);
+impl_widget!(stateless eq HistorySearchRow);
 
-/// Nothing to keep beyond the G43 relay: turns what the global keys raise into the page's `Actions`
-/// (the same relay as the box's, row G43 of rtwk-gaps.md: it goes when `KeyCx::invoke` lands).
-struct SearchRow {
-    tell: Option<Rc<dyn Fn(AnyIntent)>>,
-}
-
-impl StatefulWidget for HistorySearchRow {
-    type State = SearchRow;
-
-    fn create_state(&self) -> SearchRow {
-        SearchRow { tell: None }
-    }
-}
-
-impl State for SearchRow {
-    type Widget = HistorySearchRow;
-    type Msg = AnyIntent;
-
-    fn init_state(&mut self, _: &HistorySearchRow, cx: &mut Cx<'_, Self>) {
-        self.tell = Some(cx.local_sender());
-    }
-
-    fn update(
-        &mut self,
-        intent: AnyIntent,
-        _: &HistorySearchRow,
-        cx: &mut Cx<'_, Self>,
-    ) -> Rebuild {
-        Actions::maybe_invoke(cx, &intent);
-        Rebuild::No
-    }
-
-    fn build(&self, w: &HistorySearchRow, cx: &mut Cx<'_, Self>) -> AnyWidget {
+impl StatelessWidget for HistorySearchRow {
+    fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
         let (table, tokens, km) = (strings::of(cx), Tokens::of(cx), keymap(cx));
-        let (history, draft, indent) = (w.history.clone(), w.draft.clone(), w.indent);
-        let tell = self.tell.clone().unwrap_or_else(|| Rc::new(|_| {}));
-        let global = w.global.clone();
-        ListenableBuilder::new(Rc::new(w.history.clone()), move |_, _| {
+        let (history, draft, indent) = (self.history.clone(), self.draft.clone(), self.indent);
+        let global = self.global.clone();
+        ListenableBuilder::new(Rc::new(self.history.clone()), move |_, _| {
             let dim = tokens.dim().attrs(Attrs::DIM);
             let info = tokens.info();
             let pasted = history.clone();
@@ -252,7 +215,6 @@ impl State for SearchRow {
             let field: AnyWidget = match global.clone() {
                 Some(mut global) => {
                     global.field = history.query().clone();
-                    global.tell = tell.clone();
                     global.child = field.into();
                     global.into()
                 }

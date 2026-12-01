@@ -21,10 +21,9 @@
 //! clipboard ClipboardImage      250 ms debounce, the pending read                      paste.rs
 //! ```
 //! No god controller, no `RefCell` shared between widgets as a way to talk (a controller's
-//! `Rc<Inner>` is how a `ChangeNotifier` is spelled), no `KeyData` prop bag; temporary
-//! `local_sender` relays remain only in `ComposerBox` (`box_.rs`), `Alone` (`alone.rs`),
-//! `HistorySearchRow` (`footer.rs`), and `ModeKeys` (`reading.rs`) until G43 (`KeyCx::invoke`)
-//! lands. An answer
+//! `Rc<Inner>` is how a `ChangeNotifier` is spelled), no `KeyData` prop bag; keys that raise page
+//! intents go directly through `EditingKeys` + `KeyCx::invoke` (no relay senders in `composer/`).
+//! An answer
 //! arriving from outside (clipboard, $EDITOR, a history file lookup, a popover's text) is taken by
 //! [`effects::ComposerEffects`] (a listener widget), never by a build.
 //!
@@ -39,7 +38,7 @@
 //!   └ Row[ PromptPrefix (`!`/`›`), Expanded(
 //!       ComposerEffects  listener: clipboard, editor text, sheet text, asks, history file  effects.rs
 //!       └ EditorChords   iff not Vim Normal: Shortcuts(sequence, 1 s) → Actions           chords.rs
-//!         └ EditKeys     EditingKeys: elements, kill ring, shell `!`, undo/redo, submit   edit_keys.rs
+//!         └ EditKeys     EditingKeys: kill ring, shell `!`, undo/redo, submit, remaps/aliases edit_keys.rs
 //!           └ VimKeys    iff Vim on. Normal: Shortcuts(the waiting table's keys and
 //!             │          sequences) → Actions → EditingKeys(the key a waiting command takes:
 //!             │          `r`/`f`'s character, an unlisted key ends an operator), over the
@@ -50,11 +49,11 @@
 //!                   └ BurstKeys    iff the variant has bursts (`Layers::burst`: all three today; the
 //!                     setting `disable_paste_burst` is not wired yet): EditingKeys + its
 //!                     9 ms timer, armed only while the burst holds something   paste.rs
-//!                     └ DraftKeys  EditingKeys → page intents (intents::raise) for what the
+//!                     └ DraftKeys  EditingKeys → page intents (`KeyCx::invoke`) for what the
 //!                       │          field eats or types: `?`, banner digits and Esc, `←`,
 //!                       │          Shift+`←`, PageUp/Down, Ctrl+Home/End          edit_keys.rs
 //!                       └ GlobalKeys   Ctrl+C clear, Vim toggle, Ctrl+V image            edit_keys.rs
-//!                         └ TextArea(controller: text, focus_node, on_paste)   — keyed by a GlobalKey
+//!                         └ TextArea(controller: text, caret_stops: AtomStops, focus_node, on_paste) — keyed by a GlobalKey
 //!     )]
 //! ComposerFooter: ListenableBuilder(history, vim) → HistorySearchFooter | VimSearchFooter |
 //!                 the page's FooterSlot                                               footer.rs
@@ -87,19 +86,18 @@
 //!   (its suggestions are modal while they show). A table of popup keys in two doors would be
 //!   two mechanisms for one table.
 //! - The ones among them that are the PAGE's (`?`, digits, `←`, Shift+`←`, PageUp/Down,
-//!   Ctrl+Home/End, the popup's `PickIntent`, the Vim toggle's note) reach it by the box's
-//!   `local_sender` relay (`ComposerBox`): TEMPORARY, row G43 of rtwk-gaps.md, it goes when
-//!   `KeyCx::invoke(intent)` lands (the field calls `Actions::maybe_invoke` from its context
-//!   after a handler; then `tell`, the relay and `Msg` are deleted).
-//! - Atoms (`[Pasted text #1]`, `[Image #2]`, mentions): the editor's keys are the draft's
-//!   (`do_editor`, the `EDITOR` table) until rtwk's fields take app `CaretStops` (row G12). Then
-//!   the atoms' places are computed from the text (the draft's `memo` and `busy` go) and only the
-//!   kill ring, the yank and shell mode's `!` stay in `EditingKeys`.
+//!   Ctrl+Home/End, the popup's `PickIntent`, `QueueDraftIntent`, the Vim toggle's note) invoke
+//!   their intent directly via `KeyCx::invoke`, so the nearest enabled `Action` in the `Actions`
+//!   above the field runs them.
+//! - Atoms (`[Pasted Content ...]`, `[Image #n]`, bound mentions) are a `TextArea::caret_stops`
+//!   layer (`AtomStops`) computed from the text; `EditKeys` keeps only the kill ring, yank, shell
+//!   `!` exit, submit/queue, undo/redo, newline, skill punctuation and non-rtwk Emacs aliases.
 //!
-//! ## rtwk used (pin 9877)
-//! TextEditingController, TextArea, FocusNode, EditingKeys (nearest first, outwards), Shortcuts
-//! with key sequences + Actions/CallbackAction(enabled) (a disabled action passes the intent up),
-//! FocusManagerKeys::active_keys (ChordGuide), SelectionController, ListenableBuilder, Timer.
+//! ## rtwk used (pin 2066)
+//! TextEditingController, TextArea (caret_stops), FocusNode, EditingKeys (nearest first, outwards;
+//! KeyCx::invoke), Shortcuts with key sequences + Actions/CallbackAction(enabled) (a disabled
+//! action passes the intent up), FocusManagerKeys::active_keys (ChordGuide), SelectionController,
+//! ListenableBuilder, Timer.
 //! Gaps already filed, kept as the oracle's behaviour by app code: G68 (options view above the
 //! field — app code by decision), G-new-undo-group (vim's own UndoHistory), G65 (TextArea wrap).
 

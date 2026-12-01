@@ -5,28 +5,20 @@
 //!   mode (`clear_for_ctrl_c`, the Vim toggle, the clipboard's picture). They end what a burst
 //!   holds first, as the oracle does before a key that changes the draft.
 //! - [`EditKeys`], after the popups, history and Vim: the Composer context's keys (`submit`,
-//!   `queue`, Tab), undo and redo of the plain draft, and the Editor context's actions, which the
-//!   draft does whole-element (`DraftController::do_editor`). A key the user remapped away from
-//!   an editor action is swallowed, so the field's own default for it does not come back.
+//!   `queue`, Tab), undo and redo of the plain draft, shell mode's `!` exit, the kill ring and
+//!   yank, newline, skill punctuation, and Emacs/remapped aliases not built into rtwk's field.
+//!   Ordinary caret moves and deletes go straight to `TextArea`, whose `AtomStops` (`caret_stops`)
+//!   steps over draft atoms whole.
 //! - [`DraftKeys`], the page's, after the global keys and before the burst (which holds a first
 //!   char back): the page's keys that the field takes before any `Shortcuts` above it can see
 //!   them, so they cannot go up by themselves. Plain characters it takes as text (`?` on an
 //!   empty draft, a banner's digit) and keys it eats as its own (`←`, `Shift+←`, `PageUp` and
-//!   `PageDown`, which move its caret by rows and to the text's ends, `Ctrl+Home`, `Ctrl+End`) are raised as intents through `tell` (`intents::raise`, the box's relay), the
-//!   page's `Actions` decide. TEMPORARY: row G43 of rtwk-gaps.md, it goes when
-//!   `KeyCx::invoke(intent)` lands (the field calls `Actions::maybe_invoke` from its context
-//!   after a handler, and this layer, `tell` and the box's relay are gone). What the field does
-//!   NOT take (Tab, Esc, Ctrl+D at the end of the text, Alt+<, Alt+>) is not here: it goes up as a key does in Flutter, to the page's `Shortcuts` and
-//!   `Actions` (`chat_keys.rs`, `action_table.rs`), whose actions ask the draft themselves. It
-//!   asks nothing of the layers after it: a history or Vim search types in its own field, and
-//!   the popups' keys are none of the page's. The banner's Esc is the page's ladder's (a step
-//!   of `page_actions::escape`); only its digits are here, which the field would type.
-//!
-//! The editor's action table here is the one meaning of "which key is which edit" in the
-//! composer; Vim's Insert and Replace carry the same actions through the draft
-//! (`VimDraft::editor`).
+//!   `PageDown`, `Ctrl+Home`, `Ctrl+End`) are raised directly via [`KeyCx::invoke`], and the
+//!   nearest enabled `Action` in the page's `Actions` above runs them. What the field does NOT
+//!   take (Tab, Esc, Ctrl+D at the end of the text, Alt+<, Alt+>) is not here: it goes up as a
+//!   key does in Flutter, to the page's `Shortcuts` and `Actions` (`chat_keys.rs`,
+//!   `action_table.rs`), whose actions ask the draft themselves.
 
-use std::rc::Rc;
 use std::sync::LazyLock;
 
 use rtwk::AnyWidget;
@@ -35,8 +27,10 @@ use rtwk::StatelessWidget;
 use rtwk::binding::AppBinding;
 use rtwk::binding::InputListener;
 use rtwk::editing::EditingKeys;
+use rtwk::editing::KeyCx;
 use rtwk::editing::TextEditingController;
-use rtwk::focus::AnyIntent;
+use rtwk::focus::Intent;
+use rtwk::focus::KeyCombo;
 use rtwk::focus::KeyPress;
 use rtwk::impl_widget;
 use rtwk::provider::Provider;
@@ -49,7 +43,13 @@ use codex_tui_core::keymap::Keymap;
 use codex_tui_core::keymap::actions::*;
 use codex_tui_core::keymap::fixed::CLEAR_FOR_CTRL_C;
 use codex_tui_core::keymap::fixed::ENTER;
+use codex_tui_core::keymap::fixed::FIELD_DELETE_BACKWARD;
+use codex_tui_core::keymap::fixed::FIELD_DELETE_FORWARD;
 use codex_tui_core::keymap::fixed::FIELD_DOWN;
+use codex_tui_core::keymap::fixed::FIELD_LEFT;
+use codex_tui_core::keymap::fixed::FIELD_LINE_END;
+use codex_tui_core::keymap::fixed::FIELD_LINE_START;
+use codex_tui_core::keymap::fixed::FIELD_RIGHT;
 use codex_tui_core::keymap::fixed::FIELD_UP;
 use codex_tui_core::keymap::fixed::OPEN_AGENTS_FROM_LEFT;
 use codex_tui_core::keymap::fixed::OPEN_SHORTCUTS;
@@ -64,6 +64,7 @@ use codex_tui_core::kit::vim::EditorAction;
 use codex_tui_core::kit::vim::VimMode;
 use codex_tui_core::kit::vim::VimPending;
 
+use crate::keymap::at_most_shift;
 use crate::keymap::c0_ctrl_h;
 use crate::keymap::event_is_fixed;
 use crate::keymap::holds_ctrl_or_alt;
@@ -94,61 +95,86 @@ use super::chords::ChordHost;
 use super::controllers::ComposerControllers;
 use super::draft::DraftController;
 
-// ---------------------------------------------------------------- the editor's actions --
+/// Raised via `KeyCx::invoke` by `EditKeys` / `RestrictedKeys` when Enter (or the submit key)
+/// submits the draft; handled by `Keys`'s `Actions` above the field.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct SubmitDraftIntent;
 
-/// The editor's actions the draft carries out, by the keymap action that names them.
-#[rustfmt::skip]
-const EDITOR: &[(ActionId, EditorAction)] = &[
-    (EDITOR_DELETE_BACKWARD, EditorAction::DeleteBackward),
-    (EDITOR_DELETE_FORWARD, EditorAction::DeleteForward),
-    (EDITOR_DELETE_BACKWARD_WORD, EditorAction::DeleteBackwardWord),
-    (EDITOR_DELETE_FORWARD_WORD, EditorAction::DeleteForwardWord),
-    (EDITOR_KILL_LINE_START, EditorAction::KillLineStart),
-    (EDITOR_KILL_WHOLE_LINE, EditorAction::KillLine),
-    (EDITOR_KILL_LINE_END, EditorAction::KillLineEnd),
-    (EDITOR_YANK, EditorAction::Yank),
-    (EDITOR_MOVE_LEFT, EditorAction::MoveLeft),
-    (EDITOR_MOVE_RIGHT, EditorAction::MoveRight),
-    (EDITOR_MOVE_UP, EditorAction::MoveUp),
-    (EDITOR_MOVE_DOWN, EditorAction::MoveDown),
-    (EDITOR_MOVE_WORD_LEFT, EditorAction::MoveWordLeft),
-    (EDITOR_MOVE_WORD_RIGHT, EditorAction::MoveWordRight),
-    (EDITOR_MOVE_LINE_START, EditorAction::MoveLineStart { move_up_at_bol: false }),
-    (EDITOR_MOVE_LINE_END, EditorAction::MoveLineEnd { move_down_at_eol: false }),
+impl Intent for SubmitDraftIntent {}
+
+// ------------------------------------------------------------------ editor actions --
+
+/// The 16 editor action ids shared by `EditKeys`, `EditorChords`, and Vim Insert/Replace.
+const EDITOR_ACTION_IDS: &[ActionId] = &[
+    EDITOR_DELETE_BACKWARD,
+    EDITOR_DELETE_FORWARD,
+    EDITOR_DELETE_BACKWARD_WORD,
+    EDITOR_DELETE_FORWARD_WORD,
+    EDITOR_KILL_LINE_START,
+    EDITOR_KILL_WHOLE_LINE,
+    EDITOR_KILL_LINE_END,
+    EDITOR_YANK,
+    EDITOR_MOVE_LEFT,
+    EDITOR_MOVE_RIGHT,
+    EDITOR_MOVE_UP,
+    EDITOR_MOVE_DOWN,
+    EDITOR_MOVE_WORD_LEFT,
+    EDITOR_MOVE_WORD_RIGHT,
+    EDITOR_MOVE_LINE_START,
+    EDITOR_MOVE_LINE_END,
 ];
 
-/// The editor's action `key` is, with the line motions' flag: Ctrl+A at the start of a line goes
-/// to the line above, Ctrl+E at its end to the line below (the oracle's `textarea`); Home and End
-/// stay on their line.
-pub fn editor_action(keymap: &Keymap, key: &KeyPress) -> Option<EditorAction> {
-    // Home and End carry no Ctrl or Alt: only the emacs keys cross a line's edge
-    let across = holds_ctrl_or_alt(key);
-    // a terminal without the kitty protocol sends Ctrl+H as Backspace holding Ctrl: the key the
-    // oracle reads is `ctrl-h`
-    let c0 = c0_ctrl_h(key);
-    EDITOR
-        .iter()
-        .find(|(id, _)| {
-            pressed(keymap, *id, key) || c0.as_ref().is_some_and(|c0| pressed(keymap, *id, c0))
-        })
-        .map(|(_, action)| match action {
-            EditorAction::MoveLineStart { .. } => EditorAction::MoveLineStart {
-                move_up_at_bol: across,
-            },
-            EditorAction::MoveLineEnd { .. } => EditorAction::MoveLineEnd {
-                move_down_at_eol: across,
-            },
-            other => *other,
-        })
+fn editor_action_for_id(id: ActionId, across_lines: bool) -> Option<EditorAction> {
+    match id {
+        EDITOR_DELETE_BACKWARD => Some(EditorAction::DeleteBackward),
+        EDITOR_DELETE_FORWARD => Some(EditorAction::DeleteForward),
+        EDITOR_DELETE_BACKWARD_WORD => Some(EditorAction::DeleteBackwardWord),
+        EDITOR_DELETE_FORWARD_WORD => Some(EditorAction::DeleteForwardWord),
+        EDITOR_KILL_LINE_START => Some(EditorAction::KillLineStart),
+        EDITOR_KILL_WHOLE_LINE => Some(EditorAction::KillLine),
+        EDITOR_KILL_LINE_END => Some(EditorAction::KillLineEnd),
+        EDITOR_YANK => Some(EditorAction::Yank),
+        EDITOR_MOVE_LEFT => Some(EditorAction::MoveLeft),
+        EDITOR_MOVE_RIGHT => Some(EditorAction::MoveRight),
+        EDITOR_MOVE_UP => Some(EditorAction::MoveUp),
+        EDITOR_MOVE_DOWN => Some(EditorAction::MoveDown),
+        EDITOR_MOVE_WORD_LEFT => Some(EditorAction::MoveWordLeft),
+        EDITOR_MOVE_WORD_RIGHT => Some(EditorAction::MoveWordRight),
+        EDITOR_MOVE_LINE_START => Some(EditorAction::MoveLineStart {
+            move_up_at_bol: across_lines,
+        }),
+        EDITOR_MOVE_LINE_END => Some(EditorAction::MoveLineEnd {
+            move_down_at_eol: across_lines,
+        }),
+        _ => None,
+    }
 }
 
-/// A completed chord does the same edit its single key does.
+/// Resolves `key` against `km` into one of the 16 editor actions, with cross-line BOL/EOL motion
+/// enabled when Ctrl or Alt is held (Ctrl+A / Ctrl+E cross lines; Home / End stay on their line).
+pub(super) fn editor_action(km: &Keymap, key: &KeyPress) -> Option<EditorAction> {
+    let across = holds_ctrl_or_alt(key);
+    let c0 = c0_ctrl_h(key);
+    EDITOR_ACTION_IDS
+        .iter()
+        .copied()
+        .find(|&id| pressed(km, id, key) || c0.as_ref().is_some_and(|c0| pressed(km, id, c0)))
+        .and_then(|id| editor_action_for_id(id, across))
+}
+
+/// The keymap as shipped: default editor keys whose bindings the user removed are swallowed so
+/// `TextArea`'s built-in defaults do not revive them.
+static DEFAULTS: LazyLock<Keymap> = LazyLock::new(Keymap::defaults);
+
+// ------------------------------------------------------------------ chord host --
+
+/// A completed chord runs the same draft / field edit its single key does.
 impl ChordHost for DraftController {
     fn run(&self, action: ActionId) {
         if action == EDITOR_INSERT_NEWLINE {
             self.newline();
-        } else if let Some((_, edit)) = EDITOR.iter().find(|(id, _)| *id == action) {
-            self.do_editor(*edit);
+        } else if let Some(edit) = editor_action_for_id(action, false) {
+            self.apply_editor_action(edit);
         }
     }
 }
@@ -164,8 +190,6 @@ pub struct GlobalKeys {
     pub thread: Option<ThreadId>,
     /// The field below, whose keys these are: the draft's, or Ctrl+R's query.
     pub field: TextEditingController,
-    /// The page's word of a Vim toggle (a note in the transcript).
-    pub tell: Rc<dyn Fn(AnyIntent)>,
     pub child: AnyWidget,
 }
 
@@ -175,15 +199,15 @@ impl StatelessWidget for GlobalKeys {
     fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
         let km = keymap(cx);
         let binding = AppBinding::maybe_of(cx);
-        let (c, thread, tell) = (self.c.clone(), self.thread.clone(), self.tell.clone());
+        let (c, thread) = (self.c.clone(), self.thread.clone());
         EditingKeys::new(
-            yielding(move |_, key, _| {
+            yielding(move |_, key, kcx| {
                 let now = || {
                     binding
                         .as_ref()
                         .map_or(std::time::Duration::ZERO, |b| b.clock().now())
                 };
-                global_key(&c, thread.as_ref(), &km, key, now, &*tell)
+                global_key(&c, thread.as_ref(), &km, key, now, kcx)
             }),
             self.child.clone(),
         )
@@ -198,7 +222,7 @@ fn global_key(
     km: &Keymap,
     key: &KeyPress,
     now: impl FnOnce() -> std::time::Duration,
-    tell: &dyn Fn(AnyIntent),
+    kcx: KeyCx<'_>,
 ) -> bool {
     // `clear_for_ctrl_c`: a draft is cleared, and kept for Up and Ctrl+R, before Ctrl+C
     // interrupts or quits; in every mode
@@ -216,7 +240,7 @@ fn global_key(
         c.burst.flush(&c.draft, &c.text);
         let on = !c.vim.enabled();
         c.vim.set_enabled(on);
-        tell(AnyIntent::new(VimToggledIntent(on)));
+        kcx.invoke(VimToggledIntent(on));
         return true;
     }
     // a plain-text composer attaches no image, and the user may bind the key to Copy
@@ -260,16 +284,15 @@ fn global_key(
 
 // -------------------------------------------------------------------------- edit keys --
 
-/// The Composer context's keys, undo and redo and the editor's actions, after the layers that
-/// precede them (popups, history, Vim, burst).
+/// The Composer context's keys, undo and redo, shell `!` exit, and the kill ring / yank, after
+/// the layers that precede them (popups, history, Vim, burst). Ordinary caret moves and deletes
+/// pass through to `TextArea` with `AtomStops`.
 #[derive(Clone)]
 pub struct EditKeys {
     pub c: ComposerControllers,
-    /// Enter, or the key bound to `composer.submit`: the page sends the draft. None: Enter is the
-    /// field's, a line break (the bare area).
-    pub submit: Option<Rc<dyn Fn()>>,
-    /// The queue key other than Tab goes up as `QueueDraftIntent`.
-    pub tell: Rc<dyn Fn(AnyIntent)>,
+    /// Enter, or the key bound to `composer.submit`, submits via `SubmitDraftIntent`. False:
+    /// Enter is the field's, a line break (the bare area).
+    pub submits: bool,
     pub child: AnyWidget,
 }
 
@@ -278,9 +301,9 @@ impl_widget!(stateless EditKeys);
 impl StatelessWidget for EditKeys {
     fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
         let km = keymap(cx);
-        let (c, submit, tell) = (self.c.clone(), self.submit.clone(), self.tell.clone());
+        let (c, submits) = (self.c.clone(), self.submits);
         EditingKeys::new(
-            yielding(move |_, key, _| edit_key(&c, &km, key, submit.as_deref(), &*tell)),
+            yielding(move |_, key, kcx| edit_key(&c, &km, key, submits, kcx)),
             self.child.clone(),
         )
         .controller(self.c.text.clone())
@@ -288,18 +311,14 @@ impl StatelessWidget for EditKeys {
     }
 }
 
-/// The keymap as shipped: the editor's keys the field's own `EditingKeys` take whatever the user's
-/// keymap says.
-static DEFAULTS: LazyLock<Keymap> = LazyLock::new(Keymap::defaults);
-
 fn edit_key(
     c: &ComposerControllers,
     km: &Keymap,
     key: &KeyPress,
-    submit: Option<&dyn Fn()>,
-    tell: &dyn Fn(AnyIntent),
+    submits: bool,
+    kcx: KeyCx<'_>,
 ) -> bool {
-    if let Some(took) = composer_key(c, km, key, submit, tell) {
+    if let Some(took) = composer_key(c, km, key, submits, kcx) {
         return took;
     }
     // the draft's own history: typing a word is one step; Vim has its own, and a plain draft none
@@ -314,17 +333,21 @@ fn edit_key(
         return true;
     }
     if let Some(action) = editor_action(km, key) {
-        // a plain Up or Down is the field's: it knows where the wrapped rows are
-        if matches!(action, EditorAction::MoveUp | EditorAction::MoveDown)
-            && (pressed_fixed(FIELD_UP, key) || pressed_fixed(FIELD_DOWN, key))
-        {
+        // When `km` binds `key` to the same action rtwk's `TextArea` runs natively with
+        // `AtomStops`, pass through to the field — except Backspace at offset 0 in shell mode,
+        // which exits shell mode.
+        let exiting_shell = action == EditorAction::DeleteBackward
+            && c.draft.text_selection_at_start()
+            && c.draft.shell();
+        if !exiting_shell && rtwk_native_action(key) == Some(action) {
             return false;
         }
-        return if c.vim.enabled() {
-            c.vim.direct(|| c.draft.do_editor(action))
+        if c.vim.enabled() {
+            c.vim.direct(|| c.draft.apply_editor_action(action));
         } else {
-            c.draft.do_editor(action)
-        };
+            c.draft.apply_editor_action(action);
+        }
+        return true;
     }
     if pressed(km, EDITOR_INSERT_NEWLINE, key) {
         c.draft.newline();
@@ -337,37 +360,103 @@ fn edit_key(
     {
         return true;
     }
-    // a key the user took away from an editor action is nothing now, not the field's default
-    EDITOR.iter().any(|(id, _)| pressed(&DEFAULTS, *id, key))
+    // A key the user unbound from a default editor action is swallowed so `TextArea`'s built-in
+    // default does not revive it.
+    let c0 = c0_ctrl_h(key);
+    EDITOR_ACTION_IDS.iter().any(|&id| {
+        pressed(&DEFAULTS, id, key) || c0.as_ref().is_some_and(|c0| pressed(&DEFAULTS, id, c0))
+    })
+}
+
+/// The `EditorAction` that rtwk's `TextArea` (`editing_key` + `row_key`) runs natively for `key`
+/// with `AtomStops`, when its semantics match Codex's editor action. `None` for keys rtwk does not
+/// bind or where Codex adds behavior (kill ring, yank, cross-line Ctrl+A/Ctrl+E, C0 Ctrl+H).
+fn rtwk_native_action(key: &KeyPress) -> Option<EditorAction> {
+    // Ctrl+H from non-kitty terminals arrives as Ctrl+Backspace, which rtwk treats as word-delete.
+    if c0_ctrl_h(key).is_some() {
+        return None;
+    }
+    if unmodified(key) {
+        if pressed_fixed(FIELD_LEFT, key) {
+            return Some(EditorAction::MoveLeft);
+        }
+        if pressed_fixed(FIELD_RIGHT, key) {
+            return Some(EditorAction::MoveRight);
+        }
+        if pressed_fixed(FIELD_UP, key) {
+            return Some(EditorAction::MoveUp);
+        }
+        if pressed_fixed(FIELD_DOWN, key) {
+            return Some(EditorAction::MoveDown);
+        }
+        if pressed_fixed(FIELD_LINE_START, key) {
+            return Some(EditorAction::MoveLineStart {
+                move_up_at_bol: false,
+            });
+        }
+        if pressed_fixed(FIELD_LINE_END, key) {
+            return Some(EditorAction::MoveLineEnd {
+                move_down_at_eol: false,
+            });
+        }
+    }
+    if at_most_shift(key) {
+        if pressed_fixed(FIELD_DELETE_BACKWARD, key) {
+            return Some(EditorAction::DeleteBackward);
+        }
+        if pressed_fixed(FIELD_DELETE_FORWARD, key) {
+            return Some(EditorAction::DeleteForward);
+        }
+    }
+    static NATIVE_COMBOS: LazyLock<Vec<(KeyCombo, EditorAction)>> = LazyLock::new(|| {
+        [
+            ("ctrl+d", EditorAction::DeleteForward),
+            ("alt+b", EditorAction::MoveWordLeft),
+            ("ctrl+left", EditorAction::MoveWordLeft),
+            ("alt+left", EditorAction::MoveWordLeft),
+            ("alt+f", EditorAction::MoveWordRight),
+            ("ctrl+right", EditorAction::MoveWordRight),
+            ("alt+right", EditorAction::MoveWordRight),
+        ]
+        .into_iter()
+        .filter_map(|(spec, action)| KeyCombo::parse(spec).ok().map(|combo| (combo, action)))
+        .collect()
+    });
+    NATIVE_COMBOS
+        .iter()
+        .find(|(combo, _)| combo.accepts_press(key))
+        .map(|(_, action)| *action)
 }
 
 /// The Composer-context actions a key may be: Enter and Tab are the field's and the page's own, so
-/// a key bound elsewhere reaches them as calls, and an unbound Tab is nothing (the oracle's
-/// `handle_key_event_without_popup`). `None`: not one of them.
+/// a key bound elsewhere reaches them via `KeyCx::invoke`, and an unbound Tab is nothing (the
+/// oracle's `handle_key_event_without_popup`). `None`: not one of them.
 fn composer_key(
     c: &ComposerControllers,
     km: &Keymap,
     key: &KeyPress,
-    submit: Option<&dyn Fn()>,
-    tell: &dyn Fn(AnyIntent),
+    submits: bool,
+    kcx: KeyCx<'_>,
 ) -> Option<bool> {
     let plain = |id: ActionId| pressed(km, id, key) && unmodified(key);
     if pressed(km, COMPOSER_SUBMIT, key) {
         // without a submit the key is the field's (Enter breaks the line)
-        let submit = submit?;
-        submit();
+        if !submits {
+            return None;
+        }
+        kcx.invoke(SubmitDraftIntent);
         return Some(true);
     }
     if pressed(km, COMPOSER_QUEUE, key) {
         // a plain draft has no queue: the key submits
-        if let Some(submit) = submit.filter(|_| c.draft.is_plain()) {
-            submit();
+        if submits && c.draft.is_plain() {
+            kcx.invoke(SubmitDraftIntent);
             return Some(true);
         }
         if plain(TAB) {
             return Some(false);
         }
-        tell(AnyIntent::new(QueueDraftIntent));
+        kcx.invoke(QueueDraftIntent);
         return Some(true);
     }
     plain(TAB).then_some(true)
@@ -389,7 +478,7 @@ pub struct Gate {
     /// The thread's controllers, read as an Enter repeats: when the reader is scrolled away from
     /// the latest row, in plain input, with nothing selected, the repeat of an empty Enter is not
     /// sent on.
-    pub ui: Option<Rc<ThreadUi>>,
+    pub ui: Option<std::rc::Rc<ThreadUi>>,
 }
 
 impl PartialEq for Gate {
@@ -398,20 +487,19 @@ impl PartialEq for Gate {
             && self.edit_queued == other.edit_queued
             && self.queues == other.queues
             && match (&self.ui, &other.ui) {
-                (Some(a), Some(b)) => Rc::ptr_eq(a, b),
+                (Some(a), Some(b)) => std::rc::Rc::ptr_eq(a, b),
                 (None, None) => true,
                 _ => false,
             }
     }
 }
 
-/// The page's keys of a draft (`DraftKeys`, mod.rs): the intents are raised through `tell`, to
-/// the page's `Actions`.
+/// The page's keys of a draft (`DraftKeys`, mod.rs): intents are raised directly via
+/// [`KeyCx::invoke`] to the page's `Actions`.
 #[derive(Clone)]
 pub struct DraftKeys {
     pub c: ComposerControllers,
     pub gate: Gate,
-    pub tell: Rc<dyn Fn(AnyIntent)>,
     pub child: AnyWidget,
 }
 
@@ -424,7 +512,7 @@ impl StatelessWidget for DraftKeys {
         let overlay = OverlayController::of(cx);
         let activation = Provider::<PaneActivationGuard>::maybe_of(cx, false);
         let modes = Provider::<TranscriptModes>::maybe_of(cx, false);
-        let (c, gate, tell) = (self.c.clone(), self.gate.clone(), self.tell.clone());
+        let (c, gate) = (self.c.clone(), self.gate.clone());
         let keys = {
             let (c, gate, km, overlay, activation) = (
                 c.clone(),
@@ -433,11 +521,11 @@ impl StatelessWidget for DraftKeys {
                 overlay.clone(),
                 activation.clone(),
             );
-            yielding(move |_, key, _| {
+            yielding(move |_, key, kcx| {
                 if let Some(guard) = &activation {
                     guard.fresh(key);
                 }
-                page_key(&c, &gate, &km, banner.as_deref(), &overlay, key, &*tell)
+                page_key(&c, &gate, &km, banner.as_deref(), &overlay, key, kcx)
             })
         };
         let layer = EditingKeys::new(keys, self.child.clone()).controller(c.text.clone());
@@ -485,7 +573,7 @@ fn page_key(
     banner: Option<&BannerGate>,
     overlay: &OverlayController,
     key: &KeyPress,
-    tell: &dyn Fn(AnyIntent),
+    kcx: KeyCx<'_>,
 ) -> bool {
     let empty = c.text.text().is_empty();
     // the transcript scrolls wherever the caret is (the field would move it, by rows and to the
@@ -500,17 +588,17 @@ fn page_key(
             None
         };
         if let Some(pages) = pages {
-            tell(AnyIntent::new(ScrollIntent(Scroll::Page(pages))));
+            kcx.invoke(ScrollIntent(Scroll::Page(pages)));
             return true;
         }
     }
     // Ctrl+Home and Ctrl+End: the field takes them for its caret's ends
     if pressed_fixed(TRANSCRIPT_TOP, key) {
-        tell(AnyIntent::new(ScrollIntent(Scroll::Top)));
+        kcx.invoke(ScrollIntent(Scroll::Top));
         return true;
     }
     if pressed_fixed(TRANSCRIPT_LATEST, key) {
-        tell(AnyIntent::new(ScrollIntent(Scroll::Latest)));
+        kcx.invoke(ScrollIntent(Scroll::Latest));
         return true;
     }
     let burst = c.burst.in_burst();
@@ -529,7 +617,7 @@ fn page_key(
             .filter(|n| (1..=keys.actions).contains(n))
         {
             banner.options.set(row - 1);
-            tell(AnyIntent::new(BannerIntent(Banner::Pick(row - 1))));
+            kcx.invoke(BannerIntent(Banner::Pick(row - 1)));
             return true;
         }
     }
@@ -539,7 +627,7 @@ fn page_key(
         && !burst
         && pressed(km, CHAT_EDIT_QUEUED_MESSAGE, key)
     {
-        tell(AnyIntent::new(EditQueuedIntent));
+        kcx.invoke(EditQueuedIntent);
         return true;
     }
     // keys that arrive as a paste belong to the burst detector, not to shortcuts
@@ -547,7 +635,7 @@ fn page_key(
         return false;
     }
     if pressed_fixed(OPEN_SHORTCUTS, key) {
-        tell(AnyIntent::new(ShortcutsIntent));
+        kcx.invoke(ShortcutsIntent);
         return true;
     }
     // plain Left only: Shift+Left is the queue's
@@ -556,7 +644,7 @@ fn page_key(
         && agents_key_available(c, km)
         && !pressed(km, CHAT_EDIT_QUEUED_MESSAGE, key)
     {
-        tell(AnyIntent::new(AgentsIntent));
+        kcx.invoke(AgentsIntent);
         return true;
     }
     false

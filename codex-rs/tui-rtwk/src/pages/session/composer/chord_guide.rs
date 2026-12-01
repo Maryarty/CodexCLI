@@ -8,10 +8,12 @@
 //! fewer than 7 rows are available). Sequence expiry (1 s for editor-only prefixes, never for
 //! leader prefixes) is owned by `Shortcuts::sequence_timeout`, which notifies `keys_changed()`.
 
+use std::rc::Rc;
+
 use rtwk::binding::{AppBinding, Timer};
 use rtwk::controls::KeyHintsBar;
 use rtwk::focus::{Binding, FocusManager, FocusManagerKeys, FocusNode};
-use rtwk::foundation::VoidCallback;
+use rtwk::foundation::{Listenable, Listening, VoidCallback};
 use rtwk::layout::{
     Align, Alignment, BorderType, BoxWidget, Column, CrossAxisAlignment, Divider, EdgeInsets,
     Expanded, MainAxisSize, Padding, Row, SizedBox,
@@ -56,6 +58,19 @@ pub enum RevealMsg {
     RevealDue,
 }
 
+/// Adapts `FocusManager::keys_changed()` to `Rc<dyn Listenable>` for [`Listening`].
+struct KeysChanged(FocusManager);
+
+impl Listenable for KeysChanged {
+    fn add_listener(&self, listener: VoidCallback) {
+        self.0.keys_changed().add_listener(listener);
+    }
+
+    fn remove_listener(&self, listener: &VoidCallback) {
+        self.0.keys_changed().remove_listener(listener);
+    }
+}
+
 #[derive(Default)]
 pub struct ChordRevealState {
     timer: Option<Timer>,
@@ -63,7 +78,7 @@ pub struct ChordRevealState {
     held_prefix: Option<String>,
     /// True once `CHORD_REVEAL_DELAY` has elapsed for `held_prefix`.
     revealed: bool,
-    listener: Option<(FocusManager, VoidCallback)>,
+    listening: Option<Listening>,
 }
 
 impl ChordRevealState {
@@ -74,8 +89,8 @@ impl ChordRevealState {
     }
 
     fn unlisten(&mut self) {
-        if let Some((manager, cb)) = self.listener.take() {
-            manager.keys_changed().remove_listener(&cb);
+        if let Some(listening) = self.listening.take() {
+            listening.cancel();
         }
     }
 }
@@ -94,10 +109,11 @@ impl State for ChordRevealState {
 
     fn init_state(&mut self, _: &ChordReveal, cx: &mut Cx<'_, Self>) {
         let manager = cx.focus_manager();
-        let tell = cx.local_sender();
-        let cb: VoidCallback = std::rc::Rc::new(move || tell(RevealMsg::KeysChanged));
-        manager.keys_changed().add_listener(cb.clone());
-        self.listener = Some((manager, cb));
+        self.listening = Some(Listening::new(
+            cx,
+            Rc::new(KeysChanged(manager)),
+            RevealMsg::KeysChanged,
+        ));
     }
 
     fn dispose(&mut self) {
@@ -108,6 +124,9 @@ impl State for ChordRevealState {
     fn update(&mut self, msg: RevealMsg, _: &ChordReveal, cx: &mut Cx<'_, Self>) -> Rebuild {
         match msg {
             RevealMsg::KeysChanged => {
+                if let Some(listening) = &self.listening {
+                    listening.handled();
+                }
                 let current = held_prefix(cx);
                 if current == self.held_prefix {
                     // Completions may have changed while already revealed (e.g. a gate toggled).
