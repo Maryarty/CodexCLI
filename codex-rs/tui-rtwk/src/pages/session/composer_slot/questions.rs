@@ -13,9 +13,8 @@ use codex_tui_core::screens::{ScreenThreadIntent, chat};
 use codex_tui_core::threads::{LiveTurnEnd, Queued, ThreadModel, UserMessage};
 
 use crate::app::view::Hs;
-use crate::pages::session::composer::{burst, strings as composer_strings};
+use crate::pages::session::thread_ui::ThreadUi;
 use crate::sheets::approvals::questions::{AQuestion, AsyncQuestions, Host, Outcome, Seed};
-use crate::widgets::thread_ui::ThreadUi;
 
 use super::asking;
 
@@ -176,7 +175,7 @@ fn recover<S: 'static>(ui: &ThreadUi, cx: &mut Cx<'_, S>, thread: &ThreadId, end
         let mut saved = ui.questions.0.saved.borrow_mut();
         for q in &ended {
             if end.recover_questions {
-                if let Some(answer) = saved.take_answer(&q.id, cx)
+                if let Some(answer) = saved.take_answer(&q.id)
                     && let Some(draft) = recovered(&q.title, &answer)
                 {
                     drafts.push(draft);
@@ -190,17 +189,6 @@ fn recover<S: 'static>(ui: &ThreadUi, cx: &mut Cx<'_, S>, thread: &ThreadId, end
         ui.questions.set_open(false);
     }
     if !drafts.is_empty() {
-        let table = composer_strings::of(cx);
-        let drafts = drafts.join("\n\n");
-        ui.draft.edit_stored(&ui.composer, || {
-            burst::flush_pending(
-                &ui.draft,
-                &ui.composer,
-                |chars| table.pasted(chars),
-                |n| table.image(n),
-            );
-            ui.draft
-                .append_recovered_drafts(&ui.composer, &drafts, |chars| table.pasted(chars));
-        });
+        crate::pages::session::composer::edges::recovered(ui, &drafts.join("\n\n"));
     }
 }

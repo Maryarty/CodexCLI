@@ -172,6 +172,10 @@ impl PaneActivationKey {
 }
 
 /// Held transition keys never activate the next view. Fresh presses still reach it.
+///
+/// TEMPORARY (G-new-key-repeats): rtwk accepts key repeats on every binding without a per-binding
+/// `include_repeats: false` flag (`Flutter SingleActivator(includeRepeats: false)`). Remove once
+/// `G-new-key-repeats` lands.
 #[derive(Clone, Default)]
 pub(crate) struct PaneActivationGuard(Rc<Cell<Option<PaneActivationKey>>>);
 

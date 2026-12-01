@@ -25,7 +25,14 @@ use rtwk_rich::markdown::{Block, MdBlock, MdInline};
 
 use super::markdown_copy::{self, Inline, Line};
 use crate::widgets::markdown::math;
-pub use crate::widgets::transcript_ui::Node;
+
+/// One `Text` leaf of a `MarkdownView`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Node {
+    pub text: String,
+    pub before: &'static str,
+    pub copy: Line,
+}
 
 /// The `#`s of a heading, one per level.
 const MARKS: &str = "######";

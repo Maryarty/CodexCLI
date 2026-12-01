@@ -1,22 +1,23 @@
 //! The tree's `FooterSlot` node (`docs/rtwk-port/session-page-tree.md` §1):
-//! one `ListenableBuilder` over `modes`, `draft` (`ComposerDraft::listenable()`), and `composer`
-//! (inside `find_footer::slot` for `find`/`selection`/activity/copy/select) choosing one child.
+//! one `ListenableBuilder` over `modes`, `draft` and `composer` choosing one child, in the
+//! reader's mode footers (`footers::in_modes`: Find, select, copy, a fold in focus). The
+//! composer's own searches (Ctrl+R, Vim's `/`) are `ComposerFooter`'s, around the slot.
 //! `Targets::of` is selected only while `ui.modes.primed()` is true (zero `O(transcript)` work
 //! during streaming).
 
 use std::rc::Rc;
 
-use rtwk::focus::FocusNode;
 use rtwk::foundation::{Listenable, ListenableBuilder};
-use rtwk::provider::select;
-use rtwk::{AnyWidget, Cx, Handler, StatelessWidget, impl_widget};
+use rtwk::gestures::SelectionAreaController;
+use rtwk::provider::{Provider, select};
+use rtwk::{AnyWidget, Cx, StatelessWidget, impl_widget};
 
 use codex_tui_core::screens::backtrack::Targets;
 use codex_tui_core::threads::ThreadModel;
 
-use crate::pages::session::composer::search as composer_search;
-use crate::pages::session::transcript;
-use crate::widgets::thread_ui::ThreadUi;
+use crate::pages::session::thread_ui::ThreadUi;
+use crate::pages::session::transcript::follow::Back;
+use crate::pages::session::transcript::{self, TranscriptModes, footers};
 
 use super::flash::{Flash, Lead};
 use super::{close_hint, esc_idle_line, esc_primed_line, quit_line};
@@ -39,7 +40,6 @@ pub struct FooterSlot {
     shortcuts: bool,
     hint_override: Option<Vec<(String, String)>>,
     flash: Option<Flash>,
-    search_hooks: Option<(FocusNode, Handler<Rc<str>>)>,
 }
 
 impl PartialEq for FooterSlot {
@@ -50,7 +50,6 @@ impl PartialEq for FooterSlot {
             && self.shortcuts == other.shortcuts
             && self.hint_override == other.hint_override
             && self.flash == other.flash
-            && self.search_hooks == other.search_hooks
     }
 }
 
@@ -64,7 +63,6 @@ impl FooterSlot {
             shortcuts: false,
             hint_override: None,
             flash: None,
-            search_hooks: None,
         }
     }
 
@@ -128,13 +126,6 @@ impl FooterSlot {
         self.flash = flash;
         self
     }
-
-    /// Focus return node and change callback for Ctrl+R reverse history search.
-    #[must_use]
-    pub fn search_hooks(mut self, back: FocusNode, on_changed: Handler<Rc<str>>) -> FooterSlot {
-        self.search_hooks = Some((back, on_changed));
-        self
-    }
 }
 
 impl_widget!(stateless eq FooterSlot);
@@ -143,42 +134,33 @@ impl StatelessWidget for FooterSlot {
     fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
         match &self.mode {
             Mode::Replaced(footer) => {
-                return transcript::find_footer::slot(cx, &self.ui, footer.clone());
+                return in_modes(cx, &self.ui, footer.clone());
             }
             Mode::Quit => {
                 let row = quit_line(cx);
-                return transcript::find_footer::slot(cx, &self.ui, row);
+                return in_modes(cx, &self.ui, row);
             }
             Mode::EscIdle => {
                 let row = esc_idle_line(cx);
-                return transcript::find_footer::slot(cx, &self.ui, row);
+                return in_modes(cx, &self.ui, row);
             }
             Mode::EscPrimed => {
                 let row = esc_primed_line(cx);
-                return transcript::find_footer::slot(cx, &self.ui, row);
+                return in_modes(cx, &self.ui, row);
             }
             Mode::Live => {}
         }
         let ui = self.ui.clone();
         let merged = Rc::new(<dyn Listenable>::merge([
             Some(ui.modes.listenable() as Rc<dyn Listenable>),
-            Some(ui.draft.listenable() as Rc<dyn Listenable>),
-            Some(ui.composer.listenable() as Rc<dyn Listenable>),
+            Some(Rc::new(ui.composer.draft.clone()) as Rc<dyn Listenable>),
+            Some(ui.composer.text.listenable() as Rc<dyn Listenable>),
         ]));
         let show_agents = self.show_agents;
         let shortcuts = self.shortcuts;
         let hint_override = self.hint_override.clone();
         let flash = self.flash.clone();
-        let search_hooks = self.search_hooks.clone();
         let inner: AnyWidget = ListenableBuilder::new(merged, move |cx, _| {
-            if let (Some((query, status)), Some((back, changed))) =
-                (ui.draft.search_state(), search_hooks.clone())
-            {
-                return composer_search::footer(&ui, back, changed, query, status);
-            }
-            if let Some(row) = composer_search::query_footer(cx, &ui.draft) {
-                return row;
-            }
             if shortcuts {
                 return close_hint(cx);
             }
@@ -191,11 +173,17 @@ impl StatelessWidget for FooterSlot {
                 return esc_primed_line(cx);
             }
             // Browsing/follow hints belong to slice 5 mode layers; keep minimal call until then.
-            let enter = !primed && !ui.draft.shell() && ui.composer.text().is_empty();
+            let enter = if !primed && !ui.composer.draft.shell() && ui.composer.text.text().is_empty() {
+                Back::Enter
+            } else {
+                Back::Esc
+            };
+            let area = Provider::<TranscriptModes>::maybe_of(cx, false)
+                .map_or_else(SelectionAreaController::new, |modes| modes.area.clone());
             let follow = transcript::follow::footer(
                 cx,
                 ui.follow.clone(),
-                ui.selection.clone(),
+                area,
                 enter,
                 Lead {
                     ui: ui.clone(),
@@ -208,6 +196,15 @@ impl StatelessWidget for FooterSlot {
             transcript::browsing::footer(cx, ui.modes.clone(), follow)
         })
         .into();
-        transcript::find_footer::slot(cx, &self.ui, inner)
+        in_modes(cx, &self.ui, inner)
     }
+}
+
+/// `normal` under the reader's mode footers; the keys of Find are over its query's field.
+pub(in crate::pages::session) fn in_modes(
+    cx: &mut Cx<'_>,
+    ui: &Rc<ThreadUi>,
+    normal: AnyWidget,
+) -> AnyWidget {
+    footers::in_modes(cx, normal, Some(ui.clone()))
 }

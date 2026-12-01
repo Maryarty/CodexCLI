@@ -13,8 +13,9 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use rtwk::binding::AppBinding;
-use rtwk::editing::TextEditingController;
+use rtwk::editing::{TakeKey, TextEditingController};
 use rtwk::focus::{Focus, FocusNode, KeyEventResult, KeyPress};
+use rtwk::foundation::{Listenable, Listening};
 use rtwk::layout::{
     BoxConstraints, BoxWidget, Column, ConstrainedBox, CrossAxisAlignment, EdgeInsets, Flexible,
     MainAxisAlignment, MainAxisSize, Padding, UNBOUNDED,
@@ -31,15 +32,16 @@ use codex_tui_core::keymap::actions::{COMPOSER_SUBMIT, LIST_ACCEPT, LIST_CANCEL}
 use codex_tui_core::screens::ScreenIntent;
 use codex_tui_core::screens::approvals::form::{Action, Field, FieldInput, Form};
 use codex_tui_core::screens::approvals::{ElicitationPrompt, Entered, Intent, Prompt};
-use codex_tui_core::screens::composer::{MAX_INPUT_CHARS, too_large};
+use codex_tui_core::screens::composer::MAX_INPUT_CHARS;
 
 use super::keys::{Press, press_of};
 use super::strings::{self, Strings};
 use crate::app::theme::Tokens;
 use crate::app::view::Hs;
-use crate::pages::session::composer::{Composer, plain};
+use crate::l10n::Lang;
+use crate::pages::session::composer::ComposerControllers;
+use crate::pages::session::composer::variants::{Look, PlainComposer};
 use crate::widgets::options::{OptionRow, OptionStyles, Options};
-use crate::widgets::thread_ui::ThreadUi;
 
 /// The form dialog of the elicitation `key` asks (`prompt` holds a form).
 #[derive(Clone, Debug, PartialEq)]
@@ -64,11 +66,8 @@ impl FormView {
 /// its text, and whether the user committed it.
 struct FieldState {
     options: Options,
-    /// The answer's controllers: the plain-text composer's (`plain::ui`);
-    /// `text` is its text.
-    ui: Rc<ThreadUi>,
-    text: TextEditingController,
-    node: FocusNode,
+    /// The answer's controllers: the plain-text composer's; `c.text` is its text.
+    c: ComposerControllers,
     committed: bool,
 }
 
@@ -77,12 +76,9 @@ impl FieldState {
     fn new(field: &Field) -> FieldState {
         let options = Options::new();
         options.set(field.input.start());
-        let ui = plain::ui();
         FieldState {
             options,
-            text: ui.composer.clone(),
-            ui,
-            node: FocusNode::new(),
+            c: ComposerControllers::plain(Lang::default()),
             committed: field.input.preselected(),
         }
     }
@@ -100,6 +96,8 @@ pub struct FormViewState {
     current: usize,
     fail: Option<Fail>,
     node: FocusNode,
+    /// What the fields' texts say when they change.
+    heard: Option<Listening>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -123,7 +121,9 @@ pub enum Msg {
     /// A digit: that option, committed, and on.
     Digit(usize),
     /// Enter in the text area.
-    Submitted(Rc<str>),
+    Submitted,
+    /// Enter on an answer over the limit: the size it has.
+    TooLong(usize),
     /// The text changed under the user's hands.
     Edited,
     /// The frame that built a text field is done: it takes the keys.
@@ -141,6 +141,7 @@ impl StatefulWidget for FormView {
             current: 0,
             fail: None,
             node: FocusNode::new(),
+            heard: None,
         }
     }
 }
@@ -186,7 +187,7 @@ impl FormViewState {
             .zip(&form.fields)
             .map(|(state, field)| {
                 state.committed.then(|| match field.input {
-                    FieldInput::Text => Entered::Text(state.text.text().to_string()),
+                    FieldInput::Text => Entered::Text(state.c.draft.sent_text()),
                     _ => Entered::Choice(state.options.cursor()),
                 })
             })
@@ -254,22 +255,16 @@ impl State for FormViewState {
     fn init_state(&mut self, _: &FormView, cx: &mut Cx<'_, Self>) {
         let send = cx.local_sender();
         let keymap = read::<Keymap, _>(cx);
-        // The text area takes PageUp, PageDown, ctrl+p and ctrl+n for its rows;
-        // the form changes field with them (the oracle's `handle_key_event`
-        // reads them before the composer), so each field's node meets them first.
-        for state in &self.fields {
-            let send = send.clone();
-            let keymap = keymap.clone();
-            state
-                .node
-                .set_on_key_event(Some(Rc::new(move |_, key: KeyPress| {
-                    match text_field_msg(&keymap, &key) {
-                        Some(msg) => send(msg),
-                        None => return KeyEventResult::Ignored,
-                    }
-                    KeyEventResult::Handled
-                })));
-        }
+        let texts: Vec<Option<Rc<dyn Listenable>>> = self
+            .fields
+            .iter()
+            .map(|state| Some(state.c.text.listenable() as Rc<dyn Listenable>))
+            .collect();
+        self.heard = Some(Listening::new(
+            cx,
+            Rc::new(<dyn Listenable>::merge(texts)),
+            Msg::Edited,
+        ));
         self.node
             .set_on_key_event(Some(Rc::new(move |_, key: KeyPress| {
                 match msg_of(&keymap, &key) {
@@ -284,10 +279,12 @@ impl State for FormViewState {
 
     fn dispose(&mut self) {
         self.node.set_on_key_event(None);
+        if let Some(heard) = &self.heard {
+            heard.cancel();
+        }
         for state in &self.fields {
-            state.node.set_on_key_event(None);
             state.options.dispose();
-            state.text.dispose();
+            state.c.text.dispose();
         }
     }
 
@@ -306,8 +303,8 @@ impl State for FormViewState {
             }
             Msg::CtrlC => {
                 let state = &mut self.fields[self.current];
-                if text && !state.text.text().is_empty() {
-                    state.text.clear();
+                if text && !state.c.text.text().is_empty() {
+                    state.c.text.clear();
                     state.committed = false;
                     self.fail = None;
                 } else {
@@ -342,22 +339,25 @@ impl State for FormViewState {
                 self.fail = None;
                 self.go_next_or_submit(w, form, cx);
             }
-            Msg::Submitted(answer) if text => {
-                if let Some(typed) = too_large(&answer) {
-                    self.fail = Some(Fail::TooLong(typed));
-                } else {
-                    self.fields[self.current].committed = !answer.trim().is_empty();
-                    self.fail = None;
-                    self.go_next_or_submit(w, form, cx);
-                }
-            }
-            Msg::Edited if text => {
-                self.fields[self.current].committed = false;
+            Msg::TooLong(typed) if text => self.fail = Some(Fail::TooLong(typed)),
+            Msg::Submitted if text => {
+                let answer = self.fields[self.current].c.draft.sent_text();
+                self.fields[self.current].committed = !answer.trim().is_empty();
                 self.fail = None;
+                self.go_next_or_submit(w, form, cx);
+            }
+            Msg::Edited => {
+                if let Some(heard) = &self.heard {
+                    heard.handled();
+                }
+                if text {
+                    self.fields[self.current].committed = false;
+                    self.fail = None;
+                }
             }
             Msg::FocusText => {
                 if self.is_text(form) {
-                    self.fields[self.current].node.request_focus();
+                    self.fields[self.current].c.node.request_focus();
                 }
                 return Rebuild::No;
             }
@@ -414,11 +414,30 @@ impl State for FormViewState {
                 };
                 // The oracle's composer (`ChatComposerConfig::plain_text`): a blank
                 // row, the `›` prompt and the answer, a blank row.
-                let composer = Composer::plain(state.ui.clone(), state.node.clone())
-                    .placeholder(placeholder)
-                    .prompt_style(tokens.dim().attrs(Attrs::BOLD))
-                    .on_submitted(cx.map(Msg::Submitted))
-                    .on_changed(cx.map(|_: Rc<str>| Msg::Edited));
+                // The text area takes PageUp, PageDown, ctrl+p and ctrl+n for its rows; the form
+                // changes field with them (the oracle's `handle_key_event` reads them before the
+                // composer), so the owner's keys meet them first.
+                let (send, keymap) = (cx.local_sender(), crate::keymap::keymap(cx));
+                let owner: TakeKey = Rc::new(move |_: &TextEditingController, key, _| {
+                    match text_field_msg(&keymap, key) {
+                        Some(msg) => {
+                            send(msg);
+                            true
+                        }
+                        None => false,
+                    }
+                });
+                let composer = PlainComposer {
+                    c: state.c.clone(),
+                    look: Look {
+                        placeholder: Some(placeholder),
+                        prompt: Some(tokens.dim().attrs(Attrs::BOLD)),
+                        ..Look::default()
+                    },
+                    on_submit: Some(cx.send(Msg::Submitted)),
+                    on_too_long: Some(cx.map(Msg::TooLong)),
+                    owner: Some(owner),
+                };
                 Column::new()
                     .main_axis_size(MainAxisSize::Min)
                     .cross_axis_alignment(CrossAxisAlignment::Stretch)

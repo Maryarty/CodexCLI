@@ -33,7 +33,6 @@ use codex_tui_core::keymap::actions::{
 use codex_tui_core::keymap::{ActionId, Keymap, fixed};
 use codex_tui_core::screens::transcript::{PagerAction, PagerDoc};
 
-use super::TranscriptMode;
 use super::strings::{self, Strings};
 use crate::app::debug::seeded::Seeded;
 use crate::app::debug::{DebugEntry, EntryOpen};
@@ -424,63 +423,57 @@ fn hints(
         .into()
 }
 
-/// The pager as a mode of the transcript (`mode_list!`).
-pub struct Mode;
-
-impl TranscriptMode for Mode {
-    const NAME: &'static str = "pager";
-
-    fn debug_entries() -> Vec<DebugEntry> {
-        vec![
-            entry("pager_basic", "the static pager, three short lines", |_| {
-                demo("S T A T I C", "one\ntwo\nthree".into(), None)
-            }),
-            entry(
-                "pager_wraps_long_lines",
-                "the static pager, one long line wrapped",
-                |_| {
-                    demo(
-                        "S T A T I C",
-                        "a very long line that should wrap when rendered within a narrow pager overlay width".into(),
-                        None,
-                    )
-                },
-            ),
-            entry(
-                "pager_long",
-                "the static pager, forty numbered lines",
-                |_| {
-                    demo(
-                        "LONG",
-                        include_str!("fixtures/pager_long.txt").trim_end().into(),
-                        None,
-                    )
-                },
-            ),
-            entry(
-                "pager_colors",
-                "the static pager, the colours of a diff and a blank line",
-                |_| {
-                    demo(
-                        "D I F F",
-                        "\u{1b}[31m-removed\u{1b}[0m\n\u{1b}[32m+added\u{1b}[0m\n\nplain".into(),
-                        None,
-                    )
-                },
-            ),
-            entry(
-                "pager_action",
-                "the static pager with an action on Enter",
-                |_| {
-                    demo(
-                        "P R O V I D E R",
-                        "name: demo\nbase url: https://example.invalid".into(),
-                        Some(PagerAction::EditConfiguration),
-                    )
-                },
-            ),
-        ]
-    }
+/// What the debug menu lists for the static pager (its screens on made-up data).
+pub fn debug_entries() -> Vec<DebugEntry> {
+    vec![
+        entry("pager_basic", "the static pager, three short lines", |_| {
+            demo("S T A T I C", "one\ntwo\nthree".into(), None)
+        }),
+        entry(
+            "pager_wraps_long_lines",
+            "the static pager, one long line wrapped",
+            |_| {
+                demo(
+                    "S T A T I C",
+                    "a very long line that should wrap when rendered within a narrow pager overlay width".into(),
+                    None,
+                )
+            },
+        ),
+        entry(
+            "pager_long",
+            "the static pager, forty numbered lines",
+            |_| {
+                demo(
+                    "LONG",
+                    include_str!("fixtures/pager_long.txt").trim_end().into(),
+                    None,
+                )
+            },
+        ),
+        entry(
+            "pager_colors",
+            "the static pager, the colours of a diff and a blank line",
+            |_| {
+                demo(
+                    "D I F F",
+                    "\u{1b}[31m-removed\u{1b}[0m\n\u{1b}[32m+added\u{1b}[0m\n\nplain".into(),
+                    None,
+                )
+            },
+        ),
+        entry(
+            "pager_action",
+            "the static pager with an action on Enter",
+            |_| {
+                demo(
+                    "P R O V I D E R",
+                    "name: demo\nbase url: https://example.invalid".into(),
+                    Some(PagerAction::EditConfiguration),
+                )
+            },
+        ),
+    ]
 }
 
 /// A debug entry of the static pager: the session of `fixtures/pager.jsonl`, the pager over a

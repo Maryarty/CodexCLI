@@ -18,11 +18,11 @@ use codex_tui_core::screens::{ScreenIntent, ScreenThreadIntent};
 use codex_tui_core::threads::UserMessage;
 
 use crate::app::UiApp;
+use crate::app::copy::CopyJob;
 use crate::app::debug::menu::DebugMenu;
 use crate::app::start_page::{Start, StartPage, StartupGate};
 use crate::features::prompt::ChatVim;
 use crate::pages;
-use crate::pages::session::transcript::copy::CopyJob;
 use crate::sheets::presenter::home_node;
 
 /// The app's handlers, provided to the tree.
@@ -161,8 +161,9 @@ pub fn view(app: &UiApp, cx: &mut ViewCx<'_, '_, UiApp>) -> AnyWidget {
                 app.ui
                     .thread_ui
                     .get(app.core.session().active.as_ref())
-                    .draft
-                    .vim_enabled(),
+                    .composer
+                    .vim
+                    .enabled(),
             ))
             .update_should_notify(|old, new| old != new),
         )

@@ -1,5 +1,15 @@
 # composer — parity
 
+> **After the switch (sp-page).** The composer is `src/pages/session/composer/` (the former
+> `composer_v2`: rtwk's `TextArea` and `EditingKeys` layers under the page's `Focus`/`Shortcuts`);
+> the modules this file names below are gone. Where they went: `box_widget.rs` -> `box_.rs`;
+> `editing.rs`, `draft_keys.rs` -> `edit_keys.rs` and `draft/`; `mentions.rs`, `suggest.rs`,
+> `slash_options.rs` -> `popups.rs` and `popups/options/`; `search.rs` -> `history.rs` (Ctrl+R) and
+> `footer.rs` (its row); `burst.rs` -> `paste.rs` (`types_plain_text`: the burst is the field's);
+> `plain.rs` -> `variants.rs`. The tests named below live under the same names where the behaviour
+> stayed (`tests/pages/composer_*.rs`); the ones of the old internals were ported or deleted
+> (`sp-switch` report).
+
 S10, the SessionPage composer. Oracle `bottom_pane/chat_composer.rs`, `textarea.rs`,
 `chat_composer_history.rs`, `chat_composer/{paste_input,paste_tests,skill_completion_tests,
 blockquote_paste_tests}.rs`. View `src/pages/session/composer/`:

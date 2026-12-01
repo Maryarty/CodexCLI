@@ -11,7 +11,7 @@ use codex_tui_core::keymap::ActionId;
 use codex_tui_core::screens::select::reasoning::Direction;
 
 use super::live::browse::Browse;
-use super::transcript::selection::Key as SelectionKey;
+use super::transcript::{copy, find, select};
 use crate::sheets::select::hud::Step as PresetStep;
 
 macro_rules! intents {
@@ -80,11 +80,16 @@ intents! {
     PresetsIntent(PresetStep);
     /// `change_host`: the empty conversation moves to the next backend.
     ChangeHostIntent;
-    /// A key of the transcript's selection (copy, copy and follow, clear).
-    SelectionIntent(SelectionKey);
-    /// The same key while Find holds a match and its query has the focus (the composer's layers
-    /// are not on the path of that field's keys).
-    FoundIntent(SelectionKey);
+    /// A key of the selection the reader holds (copy, copy and follow, let go).
+    SelectionIntent(Held);
+    /// A key of Find's table (`find::KEYS`).
+    FindVerbIntent(find::Verb);
+    /// A key of select mode's table (`select::KEYS`).
+    SelectVerbIntent(select::Verb);
+    /// A key of copy mode's table (`copy::KEYS`).
+    CopyStepIntent(copy::Step);
+    /// A key of the pager, taken by a page that only reads.
+    PagerIntent(super::transcript::pager::Msg);
     /// A key of prompt browsing (`Browse::Details` opens the detailed transcript).
     BrowseIntent(Browse);
     /// A workspace shortcut from the focused pane's composer.
@@ -98,6 +103,17 @@ intents! {
 /// Asks the page's `Actions` above `cx` to do `intent` (nothing happens where none is enabled).
 pub fn raise<S: 'static>(cx: &mut rtwk::Cx<'_, S>, intent: impl Intent + PartialEq) {
     rtwk::focus::Actions::maybe_invoke(cx, &rtwk::focus::AnyIntent::new(intent));
+}
+
+/// What a key does to the selection the reader holds (oracle `handle_selection_key`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Held {
+    /// Copy what is selected.
+    Copy,
+    /// Copy it and go back to the last row once it is delivered.
+    CopyAndFollow,
+    /// Let it go.
+    Clear,
 }
 
 /// Where the transcript goes.

@@ -6,7 +6,7 @@
 
 use std::rc::Rc;
 
-use rtwk::provider::read;
+use rtwk::provider::Provider;
 use rtwk::{AnyWidget, Cx, State, StatefulWidget, impl_widget};
 
 use codex_tui_core::app::{FeatureInterest, Intent, InterestStep};
@@ -63,15 +63,17 @@ impl State for InterestState {
 
     // Not `init_state`: the door is read from above, which is allowed from here on.
     fn did_change_dependencies(&mut self, w: &Interest, cx: &mut Cx<'_, Self>) {
-        if self.held.is_none() {
-            self.hs = Some(read::<Hs, _>(cx));
+        if self.held.is_none()
+            && let Some(hs) = Provider::<Hs>::maybe_of(cx, false)
+        {
+            self.hs = Some(hs);
             self.held = Some(w.what.clone());
             self.say(cx, InterestStep::Open(w.what.clone()));
         }
     }
 
     fn did_update_widget(&mut self, old: &Interest, w: &Interest, cx: &mut Cx<'_, Self>) {
-        if old.what != w.what {
+        if self.hs.is_some() && old.what != w.what {
             self.say(cx, InterestStep::Close(old.what.clone()));
             self.held = Some(w.what.clone());
             self.say(cx, InterestStep::Open(w.what.clone()));

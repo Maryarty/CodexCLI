@@ -1,10 +1,7 @@
 //! What a submitted line does: slash commands, the warnings opener, typed failures.
 
-use rtwk::layout::{EdgeInsets, Padding};
+use rtwk::Cx;
 use rtwk::provider::read;
-use rtwk::style::Style;
-use rtwk::widgets::Text;
-use rtwk::{AnyWidget, Cx};
 
 use codex_tui_core::app::{Session, SessionSlice};
 use codex_tui_core::commands::{
@@ -23,16 +20,10 @@ use crate::pages::session::composer::clear_sent;
 use crate::pages::session::composer::queue::{self, DeferredLine, Delivery};
 use crate::pages::session::intents::{PresetsIntent, raise};
 use crate::pages::session::open::{note_opened, open, open_warnings};
+use crate::pages::session::thread_ui::ThreadUi;
 use crate::sheets::select::hud::Step;
-use crate::widgets::thread_ui::ThreadUi;
 
 pub(super) use super::strings::failure_text;
-
-/// The composer's prompt, as wide as its text: a trailing blank is a cell.
-pub(super) fn prompt(text: &'static str, style: Style) -> AnyWidget {
-    let label = text.trim_end_matches(' ');
-    Padding::new(EdgeInsets::only(0, 0, 1, 0), Text::line(label).style(style)).into()
-}
 
 /// A settings shortcut (`Shift+Tab`, `Alt+,`, `Alt+.`) on a thread its parent controls says so
 /// and does nothing (`add_error_message(PARENT_OWNED_INPUT_MESSAGE)`); true when it refused.
@@ -83,8 +74,10 @@ pub(super) fn run_line<S: rtwk::State>(
     cx: &mut Cx<'_, S>,
     hs: &Hs,
     send: Delivery,
-) {
-    run(line, None, ui, cx, hs, send, &mut Some(Ran::Submitted));
+) -> Option<Ran> {
+    let mut ran = Some(Ran::Submitted);
+    run(line, None, ui, cx, hs, send, &mut ran);
+    ran
 }
 
 /// `line` as the composer sends it. A deferred line supplies its own images and mentions.
@@ -99,10 +92,9 @@ pub(super) fn run<S: rtwk::State>(
     ran: &mut Option<Ran>,
 ) {
     let drained = send == Delivery::Drain;
-    // An empty line is nothing to run: the composer was already taken by the
-    // pick or the submit that came with the same Enter. Remote images alone
-    // are a message (`user_message.remote_image_urls.is_empty()`).
-    if !drained && line.trim().is_empty() && ui.draft.remote_count() == 0 {
+    // An empty line is nothing to run: the composer was already taken by the pick or the submit
+    // that came with the same Enter. Remote images alone are a message.
+    if !drained && line.trim().is_empty() && ui.composer.remote.is_empty() {
         return;
     }
     let clear_sent = |ui: &_| {
@@ -167,14 +159,14 @@ pub(super) fn run<S: rtwk::State>(
         return;
     }
     // (Tab behind a running turn: a command or a shell line is parsed when its turn comes)
-    if send.queues(line, thread.busy(), ui.draft.shell()) {
+    if send.queues(line, thread.busy(), ui.composer.draft.shell()) {
         queue::keep(line, ui, cx, hs, thread.id(), &states);
         return;
     }
     // A draft in shell mode runs as the user's own shell command (`!cmd`,
     // `submit_shell_command`), through the thread, a turn or none running;
     // before the first thread the app keeps it with the messages.
-    if let Some(shell) = composer::shell_line(line, !drained && ui.draft.shell()) {
+    if let Some(shell) = composer::shell_line(line, !drained && ui.composer.draft.shell()) {
         // a thread that exists but is not taking input (no connection) keeps
         // the draft; with no thread yet the app queues it
         if !facts.thread_started && source.is_some() {
@@ -206,9 +198,9 @@ pub(super) fn run<S: rtwk::State>(
             *ran = Some(Ran::Submitted);
             if let Some(deferred) = deferred {
                 cx.emit(&hs.submit, (source.clone(), deferred.message().clone()));
-            } else if !line.trim().is_empty() || ui.draft.remote_count() > 0 {
+            } else if !line.trim().is_empty() || !ui.composer.remote.is_empty() {
                 record(cx);
-                let message = queue::message(line, ui, cx, &states);
+                let message = queue::message(line, ui, &states);
                 queue::send(cx, hs, message, source.clone());
             }
         }
@@ -319,7 +311,8 @@ pub(super) fn run<S: rtwk::State>(
                 crate::sheets::pets::command(cx, &opened.args);
                 note_opened(opened.target);
             } else if opened.command == SlashCommand::Presets {
-                // typed: the page above opens its menu; the queue's is opened by `page_actions::due`
+                // typed: the page above opens its menu; the queue's and a pick's caller does
+                // (`page_actions::due`, `pick`)
                 if !drained {
                     raise(cx, PresetsIntent(Step::Open));
                 }
@@ -337,8 +330,8 @@ pub(super) fn run<S: rtwk::State>(
         } => {
             record(cx);
             clear_sent(ui);
-            let on = !ui.draft.vim_enabled();
-            ui.draft.set_vim_enabled(on);
+            let on = !ui.composer.vim.enabled();
+            ui.composer.vim.set_enabled(on);
             say(cx, Note::from(NoteKey::Toggled(Toggle::Vim, on)));
         }
         Outcome::Session {
@@ -378,7 +371,7 @@ pub(super) fn run<S: rtwk::State>(
         }
         Outcome::Insert(text) => {
             if !drained {
-                ui.composer.reset(text);
+                ui.composer.text.reset(text);
             }
         }
         Outcome::Quit => cx.emit(&hs.quit, ()),
@@ -390,7 +383,7 @@ pub(super) fn run<S: rtwk::State>(
             }
             match (notice.keeps_draft(), notice.is_recalled()) {
                 (false, _) => clear_sent(ui),
-                (true, true) => ui.draft.recorded(&ui.composer),
+                (true, true) => crate::pages::session::composer::edges::kept(ui),
                 (true, false) => {}
             }
             say(cx, Note::from(notice));

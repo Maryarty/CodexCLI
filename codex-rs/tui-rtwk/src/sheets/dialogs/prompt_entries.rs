@@ -6,19 +6,17 @@
 //! `handle_paste` and then `apply_text_suggestion`.
 
 use std::cell::Cell;
-use std::rc::Rc;
 
 use rtwk::editing::TextSelection;
 use rtwk::{AnyWidget, Cx, Rebuild, State, StatefulWidget, impl_widget};
 
-use codex_tui_core::kit::vim::{Input, Normal};
+use codex_tui_core::keymap::actions::VIM_NORMAL_ENTER_REPLACE_MODE;
 
 use super::strings;
 use crate::app::debug::{DebugEntry, EntryOpen};
 use crate::features::prompt::{Suggest, TextPrompt};
-use crate::pages::session::composer::plain;
-use crate::widgets::composer_draft::VimHost;
-use crate::widgets::thread_ui::ThreadUi;
+use crate::l10n::Lang;
+use crate::pages::session::composer::ComposerControllers;
 
 /// What the entry shows: the oracle's `custom_prompt_view()` with the setup its test makes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,7 +72,7 @@ pub struct PromptEntry {
 }
 
 pub struct PromptEntryState {
-    ui: Rc<ThreadUi>,
+    c: ComposerControllers,
     suggest: Suggest,
     started: Cell<bool>,
 }
@@ -91,7 +89,7 @@ impl StatefulWidget for PromptEntry {
 
     fn create_state(&self) -> PromptEntryState {
         PromptEntryState {
-            ui: plain::ui(),
+            c: ComposerControllers::plain(Lang::default()),
             suggest: if self.kind.suggestion().is_some() {
                 Suggest::Waiting
             } else {
@@ -107,23 +105,20 @@ impl_widget!(stateful eq PromptEntry);
 impl PromptEntryState {
     /// What the test does to the prompt before the suggestion arrives.
     fn edit(&self, kind: Kind) {
-        let c = &self.ui.composer;
+        let c = &self.c;
         match kind {
             Kind::PrefillTyped => {
-                c.reset("x");
-                c.reset("");
+                c.text.reset("x");
+                c.text.reset("");
             }
-            Kind::PrefillPasted => c.reset("Manual title"),
+            Kind::PrefillPasted => c.text.reset("Manual title"),
             Kind::PrefillCursor => {
-                let at = c.text().len().saturating_sub(1);
-                c.set_selection(TextSelection::collapsed(at));
+                let at = c.text.text().len().saturating_sub(1);
+                c.text.set_selection(TextSelection::collapsed(at));
             }
             Kind::PrefillReplace => {
-                let mut host = VimHost::new(c, &self.ui.draft);
-                self.ui.draft.with_vim(|v| {
-                    v.escape(&mut host);
-                    v.input(&mut host, Input::Normal(Normal::EnterReplaceMode));
-                });
+                c.vim.escape();
+                c.vim.run(VIM_NORMAL_ENTER_REPLACE_MODE);
             }
             _ => {}
         }
@@ -163,7 +158,7 @@ impl State for PromptEntryState {
             cx.map(|_| Msg::Submitted),
         )
         .vim(w.kind.vim())
-        .with_ui(self.ui.clone())
+        .with_controllers(self.c.clone())
         .fill();
         if w.kind.suggestion().is_some() {
             prompt

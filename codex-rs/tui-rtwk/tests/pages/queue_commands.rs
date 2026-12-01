@@ -18,6 +18,7 @@ fn running() -> Harness {
     h.wait_idle();
     h.fake.script_turn(vec![]);
     h.t.type_text("work");
+    h.advance(100);
     h.press("enter");
     h.wait_for("the turn to run", |s| s.contains("esc to interrupt"));
     h
@@ -112,10 +113,12 @@ fn a_slash_command_typed_after_compact_is_disabled_as_during_a_turn() {
     let mut h = start();
     h.wait_idle();
     h.t.type_text("/compact");
+    h.advance(100);
     h.press("enter");
     h.t.pump_for(ms(400));
     assert_eq!(compactions(&h), 1);
     h.t.type_text("/clear");
+    h.advance(100);
     h.press("enter");
     let message = "'/clear' is disabled while a task is in progress.";
     h.wait_for(message, |s| s.contains(message));

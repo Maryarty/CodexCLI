@@ -12,8 +12,8 @@ use codex_tui_core::keymap::fixed;
 use codex_tui_core::keymap::{ActionId, Keymap};
 
 use crate::keymap::presses;
+use crate::pages::session::thread_ui::{Follow, Modes};
 use crate::pages::session::transcript::pager;
-use crate::widgets::thread_ui::{Follow, Modes};
 
 /// One step of the browsing mode.
 #[derive(Clone, Debug, PartialEq)]
@@ -70,13 +70,7 @@ pub fn key(keymap: &Keymap, press: &KeyPress) -> Option<Browse> {
 /// thread the prompt is of.
 pub fn take(step: &Browse, modes: &Modes, follow: &Follow, prompts: usize) {
     match step {
-        Browse::Pager(pager::Msg::Rows(rows)) => follow.scroll_by(*rows),
-        Browse::Pager(pager::Msg::Pages(pages)) => follow.page(*pages),
-        Browse::Pager(pager::Msg::HalfPages(pages)) => follow.half_page(*pages),
-        Browse::Pager(pager::Msg::Top) => follow.jump_to_first(),
-        Browse::Pager(pager::Msg::Bottom) => follow.jump_to_latest(),
-        // `q` and Ctrl+C: the detailed transcript is done (`close_transcript_overlay`)
-        Browse::Pager(pager::Msg::Close | pager::Msg::Action) => modes.close(),
+        Browse::Pager(msg) => pager(msg, modes, follow),
         Browse::Older => {
             modes.older(prompts);
         }
@@ -86,5 +80,18 @@ pub fn take(step: &Browse, modes: &Modes, follow: &Follow, prompts: usize) {
         Browse::Details => modes.toggle_detailed(),
         Browse::Cancel | Browse::Leave => modes.leave_browsing(),
         Browse::Confirm => {}
+    }
+}
+
+/// A key of the pager: the transcript scrolls (a page that only reads takes them too).
+pub fn pager(msg: &pager::Msg, modes: &Modes, follow: &Follow) {
+    match msg {
+        pager::Msg::Rows(rows) => follow.scroll_by(*rows),
+        pager::Msg::Pages(pages) => follow.page(*pages),
+        pager::Msg::HalfPages(pages) => follow.half_page(*pages),
+        pager::Msg::Top => follow.jump_to_first(),
+        pager::Msg::Bottom => follow.jump_to_latest(),
+        // `q` and Ctrl+C: the detailed transcript is done (`close_transcript_overlay`)
+        pager::Msg::Close | pager::Msg::Action => modes.close(),
     }
 }

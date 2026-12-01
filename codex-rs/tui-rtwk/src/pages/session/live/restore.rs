@@ -14,21 +14,17 @@ use codex_tui_core::screens::backtrack::Prompt;
 use codex_tui_core::threads::UserMessage;
 use codex_tui_core::threads::replay::Submissions;
 
-use crate::widgets::thread_ui::ThreadUi;
+use crate::pages::session::thread_ui::ThreadUi;
 
 /// Puts `message` in the composer of `ui`: its remote images above the text, its text, each
 /// local image's placeholder an attached element again (numbered after the remote ones), the
-/// caret at the end. `image` words a placeholder from its number
-/// (`restore_user_message_to_composer`).
-pub(crate) fn put_back(
-    ui: &ThreadUi,
-    message: &UserMessage,
-    replaces_draft: bool,
-    image: impl Fn(usize) -> String,
-) {
-    ui.draft
-        .restore_message(&ui.composer, recalled_entry(message), replaces_draft);
-    ui.draft.relabel_images(&ui.composer, image);
+/// caret at the end (`restore_user_message_to_composer`). A message that replaces the draft
+/// retires the clipboard's read in flight.
+pub(crate) fn put_back(ui: &ThreadUi, message: &UserMessage, replaces_draft: bool) {
+    if replaces_draft {
+        ui.composer.clipboard.finish();
+    }
+    ui.composer.draft.restore(&recalled_entry(message));
 }
 
 /// Seeds the composer's history of `ui` from the user messages of the replayed
@@ -36,7 +32,9 @@ pub(crate) fn put_back(
 /// The model already left out review prompts and hidden nested review turns.
 pub(crate) fn seed_history(ui: &ThreadUi, submissions: &Submissions) {
     for submission in submissions.entries() {
-        ui.draft.replayed(history_entry(&submission.prompt));
+        ui.composer
+            .history
+            .record_replayed(history_entry(&submission.prompt));
     }
 }
 

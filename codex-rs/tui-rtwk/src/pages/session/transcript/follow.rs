@@ -16,28 +16,33 @@ use std::sync::Arc;
 use rtwk::editing::TextEditingController;
 use rtwk::focus::KeyPress;
 use rtwk::foundation::{Listenable, ListenableBuilder};
-use rtwk::gestures::{GestureDetector, Listener, MouseRegion, PointerEvent};
+use rtwk::gestures::{
+    GestureDetector, Listener, MouseRegion, PointerEvent, SelectionAreaController,
+};
 use rtwk::layout::{Center, Column, Expanded, MainAxisSize, Row, SizedBox};
 use rtwk::navigation::Route;
 use rtwk::provider::{read, select, watch};
 use rtwk::style::{Attrs, Span, Style};
-use rtwk::text::{Text, TextOverflow, segmenter_of};
+use rtwk::text::{Text, segmenter_of};
 use rtwk::{AnyWidget, Cx, LayoutBuilder, Rebuild, State, StatefulWidget, impl_widget, map_static};
 use rtwk_core::input::Mods;
 
 use codex_tui_core::data::links::web_destination;
 use codex_tui_core::ids::ThreadId;
+use codex_tui_core::keymap::actions::PAGER_JUMP_BOTTOM;
 use codex_tui_core::keymap::fixed;
 use codex_tui_core::screens::composer::trigger;
 use codex_tui_core::threads::{HistoryState, ThreadModel};
 
+use crate::app::copy::Shown;
 use crate::app::theme;
 use crate::keymap::{pressed_fixed, unmodified};
-use crate::widgets::thread_ui::{Follow, TextSelection};
+use crate::pages::session::thread_ui::Follow;
 
-use super::copy::Shown;
 use super::copy_feedback::CopyFeedback;
 use super::history;
+use super::modes::Held;
+use super::pager;
 use super::strings::{self, Strings};
 
 /// The row above the composer, there while the window has the room (the oracle
@@ -50,7 +55,7 @@ use super::strings::{self, Strings};
 pub fn gap<S>(
     cx: &mut Cx<'_, S>,
     follow: Follow,
-    selection: TextSelection,
+    selection: SelectionAreaController,
     status_above: bool,
     notice: Option<AnyWidget>,
 ) -> AnyWidget {
@@ -65,11 +70,11 @@ pub fn gap<S>(
     let copied = watch::<Shown, _>(cx);
     let listenable = Rc::new(<dyn Listenable>::merge([
         Some(follow.listenable()),
-        Some(selection.listenable()),
+        Some(Rc::new(Held(selection.clone())) as Rc<dyn Listenable>),
     ]));
     ListenableBuilder::new(listenable, move |_, _| {
         let blank: AnyWidget = SizedBox::new(None, Some(1), None).into();
-        let selected = selection.held();
+        let selected = selection.has_selection();
         // The selection at the retained tail has its own copy and navigation hints.
         // A reader physically above it can still return with this control.
         let selected_at_tail = selected && follow.at_tail();
@@ -330,16 +335,26 @@ impl State for FollowControlState {
     }
 }
 
+/// The key the footer names for the way back to the latest row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Back {
+    /// Esc: the composer has text, or is a draft the reader may not leave.
+    Esc,
+    /// Enter or Esc: the composer is empty, and its shortcuts' key follows the row when it fits.
+    Enter,
+    /// The pager's End: the page only reads.
+    End,
+}
+
 /// The footer while something is selected (the keys of the selection), the reader is away (the
 /// keys that return) or an older page is on its way or was refused (`history`): `keys` (the
-/// footer of the page) otherwise. `enter`: an Enter on the empty composer returns too. The row is
-/// the one `history` spells for the width: the news named first, then in short, then dropped
-/// (`footer.rs`).
-pub fn footer<S>(
+/// footer of the page) otherwise. `back`: the key that returns. The row is the one `history`
+/// spells for the width: the news named first, then in short, then dropped (`footer.rs`).
+pub fn footer<S: 'static>(
     cx: &mut Cx<'_, S>,
     follow: Follow,
-    selection: TextSelection,
-    enter: bool,
+    selection: SelectionAreaController,
+    back: Back,
     keys: AnyWidget,
 ) -> AnyWidget {
     let table = strings::of(cx);
@@ -351,12 +366,19 @@ pub fn footer<S>(
         key: key_style.clone(),
     };
     let state = select::<ThreadModel, _, _>(cx, ThreadModel::history_state);
+    // the key of the way back: the pager's End where the page only reads (rebindable)
+    let way_back: Option<String> = match back {
+        Back::End => pager::hint(&crate::keymap::keymap(cx), PAGER_JUMP_BOTTOM, table.key_end),
+        Back::Enter => Some(table.latest_keys_enter.to_owned()),
+        Back::Esc => Some(table.latest_keys.to_owned()),
+    };
+    let enter = back == Back::Enter;
     let listenable = Rc::new(<dyn Listenable>::merge([
         Some(follow.listenable()),
-        Some(selection.listenable()),
+        Some(Rc::new(Held(selection.clone())) as Rc<dyn Listenable>),
     ]));
     ListenableBuilder::new(listenable, move |_, _| {
-        let selected = selection.held();
+        let selected = selection.has_selection();
         let pending = history::pending(state);
         let latest = follow.show_latest();
         if !latest && !selected && !pending {
@@ -364,23 +386,16 @@ pub fn footer<S>(
         }
         let unseen = follow.unseen();
         let (key_style, dim, look) = (key_style.clone(), dim.clone(), look.clone());
+        let way_back = way_back.clone();
         let hint: AnyWidget = LayoutBuilder::new(move |cx, constraints| {
             let segmenter = segmenter_of(cx);
             // the way back, once the reader is away
-            let latest: Vec<Span> = if latest {
-                vec![
-                    Span::styled(
-                        if enter {
-                            table.latest_keys_enter
-                        } else {
-                            table.latest_keys
-                        },
-                        key_style.clone(),
-                    ),
+            let latest: Vec<Span> = match way_back.clone() {
+                Some(key) if latest => vec![
+                    Span::styled(key, key_style.clone()),
                     Span::styled(table.latest_action, dim.clone()),
-                ]
-            } else {
-                Vec::new()
+                ],
+                _ => Vec::new(),
             };
             let fits = |spans: &[Span]| {
                 let cells: usize = spans.iter().map(|span| segmenter.width(&span.text)).sum();
@@ -467,26 +482,6 @@ fn selection_candidates(
     }
     candidates.extend(table.selection_hints.iter().map(|pairs| hint(pairs)));
     candidates
-}
-
-/// The status of a selection made during Find. Editing uses the hints alone.
-pub(super) fn selection_row(
-    table: &'static Strings,
-    look: history::Look,
-    state: HistoryState,
-) -> AnyWidget {
-    LayoutBuilder::new(move |cx, constraints| {
-        let segmenter = segmenter_of(cx);
-        let spans = selection_candidates(table, &look, state, false)
-            .into_iter()
-            .find(|spans| {
-                let cells: usize = spans.iter().map(|span| segmenter.width(&span.text)).sum();
-                i32::try_from(cells).unwrap_or(i32::MAX) <= constraints.max_width
-            })
-            .unwrap_or_default();
-        Text::rich_line(spans).overflow(TextOverflow::Clip).into()
-    })
-    .into()
 }
 
 /// The pages PageUp (-1) and PageDown (1) turn the transcript, wherever the

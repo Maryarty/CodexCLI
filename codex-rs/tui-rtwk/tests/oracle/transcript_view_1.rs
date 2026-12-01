@@ -296,10 +296,13 @@ fn plan_menu_allows_transcript_selection_and_copy_but_respects_popup_bounds() {
     s.assert_same_rows(&before);
     s.wheel_down(1, menu_row, 1);
     s.assert_same_rows(&before);
+    // not the first screen row: a drag held on it scrolls the list up (rtwk's `SelectionArea`
+    // scrolls the view a drag is at the edge of, as twk's does; the oracle's view has no such edge)
     let (column, row) = s
         .rows()
         .iter()
         .enumerate()
+        .skip(1)
         .find_map(|(y, row)| {
             row.find("Plan step")
                 .map(|byte| (row[..byte].chars().count() as u16, y as u16))

@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use codex_tui_rtwk::app::UiApp;
-use codex_tui_rtwk::widgets::thread_ui::ThreadUi;
+use codex_tui_rtwk::pages::session::thread_ui::ThreadUi;
 
 use super::Screen;
 

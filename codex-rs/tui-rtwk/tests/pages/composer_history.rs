@@ -239,6 +239,7 @@ fn a_submit_is_appended_to_the_file_and_found_by_up() {
         turn_completed(FAKE_THREAD, "turn-1"),
     ]);
     h.t.type_text("sent prompt");
+    h.advance(100);
     h.press("enter");
     h.wait_for("the answer", |s| s.contains("• ok"));
     h.wait_idle();

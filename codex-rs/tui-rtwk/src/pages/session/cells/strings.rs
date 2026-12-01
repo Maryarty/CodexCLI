@@ -49,7 +49,6 @@ pub struct Strings {
     pub calls_explored_files: &'static str,
     pub calls_updated_plan: &'static str,
     pub previous_message: &'static str,
-    pub copy_user_message: &'static str,
     // diff_render.rs render_changes_block
     pub added: &'static str,
     pub deleted: &'static str,
@@ -357,7 +356,6 @@ pub const EN: Strings = Strings {
     calls_explored_files: "Explored files",
     calls_updated_plan: "Updated plan",
     previous_message: "{count} previous message",
-    copy_user_message: "User message",
     added: "Added",
     deleted: "Deleted",
     edited: "Edited",

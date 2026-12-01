@@ -84,7 +84,7 @@ impl StatelessWidget for GeneratedImageCell {
             ]));
         }
         if let Some(preview) = snapshot.and_then(|image| image.preview) {
-            column = column.child(artifact_preview(preview));
+            column = column.child(artifact_preview(cx, preview));
         }
         watch_artifact(read, column.into())
     }

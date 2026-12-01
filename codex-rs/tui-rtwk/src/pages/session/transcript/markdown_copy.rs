@@ -16,12 +16,32 @@
 //! message, or over a table, is left plain.
 
 use std::ops::Range;
-use std::rc::Rc;
-
-use rtwk::gestures::SelectionAreaController;
 
 use super::markdown_text::Node;
-pub use crate::widgets::transcript_ui::{Inline, Line, Marks};
+use std::sync::Arc;
+
+/// What a run of a node's text is wrapped in, outermost first.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Inline {
+    Link(Arc<str>),
+    Delimiter(&'static str),
+    Code,
+    Ignored,
+}
+
+/// The semantic annotations of one Markdown node, in byte offsets of the node's text.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Line {
+    pub prefix: String,
+    pub continuation: String,
+    pub item_prefix: String,
+    pub code: bool,
+    pub table: bool,
+    pub heading: usize,
+    pub hard_breaks: Vec<usize>,
+    pub(crate) runs: Vec<(Range<usize>, Vec<Inline>)>,
+    pub(crate) literal: Vec<Range<usize>>,
+}
 
 /// Bounds a retained inline stack independently of how deeply the source nests.
 const MAX_DEPTH: usize = 64;
@@ -492,36 +512,50 @@ pub fn web(destination: &str) -> bool {
         .is_some_and(|host| !host.is_empty() && !host.chars().any(char::is_control))
 }
 
-// ------------------------------------------------------------------ the thread's marks --
+/// `job` with the Markdown of what `area` selects, when that is a rich selection inside one message
+/// of the thread (an assistant answer or a plan): the oracle also offers words with no formatting as
+/// Markdown (an HTML paragraph of them); here they stay plain text, which pastes the same. The
+/// messages are read from the thread as it is now, as the cells draw them (`cells::citation`).
+pub fn marked<S: 'static>(
+    cx: &mut rtwk::Cx<'_, S>,
+    area: &rtwk::gestures::SelectionAreaController,
+    mut job: crate::app::copy::CopyJob,
+) -> crate::app::copy::CopyJob {
+    use codex_tui_core::app::effects::CopyFormat;
+    use codex_tui_core::app::facts::TuiSettings;
+    use codex_tui_core::threads::{Item, ThreadModel};
+    use rtwk::provider::read;
 
-impl Marks {
-    /// The area the rows are selected in.
-    pub fn attach(&self, area: SelectionAreaController) {
-        *self.0.area.borrow_mut() = Some(area);
+    if job.format != CopyFormat::PlainText || area.text() != job.text {
+        return job;
     }
-
-    /// The Markdown bodies of the rows.
-    pub fn fill(&self, rows: Vec<Rc<[Node]>>) {
-        *self.0.rows.borrow_mut() = rows;
+    let thread = read::<ThreadModel, _>(cx);
+    let cells = crate::pages::session::cells::strings::of(cx);
+    let rendering = read::<TuiSettings, _>(cx).rendering;
+    let cwd = thread.screen_slots().chat.cwd.clone();
+    let (from, to) = (area.start().map(|p| p.offset), area.end().map(|p| p.offset));
+    let source = thread
+        .transcript()
+        .iter()
+        .filter_map(|(_, item)| match item {
+            Item::Agent { text, .. } | Item::Plan { text } => Some(text),
+            _ => None,
+        })
+        .find_map(|text| {
+            let blocks = crate::pages::session::cells::citation::blocks_of(
+                text,
+                false,
+                cwd.as_deref(),
+                cells,
+                rendering,
+            );
+            serialize(&super::markdown_text::nodes(&blocks)?, &job.text, from, to)
+        })
+        .filter(|source| *source != job.text);
+    if let Some(source) = source {
+        job = job.markdown(source);
     }
-
-    /// The Markdown of what the area has selected, if it is a rich selection of one message and
-    /// says more than the text does: the oracle also offers words with no formatting as Markdown
-    /// (an HTML paragraph of them); here they stay plain text, which pastes the same.
-    pub fn selected(&self, text: &str) -> Option<String> {
-        let area = self.0.area.borrow().clone()?;
-        if area.text() != text {
-            return None;
-        }
-        let from = area.start().map(|point| point.offset);
-        let to = area.end().map(|point| point.offset);
-        self.0
-            .rows
-            .borrow()
-            .iter()
-            .find_map(|nodes| serialize(nodes, text, from, to))
-            .filter(|source| source != text)
-    }
+    job
 }
 
 #[cfg(test)]

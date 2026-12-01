@@ -16,7 +16,7 @@ use rtwk::{AnyWidget, Cx, Key, Str};
 
 use crate::keymap::press::{PaneActivationGuard, PaneActivationKey, horizontal_focus};
 
-use crate::widgets::thread_ui::ThreadUi;
+use crate::pages::session::thread_ui::ThreadUi;
 use rtwk::provider::read;
 
 use super::side_pane::{DockState, Msg};

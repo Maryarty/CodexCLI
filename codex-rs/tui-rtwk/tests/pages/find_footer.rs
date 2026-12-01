@@ -3,123 +3,116 @@
 
 //! The status row of Find (oracle `transcript_view/search_footer.rs`
 //! `Search::status_line`): the first spelling that fits the width, for the
-//! states and widths the oracle's tests (`search_tests.rs`) pin.
+//! states and widths the oracle's tests (`search_tests.rs`) pin; then copy mode and select mode
+//! with Find's `n`/`N` on the chat's transcript.
+//!
+//! Deleted with the `Status` snapshot: the `Searching…` rows (a scan is the controller's own
+//! synchronous step now: it has no state in which the row says so).
 
-use rtwk::style::Style;
-use rtwk_test::{Options, Tester};
-
-use codex_tui_rtwk::pages::session::transcript::find_footer::{Progress, Status, status_row};
+use codex_tui_core::threads::HistoryState;
+use codex_tui_rtwk::pages::session::transcript::find::{FindController, Phase, Progress};
+use codex_tui_rtwk::pages::session::transcript::footers::find_spellings;
 use codex_tui_rtwk::pages::session::transcript::strings::EN;
 
-fn row(width: u16, status: Status) -> String {
-    let mut t = Tester::with(Options::new().size(width, 1));
-    t.pump_widget(status_row(&EN, status, Style::new(), Style::new()));
-    t.screen().trim_end().to_owned()
+/// A Find at `phase` and `progress` holding `query`, with a match on the screen when `shown`.
+fn find(phase: Phase, progress: Progress, query: &str, shown: bool) -> FindController {
+    let find = FindController::default();
+    find.phase.set_value(phase);
+    find.progress.set_value(progress);
+    find.query.set_text(query);
+    find.current.set_value(shown.then_some(0));
+    find
 }
 
-fn at(progress: Progress) -> Status {
-    Status {
-        progress,
-        ..Status::idle()
-    }
+/// The status row at `width` columns: the first spelling that fits two cells in, none when none
+/// does (`text_fit`).
+fn row(width: usize, find: &FindController, history: HistoryState) -> String {
+    find_spellings(&EN, find, history)
+        .into_iter()
+        .find(|line| line.chars().count() + 2 <= width)
+        .unwrap_or_default()
+}
+
+fn editing(progress: Progress, query: &str, shown: bool) -> FindController {
+    find(Phase::Editing, progress, query, shown)
 }
 
 #[test]
 fn an_empty_finder_asks_for_a_query() {
+    let idle = editing(Progress::Idle, "", false);
     assert_eq!(
-        row(80, Status::idle()),
+        row(80, &idle, HistoryState::Complete),
         "Type to find · full transcript · esc cancel"
     );
 }
 
 #[test]
-fn a_scan_says_so_and_the_history_wait_names_the_history() {
+fn the_history_wait_names_the_history() {
+    let waiting = editing(Progress::Awaiting, "needle", false);
     assert_eq!(
-        row(80, at(Progress::Scanning)),
-        "Searching… · full transcript · esc cancel"
-    );
-    assert_eq!(
-        row(80, at(Progress::Restart)),
-        "Searching… · full transcript · esc cancel"
-    );
-    assert_eq!(
-        row(80, at(Progress::AwaitingHistory)),
+        row(80, &waiting, HistoryState::Loading),
         "Searching earlier history… · full transcript · esc cancel"
     );
 }
 
 #[test]
 fn a_match_offers_accept_and_the_two_walking_keys() {
-    let found = Status {
-        has_match: true,
-        query_empty: false,
-        ..at(Progress::Found)
-    };
+    let found = editing(Progress::Found, "needle", true);
+    let said = |width| row(width, &found, HistoryState::Complete);
     assert_eq!(
-        row(80, found),
+        said(80),
         "enter accept · ⌃p older · ⌃n newer · full transcript · esc cancel"
     );
     // too narrow for the whole: the compact spellings, then the bare key
-    assert_eq!(row(40, found), "enter accept · esc cancel");
-    assert_eq!(row(3, found), "");
+    assert_eq!(said(40), "enter accept · esc cancel");
+    assert_eq!(said(3), "");
 }
 
 #[test]
 fn the_end_of_the_matches_drops_the_full_transcript_hint_when_it_does_not_fit() {
-    let exhausted = Status {
-        has_match: true,
-        query_empty: false,
-        ..at(Progress::Exhausted)
-    };
+    let exhausted = editing(Progress::Exhausted, "needle", true);
     assert_eq!(
-        row(80, exhausted),
+        row(80, &exhausted, HistoryState::Complete),
         "No more matches · enter accept · ⌃p older · ⌃n newer · esc cancel"
     );
+    let none = editing(Progress::Exhausted, "needle", false);
     assert_eq!(
-        row(80, at(Progress::Exhausted)),
+        row(80, &none, HistoryState::Complete),
         "No matches · full transcript · esc cancel"
     );
 }
 
 #[test]
 fn a_failed_history_offers_a_retry() {
-    let failed = Status {
-        history_failed: true,
-        ..at(Progress::AwaitingHistory)
-    };
+    let failed = editing(Progress::Awaiting, "needle", false);
     assert_eq!(
-        row(80, failed),
+        row(80, &failed, HistoryState::Failed),
         "History unavailable · ⌃p retry · full transcript · esc cancel"
     );
-    assert_eq!(row(30, failed), "⌃p retry · esc cancel");
+    assert_eq!(
+        row(30, &failed, HistoryState::Failed),
+        "⌃p retry · esc cancel"
+    );
 }
 
 #[test]
 fn a_cut_query_says_so_while_it_fits() {
-    let cut = Status {
-        truncated: true,
-        ..at(Progress::Scanning)
-    };
+    let cut = editing(Progress::Awaiting, &"x".repeat(4096), false);
+    cut.limited.set_value(true);
     assert_eq!(
-        row(100, cut),
-        "Searching… · full transcript · esc cancel · query limited to 4 KiB"
+        row(100, &cut, HistoryState::Loading),
+        "Searching earlier history… · full transcript · esc cancel · query limited to 4 KiB"
     );
 }
 
 #[test]
 fn reading_a_match_is_find_dot_the_walking_keys_and_the_way_back() {
-    let reading = Status {
-        reading: true,
-        has_match: true,
-        ..at(Progress::Found)
-    };
-    assert_eq!(
-        row(80, reading),
-        "Find · ctrl+p older · ctrl+n newer · esc latest"
-    );
-    assert_eq!(row(34, reading), "Find · ctrl+p older · esc latest");
-    assert_eq!(row(30, reading), "esc latest");
-    assert_eq!(row(14, reading), "esc latest");
+    let reading = find(Phase::Reading, Progress::Found, "needle", true);
+    let said = |width| row(width, &reading, HistoryState::Complete);
+    assert_eq!(said(80), "Find · ctrl+p older · ctrl+n newer · esc latest");
+    assert_eq!(said(34), "Find · ctrl+p older · esc latest");
+    assert_eq!(said(30), "esc latest");
+    assert_eq!(said(14), "esc latest");
 }
 
 /// Copy mode on the chat's transcript (`/copy`; oracle `transcript_view/copy_mode.rs`): a cursor
@@ -135,7 +128,7 @@ mod copy_mode {
     use codex_tui_core::app::Command;
     use codex_tui_core::app::effects::{Ask, CopyFormat};
     use codex_tui_rtwk::features::copy::begins_mode;
-    use codex_tui_rtwk::widgets::thread_ui::Input;
+    use codex_tui_rtwk::pages::session::transcript::modes::Mode;
 
     use crate::kit::{Owner, Screen};
 
@@ -196,7 +189,7 @@ mod copy_mode {
         let mut s = chat(NAV, 80);
         s.assert_absent("Copy whole response");
         begin(&mut s);
-        assert_eq!(s.thread_ui().input(), Input::Copy);
+        assert_eq!(s.thread_ui().reader.mode.value(), Mode::Copy);
         s.assert_contains("Copy whole response");
         s.assert_contains(HINTS);
         // the response is the whole of the last answer: its text is reversed, not the prompt's
@@ -306,7 +299,7 @@ mod copy_mode {
         begin(&mut s);
         s.keys("up");
         s.keys("esc");
-        assert_eq!(s.thread_ui().input(), Input::Plain);
+        assert_eq!(s.thread_ui().reader.mode.value(), Mode::Reading);
         s.assert_absent("Copy code block");
         s.assert_absent(HINTS);
         // and it can begin again
@@ -325,7 +318,7 @@ mod copy_mode {
         assert_eq!(sent.len(), 1, "{}", s.text());
         // the code block's own source, newline and all (oracle copy_mode_tests `payload`)
         assert_eq!(sent[0].0, "assistant code\n");
-        assert_eq!(s.thread_ui().input(), Input::Plain);
+        assert_eq!(s.thread_ui().reader.mode.value(), Mode::Reading);
         s.assert_absent(HINTS);
     }
 
@@ -337,7 +330,7 @@ mod copy_mode {
         s.keys("enter");
         s.wait(50);
         assert!(copies(&s).is_empty(), "{}", s.text());
-        assert_eq!(s.thread_ui().input(), Input::Plain);
+        assert_eq!(s.thread_ui().reader.mode.value(), Mode::Reading);
     }
 
     #[test]
@@ -532,10 +525,7 @@ mod select_find {
     fn height(s: &mut Screen) -> usize {
         let ui = s.thread_ui();
         let scroll = ui.follow.scroll();
-        let position = scroll
-            .as_scroll_controller()
-            .try_position()
-            .expect("the list is laid out");
+        let position = scroll.try_position().expect("the list is laid out");
         usize::try_from(position.viewport_dimension()).expect("rows")
     }
 

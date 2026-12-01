@@ -21,9 +21,9 @@ use codex_tui_core::ids::{BackendId, RequestKey, ThreadId, Ticket};
 use codex_tui_core::screens::{ScreenIntent, ScreenThreadIntent};
 use codex_tui_core::threads::UserMessage;
 
+use crate::app::copy::{self, CopyJob, Shown};
 use crate::app::view::Hs;
-use crate::pages::session::transcript::copy::{self, CopyJob, Shown};
-use crate::widgets::thread_ui::ThreadUiMap;
+use crate::pages::session::thread_ui::ThreadUiMap;
 
 /// What a debug entry's builder sees of the seeded model.
 pub struct Seeded<'a> {
@@ -82,7 +82,7 @@ impl StatefulWidget for SeededScope {
             .as_ref()
             .and_then(|sandbox| sandbox.app().session().active.clone())
         {
-            thread_ui.ensure(&active, false);
+            thread_ui.ensure(&active, false, crate::l10n::Lang::default());
         }
         SeededScopeState { sandbox, thread_ui }
     }
@@ -127,7 +127,8 @@ impl State for SeededScopeState {
         };
         sandbox.send(AppEv::Intent(intent));
         if let Some(active) = sandbox.app().session().active.clone() {
-            self.thread_ui.ensure(&active, false);
+            self.thread_ui
+                .ensure(&active, false, crate::l10n::Lang::default());
         }
         Rebuild::Yes
     }

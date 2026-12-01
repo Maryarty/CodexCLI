@@ -16,8 +16,7 @@ use codex_tui_core::threads::{DueCommand, Queued, Ran, UserMessage};
 use crate::app::view::Hs;
 use crate::features;
 use crate::pages::session::actions::run;
-use crate::pages::session::composer::strings;
-use crate::widgets::thread_ui::ThreadUi;
+use crate::pages::session::thread_ui::ThreadUi;
 
 /// What a line that is a message for the model does while a turn runs:
 /// Enter steers it (`apply` decides), Tab queues it behind the turn.
@@ -42,18 +41,15 @@ impl Delivery {
 
 /// The message `line` is: the draft with its images and mentions when it is the draft, else
 /// the line as text (a popup's pick).
-pub(in crate::pages::session) fn message<S: 'static>(
+pub(in crate::pages::session) fn message(
     line: &str,
     ui: &ThreadUi,
-    cx: &mut Cx<'_, S>,
     states: &ScreenStates,
 ) -> UserMessage {
-    let table = strings::of(cx);
-    let draft = ui.draft.submission_with(
-        &ui.composer,
-        |n| table.image(n),
-        states.popovers.sources().mentions,
-    );
+    let draft = ui
+        .composer
+        .draft
+        .message(states.popovers.sources().mentions);
     if draft.text.trim() == line.trim() {
         draft
     } else {
@@ -88,8 +84,8 @@ pub(in crate::pages::session) fn keep<S: 'static>(
     let record = popovers::Intent::Record(line.to_string());
     cx.emit(&hs.screen, ScreenIntent::from(record));
     // a literal paste keeps its placeholder in the queue's row, the expansion is the turn's text
-    let queued =
-        Queued::of(message(line, ui, cx, states), ui.draft.shell()).shown_as(&ui.composer.text());
+    let queued = Queued::of(message(line, ui, states), ui.composer.draft.shell())
+        .shown_as(&ui.composer.text.text());
     let intent = ScreenThreadIntent::Chat(chat::ThreadIntent::Queue(queued));
     cx.emit(&hs.thread_screen, (thread.clone(), intent));
 }

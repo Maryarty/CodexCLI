@@ -15,25 +15,26 @@ pub mod cells;
 mod chat_keys;
 pub mod composer;
 mod composer_slot;
-pub mod composer_v2;
 mod external_writer;
 pub(crate) mod footer;
 mod hook_reveal;
 pub mod intents;
+mod leader;
 mod live;
 pub mod open;
 mod page_actions;
 pub mod popovers;
 mod popup;
+mod reading;
 mod rename;
 mod session_page;
 mod slice;
 pub mod status;
 mod status_surfaces;
+pub mod thread_ui;
 pub mod transcript;
-mod transcript_activity;
 mod transcript_header;
-pub mod transcript_v2;
+mod transcript_slot;
 mod window_title;
 
 use rtwk::navigation::PageRoute;
@@ -66,6 +67,9 @@ enum Presentation {
     Solo,
     Focused,
     Passive,
+    /// The transcript alone with the reader's footers and no bottom pane (the oracle's
+    /// `transcript_view` tests drive the view so).
+    Reader,
 }
 
 impl Presentation {
@@ -100,6 +104,16 @@ pub fn seeded(seeded: &Seeded<'_>) -> AnyWidget {
     session_page::SessionPage {
         ui: seeded.thread_ui.get(seeded.core.session().active.as_ref()),
         presentation: Presentation::Solo,
+    }
+    .scoped()
+}
+
+/// The transcript of the active thread alone, with the reader's modes and no bottom pane: the
+/// view the oracle's `transcript_view` tests drive (the kit's `view_only`).
+pub fn reader(seeded: &Seeded<'_>) -> AnyWidget {
+    session_page::SessionPage {
+        ui: seeded.thread_ui.get(seeded.core.session().active.as_ref()),
+        presentation: Presentation::Reader,
     }
     .scoped()
 }

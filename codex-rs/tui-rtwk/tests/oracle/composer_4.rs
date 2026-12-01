@@ -726,7 +726,7 @@ fn draft_and_voice_composer_snapshots() {
 fn recovered_answers_undo_as_one_vim_edit() {
     kit::na(
         Owner::ChatLive,
-        "state test of ChatComposer::append_recovered_drafts, which only the question sheet's turn-end recovery calls (BottomPane::append_question_drafts); the port's twin is ComposerDraft::append_recovered_drafts, covered in tests/pages/composer_vim.rs (recovered::*: one undo step, `.` untouched, placeholder, command-prefix escape, query cancelled, stored draft under a history search); no screen path reaches it yet (Need: the question sheet calls it when the turn ends)",
+        "state test of ChatComposer::append_recovered_drafts, which only the question sheet's turn-end recovery calls (BottomPane::append_question_drafts); the port's twin is `composer::edges::recovered` (the question sheet calls it when the turn ends), covered in tests/pages/composer_recovered.rs (one undo step, placeholder, command-prefix escape, query cancelled, stored draft under a history search)",
     );
 }
 
@@ -1061,7 +1061,7 @@ fn vim_replace_completion_preserves_suffix() {
     s.assert_contains("Vim: Replace");
     kit::na(
         Owner::ChatLive,
-        "the oracle calls insert_selected_file_path(0..3, \"ma\") itself; the port's picks come from the `@` popup, whose file results come from an in-process search over the session's directory that no screen test can seed, so the snapshot's `› ma next` cannot be reached from the keys. The same steps (Replace over `abc next`, a pick of `ma` or `src/main.rs`, Backspace restoring nothing) run on ComposerDraft::apply_pick in tests/pages/composer_vim.rs (completion::a_path_in_replace_mode_keeps_the_suffix_and_what_backspace_could_restore)",
+        "the oracle calls insert_selected_file_path(0..3, \"ma\") itself; the port's picks come from the `@` popup, whose file results come from an in-process search over the session's directory that no screen test can seed, so the snapshot's `› ma next` cannot be reached from the keys. The same steps (Replace over `abc next`, a pick of `ma` or `src/main.rs` from a seeded file answer, Backspace restoring nothing) run on the composer's keys in tests/pages/composer_recovered.rs (a_path_in_replace_mode_keeps_the_suffix_and_what_backspace_could_restore)",
     );
 }
 

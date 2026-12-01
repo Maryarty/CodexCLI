@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use crate::kit::{Owner, Screen, replay_turn};
 
 /// The widget type of one row of the transcript list.
-const ROW: &str = "MountedRow";
+const ROW: &str = "RowView";
 
 /// The rows a screen of the list shows and builds around its edges.
 const WINDOW: usize = 24;

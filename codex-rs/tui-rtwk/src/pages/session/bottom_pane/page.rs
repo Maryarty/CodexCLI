@@ -13,9 +13,9 @@ use rtwk::style::Style;
 use rtwk::{AnyWidget, Cx, LayoutBuilder, StatelessWidget, impl_widget};
 
 use crate::pages::session::composer::chord_guide::ChordReveal;
-use crate::pages::session::composer::images;
+use crate::pages::session::composer::images::page_room;
+use crate::pages::session::thread_ui::ThreadUi;
 use crate::sheets::pets::ambient;
-use crate::widgets::thread_ui::ThreadUi;
 
 use super::{AmbientPet, Presentation};
 
@@ -23,7 +23,7 @@ use super::{AmbientPet, Presentation};
 const HIDDEN_BELOW_ROWS: i32 = 4;
 
 /// The transcript above the bottom pane, the guide of a held chord at the bottom right, the blank
-/// sheet over all, and the pet under the lot. The live inline region fits its rows after settled
+/// sheet over all (not for the reader), and the pet under the lot. The live inline region fits its rows after settled
 /// output leaves it.
 pub(in crate::pages::session) fn page(
     transcript: Stack,
@@ -37,18 +37,21 @@ pub(in crate::pages::session) fn page(
         body: Bottom { child: body },
         inline_draft,
     };
-    let blank = LayoutBuilder::new(|_, constraints| {
-        if constraints.max_height < HIDDEN_BELOW_ROWS {
-            BoxWidget::new().style(Style::new()).into()
-        } else {
-            SizedBox::shrink().into()
-        }
-    });
-    let sheet = Stack::new()
+    // the composer under it shows what the page's rows allow (image rows, thumbnails)
+    let mut sheet = Stack::new()
         .fit(StackFit::Expand)
-        .child(images::page_room(column.into()))
-        .child(ChordReveal)
-        .child(blank);
+        .child(page_room(column.into()))
+        .child(ChordReveal);
+    // the reader is the transcript view alone: it draws its rows at any height
+    if presentation != Presentation::Reader {
+        sheet = sheet.child(LayoutBuilder::new(|_, constraints| {
+            if constraints.max_height < HIDDEN_BELOW_ROWS {
+                BoxWidget::new().style(Style::new()).into()
+            } else {
+                SizedBox::shrink().into()
+            }
+        }));
+    }
     Stack::new().fit(StackFit::Expand).child(AmbientPet {
         ui: ui.clone(),
         presentation,

@@ -7,19 +7,19 @@
 
 use std::rc::Rc;
 
-use rtwk::focus::Focus;
-use rtwk::foundation::ListenableBuilder;
-use rtwk::gestures::PointerEvent;
+use rtwk::editing::TakeKey;
+use rtwk::foundation::{ListenableBuilder, Listening};
 use rtwk::layout::{EdgeInsets, Padding, SizedBox};
 use rtwk::provider::{read, select};
-use rtwk::{AnyWidget, Cx, Handler, Rebuild, State, StatefulWidget, impl_widget};
+use rtwk::{AnyWidget, Cx, Handler, Rebuild, State, StatefulWidget, StatelessWidget, impl_widget};
 
 use codex_tui_core::app::CloudSwitch;
-use codex_tui_core::app::{Session, SessionSlice};
+use codex_tui_core::app::{ConnectionState, Session, SessionSlice};
 use codex_tui_core::features::FeatureStates;
 use codex_tui_core::ids::{BackendId, ThreadId};
-use codex_tui_core::keymap::fixed;
-use codex_tui_core::screens::chat::ModelProviderName;
+use codex_tui_core::keymap::actions::COMPOSER_HISTORY_SEARCH_PREVIOUS;
+use codex_tui_core::keymap::fixed::OPEN_SHORTCUTS;
+use codex_tui_core::kit::vim::VimMode;
 use codex_tui_core::screens::composer::restricted::Restricted;
 use codex_tui_core::screens::{ScreenStates, chat};
 use codex_tui_core::threads::ThreadModel;
@@ -27,28 +27,26 @@ use codex_tui_core::threads::composer::{ComposerState, composer_state};
 
 use crate::app::theme::Tokens;
 use crate::app::view::Hs;
-use crate::pages::session::composer::box_widget::ComposerBox;
-use crate::pages::session::composer::{Composer, Placeholder, strings as composer_strings};
-use crate::pages::session::external_writer;
-use crate::pages::session::footer::FooterSlot;
-use crate::pages::session::live::provider_error::{self, Lock, LockKey};
+use crate::keymap::{holds_command_mod, holds_ctrl_or_alt, pressed, pressed_fixed};
+use crate::pages::session::composer::box_::{
+    ChatComposer, ComposerBox, Field, Keys, Layers, ModeWrap,
+};
+use crate::pages::session::composer::edit_keys::{GlobalKeys, wants_search_key};
+use crate::pages::session::composer::footer::ComposerFooter;
+use crate::pages::session::composer::restricted::restrict;
+use crate::pages::session::composer::strings as composer_strings;
+use crate::pages::session::footer::{FooterSlot, Sparkle};
+use crate::pages::session::live::provider_error::Lock;
 use crate::pages::session::slice;
 use crate::pages::session::strings as chat_strings;
+use crate::pages::session::thread_ui::{Overlay, OverlayController, ThreadUi};
 use crate::sheets::approvals::questions::Outcome;
+use crate::sheets::voice::strip::Strip as VoiceStrip;
+use crate::widgets::composer_sparkle::Key as SparkleKey;
 use crate::widgets::status_line::{Notice, with_warning_notice};
 use crate::widgets::thread_scope::thread_scope;
-use crate::widgets::thread_ui::{Overlay, OverlayController, ThreadUi};
 
 use super::Presentation;
-
-/// A key of the external writer's notice.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum ReadOnlyKey {
-    Retry,
-    Fork,
-    Quit,
-    Center,
-}
 
 /// What stands in the composer's place, decided by the facts that decide it (no payload: each
 /// part reads what it shows).
@@ -130,65 +128,93 @@ impl PartialEq for ComposerSlot {
 
 impl_widget!(stateful eq ComposerSlot);
 
+/// What the slot's state is told.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Msg {
+    /// Enter in the composer.
+    Submit,
+    /// The draft's text changed (a key, a history search's preview).
+    Text,
+}
+
 /// What the composer and the editor send, made once per thread.
 #[derive(Clone)]
-pub(super) struct Sends {
-    changed: Handler<Rc<str>>,
-    submitted: Handler<Rc<str>>,
-    picked: Handler<Rc<str>>,
-    queue: Handler<()>,
+struct Wired {
+    submit: Handler<()>,
     outcome: Handler<Outcome>,
+    /// The sparkle hears of each key before the field does.
+    owner: TakeKey,
 }
 
 pub(super) struct ComposerSlotState {
-    sends: Option<Sends>,
+    wired: Option<Wired>,
+    text: Option<Listening>,
+    /// The connection was lost as of the last dependency change.
+    offline: bool,
+}
+
+/// Whether the connection of the thread's backend is lost (`reconnect.offline`: reconnecting or
+/// given up).
+fn offline<S: 'static>(cx: &mut Cx<'_, S>, thread: &ThreadId) -> bool {
+    let id = thread.as_str().to_owned();
+    let backend =
+        select::<ScreenStates, BackendId, _>(cx, move |states| states.agents.owner_of(&id));
+    select::<SessionSlice, bool, _>(cx, move |session| {
+        matches!(
+            session.connections.get(&backend),
+            Some(ConnectionState::Reconnecting | ConnectionState::Disconnected)
+        )
+    })
 }
 
 impl ComposerSlotState {
     fn wire(&mut self, ui: &Rc<ThreadUi>, cx: &mut Cx<'_, Self>) {
-        let (u1, u2, u3, u4, u5) = (ui.clone(), ui.clone(), ui.clone(), ui.clone(), ui.clone());
-        self.sends = Some(Sends {
-            changed: cx.callback_with(move |_, text: Rc<str>, cx| {
-                send::changed(cx, &text, &u1);
-                Rebuild::No
-            }),
-            submitted: cx.callback_with(move |_, text: Rc<str>, cx| {
-                let hs = read::<Hs, _>(cx);
-                send::submit(&text, &u2, cx, &hs);
-                Rebuild::No
-            }),
-            picked: cx.callback_with(move |_, text: Rc<str>, cx| {
-                let hs = read::<Hs, _>(cx);
-                send::picked(&text, &u3, cx, &hs);
-                Rebuild::No
-            }),
-            queue: cx.callback_with(move |_, (): (), cx| {
-                let hs = read::<Hs, _>(cx);
-                send::queue_draft(&u4, cx, &hs);
-                Rebuild::No
-            }),
+        let on_outcome = ui.clone();
+        let keys = crate::keymap::keymap(cx);
+        self.wired = Some(Wired {
+            submit: cx.send(Msg::Submit),
             outcome: cx.callback_with(move |_, outcome: Outcome, cx| {
                 let hs = read::<Hs, _>(cx);
-                question_outcome(&u5, cx, &hs, outcome);
+                question_outcome(&on_outcome, cx, &hs, outcome);
                 Rebuild::No
             }),
+            owner: sparkle_owner(ui.clone(), keys),
         });
+        let text: Rc<dyn rtwk::foundation::Listenable> = ui.composer.text.listenable();
+        match &mut self.text {
+            Some(listening) => listening.set(&text),
+            None => self.text = Some(Listening::new(cx, text, Msg::Text)),
+        }
     }
 }
 
 impl StatefulWidget for ComposerSlot {
     type State = ComposerSlotState;
     fn create_state(&self) -> ComposerSlotState {
-        ComposerSlotState { sends: None }
+        ComposerSlotState {
+            wired: None,
+            text: None,
+            offline: false,
+        }
     }
 }
 
 impl State for ComposerSlotState {
     type Widget = ComposerSlot;
-    type Msg = ();
+    type Msg = Msg;
 
-    fn init_state(&mut self, w: &ComposerSlot, cx: &mut Cx<'_, Self>) {
+    /// The keymap the sparkle reads is a dependency: wired here, which runs after `init_state` and
+    /// again when the keymap changes.
+    fn did_change_dependencies(&mut self, w: &ComposerSlot, cx: &mut Cx<'_, Self>) {
         self.wire(&w.ui, cx);
+        // the connection is lost: the draft is restricted at once, its pastes expanded (the
+        // oracle's app sends the composer a Null key for it)
+        let id = read::<ThreadModel, _>(cx).id().clone();
+        let lost = offline(cx, &id);
+        if lost && !self.offline {
+            restrict(&w.ui.composer);
+        }
+        self.offline = lost;
     }
 
     fn did_update_widget(&mut self, old: &ComposerSlot, w: &ComposerSlot, cx: &mut Cx<'_, Self>) {
@@ -197,18 +223,71 @@ impl State for ComposerSlotState {
         }
     }
 
-    fn update(&mut self, (): (), _: &ComposerSlot, _: &mut Cx<'_, Self>) -> Rebuild {
+    fn dispose(&mut self) {
+        if let Some(listening) = &self.text {
+            listening.cancel();
+        }
+    }
+
+    fn update(&mut self, msg: Msg, w: &ComposerSlot, cx: &mut Cx<'_, Self>) -> Rebuild {
+        match msg {
+            Msg::Submit => {
+                let hs = read::<Hs, _>(cx);
+                send::submit(&w.ui, cx, &hs);
+            }
+            Msg::Text => {
+                if let Some(listening) = &self.text {
+                    listening.handled();
+                }
+                send::changed(cx, &w.ui);
+            }
+        }
         Rebuild::No
     }
 
     fn build(&self, w: &ComposerSlot, cx: &mut Cx<'_, Self>) -> AnyWidget {
-        let Some(sends) = self.sends.clone() else {
+        let Some(wired) = self.wired.clone() else {
             return SizedBox::shrink().into();
         };
         let (ui, presentation) = (w.ui.clone(), w.presentation);
         let listen = ui.stand_listenable(cx);
-        ListenableBuilder::new(listen, move |cx, _| standing(cx, &ui, presentation, &sends)).into()
+        ListenableBuilder::new(listen, move |cx, _| standing(cx, &ui, presentation, &wired)).into()
     }
+}
+
+/// What the sparkle is told of a key before the field handles it (`before_sparkle_key`); it never
+/// takes the key.
+fn sparkle_owner(ui: Rc<ThreadUi>, keys: Rc<codex_tui_core::keymap::Keymap>) -> TakeKey {
+    Rc::new(move |text, key, _| {
+        let c = &ui.composer;
+        let typed = text.text();
+        let empty = typed.is_empty() && !c.draft.shell();
+        let plain_char = if !holds_command_mod(key) && key.ch.is_some() {
+            key.text().and_then(|text| text.chars().next())
+        } else {
+            None
+        };
+        let opens_help = empty
+            && !c.burst.in_burst()
+            && !holds_ctrl_or_alt(key)
+            && !wants_search_key(c, &keys, key)
+            && pressed_fixed(OPEN_SHORTCUTS, key);
+        ui.sparkle.before_key(&SparkleKey {
+            plain_char,
+            empty,
+            cursor: text.selection().extent_offset,
+            text: typed.to_string(),
+            aside: opens_help
+                || c.history.searching()
+                || pressed(&keys, COMPOSER_HISTORY_SEARCH_PREVIOUS, key),
+            vim_query: c.vim.searching().is_some(),
+            // `/` on an empty draft goes into Insert mode first: the sparkle hears it as typed
+            vim_normal: c.vim.enabled()
+                && c.vim.mode() == VimMode::Normal
+                && !(plain_char == Some('/') && empty),
+        });
+        false
+    })
 }
 
 /// What [`Stand`] names, built.
@@ -216,7 +295,7 @@ fn standing(
     cx: &mut Cx<'_>,
     ui: &Rc<ThreadUi>,
     presentation: Presentation,
-    sends: &Sends,
+    wired: &Wired,
 ) -> AnyWidget {
     match Stand::of(cx, ui, presentation.focused()) {
         Stand::Fork => {
@@ -233,8 +312,8 @@ fn standing(
             footer: false,
         }
         .into(),
-        Stand::Questions => questions_editor(cx, ui, &sends.outcome),
-        Stand::Composer => composer(cx, ui, presentation, sends),
+        Stand::Questions => questions_editor(cx, ui, &wired.outcome),
+        Stand::Composer => composer(cx, ui, presentation, wired),
     }
 }
 
@@ -243,12 +322,12 @@ fn composer(
     cx: &mut Cx<'_>,
     ui: &Rc<ThreadUi>,
     presentation: Presentation,
-    sends: &Sends,
+    wired: &Wired,
 ) -> AnyWidget {
     let id = read::<ThreadModel, _>(cx).id().clone();
     let shortcuts = OverlayController::of(cx).value() == Overlay::Shortcuts;
     let focused = presentation.focused();
-    let searching = ui.draft.search_state();
+    let searching = ui.composer.history.searching();
     let drawn = slice::drawn(cx, &id);
     let held = slice::composing(cx, &drawn.status);
     // a pane beside the chat asks the features for its side flag; the chat has it in the screens
@@ -258,46 +337,82 @@ fn composer(
         let id = id.clone();
         select::<FeatureStates, _, _>(cx, move |features| features.side.is_side(&id))
     };
-    let mut placeholder = crate::l10n::strings::of(cx).chat.placeholder;
-    let mut composer = Composer::new(ui.clone(), ui.composer_node.clone())
-        .passive(!focused)
-        .workspace(presentation != Presentation::Solo)
-        .queueing(held.running)
-        .on_changed(sends.changed.clone())
-        .on_submitted(sends.submitted.clone())
-        .on_picked(sends.picked.clone())
-        .on_queue(sends.queue.clone());
+    let words = composer_strings::of(cx);
+    let chat_words = crate::l10n::strings::of(cx).chat.placeholder;
+    // the empty draft's words, the dots' protected cells (the chat's), the input being off, and why
+    // the draft may only be edited
+    let (mut placeholder, mut protected) = (None, chat_words);
+    let (mut off, mut restricted) = (None, None);
     let setting_up =
         select::<FeatureStates, bool, _>(cx, |features| features.windows_sandbox.setting_up());
-    let held_state = held.state;
-    match held_state {
-        ComposerState::ParentOwned => composer = composer.worded(Placeholder::ParentOwned),
-        ComposerState::ShuttingDown => composer = composer.disabled(Placeholder::ShuttingDown),
-        ComposerState::Unavailable => composer = composer.restricted(Restricted::UnavailableThread),
-        ComposerState::Open if setting_up => {
-            composer = composer.disabled(Placeholder::SetupRunning)
-        }
+    match held.state {
+        ComposerState::ParentOwned => placeholder = Some(words.parent_placeholder),
+        ComposerState::ShuttingDown => off = Some(words.shutting_down),
+        ComposerState::Unavailable => restricted = Some(Restricted::UnavailableThread),
+        ComposerState::Open if setting_up => off = Some(words.setup_running),
         ComposerState::Open if side => {
-            composer = composer.worded(Placeholder::Side);
-            placeholder = Placeholder::Side.text(composer_strings::of(cx));
+            placeholder = Some(words.side_placeholder);
+            protected = words.side_placeholder;
         }
         ComposerState::ReadOnly | ComposerState::Disabled | ComposerState::Open => {}
     }
-    let session = read::<SessionSlice, _>(cx);
-    if held_state == ComposerState::Open && session.cloud_switch == Some(CloudSwitch::Connecting) {
-        composer = composer.restricted(Restricted::DraftHandoff);
+    // the lost connection restricts the draft as well, under a cloud switch's hand-over
+    if offline(cx, &id) {
+        restricted = Some(Restricted::Disconnected);
     }
-    if held_state != ComposerState::ShuttingDown && searching.is_some() {
-        composer = composer.with_history_field(true);
+    if held.state == ComposerState::Open
+        && read::<SessionSlice, _>(cx).cloud_switch == Some(CloudSwitch::Connecting)
+    {
+        restricted = Some(Restricted::DraftHandoff);
     }
-    let composer = AnyWidget::from(composer);
-    let composer = if presentation == Presentation::Solo {
-        composer
+    // the gate of the draft's keys: a turn runs, a message or a question waits for its edit
+    let (running, queued) = select::<ThreadModel, (bool, bool), _>(cx, |thread| {
+        (
+            thread.task_running(),
+            !thread.queue().is_empty() || !thread.rejected_steers().is_empty(),
+        )
+    });
+    let edit_queued = queued || asking(cx, &id) > 0;
+    let queues = select::<SessionSlice, bool, _>(cx, |slice| slice.status == Session::Starting);
+    let workspace = presentation != Presentation::Solo;
+    let mut layers = if restricted.is_some() {
+        Layers::RESTRICTED
     } else {
-        thread_scope(&id, composer)
+        Layers::CHAT
+    };
+    layers.chords = focused;
+    let under = focused.then(|| ModeWrap {
+        ui: ui.clone(),
+        workspace,
+    });
+    let chat = ChatComposer {
+        keys: Keys {
+            c: ui.composer.clone(),
+            thread: focused.then(|| id.clone()),
+            tell: Rc::new(|_| {}),
+            submit: Some(wired.submit.clone()),
+            gate: Some(crate::pages::session::composer::edit_keys::Gate {
+                running,
+                edit_queued,
+                queues,
+                ui: Some(ui.clone()),
+            }),
+            field: Field {
+                placeholder,
+                max_lines: 6,
+                autofocus: focused,
+                passive: !focused || searching,
+            },
+            layers,
+            owner: focused.then(|| wired.owner.clone()),
+            under,
+            restricted,
+        },
+        off,
     };
     if !focused {
-        return composer;
+        // a pane beside the chat shows the draft: no popups, no box, no dots
+        return thread_scope(&id, chat);
     }
     // the sparkle needs to tell a command being typed from a message: the gates of the slash
     // commands and the tiers the model adds
@@ -312,18 +427,24 @@ fn composer(
     flags.daybreak_command_description =
         crate::pages::session::popup::daybreak_row(cx, held.daybreak)
             .map(crate::features::daybreak_row);
-    ComposerBox {
+    // the footer's overlay and search row, and a turn that runs, take the stage
+    let hidden = shortcuts || held.running || searching;
+    let shell = ui.composer.draft.shell();
+    let sparkle = Sparkle {
         ui: ui.clone(),
-        focus: ui.composer_node.clone(),
+        focus: ui.composer.node.clone(),
+        eligible: held.eligible,
         flags,
         tiers,
-        shell: ui.draft.shell(),
-        eligible: held.eligible,
-        // the footer's overlay and search row, and a turn that runs, take the stage
-        hidden: shortcuts || held.running || searching.is_some(),
-        placeholder,
-        passive: false,
-        composer,
+        shell,
+        hidden,
+        placeholder: protected,
+        child: SizedBox::shrink().into(),
+    };
+    ComposerBox {
+        chat,
+        voice: VoiceStrip.into(),
+        sparkle: Some(sparkle),
     }
     .slot()
 }
@@ -343,53 +464,17 @@ impl PartialEq for StandFooter {
     }
 }
 
-impl_widget!(stateful eq StandFooter);
+impl_widget!(stateless eq StandFooter);
 
-/// The footer hears of a history search's preview as the composer hears of an edit.
-pub(super) struct StandFooterState {
-    changed: Option<Handler<Rc<str>>>,
-}
-
-impl StatefulWidget for StandFooter {
-    type State = StandFooterState;
-    fn create_state(&self) -> StandFooterState {
-        StandFooterState { changed: None }
-    }
-}
-
-impl State for StandFooterState {
-    type Widget = StandFooter;
-    type Msg = ();
-
-    fn init_state(&mut self, w: &StandFooter, cx: &mut Cx<'_, Self>) {
-        let ui = w.ui.clone();
-        self.changed = Some(cx.callback_with(move |_, text: Rc<str>, cx| {
-            send::changed(cx, &text, &ui);
-            Rebuild::No
-        }));
-    }
-
-    fn update(&mut self, (): (), _: &StandFooter, _: &mut Cx<'_, Self>) -> Rebuild {
-        Rebuild::No
-    }
-
-    fn build(&self, w: &StandFooter, cx: &mut Cx<'_, Self>) -> AnyWidget {
-        let (ui, presentation) = (w.ui.clone(), w.presentation);
-        let changed = self.changed.clone();
+impl StatelessWidget for StandFooter {
+    fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
+        let (ui, presentation) = (self.ui.clone(), self.presentation);
         let listen = ui.stand_listenable(cx);
-        ListenableBuilder::new(listen, move |cx, _| {
-            footer(cx, &ui, presentation, changed.clone())
-        })
-        .into()
+        ListenableBuilder::new(listen, move |cx, _| footer(cx, &ui, presentation)).into()
     }
 }
 
-fn footer(
-    cx: &mut Cx<'_>,
-    ui: &Rc<ThreadUi>,
-    presentation: Presentation,
-    changed: Option<Handler<Rc<str>>>,
-) -> AnyWidget {
+fn footer(cx: &mut Cx<'_>, ui: &Rc<ThreadUi>, presentation: Presentation) -> AnyWidget {
     let replaced =
         |footer: AnyWidget| -> AnyWidget { FooterSlot::replaced(ui.clone(), footer).into() };
     match Stand::of(cx, ui, presentation.focused()) {
@@ -401,7 +486,7 @@ fn footer(
                 footer: true,
             }
             .into();
-            if ui.draft.search_state().is_some() {
+            if ui.composer.history.searching() {
                 return replaced(base);
             }
             let (strings, tokens) = (chat_strings::of(cx), Tokens::of(cx));
@@ -434,7 +519,7 @@ fn footer(
             let strings = chat_strings::of(cx);
             let starting = select::<SessionSlice, bool, _>(cx, |s| s.status == Session::Starting);
             // Enter on the startup draft confirmed it: it goes when the session is ready
-            let startup_waiting = ui.draft.is_confirmed() && starting;
+            let startup_waiting = ui.composer.draft.is_confirmed() && starting;
             let hint_override = (overlay == Overlay::Presets).then(Vec::new).or_else(|| {
                 startup_waiting.then(|| {
                     vec![
@@ -449,207 +534,29 @@ fn footer(
             let slot = FooterSlot::new(ui.clone())
                 .shortcuts(overlay == Overlay::Shortcuts)
                 .hint_override(hint_override);
-            match changed {
-                Some(changed) => slot.search_hooks(ui.composer_node.clone(), changed),
-                None => slot,
+            // Ctrl+R's search and Vim's `/` query take the row while they are typed
+            ComposerFooter {
+                history: ui.composer.history.clone(),
+                vim: ui.composer.vim.clone(),
+                draft: ui.composer.draft.clone(),
+                global: Some(GlobalKeys {
+                    c: ui.composer.clone(),
+                    thread: Some(thread.id().clone()),
+                    field: ui.composer.text.clone(),
+                    tell: Rc::new(|_| {}),
+                    child: SizedBox::shrink().into(),
+                }),
+                slot: slot.into(),
             }
             .into()
         }
     }
 }
 
-// ------------------------------------------------------------- read-only notice --
-
-/// The external writer's notice in the composer's place, or its footer: it takes its keys itself.
-#[derive(Clone)]
-pub(super) struct ReadOnlyNotice {
-    pub ui: Rc<ThreadUi>,
-    pub footer: bool,
-}
-
-impl PartialEq for ReadOnlyNotice {
-    fn eq(&self, other: &ReadOnlyNotice) -> bool {
-        Rc::ptr_eq(&self.ui, &other.ui) && self.footer == other.footer
-    }
-}
-
-pub(super) struct ReadOnlyNoticeState;
-
-impl StatefulWidget for ReadOnlyNotice {
-    type State = ReadOnlyNoticeState;
-    fn create_state(&self) -> ReadOnlyNoticeState {
-        ReadOnlyNoticeState
-    }
-}
-
-impl_widget!(stateful eq ReadOnlyNotice);
-
-impl State for ReadOnlyNoticeState {
-    type Widget = ReadOnlyNotice;
-    type Msg = ();
-
-    fn update(&mut self, (): (), _: &ReadOnlyNotice, _: &mut Cx<'_, Self>) -> Rebuild {
-        Rebuild::No
-    }
-
-    fn build(&self, w: &ReadOnlyNotice, cx: &mut Cx<'_, Self>) -> AnyWidget {
-        let (strings, tokens) = (chat_strings::of(cx), Tokens::of(cx));
-        if w.footer {
-            return external_writer::footer(cx, strings, &tokens);
-        }
-        let key = |cx: &Cx<'_, Self>, key: ReadOnlyKey| {
-            let ui = w.ui.clone();
-            cx.callback_with(move |_, (): (), cx| {
-                let hs = read::<Hs, _>(cx);
-                send::read_only(key, &ui, cx, &hs);
-                Rebuild::No
-            })
-        };
-        let ui = w.ui.clone();
-        let retry = cx.callback_with(move |_, _: PointerEvent, cx| {
-            let hs = read::<Hs, _>(cx);
-            send::read_only(ReadOnlyKey::Retry, &ui, cx, &hs);
-            Rebuild::No
-        });
-        let notice = external_writer::notice(cx, strings, &tokens, retry);
-        let keymap = crate::keymap::keymap(cx);
-        let mut focus = Focus::new(notice).can_request_focus(true).autofocus();
-        for (id, which) in [
-            (fixed::RETRY_WRITER, ReadOnlyKey::Retry),
-            (fixed::FORK_WRITER, ReadOnlyKey::Fork),
-            (fixed::QUIT_READ_ONLY, ReadOnlyKey::Quit),
-            (fixed::ESCAPE, ReadOnlyKey::Center),
-        ] {
-            for press in crate::keymap::presses(&keymap, id) {
-                focus = focus.bind(press, key(cx, which));
-            }
-        }
-        focus.into()
-    }
-}
-
-// ------------------------------------------------------------------ provider lock --
-
-/// The provider's lock of the thread in the composer's place (`footer` false) or as its footer.
-fn lock_notice(cx: &mut Cx<'_>, ui: &Rc<ThreadUi>, footer: bool) -> AnyWidget {
-    let thread = read::<ThreadModel, _>(cx);
-    let Some(lock) = lock_of(&thread) else {
-        return SizedBox::shrink().into();
-    };
-    let id = thread.id().clone();
-    let (owner, names, address) = select::<
-        ScreenStates,
-        (BackendId, Vec<ModelProviderName>, Option<String>),
-        _,
-    >(cx, move |states| {
-        let remote = states
-            .status
-            .remote
-            .as_ref()
-            .filter(|remote| !remote.local_daemon)
-            .map(|remote| remote.address.clone());
-        (
-            states.agents.owner_of(id.as_str()),
-            states.chat.status.provider_names.clone(),
-            remote,
-        )
-    });
-    ProviderLock {
-        ui: ui.clone(),
-        lock,
-        can_continue: thread.screen_slots().chat.path.is_some(),
-        location: address.filter(|_| owner == BackendId::default()),
-        names,
-        footer,
-    }
-    .into()
-}
-
-/// The provider's lock in the composer's place (or its footer): `c` continues in a new chat, `n`
-/// starts one, Esc and the rest open the resume picker.
-#[derive(Clone)]
-pub(super) struct ProviderLock {
-    pub ui: Rc<ThreadUi>,
-    pub lock: Lock,
-    pub can_continue: bool,
-    pub location: Option<String>,
-    pub names: Vec<ModelProviderName>,
-    pub footer: bool,
-}
-
-impl PartialEq for ProviderLock {
-    fn eq(&self, other: &ProviderLock) -> bool {
-        Rc::ptr_eq(&self.ui, &other.ui)
-            && self.lock == other.lock
-            && self.can_continue == other.can_continue
-            && self.location == other.location
-            && self.names == other.names
-            && self.footer == other.footer
-    }
-}
-
-pub(super) struct ProviderLockState;
-
-impl StatefulWidget for ProviderLock {
-    type State = ProviderLockState;
-    fn create_state(&self) -> ProviderLockState {
-        ProviderLockState
-    }
-}
-
-impl_widget!(stateful eq ProviderLock);
-
-impl State for ProviderLockState {
-    type Widget = ProviderLock;
-    type Msg = ();
-
-    fn update(&mut self, (): (), _: &ProviderLock, _: &mut Cx<'_, Self>) -> Rebuild {
-        Rebuild::No
-    }
-
-    fn build(&self, w: &ProviderLock, cx: &mut Cx<'_, Self>) -> AnyWidget {
-        let (strings, tokens) = (chat_strings::of(cx), Tokens::of(cx));
-        let ui = w.ui.clone();
-        let sends = move |cx: &Cx<'_, Self>, key: LockKey| {
-            let ui = ui.clone();
-            cx.callback_with(move |_, (): (), cx| {
-                let hs = read::<Hs, _>(cx);
-                send::lock(key, &ui, cx, &hs);
-                Rebuild::No
-            })
-        };
-        if w.footer {
-            return provider_error::footer(strings, &tokens, w.can_continue, |key| {
-                let tap = sends(cx, key);
-                cx.callback_with(move |_, _: PointerEvent, cx| {
-                    cx.emit(&tap, ());
-                    Rebuild::No
-                })
-            });
-        }
-        let notice = provider_error::notice(
-            cx,
-            strings,
-            &tokens,
-            &w.lock,
-            w.can_continue,
-            w.location.as_deref(),
-            &w.names,
-        );
-        let keymap = crate::keymap::keymap(cx);
-        let mut focus = Focus::new(notice).can_request_focus(true).autofocus();
-        for (press, key) in provider_error::keys(&keymap, w.can_continue) {
-            focus = focus.bind(press, sends(cx, key));
-        }
-        for press in crate::keymap::presses(&keymap, fixed::ESCAPE) {
-            focus = focus.bind(press, sends(cx, LockKey::Others));
-        }
-        focus.into()
-    }
-}
-
+mod notices;
 mod questions;
 pub(super) mod send;
 
+use notices::{ReadOnlyNotice, lock_notice};
 pub(super) use questions::{edit_queued, turn_ended};
 use questions::{question_outcome, questions_editor};

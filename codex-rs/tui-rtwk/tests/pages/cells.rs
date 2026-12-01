@@ -3079,6 +3079,8 @@ mod message_cells_at_tiny_widths {
                     cells: &CELLS,
                     markdown: &theme,
                     highlighted: false,
+                    block: None,
+                    filled: false,
                 },
                 false,
             ));
@@ -3143,6 +3145,8 @@ mod text_contract {
                     cells: &CELLS,
                     markdown: &theme,
                     highlighted: false,
+                    block: None,
+                    filled: false,
                 },
                 false,
             )
@@ -3394,15 +3398,23 @@ mod text_contract {
     }
 
     fn model_nodes(item: &Item, width: u16, detailed: bool, expanded: bool) -> Vec<String> {
-        use codex_tui_rtwk::pages::session::transcript::item_text::{Reading, mounted_parts};
-        let env = env(detailed, expanded);
-        let mut reading = Reading::new(&env, "• ");
-        reading.room.width = i32::from(width);
-        mounted_parts(item, &reading)
+        parts_of(&[item], width, detailed, expanded)
             .unwrap_or_else(|| panic!("no model nodes for {item:?}"))
-            .into_iter()
-            .map(|part| part.text)
-            .collect()
+    }
+
+    /// The texts of the cell the run `items` makes, in `width` columns (`cells::text::run_texts`,
+    /// what the transcript's `text_of` reads), gutters included.
+    fn parts_of(
+        items: &[&Item],
+        width: u16,
+        detailed: bool,
+        expanded: bool,
+    ) -> Option<Vec<String>> {
+        use codex_tui_rtwk::pages::session::cells::text::run_texts;
+        match run_texts(items, &env(detailed, expanded), None, i32::from(width)) {
+            Texts::Exact(parts) => Some(parts.into_iter().map(|part| part.text).collect()),
+            Texts::Gap(_) => None,
+        }
     }
 
     #[test]
@@ -3448,10 +3460,7 @@ mod text_contract {
 
     #[test]
     fn a_computer_group_reads_every_expanded_call_and_exact_compact_nodes() {
-        use codex_tui_core::ids::{ItemId, TurnId};
-        use codex_tui_core::threads::{ItemKey, McpCall, Transcript};
-        use codex_tui_rtwk::pages::session::transcript::item_text::{Reading, row_parts};
-        use codex_tui_rtwk::pages::session::transcript::turn_details::{Kind, Row};
+        use codex_tui_core::threads::McpCall;
 
         let items = ["first long error output", "last long error output"].map(|message| {
             Item::Tool(Arc::new(ToolActivity::new(
@@ -3465,32 +3474,11 @@ mod text_contract {
                 None,
             )))
         });
-        let mut transcript = Transcript::default();
-        for (n, item) in items.iter().enumerate() {
-            transcript.upsert(
-                ItemKey {
-                    turn: TurnId::new("t"),
-                    item: ItemId::new(n.to_string()),
-                },
-                item.clone(),
-            );
-        }
+        let run: Vec<&Item> = items.iter().collect();
         for width in [20, 80] {
             for expanded in [false, true] {
-                let env = env(false, expanded);
-                let mut reading = Reading::new(&env, "• ");
-                reading.room.width = i32::from(width);
-                let row = Row {
-                    range: 0..2,
-                    kind: Kind::Cell,
-                };
-                let modeled: Vec<_> = row_parts(&transcript, &row, &reading)
-                    .expect("computer group")
-                    .into_iter()
-                    .map(|part| part.text)
-                    .collect();
                 assert_eq!(
-                    modeled,
+                    parts_of(&run, width, false, expanded).expect("computer group"),
                     logical_nodes(&items, width, false, expanded),
                     "width={width}, expanded={expanded}"
                 );

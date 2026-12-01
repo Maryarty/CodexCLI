@@ -21,7 +21,7 @@ use rtwk_core::input::InputEvent;
 use rtwk_rich::image::{Image, ImageFit};
 
 use crate::features::{PetIntent, verb};
-use crate::widgets::thread_ui::ThreadUi;
+use crate::pages::session::thread_ui::ThreadUi;
 
 const ROWS: i32 = 5;
 const BOTTOM_GAP: i32 = 1;
@@ -101,7 +101,7 @@ impl State for CoverState {
             AppBinding::maybe_of(cx).is_some_and(|binding| binding.mode() == ScreenMode::Inline);
         let visible = self.focused && Route::is_current_of(cx) && TickerMode::of(cx);
         let Cover { pet, child } = widget.clone();
-        let mentions = pet.ui.draft.mentions();
+        let mentions = pet.ui.composer.mentions.clone();
         let layout = LayoutBuilder::new(move |_, room| {
             let cols = ambient.as_deref().map_or(0, columns);
             let reserve = if cols == 0 {
@@ -120,7 +120,7 @@ impl State for CoverState {
                 let anchor = ambient.anchor;
                 let ambient = ambient.clone();
                 let mentions = mentions.clone();
-                let player = ListenableBuilder::new(mentions.listenable(), move |_, _| {
+                let player = ListenableBuilder::new(mentions.session().clone(), move |_, _| {
                     AnyWidget::from(Player {
                         ambient: ambient.clone(),
                         motion: pet.motion,

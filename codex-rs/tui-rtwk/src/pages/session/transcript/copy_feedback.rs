@@ -13,8 +13,8 @@ use rtwk::layout::{Align, Alignment, Column, EdgeInsets, MainAxisSize, Padding, 
 use rtwk::text::{Text, segmenter_of};
 use rtwk::{AnyWidget, Cx, LayoutBuilder, Rebuild, State, StatefulWidget, impl_widget};
 
-use super::copy::Feedback;
 use super::strings;
+use crate::app::copy::Feedback;
 use crate::app::theme;
 use codex_tui_core::app::effects::CopyStatus;
 

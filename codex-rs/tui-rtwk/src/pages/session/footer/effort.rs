@@ -37,7 +37,7 @@ use crate::app::theme::effort::{
     spark_style,
 };
 use crate::app::theme::{Rgb, Tokens};
-use crate::pages::session::actions::prompt;
+use crate::pages::session::composer::variants::prompt;
 
 use super::effort_frames::{Ink, TRANSITION, transition_spans};
 use super::strings::{self, sample};

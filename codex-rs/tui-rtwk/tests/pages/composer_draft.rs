@@ -70,6 +70,7 @@ fn a_shell_draft_the_thread_took_clears_and_leaves_shell_mode() {
         (request["method"] == "thread/shellCommand").then(|| Ok(serde_json::json!({})))
     });
     h.t.type_text("!ls");
+    h.advance(100);
     h.press("enter");
     sent(&mut h);
     // the line went out as a user shell command, not as a turn
@@ -94,6 +95,7 @@ fn a_bang_slash_line_is_a_shell_command_not_the_slash_command() {
         (request["method"] == "thread/shellCommand").then(|| Ok(serde_json::json!({})))
     });
     h.t.type_text("!/diff");
+    h.advance(100);
     h.press("enter");
     sent(&mut h);
     assert_eq!(shell_commands(&h), vec!["/diff".to_string()]);
@@ -126,6 +128,7 @@ fn ask(h: &mut Harness, text: &str, turn: &str) {
         turn_completed(FAKE_THREAD, turn),
     ]);
     h.t.type_text(text);
+    h.advance(100);
     h.press("enter");
     h.wait_for("the answer", |s| s.contains(&format!("• {answer}")));
     h.wait_idle();
@@ -209,6 +212,7 @@ mod offline {
     fn enter_and_tab_edit_nothing_and_a_prompt_stays_in_the_draft() {
         let mut h = offline();
         h.t.type_text("hello");
+        h.advance(100);
         h.press("enter");
         h.press("tab");
         h.advance(100);
@@ -234,8 +238,8 @@ mod offline {
             h.t.read_app(|app: &UiApp| {
                 let editor = app.ui.thread_ui.get(app.core.session().active.as_ref());
                 (
-                    editor.composer.text(),
-                    editor.composer.selection().extent_offset,
+                    editor.composer.text.text(),
+                    editor.composer.text.selection().extent_offset,
                 )
             })
         };

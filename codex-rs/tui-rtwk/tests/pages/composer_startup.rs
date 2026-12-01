@@ -132,6 +132,7 @@ const WAITING: &str = "Waiting for startup";
 fn enter_confirms_the_startup_draft_and_it_goes_out_once_when_the_thread_starts() {
     let mut h = starting();
     h.t.type_text("early words");
+    h.advance(100);
     h.press("enter");
     // confirmed, not queued: the text stays and the footer says what it waits for
     let screen = h.t.screen();
@@ -155,6 +156,7 @@ fn enter_confirms_the_startup_draft_and_it_goes_out_once_when_the_thread_starts(
 fn escape_cancels_the_confirmation_and_keeps_the_draft() {
     let mut h = starting();
     h.t.type_text("early words");
+    h.advance(100);
     h.press("enter");
     h.press("esc");
     let screen = h.t.screen();
@@ -174,6 +176,7 @@ fn escape_cancels_the_confirmation_and_keeps_the_draft() {
 fn an_edit_cancels_the_confirmation() {
     let mut h = starting();
     h.t.type_text("early words");
+    h.advance(100);
     h.press("enter");
     h.t.type_text("!");
     h.advance(100);
@@ -190,6 +193,7 @@ fn an_edit_cancels_the_confirmation() {
 fn a_shell_draft_is_confirmed_but_not_run_by_the_start() {
     let mut h = starting();
     h.t.type_text("!ls -la");
+    h.advance(100);
     h.press("enter");
     let screen = h.t.screen();
     assert!(screen.contains("ls -la"), "{screen}");
@@ -208,6 +212,7 @@ fn a_shell_draft_is_confirmed_but_not_run_by_the_start() {
 fn a_slash_command_is_not_held_for_the_start() {
     let mut h = starting();
     h.t.type_text("/status");
+    h.advance(100);
     h.press("enter");
     assert!(!h.t.screen().contains(WAITING), "{}", h.t.screen());
 }
@@ -216,6 +221,7 @@ fn a_slash_command_is_not_held_for_the_start() {
 fn a_failed_start_drops_the_confirmation_and_keeps_the_draft() {
     let mut h = starting();
     h.t.type_text("early words");
+    h.advance(100);
     h.press("enter");
     assert!(h.t.screen().contains(WAITING), "{}", h.t.screen());
     fail_start(&mut h);
@@ -230,6 +236,7 @@ fn a_failed_start_drops_the_confirmation_and_keeps_the_draft() {
 fn a_view_over_the_chat_holds_the_confirmed_draft_until_it_closes() {
     let mut h = starting();
     h.t.type_text("early words");
+    h.advance(100);
     h.press("enter");
     // the debug menu (F12) is a route over the chat: the start happens behind it
     h.press("f12");
@@ -246,10 +253,12 @@ fn only_the_last_confirmed_draft_goes_out_after_the_start() {
     // a cancelled confirmation leaves nothing behind: only the draft confirmed last goes out
     let mut h = starting();
     h.t.type_text("first");
+    h.advance(100);
     h.press("enter");
     h.press("esc");
     h.press("ctrl+u");
     h.t.type_text("second");
+    h.advance(100);
     h.press("enter");
     start_thread(&mut h);
     common::wait::wait_until(&mut h, "the turn", |h| !sent(h).is_empty());

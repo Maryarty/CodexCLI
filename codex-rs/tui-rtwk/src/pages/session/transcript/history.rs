@@ -14,7 +14,7 @@ use rtwk::style::{Attrs, Span, Style};
 use codex_tui_core::threads::{HistoryState, ThreadModel};
 
 use crate::app::view::Hs;
-use crate::widgets::thread_ui::Follow;
+use crate::pages::session::thread_ui::Follow;
 
 use super::strings::Strings;
 

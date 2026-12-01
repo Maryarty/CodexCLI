@@ -27,12 +27,12 @@ use codex_tui_core::threads::ThreadModel;
 
 use crate::app::theme::Tokens;
 use crate::l10n::strings as l10n;
+use crate::pages::session::composer::edit_keys::agents_key_available;
 use crate::pages::session::composer::strings as composer_strings;
-use crate::pages::session::composer::vim as composer_vim;
+use crate::pages::session::thread_ui::ThreadUi;
 use crate::widgets::adaptive_row::{Adaptive, Give};
 use crate::widgets::page_keys;
 use crate::widgets::status_line::SEPARATOR;
-use crate::widgets::thread_ui::ThreadUi;
 
 use super::strings;
 
@@ -50,10 +50,13 @@ fn key_hint(hint: (&'static str, &'static str), tokens: &Tokens) -> AnyWidget {
         .into()
 }
 
+/// What the shortcut of an empty draft follows: the text, the shell mode and Vim's mode.
 fn draft_and_text(ui: &ThreadUi) -> Rc<impl Listenable + 'static> {
+    let c = &ui.composer;
     Rc::new(<dyn Listenable>::merge([
-        Some(ui.draft.listenable() as Rc<dyn Listenable>),
-        Some(ui.composer.listenable() as Rc<dyn Listenable>),
+        Some(Rc::new(c.draft.clone()) as Rc<dyn Listenable>),
+        Some(c.text.listenable() as Rc<dyn Listenable>),
+        Some(c.vim.listenable() as Rc<dyn Listenable>),
     ]))
 }
 
@@ -99,12 +102,11 @@ impl StatelessWidget for Agents {
         let ui = self.0.clone();
         let listenable = draft_and_text(&ui);
         ListenableBuilder::new(listenable, move |cx, _| {
-            let empty = !ui.draft.shell() && ui.composer.text().is_empty();
+            let empty = !ui.composer.draft.shell() && ui.composer.text.text().is_empty();
             let startup = Provider::<SessionSlice>::maybe_of(cx, false).is_some()
                 && select::<SessionSlice, bool, _>(cx, |s| s.status == Session::Starting);
-            let allowed = empty
-                && !startup
-                && composer_vim::agents_key_available(&ui.draft, &crate::keymap::keymap(cx));
+            let allowed =
+                empty && !startup && agents_key_available(&ui.composer, &crate::keymap::keymap(cx));
             if !allowed || !select::<ScreenStates, bool, _>(cx, |s| s.chat.facts.agents_navigation)
             {
                 return none();
@@ -133,7 +135,7 @@ impl StatelessWidget for Shortcuts {
         let ui = self.0.clone();
         let listenable = draft_and_text(&ui);
         ListenableBuilder::new(listenable, move |cx, _| {
-            if ui.draft.shell() || !ui.composer.text().is_empty() {
+            if ui.composer.draft.shell() || !ui.composer.text.text().is_empty() {
                 return none();
             }
             let pages = l10n::of(cx).pages;
@@ -160,7 +162,7 @@ impl StatelessWidget for Queue {
         let ui = self.0.clone();
         let listenable = draft_and_text(&ui);
         ListenableBuilder::new(listenable, move |cx, _| {
-            if ui.draft.shell() || ui.composer.text().is_empty() || !is_running(cx) {
+            if ui.composer.draft.shell() || ui.composer.text.text().is_empty() || !is_running(cx) {
                 return none();
             }
             let (tokens, own) = (Tokens::of(cx), strings::of(cx));
@@ -187,9 +189,9 @@ ui_leaf!(Shell);
 impl StatelessWidget for Shell {
     fn build(&self, _: &mut Cx<'_>) -> AnyWidget {
         let ui = self.0.clone();
-        let listenable = ui.draft.listenable();
+        let listenable = Rc::new(ui.composer.draft.clone());
         ListenableBuilder::new(listenable, move |cx, _| {
-            if !ui.draft.shell() {
+            if !ui.composer.draft.shell() {
                 return none();
             }
             Adaptive::new(
@@ -214,12 +216,10 @@ ui_leaf!(Vim);
 impl StatelessWidget for Vim {
     fn build(&self, _: &mut Cx<'_>) -> AnyWidget {
         let ui = self.0.clone();
-        let listenable = ui.draft.listenable();
+        let listenable = ui.composer.vim.listenable();
         ListenableBuilder::new(listenable, move |cx, _| {
-            let Some(mode) = ui
-                .draft
-                .with_vim(|vim| vim.is_enabled().then(|| vim.mode()))
-            else {
+            let vim = &ui.composer.vim;
+            let Some(mode) = vim.enabled().then(|| vim.mode()) else {
                 return none();
             };
             let (own, tokens) = (strings::of(cx), Tokens::of(cx));
@@ -254,9 +254,9 @@ ui_leaf!(Context);
 impl StatelessWidget for Context {
     fn build(&self, _: &mut Cx<'_>) -> AnyWidget {
         let ui = self.0.clone();
-        let listenable = ui.draft.listenable();
+        let listenable = Rc::new(ui.composer.draft.clone());
         ListenableBuilder::new(listenable, move |cx, _| {
-            let free = !ui.draft.shell()
+            let free = !ui.composer.draft.shell()
                 && select::<ScreenStates, bool, _>(cx, |s| {
                     status_line_off(s) && side_label(s).is_none()
                 });
@@ -304,7 +304,7 @@ impl StatelessWidget for Warnings {
         ListenableBuilder::new(listenable, move |cx, _| {
             let count =
                 select::<ScreenStates, usize, _>(cx, |states| states.dialogs.retained.len());
-            let draft_empty = !ui.draft.shell() && ui.composer.text().is_empty();
+            let draft_empty = !ui.composer.draft.shell() && ui.composer.text.text().is_empty();
             if count == 0 || !(draft_empty || !is_running(cx)) {
                 return none();
             }

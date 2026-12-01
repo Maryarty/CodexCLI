@@ -18,8 +18,8 @@ use crate::widgets::picker::list::{Columns, Item, List};
 use codex_tui_core::screens::chat::plan_mode::{Answer, Used};
 use codex_tui_core::threads::ThreadModel;
 
+use crate::keymap::{COPY_KEYS, meaning};
 use crate::pages::session::strings::{self, Strings};
-use crate::pages::session::transcript::selection;
 
 /// The list of the prompt (`plan_implementation::selection_view_params`): three numbered rows,
 /// the context's usage in the second row's note.
@@ -66,7 +66,7 @@ pub fn ask<S>(cx: &mut Cx<'_, S>, copy_selection: impl Fn() -> bool + 'static) {
         thread.id().clone(),
         list,
         Rc::new(move |_, key| {
-            if selection::key(&key) == Some(selection::Key::Copy) && copy_selection() {
+            if meaning(&[(COPY_KEYS, ())], &key).is_some() && copy_selection() {
                 KeyEventResult::Handled
             } else {
                 KeyEventResult::Ignored

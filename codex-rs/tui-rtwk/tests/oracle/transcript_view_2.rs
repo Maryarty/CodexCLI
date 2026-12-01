@@ -848,7 +848,7 @@ fn reading_a_find_result_shows_history_loading_and_failure() {
     let mut s = Screen::build(Owner::ChatLive)
         .size(80, 5)
         .replay(Vec::new())
-        .view_overlay()
+        .view_only()
         .open();
     s.partial_history_of(&["visible needle"]);
     s.keys("/");
@@ -1113,9 +1113,9 @@ fn transcript_footer_keys_remain_distinct_from_prose_and_query_text() {
 }
 
 // ---- oracle: transcript_view/input_tests.rs (8 screen-level tests here; 5 state tests left to chat-live)
-fn wheel_reader(overlay: bool, speed: Option<f64>) -> Screen {
+fn wheel_reader(speed: Option<f64>) -> Screen {
     let open = Screen::build(Owner::ChatLive).size(60, 16).live();
-    let mut s = if overlay { open.view_overlay() } else { open }.open();
+    let mut s = open.open();
     if speed.is_some() {
         s.mouse_scroll_speed(speed);
     }
@@ -1145,28 +1145,26 @@ fn first_wheel_row(s: &Screen) -> i32 {
 // ORACLE transcript_view/input_tests.rs:8 mouse_scroll_speed_scales_rows_and_accumulates_fractional_movement kind=snap owner=chat-live snap=mouse_scroll_speed_scales_rows_and_accumulates_fractional_movement
 #[test]
 fn mouse_scroll_speed_scales_rows_and_accumulates_fractional_movement() {
-    for overlay in [false, true] {
-        for (speed, deltas) in [
-            (None, &[-3, 3][..]),
-            (Some(0.5), &[0, -1, 0, 0, 1]),
-            (Some(1.5), &[-1, -2, 1, 2]),
-            (Some(3.0), &[-3, 3]),
-        ] {
-            let mut s = wheel_reader(overlay, speed);
-            let mut expected = first_wheel_row(&s);
-            for (i, &delta) in deltas.iter().enumerate() {
-                if i < deltas.len().div_ceil(2) {
-                    s.wheel_up(5, 5, 1);
-                } else {
-                    s.wheel_down(5, 5, 1);
-                }
-                expected += delta;
-                kit::assert_same(
-                    first_wheel_row(&s),
-                    expected,
-                    &format!("overlay {overlay}, speed {speed:?}, event {i}"),
-                );
+    for (speed, deltas) in [
+        (None, &[-3, 3][..]),
+        (Some(0.5), &[0, -1, 0, 0, 1]),
+        (Some(1.5), &[-1, -2, 1, 2]),
+        (Some(3.0), &[-3, 3]),
+    ] {
+        let mut s = wheel_reader(speed);
+        let mut expected = first_wheel_row(&s);
+        for (i, &delta) in deltas.iter().enumerate() {
+            if i < deltas.len().div_ceil(2) {
+                s.wheel_up(5, 5, 1);
+            } else {
+                s.wheel_down(5, 5, 1);
             }
+            expected += delta;
+            kit::assert_same(
+                first_wheel_row(&s),
+                expected,
+                &format!("speed {speed:?}, event {i}"),
+            );
         }
     }
 }
@@ -1175,7 +1173,7 @@ fn mouse_scroll_speed_scales_rows_and_accumulates_fractional_movement() {
 #[test]
 fn decimal_mouse_scroll_speeds_preserve_whole_rows() {
     for (speed, tenths) in [(0.1, 1), (0.3, 3)] {
-        let mut s = wheel_reader(true, Some(speed));
+        let mut s = wheel_reader(Some(speed));
         let start = first_wheel_row(&s);
         for (up, direction) in [(true, -1), (false, 1)] {
             let origin = first_wheel_row(&s);

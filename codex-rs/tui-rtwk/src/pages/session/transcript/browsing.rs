@@ -24,7 +24,7 @@ use codex_tui_core::threads::{HistoryState, ThreadModel};
 
 use super::strings::{self, Strings};
 use crate::app::theme::Tokens;
-use crate::widgets::thread_ui::Modes;
+use crate::pages::session::thread_ui::Modes;
 
 /// The label of the key that shows the details: the first binding the user wrote for
 /// `open_transcript`, a chord or not.

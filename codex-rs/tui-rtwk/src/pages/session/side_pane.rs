@@ -40,8 +40,8 @@ use crate::features;
 use crate::keymap::press::{
     PaneActivationGuard, PaneActivationKey, ResizeKey, horizontal_focus, resize_key,
 };
+use crate::pages::session::thread_ui::ThreadUi;
 use crate::widgets::thread_scope::thread_scope;
-use crate::widgets::thread_ui::ThreadUi;
 
 use super::side_tabs::{self, tab_name};
 
@@ -69,7 +69,7 @@ impl PartialEq for Pane {
 }
 
 pub(super) fn composer_node(ui: &ThreadUi) -> FocusNode {
-    ui.composer_node.clone()
+    ui.composer.node.clone()
 }
 
 #[derive(Clone, PartialEq)]
@@ -247,25 +247,16 @@ pub struct CloseProof {
 }
 
 impl CloseProof {
-    fn capture(
-        w: &Dock,
-        thread: ThreadId,
-        archive: bool,
-        cx: &mut Cx<'_, DockState>,
-    ) -> Option<Self> {
+    fn capture(w: &Dock, thread: ThreadId, archive: bool) -> Option<Self> {
         let pane = w.open_child(&thread)?;
-        if pane.ui.draft.in_burst() || (archive && pane.temporary) {
+        if pane.ui.composer.burst.in_burst() || (archive && pane.temporary) {
             return None;
         }
-        let words = super::composer::strings::of(cx);
         Some(Self {
             thread,
             archive,
-            draft: pane
-                .ui
-                .draft
-                .submission(&pane.ui.composer, |n| words.image(n)),
-            shell: pane.ui.draft.shell(),
+            draft: pane.ui.composer.draft.message(&[]),
+            shell: pane.ui.composer.draft.shell(),
             running: pane.model.task_running(),
         })
     }
@@ -294,8 +285,8 @@ impl CloseProof {
         losses
     }
 
-    fn is_current(&self, w: &Dock, cx: &mut Cx<'_, DockState>) -> bool {
-        Self::capture(w, self.thread.clone(), self.archive, cx).is_some_and(|current| {
+    fn is_current(&self, w: &Dock) -> bool {
+        Self::capture(w, self.thread.clone(), self.archive).is_some_and(|current| {
             self.draft == current.draft
                 && self.shell == current.shell
                 && (self.running || !current.running)
@@ -813,7 +804,7 @@ impl State for DockState {
                     Msg::Archive(target) => (target, true),
                     _ => unreachable!(),
                 };
-                let Some(proof) = CloseProof::capture(w, target, archive, cx) else {
+                let Some(proof) = CloseProof::capture(w, target, archive) else {
                     return Rebuild::No;
                 };
                 let losses = proof.losses(w, cx);
@@ -846,7 +837,7 @@ impl State for DockState {
             {
                 self.close_pending = None;
                 // A rejected send can bring input back while the dialog owns the keys.
-                if accepted && proof.is_current(w, cx) {
+                if accepted && proof.is_current(w) {
                     proof.commit(w, cx);
                 }
             }

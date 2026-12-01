@@ -20,6 +20,7 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
 mod consent;
+pub mod copy;
 pub mod debug;
 mod export_text;
 pub mod presenters;
@@ -29,13 +30,13 @@ mod terminal_effects;
 pub mod theme;
 pub mod view;
 
+use crate::app::copy::CopyLog;
 use crate::l10n::Lang;
-use crate::pages::session::transcript::copy::CopyLog;
+use crate::pages::session::thread_ui::ThreadUiMap;
 use crate::services::shell;
 pub(crate) use crate::services::shell::finish_route as finish_request_route;
 use crate::sheets::presenter;
 use crate::sheets::presenter::Presenter;
-use crate::widgets::thread_ui::ThreadUiMap;
 
 /// The text of a launch that failed, for the host to print once the terminal is restored
 /// (the oracle's "Unsent draft"): written before the app ends, as the host's other slots.
@@ -289,7 +290,7 @@ impl UiApp {
         let blank = self.ui.thread_ui.get(None);
         let text = self
             .core
-            .unsent_startup_text(&crate::pages::session::composer::burst::unsent(&blank));
+            .unsent_startup_text(&crate::pages::session::composer::edges::unsent(&blank));
         if let Ok(mut held) = slot.lock() {
             *held = text;
         }
@@ -305,16 +306,23 @@ impl UiApp {
                 &self.ui.thread_ui.get(Some(&active)),
                 &self.ui.thread_ui.get(None),
             );
-            self.ui.thread_ui.ensure(&active, vim_default);
+            self.ui.thread_ui.ensure(&active, vim_default, self.ui.lang);
             // a new chat widget takes the kill ring and the register of the one before it
             let from = self.ui.followed.replace(active.clone());
             if !known && let Some(from) = from.filter(|from| *from != active) {
-                let held = self.ui.thread_ui.get(Some(&from)).draft.take_register();
+                let held = self
+                    .ui
+                    .thread_ui
+                    .get(Some(&from))
+                    .composer
+                    .draft
+                    .take_kill();
                 self.ui
                     .thread_ui
                     .get(Some(&active))
+                    .composer
                     .draft
-                    .restore_register(held);
+                    .restore_kill(held);
             }
             // An empty conversation moved to another backend: its draft goes
             // with it (oracle: `NewBackendSession::CarryDraft`).
@@ -326,23 +334,23 @@ impl UiApp {
                         self.ui.thread_ui.get(Some(&from)),
                         self.ui.thread_ui.get(Some(&active)),
                     );
-                    let text = from.composer.text().to_string();
+                    let text = from.composer.text.text().to_string();
                     if !text.is_empty() {
-                        let caret = from.composer.selection().extent_offset;
-                        to.composer.reset(&text);
+                        let caret = from.composer.text.selection().extent_offset;
+                        to.composer.text.reset(&text);
                         to.composer
+                            .text
                             .set_selection(TextSelection::collapsed(caret.min(text.len())));
-                        from.composer.clear();
+                        from.composer.text.clear();
                     }
                     // A Cloud destination continues the draft's Normal mode
                     // (`restore_cloud_switch_draft`): a Vim Escape the user made while Cloud
                     // connected is not undone by the new draft's start in Insert.
                     let agents = &self.core.screens().agents;
-                    let normal = from
-                        .draft
-                        .with_vim(|vim| vim.is_enabled() && vim.mode() == VimMode::Normal);
+                    let normal =
+                        from.composer.vim.enabled() && from.composer.vim.mode() == VimMode::Normal;
                     if normal && agents.is_cloud(agents.displayed) {
-                        to.draft.set_vim_enabled(true);
+                        to.composer.vim.set_enabled(true);
                     }
                 }
             }

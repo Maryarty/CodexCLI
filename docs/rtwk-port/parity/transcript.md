@@ -1,5 +1,14 @@
 # transcript — parity
 
+> **After the switch (sp-page).** The transcript is `src/pages/session/transcript/` (the former
+> `transcript_v2`: a lazy-window list of `RowView`s over a `Plan`, in rtwk's `SelectionArea`); the
+> modules this file names below are gone. Where they went: `SelectionHost` -> `selection.rs`
+> (`Selectable`); `turn_details.rs` -> `plan.rs`; `row_text.rs`, `item_text.rs` -> `rows.rs` and
+> `markdown_text.rs`; `inline_history.rs` -> `inline.rs`; the reader's keys -> `modes.rs`,
+> `select.rs`, `find.rs`, `copy.rs`, `follow.rs`. Open rtwk faults the page works around
+> (temporarily): `G-new-list-batch-follow`, `G-new-list-remount-unbind`, `G-new-list-tall-last`,
+> `G-new-press-blank`, `G-new-scroll-before-layout` in `docs/rtwk-port/rtwk-gaps.md`.
+
 Task `chat-transcript` (Owned transcript behaviour), Tier 1: the transcript's
 reader (follow), the "back to bottom" control, the row reserved above the
 composer, the page keys, Esc/Enter back to the latest, the footer hints.

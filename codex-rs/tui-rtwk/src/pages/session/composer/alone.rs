@@ -1,42 +1,48 @@
-//! The composer alone with its footer (`composer/alone`): the real composer
-//! and the real key footer at the screen's size and nothing else, as the
-//! oracle's composer harness draws them (`snapshot_composer_state_with_width`:
-//! a `ChatComposer` rendered over `footer_height + 8` rows). The page's
-//! bottom pane is the same two widgets under a transcript and a status row.
+//! The composer alone with its footer (`composer/alone`): the real composer and the real key
+//! footer at the screen's size and nothing else, as the oracle's composer harness draws them
+//! (`snapshot_composer_state_with_width`: a `ChatComposer` rendered over `footer_height + 8`
+//! rows). The page's bottom pane is the same two widgets under a transcript and a status row.
+//!
+//! What this owner keeps is the footer's mode (`FooterMode`): the keys it reads before the field
+//! (`Keys.owner`) and the draft's own notification are told to its state, which turns them into
+//! the mode the footer is in. The composer is [`StandaloneComposer`]'s, the same layers as the
+//! chat's.
 
-use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
 use rtwk::binding::{AppBinding, Timer};
-use rtwk::focus::{FocusNode, KeyEventResult};
-use rtwk::layout::{
-    BoxConstraints, BoxWidget, Column, ConstrainedBox, CrossAxisAlignment, EdgeInsets, Expanded,
-    MainAxisSize, UNBOUNDED,
-};
+use rtwk::editing::TakeKey;
+use rtwk::focus::{Actions, AnyIntent, CallbackAction, Intent, Shortcuts};
+use rtwk::foundation::Listening;
+use rtwk::layout::{Column, CrossAxisAlignment, MainAxisSize};
 use rtwk::provider::read;
 use rtwk::style::Span;
-use rtwk::{AnyWidget, Cx, LayoutBuilder, Rebuild, State, StatefulWidget, impl_widget};
+use rtwk::{AnyWidget, Cx, Rebuild, State, StatefulWidget, impl_widget};
 
-use codex_tui_core::keymap::{Keymap, fixed};
+use codex_tui_core::keymap::fixed;
 use codex_tui_core::threads::ThreadModel;
 
 use crate::app::theme;
 use crate::keymap::press::is_escape;
-use crate::keymap::{pressed_fixed, types_text};
+use crate::keymap::pressed_fixed;
 use crate::pages::session::footer::{Flash, FooterSlot, StatusRows};
-use crate::pages::session::popovers::mention;
+use crate::pages::session::intents::ShortcutsIntent;
+use crate::pages::session::thread_ui::ThreadUi;
 use crate::sheets::dialogs::{Panel, shortcut_panel_fixed};
-use crate::widgets::thread_ui::ThreadUi;
 
-use codex_tui_core::kit::vim::VimMode;
+use super::box_::{ChatComposer, Field, Keys, Layers};
+use super::clear_sent;
+use super::edit_keys::Gate;
+use super::variants::StandaloneComposer;
 
-use super::{Composer, clear_sent, vim};
+/// Esc unhandled by the composer's own layers: closes the shortcut overlay or primes the Esc hint
+/// on an empty idle draft without popping the debug menu route.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct AloneEsc;
 
-/// The footer's row (`FooterMode::Passive`), kept clear of the popup.
-const FOOTER_ROWS: i32 = 1;
-/// The rows the oracle's composer layout keeps for the draft (`Min(3)`).
-const DRAFT_ROWS: i32 = 3;
+impl Intent for AloneEsc {}
+
 /// How long the quit hint stays (`QUIT_SHORTCUT_TIMEOUT`).
 const QUIT_HINT: Duration = Duration::from_secs(1);
 
@@ -153,21 +159,20 @@ impl Alone {
 
 impl_widget!(stateful eq Alone);
 
-/// What the footer reads of the draft, kept by the state as the page keeps it.
+/// What the footer is in and what ends it.
 pub struct AloneState {
-    node: FocusNode,
-    /// The keymap the build last saw, for the key handler.
-    keymap: Rc<RefCell<Rc<Keymap>>>,
-    draft_empty: bool,
-    draft_shell: bool,
     /// What the footer is in (`FooterMode`).
     mode: Mode,
     /// `esc_backtrack_hint`: the Esc line (and the overlay's row) asks for one more press.
     esc_hint: bool,
-    /// What the key handler needs to know of the build.
-    mirror: Rc<Mirror>,
     /// The end of the quit hint.
     quit_timer: Option<Timer>,
+    /// The draft's own notification.
+    text: Option<Listening>,
+    /// Clears transient footer modes when another non-shortcut key reaches the field.
+    activity: Option<TakeKey>,
+    /// TEMPORARY (G43): relays `ShortcutsIntent` from `DraftKeys` until `KeyCx::invoke` lands.
+    tell: Option<Rc<dyn Fn(AnyIntent)>>,
 }
 
 /// The footer's mode (`FooterMode`, for the ones a key or the app sets).
@@ -183,25 +188,17 @@ enum Mode {
     Esc,
 }
 
-/// What the build last saw, for the key handler.
-struct Mirror {
-    mode: Cell<Mode>,
-    running: Cell<bool>,
-}
-
 /// What the composer's footer is told of.
 #[derive(Clone, PartialEq)]
 pub enum Msg {
-    /// The draft changed (the field's own notification).
+    /// The draft changed.
     Changed,
-    /// `?` on an empty draft.
-    Shortcuts,
     /// Enter: the oracle's harness composer clears with what it submitted.
     Submitted,
-    /// Esc on an empty draft: the footer says what a second one does.
-    Esc,
     /// Any other key: the transient lines and the overlay go (`reset_mode_after_activity`).
     Activity,
+    /// `?` on an empty composer (`ShortcutsIntent` from `DraftKeys`).
+    Shortcuts,
     /// The quit hint ran out.
     QuitExpired,
 }
@@ -211,10 +208,6 @@ impl StatefulWidget for Alone {
 
     fn create_state(&self) -> AloneState {
         AloneState {
-            node: FocusNode::new(),
-            keymap: Rc::new(RefCell::new(Rc::new(Keymap::defaults()))),
-            draft_empty: self.ui.composer.text().is_empty(),
-            draft_shell: self.ui.draft.shell(),
             mode: if self.quit_hint {
                 Mode::Quit
             } else if self.esc_hint {
@@ -223,11 +216,10 @@ impl StatefulWidget for Alone {
                 Mode::Passive
             },
             esc_hint: self.esc_hint,
-            mirror: Rc::new(Mirror {
-                mode: Cell::new(Mode::Passive),
-                running: Cell::new(false),
-            }),
             quit_timer: None,
+            text: None,
+            activity: None,
+            tell: None,
         }
     }
 }
@@ -237,51 +229,26 @@ impl State for AloneState {
     type Msg = Msg;
 
     fn init_state(&mut self, w: &Alone, cx: &mut Cx<'_, Self>) {
-        // `?` on an empty composer opens the shortcut overlay (the page's key,
-        // as in `Chat`); with text, a paste or a modifier it goes to the field.
-        // Esc on an empty draft says what a second one does, and any other key puts the
-        // transient lines away (`handle_key_event_without_popup`).
+        self.text = Some(Listening::new(
+            cx,
+            w.ui.composer.text.listenable(),
+            Msg::Changed,
+        ));
         let send = cx.local_sender();
-        let ui = w.ui.clone();
-        let keymap = self.keymap.clone();
-        let mirror = self.mirror.clone();
-        self.node.set_on_key_event(Some(Rc::new(move |_, key| {
-            let empty = ui.composer.text().is_empty() && !ui.draft.in_burst();
-            let mode = mirror.mode.get();
-            if is_escape(&key) {
-                // Esc closes the overlay first (`handle_empty_prompt_shortcut`)
-                if mode == Mode::Overlay {
+        self.activity = Some(Rc::new({
+            let send = send.clone();
+            move |_, key, _| {
+                if !is_escape(key) && !pressed_fixed(fixed::OPEN_SHORTCUTS, key) {
                     send(Msg::Activity);
-                    return KeyEventResult::Handled;
                 }
-                // Vim's Insert and Replace take their own Esc; shell mode's Esc leaves the mode
-                let vim_escape = ui
-                    .draft
-                    .with_vim(|vim| vim.is_enabled() && vim.mode() != VimMode::Normal);
-                if !empty || ui.draft.shell() || vim_escape {
-                    return KeyEventResult::Ignored;
-                }
-                // the composer takes the Esc whether or not the hint changes (`esc_hint_mode`:
-                // a running turn and the line already shown leave the footer as it is)
-                if !mirror.running.get() && mode != Mode::Esc {
-                    send(Msg::Esc);
-                }
-                return KeyEventResult::Handled;
+                false
             }
-            let opens = empty
-                && types_text(&key)
-                // Normal mode's search keys come first: `?` searches backward there
-                && !vim::wants_search_key(&ui.draft, &keymap.borrow(), &key)
-                && pressed_fixed(fixed::OPEN_SHORTCUTS, &key);
-            if opens {
+        }));
+        self.tell = Some(Rc::new(move |intent: AnyIntent| {
+            if intent.downcast_ref::<ShortcutsIntent>().is_some() {
                 send(Msg::Shortcuts);
-                return KeyEventResult::Handled;
             }
-            if mode != Mode::Passive {
-                send(Msg::Activity);
-            }
-            KeyEventResult::Ignored
-        })));
+        }));
         if w.quit_hint
             && let Some(binding) = AppBinding::maybe_of(cx)
         {
@@ -290,34 +257,40 @@ impl State for AloneState {
     }
 
     fn dispose(&mut self) {
-        self.node.set_on_key_event(None);
+        if let Some(listening) = &self.text {
+            listening.cancel();
+        }
         if let Some(timer) = self.quit_timer.take() {
             timer.cancel();
         }
     }
 
     fn update(&mut self, msg: Msg, w: &Alone, _: &mut Cx<'_, Self>) -> Rebuild {
-        self.draft_shell = w.ui.draft.shell();
-        self.draft_empty = w.ui.composer.text().is_empty() && !self.draft_shell;
+        let was = self.mode;
+        let c = &w.ui.composer;
+        let empty = c.text.text().is_empty() && !c.draft.shell();
         match msg {
-            // `toggle_shortcut_mode`: the quit reminder keeps the footer while it shows
+            // any other edit puts the overlay and the transient lines away
+            Msg::Changed => {
+                if let Some(listening) = &self.text {
+                    listening.handled();
+                }
+                if !empty {
+                    self.mode = Mode::Passive;
+                }
+            }
+            Msg::Activity => self.mode = Mode::Passive,
             Msg::Shortcuts => match self.mode {
                 Mode::Quit => {}
                 Mode::Overlay => self.mode = Mode::Passive,
                 Mode::Passive | Mode::Esc => {
                     self.mode = Mode::Overlay;
                     if w.esc_after_overlay {
-                        // `set_esc_backtrack_hint(true)`: the overlay gives way to the Esc line
                         self.esc_hint = true;
                         self.mode = Mode::Esc;
                     }
                 }
             },
-            // any other edit puts the overlay and the transient lines away
-            Msg::Changed if !self.draft_empty => self.mode = Mode::Passive,
-            Msg::Changed => {}
-            Msg::Esc => self.mode = Mode::Esc,
-            Msg::Activity => self.mode = Mode::Passive,
             Msg::QuitExpired => {
                 self.quit_timer = None;
                 if self.mode == Mode::Quit {
@@ -326,25 +299,20 @@ impl State for AloneState {
             }
             Msg::Submitted => {
                 clear_sent(&w.ui);
-                self.draft_shell = false;
-                self.draft_empty = true;
                 self.mode = Mode::Passive;
             }
         }
-        self.mirror.mode.set(self.mode);
-        Rebuild::Yes
+        if was == self.mode && !matches!(msg, Msg::Submitted) {
+            Rebuild::No
+        } else {
+            Rebuild::Yes
+        }
     }
 
     fn build(&self, w: &Alone, cx: &mut Cx<'_, Self>) -> AnyWidget {
         let tokens = theme::Tokens::of(cx);
-        *self.keymap.borrow_mut() = crate::keymap::keymap(cx);
-        let running = read::<ThreadModel, _>(cx).is_running();
-        self.mirror.mode.set(self.mode);
-        self.mirror.running.set(running);
-        let composer = Composer::new(w.ui.clone(), self.node.clone())
-            .with_history_field(w.ui.draft.searching())
-            .on_changed(cx.map(|_| Msg::Changed))
-            .on_submitted(cx.map(|_| Msg::Submitted));
+        let thread = read::<ThreadModel, _>(cx);
+        let running = thread.is_running();
         let hints: AnyWidget = match self.mode {
             Mode::Quit => FooterSlot::quit(w.ui.clone()).into(),
             Mode::Esc if self.esc_hint => FooterSlot::esc_primed(w.ui.clone()).into(),
@@ -352,72 +320,81 @@ impl State for AloneState {
             Mode::Overlay => FooterSlot::new(w.ui.clone())
                 .agents(w.agents)
                 .shortcuts(true)
-                .search_hooks(self.node.clone(), cx.map(|_| Msg::Changed))
                 .into(),
             Mode::Passive => FooterSlot::new(w.ui.clone())
                 .agents(w.agents)
                 .hint_override(w.hint_override.clone())
                 .flash(w.flash.clone())
-                .search_hooks(self.node.clone(), cx.map(|_| Msg::Changed))
                 .into(),
         };
-        let footer: AnyWidget = match &w.status {
-            // the status line stands over the hints (`status_surface`)
-            Some(text)
-                if !w.ui.draft.searching() && w.ui.draft.with_vim(|v| v.searching()).is_none() =>
-            {
-                Column::new()
-                    .cross_axis_alignment(CrossAxisAlignment::Start)
-                    .main_axis_size(MainAxisSize::Min)
-                    .child(StatusRows {
-                        spans: vec![Span::styled(text.to_string(), tokens.dim())],
-                        composer: w.ui.composer.clone(),
-                        footer: None,
-                    })
-                    .child(hints)
-                    .into()
-            }
-            _ => hints,
-        };
-        let panel = Panel {
-            running,
-            agents: w.agents,
-            queue: w.queue,
-            esc_primed: self.esc_hint,
-            enhanced: w.enhanced,
-            // the oracle's composer harness has neither the modes nor `/voice` on
-            ..Panel::default()
-        };
-        let shortcuts = (self.mode == Mode::Overlay).then(|| shortcut_panel_fixed(cx, panel));
-        let surface = tokens.prompt_surface(cx, false);
-        let ui = w.ui.clone();
-        // The `@`/`$` popup stands above the draft and takes the rows the
-        // draft's three rows (`Min(3)`) and the footer leave, up to its own
-        // height; the draft takes the rest of the screen.
-        LayoutBuilder::new(move |_, constraints| {
-            let room = constraints.max_height - FOOTER_ROWS - DRAFT_ROWS;
-            let mut body = Column::new()
+        // the status line stands over the hints (`status_surface`); a search's row takes the
+        // place of both
+        let slot: AnyWidget = match &w.status {
+            Some(text) => Column::new()
                 .cross_axis_alignment(CrossAxisAlignment::Start)
-                .main_axis_size(MainAxisSize::Max);
-            if let Some(panel) = shortcuts.clone() {
-                // the overlay takes its rows and the composer the rest
-                body = body.child(ConstrainedBox::new(
-                    BoxConstraints::new(0, UNBOUNDED, 0, room.max(0)),
-                    panel,
-                ));
-            }
-            body.child(mention::capped(ui.clone(), room))
-                .child(super::slash_options::capped(ui.clone(), room))
-                .child(Expanded::new(
-                    1,
-                    BoxWidget::new()
-                        .style(surface.clone())
-                        .padding(EdgeInsets::only(0, 1, 1, 1))
-                        .child(composer.clone()),
-                ))
-                .child(footer.clone())
-                .into()
-        })
-        .into()
+                .main_axis_size(MainAxisSize::Min)
+                .child(StatusRows {
+                    spans: vec![Span::styled(text.to_string(), tokens.dim())],
+                    composer: w.ui.composer.text.clone(),
+                    footer: None,
+                })
+                .child(hints)
+                .into(),
+            None => hints,
+        };
+        let panel = (self.mode == Mode::Overlay).then(|| {
+            shortcut_panel_fixed(
+                cx,
+                Panel {
+                    running,
+                    agents: w.agents,
+                    queue: w.queue,
+                    esc_primed: self.esc_hint,
+                    enhanced: w.enhanced,
+                    // the oracle's composer harness has neither the modes nor `/voice` on
+                    ..Panel::default()
+                },
+            )
+        });
+        let chat = ChatComposer {
+            keys: Keys {
+                c: w.ui.composer.clone(),
+                thread: Some(thread.id().clone()),
+                tell: self.tell.clone().unwrap_or_else(|| Rc::new(|_| {})),
+                submit: Some(cx.send(Msg::Submitted)),
+                gate: Some(Gate {
+                    running,
+                    edit_queued: false,
+                    queues: w.queue,
+                    ui: None,
+                }),
+                field: Field::default(),
+                layers: Layers::CHAT,
+                owner: (self.mode != Mode::Passive)
+                    .then(|| self.activity.clone())
+                    .flatten(),
+                under: None,
+                restricted: None,
+            },
+            off: None,
+        };
+        let ui = w.ui.clone();
+        let on_esc = CallbackAction::new(cx.callback_with::<AloneEsc>(
+            move |s: &mut AloneState, _, _| {
+                if s.mode == Mode::Overlay {
+                    s.mode = Mode::Passive;
+                    return Rebuild::Yes;
+                }
+                let c = &ui.composer;
+                let empty = c.text.text().is_empty() && !c.burst.in_burst();
+                if empty && !c.draft.shell() && !running && s.mode != Mode::Esc {
+                    s.mode = Mode::Esc;
+                    return Rebuild::Yes;
+                }
+                Rebuild::No
+            },
+        ));
+        let body = Actions::new(StandaloneComposer { chat, slot, panel }).action(on_esc);
+        Shortcuts::new([("escape", AnyIntent::new(AloneEsc))], body).into()
     }
 }

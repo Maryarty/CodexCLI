@@ -24,9 +24,9 @@ use codex_tui_core::threads::composer::composer_state;
 use codex_tui_core::threads::safety::{Domain, Offer, RetryOffer, Review, ReviewId, Verb};
 
 use crate::app::{theme::Tokens, view::Hs};
+use crate::pages::session::thread_ui::ThreadUi;
 use crate::pages::session::{open::open, transcript::pager};
 use crate::widgets::options::{OptionStyles, Options, RichRow};
-use crate::widgets::thread_ui::ThreadUi;
 use crate::widgets::transcript_ui::DismissedRefusal;
 
 #[path = "safety/strings.rs"]
@@ -449,7 +449,7 @@ impl State for SlotState {
         {
             let ui = w.ui.clone();
             binding.add_post_frame_callback(cx.callback_with(move |_, _, _| {
-                ui.draft.discard(&ui.composer);
+                crate::pages::session::composer::edges::discard(&ui);
                 ui.questions.set_open(false);
                 Rebuild::No
             }));

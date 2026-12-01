@@ -1,1131 +1,408 @@
-//! What the reader copied out of the transcript and what came of it (oracle
-//! `transcript_view/selection.rs` `copy_selected_text_with`, `composer_gap.rs`
-//! `show_copy_feedback`): the UI asks the host's clipboard with `Intent::Effect` (the app's one
-//! door for asks outside the thread RPCs), core keeps the host's answer under the request
-//! number (`CodexApp::effect`), and what the gap above the composer says of it is drawn state,
-//! kept here in the UI (ADR-013: `Done::Copy` is the fact, the line is the view's).
+//! Copy mode (`/copy`): a cursor walks what the thread lets the reader copy alone, marks it, and
+//! Enter hands its source to whoever asks for the copy.
 //!
-//! The log is the UI's follower of core's answers, like the controllers `follow_core` keeps in
-//! step: after each event it reads the newest answer, and when that is one of its own copies it
-//! becomes the feedback. The oracle's rule that a second copy refused as busy leaves the copy
-//! under way showing is kept here (`show_copy_feedback`).
+//! The walk is the thread's visible rows, oldest first: a prompt as a whole, then the code blocks
+//! and quotes of its Markdown; an assistant message's code blocks and quotes; last, the whole of
+//! the latest response (where the cursor begins). It is cut once, when the mode begins
+//! ([`CopyController::begin`]), from the plan's rows and the items' *source* — never the
+//! rendering — so what is copied is what the author wrote and a message replaced under the
+//! cursor does not change it (the oracle freezes the revision the same way). The blocks are
+//! rtwk's `parse_markdown` of the source: the same top-level blocks, in the same order, that the
+//! cell draws, so a block's index is the cell's own (`Fill::Block`).
+//!
+//! The mark is not a selection decoration: it fills the target's cells, padding and blank rows
+//! included, which no text range can. Each row asks [`CopyController::fill_of`] for its item and
+//! gives the answer to its cell (`Place::fill`); the cells draw it ([`reversed`]). The row
+//! rebuilds when [`CopyController::target`] changes, no other does.
+//!
+//! The keys are a table ([`KEYS`]) to [`Step`]s that the controller's methods run; the composer's
+//! mode layer maps a key to its step and turns [`Keyed::Copy`] into a `CopyJob`. Marking a block
+//! inside a tall item shows the item (`list.ensure_index_visible`: rtwk gives the list no rect
+//! inside an item).
 
-use std::collections::BTreeMap;
 use std::rc::Rc;
-use std::sync::Arc;
 
-use rtwk::Cx;
-use rtwk::focus::KeyPress;
-use rtwk::gestures::SelectionPoint;
+use rtwk::foundation::ValueNotifier;
 use rtwk::layout::{CellPainter, CustomPaint};
-use rtwk::navigation::Route;
-use rtwk::provider::Provider;
-use rtwk::scroll::ListController;
+use rtwk::render::Pen;
+use rtwk::style::Attrs;
 use rtwk_core::canvas::Canvas;
-use rtwk_core::style::{Attrs, Pen};
+use rtwk_rich::markdown::{Block, MdBlock, MdInline, parse_markdown};
 
-use codex_tui_core::app::effects::{
-    Ask, CopyDestination, CopyFormat, CopyStatus, Done, PrimaryOwner,
-};
-use codex_tui_core::app::facts::TuiSettings;
-use codex_tui_core::threads::{Item, ItemKey, ThreadModel};
+use codex_tui_core::threads::{Item, ItemKey, Transcript};
 
-use super::TranscriptMode;
-use super::find::{Finder, RowTexts};
-use super::item_text::{Reading, drawn_blocks};
-use super::markdown_text::{self, Kind};
+use super::plan::{Plan, Row};
 use super::strings::Strings;
-use crate::pages::session::cells::text::Part;
-use crate::widgets::thread_ui::{Follow, Input, SelectionIdentity, TextSelection, ThreadUi};
-use crate::widgets::transcript_ui::{CopyCursor as Cursor, CopyData as Data, PieceId, Select};
-pub use crate::widgets::transcript_ui::{
-    CopyMode, CopyPayload as Payload, Cutter, Fill, Piece, Target, Targets,
-};
+use rtwk::scroll::ListController;
 
-/// The bit of the request numbers of the copies the transcript asks (the other bits are listed
-/// in `core/src/app/effects.rs`: `1 << 58` is the features', `1 << 59` to `1 << 62` the screens').
-pub const REQUEST_BIT: u64 = 1 << 57;
+/// What a cell fills for the copy target it holds: the whole row of its item, or one top-level
+/// block of its Markdown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fill {
+    Row,
+    Block(usize),
+}
 
-/// How many sent copies are remembered: the host answers them in order and the app keeps as
-/// many answers.
-const KEPT: usize = 32;
+/// What a target is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Label {
+    Whole,
+    User,
+    Code,
+    Quote,
+}
 
-/// The reader that issued a copy and the range and navigation it held.
+impl Label {
+    /// The words of the footer (`Copy <words>`).
+    pub fn words(self, table: &Strings) -> &'static str {
+        match self {
+            Label::Whole => table.copy_whole,
+            Label::User => table.copy_user,
+            Label::Code => table.copy_code,
+            Label::Quote => table.copy_quote,
+        }
+    }
+}
+
+/// One stop of the walk.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CopyOrigin {
-    pub(super) selection: SelectionIdentity,
-    range: Option<CopyRange>,
-    navigation: u64,
-    keyboard: u32,
-    search: u32,
+pub struct Target {
+    /// The row the mark is in; none for the whole response of a thread that has none.
+    pub item: Option<ItemKey>,
+    pub fill: Fill,
+    pub label: Label,
+    /// What Enter copies.
+    pub payload: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct CopyRange {
-    endpoints: Option<(SelectionPoint, SelectionPoint)>,
-    text: String,
+/// What copy mode asks of the feature that begins it (a page does not name that feature).
+#[derive(Clone, Copy)]
+pub struct Cutter {
+    /// The visible Markdown of a response (its source and the session's directory).
+    pub whole: fn(&str, &str) -> Option<String>,
+    /// A line of a quote without its file directive (a line of directives only becomes empty).
+    pub strip: fn(&str) -> String,
 }
 
-impl CopyOrigin {
-    pub fn capture<S>(
-        selection: &TextSelection,
-        follow: &Follow,
-        find: &Finder,
-        select: &Select,
-        cx: &mut Cx<'_, S>,
-    ) -> Option<Self> {
-        if !Route::is_current_of(cx)
-            && !crate::sheets::select::plan_route_thread(cx).is_some_and(|thread| {
-                Provider::<ThreadModel>::maybe_of(cx, false)
-                    .is_some_and(|model| model.id() == &thread)
-            })
-        {
-            return None;
-        }
-        let identity = selection.copy_identity()?;
-        let controller = selection.controller();
-        Some(Self {
-            selection: identity,
-            range: controller.has_selection().then(|| CopyRange {
-                endpoints: controller.start().zip(controller.end()),
-                text: controller.text(),
-            }),
-            navigation: follow.moves(),
-            keyboard: select.ticks().value(),
-            search: find.listenable().value(),
-        })
-    }
-}
+/// `/copy` asked in place: the feature (outside the page) leaves the wish here and the page's
+/// copy mode begins it, over the rows it holds (the plan is the page's). A mailbox with a
+/// listener, as a controller of the thread (`ThreadUi`): none listens while no page stands.
+#[derive(Clone, Default)]
+pub struct CopyWish(Rc<WishInner>);
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct SelectionCompletion {
-    pub origin: CopyOrigin,
-    pub clear: bool,
-    pub follow: bool,
-}
-
-/// What the reader asks to be copied.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CopyJob {
-    pub text: String,
-    pub format: CopyFormat,
-    pub destination: CopyDestination,
-    completion: Option<SelectionCompletion>,
-}
-
-impl CopyJob {
-    /// An explicit copy (a key or the right button) clears the selection after confirmation.
-    pub fn selected(
-        text: String,
-        explicit: bool,
-        settings: &TuiSettings,
-        origin: Option<CopyOrigin>,
-    ) -> CopyJob {
-        CopyJob {
-            completion: origin.map(|origin| SelectionCompletion {
-                clear: origin.range.is_some() && (explicit || settings.deselect_after_copy),
-                origin,
-                follow: false,
-            }),
-            text,
-            format: CopyFormat::PlainText,
-            destination: CopyDestination::Clipboard,
-        }
-    }
-
-    /// A completed mouse selection on X11 also publishes its exact plain text to PRIMARY.
-    pub fn primary(
-        text: String,
-        settings: &TuiSettings,
-        owner: PrimaryOwner,
-        origin: Option<CopyOrigin>,
-    ) -> CopyJob {
-        if !settings.copy_on_select {
-            return CopyJob {
-                destination: CopyDestination::Primary(owner),
-                ..Self::plain(text)
-            };
-        }
-        CopyJob {
-            destination: CopyDestination::ClipboardAndPrimary(Arc::from(text.as_str()), owner),
-            ..Self::selected(text, false, settings, origin)
-        }
-    }
-
-    /// Text that is not a selection (a warning's details): copied as it is, nothing to let go.
-    pub fn plain(text: String) -> CopyJob {
-        CopyJob {
-            text,
-            format: CopyFormat::PlainText,
-            destination: CopyDestination::Clipboard,
-            completion: None,
-        }
-    }
-
-    /// Back to the last row once the copy is confirmed.
-    #[must_use]
-    pub fn following(mut self) -> CopyJob {
-        if let Some(completion) = &mut self.completion {
-            completion.follow = true;
-        }
-        self
-    }
-
-    /// The ask the host runs.
-    pub fn ask(&self) -> Ask {
-        Ask::Copy {
-            text: self.text.clone(),
-            format: self.format.clone(),
-            destination: self.destination.clone(),
-        }
-    }
-}
-
-/// What the last copy came to, until the next answer: the gap above the composer words it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Feedback {
-    /// How many answers have been taken in: a view tells a new answer from the one it has
-    /// shown (a pending copy that ends is a new answer, with its own five seconds).
-    pub version: u64,
-    /// The copy this is the answer of.
-    pub request: u64,
-    /// How the copy was delivered; the host's failure text is the view's to word, so only
-    /// that it failed is kept (oracle `Result<CopyStatus, ()>`).
-    pub result: Result<CopyStatus, ()>,
-    /// How many characters the copy carried (the oracle counts what was copied, not what is
-    /// selected).
-    pub characters: usize,
-    /// Selection effects of confirmed delivery, scoped to the reader that issued it.
-    pub(super) completion: Option<SelectionCompletion>,
-}
-
-/// What the view provides to the transcript and the composer gap: the feedback to show.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Shown(pub Option<Feedback>);
-
-#[derive(Clone)]
-struct Sent {
-    characters: usize,
-    completion: Option<SelectionCompletion>,
-}
-
-/// The UI's record of the copies it asked and the feedback they came to.
 #[derive(Default)]
-pub struct CopyLog {
-    asks: u64,
-    sent: BTreeMap<u64, Sent>,
-    /// The newest answer already taken in.
-    seen: Option<(u64, Result<CopyStatus, String>)>,
-    answers: u64,
-    feedback: Option<Feedback>,
+struct WishInner {
+    pending: std::cell::Cell<Option<Cutter>>,
+    taken: std::cell::Cell<bool>,
+    changed: Rc<rtwk::foundation::ChangeNotifier>,
 }
 
-impl CopyLog {
-    /// A copy is asked: the number it goes under and what the host is asked.
-    pub fn ask(&mut self, job: &CopyJob) -> (u64, Ask) {
-        self.asks += 1;
-        let request = REQUEST_BIT | self.asks;
-        if matches!(job.destination, CopyDestination::Primary(_)) {
-            return (request, job.ask());
+impl PartialEq for CopyWish {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl CopyWish {
+    /// Asks for copy mode; false where no page stands to begin it.
+    pub fn ask(&self, cutter: Cutter) -> bool {
+        if !self.0.taken.get() {
+            return false;
         }
-        self.sent.insert(
-            request,
-            Sent {
-                characters: job.ask().characters(),
-                completion: job.completion.clone(),
-            },
-        );
-        while self.sent.len() > KEPT {
-            self.sent.pop_first();
-        }
-        (request, job.ask())
+        self.0.pending.set(Some(cutter));
+        self.0.changed.notify_listeners();
+        true
     }
 
-    /// Takes in the newest answer of the app (`CodexApp::latest_effect`), once, if it is one of
-    /// the copies asked.
-    pub fn take_in(&mut self, latest: Option<(u64, &Done)>) {
-        let Some((request, Done::Copy(result))) = latest else {
-            return;
-        };
-        if request & REQUEST_BIT == 0 || self.seen.as_ref() == Some(&(request, result.clone())) {
-            return;
-        }
-        self.seen = Some((request, result.clone()));
-        let sent = if matches!(result, Ok(CopyStatus::Pending(_))) {
-            self.sent.get(&request).cloned()
-        } else {
-            self.sent.remove(&request)
-        };
-        let Some(sent) = sent else {
-            return;
-        };
-        let result = result.clone().map_err(|_| ());
-        // A second copy while one is under way is refused by the host as busy; the feedback
-        // of the one under way stays (oracle `show_copy_feedback`).
-        if result == Ok(CopyStatus::Busy)
-            && self
-                .feedback
-                .as_ref()
-                .is_some_and(|shown| matches!(shown.result, Ok(CopyStatus::Pending(_))))
-        {
-            return;
-        }
-        self.answers += 1;
-        self.feedback = Some(Feedback {
-            version: self.answers,
-            request,
-            result,
-            characters: sent.characters,
-            completion: sent.completion,
-        });
+    /// The page that begins the mode is there (or gone).
+    pub fn attach(&self, there: bool) {
+        self.0.taken.set(there);
     }
 
-    pub fn shown(&self) -> Shown {
-        Shown(self.feedback.clone())
+    /// The wish, once.
+    pub fn take(&self) -> Option<Cutter> {
+        self.0.pending.take()
+    }
+
+    /// What the page listens to.
+    pub fn listenable(&self) -> Rc<dyn rtwk::foundation::Listenable> {
+        self.0.changed.clone()
     }
 }
 
-// ---- copy mode (oracle `transcript_view/copy_mode.rs`) ----------------------------------------
-//
-// `/copy` on the chat's own transcript walks a cursor over what the reader can copy as one piece:
-// the whole last response (where it starts), each code block and quote of the messages, each
-// prompt; the footer says which (`Copy code block`) and what the keys do. Enter copies the target
-// and goes back to the last row; what is copied is the target's own source (a code block without
-// its fence, the response as Markdown), not what is drawn.
-//
-// The model is a controller (Flutter's `ValueNotifier<CopyState>`), one per thread, found by the
-// thread's `ThreadUi` (`mode_of`, as the select mode's is): the entry begins it
-// (`enter`), the page's key handler moves it (`key`), the pane gives it the targets it read of the
-// items (`read`) and shows the target by asking the selection area to select its range (`show`), as
-// it does a match of Find. The targets are a flat list in the order of the transcript; Up and Down
-// move along it, the whole response sits after its end.
-//
-// The oracle finds the blocks in the rendered layout; this reads them from the blocks the cell
-// draws (`markdown_text::found`) and from a prompt's source lines.
-
-impl Targets {
-    /// Adds what row `row` (the item `item`, mounted as `parts`) holds: a prompt and the blocks
-    /// written in it, a message's or a plan's code and quotes; the last response that has
-    /// something visible is the whole response.
-    pub fn add(
-        &mut self,
-        row: usize,
-        entry: (&ItemKey, &Item),
-        parts: &[Part],
-        reading: &Reading<'_>,
-        table: &'static Strings,
-        cutter: &Cutter,
-    ) {
-        let (key, item) = entry;
-        let text = parts
-            .iter()
-            .map(|part| part.text.as_str())
-            .collect::<Vec<_>>()
-            .join("\n");
-        // what is drawn decides, except for a prompt: it is kept where what it says is not blank
-        // though what is drawn of it is (`8.`, a list marker with nothing after it: the Markdown
-        // draws no text for it), and its range is then the row's whole text (oracle
-        // `user_source`, copy_mode.rs)
-        let drawn = extent(parts).filter(|&(first, last)| !text[first..last].trim().is_empty());
-        let said = matches!(item, Item::User(prompt) if !prompt.shown().text.trim().is_empty());
-        let Some((first, last)) =
-            drawn.or_else(|| said.then(|| extent(parts).unwrap_or((0, text.len()))))
-        else {
-            return;
-        };
-        let mut found = Vec::new();
-        match item {
-            Item::User(prompt) => {
-                let shown = prompt.shown();
-                found.push(Target {
-                    row,
-                    fill: Some(Fill::Row),
-                    range: first..last,
-                    label: table.copy_user,
-                    payload: (!shown.text.is_empty()).then(|| shown.text.to_string()),
-                });
-                // The whole prompt uses the displayed text. A fenced block can keep
-                // source CRLF when line endings are the only transformation.
-                let source: &str = if prompt.text.contains("\r\n")
-                    && prompt.text.replace("\r\n", "\n") == shown.text
-                {
-                    &prompt.text
-                } else {
-                    &shown.text
-                };
-                found.extend(literal_blocks(
-                    row,
-                    &text,
-                    (first, last),
-                    source,
-                    table,
-                    cutter,
-                ));
-            }
-            Item::Agent { text: source, .. } | Item::Plan { text: source } => {
-                let cwd = reading.cwd.unwrap_or("");
-                if let Some(markdown) = (cutter.whole)(source, cwd) {
-                    self.response = Some((
-                        key.clone(),
-                        Rc::new(Target {
-                            row,
-                            fill: None,
-                            range: first..last,
-                            label: table.copy_whole,
-                            payload: Some(markdown),
-                        }),
-                    ));
-                }
-                if !reading.raw {
-                    found.extend(rendered_blocks(
-                        row, item, source, parts, reading, table, cutter,
-                    ));
-                }
-            }
-            _ => return,
-        }
-        found.sort_by_key(|target| (target.range.start, std::cmp::Reverse(target.range.end)));
-        self.list
-            .extend(found.into_iter().enumerate().map(|(ordinal, mut target)| {
-                // Include the logical displayed text for renderers with no separate source.
-                if target.payload.is_none() {
-                    target.payload = text.get(target.range.clone()).map(str::to_owned);
-                }
-                (
-                    PieceId {
-                        item: key.clone(),
-                        ordinal,
-                    },
-                    Rc::new(target),
-                )
-            }));
-    }
-
-    /// The payloads and paint ranges in transcript order.
-    pub fn pieces(&self) -> impl ExactSizeIterator<Item = &Target> {
-        self.list.iter().map(|(_, target)| target.as_ref())
-    }
-
-    fn position_of(&self, piece: &PieceId, source: &Target) -> Option<usize> {
-        self.list
-            .iter()
-            .position(|(id, target)| id == piece && target.same_source(source))
-    }
-
-    fn pick(&self, at: usize) -> Cursor {
-        let (id, source) = &self.list[at];
-        Cursor::Piece {
-            id: id.clone(),
-            source: source.clone(),
-            at: Some(at),
-        }
-    }
+/// What the walk is cut from: the thread's rows now, and where the list shows them.
+pub struct Doc<'a> {
+    pub transcript: &'a Transcript,
+    pub plan: &'a Plan,
+    pub list: &'a ListController,
+    /// The session's directory (the response's file directives read against it).
+    pub cwd: &'a str,
 }
 
-/// Where each part starts in the text of its row (the parts are joined by one line break).
-fn starts_of(parts: &[Part]) -> Vec<usize> {
-    let mut at = 0;
-    parts
-        .iter()
-        .map(|part| {
-            let start = at;
-            at += part.text.len() + 1;
-            start
-        })
-        .collect()
+/// What a step of the mode asks of the one who owns the modes.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Keyed {
+    /// Not a step of the mode (the paging keys scroll the list).
+    Pass,
+    /// Taken: the cursor moved.
+    Taken,
+    /// Copy `payload` and follow the transcript's tail once the copy is confirmed (`whole`: the
+    /// payload is a response's Markdown source, offered as Markdown). The mode stays until its
+    /// owner calls [`CopyController::end`].
+    Copy { payload: String, whole: bool },
+    /// The mode ended (already cleaned): back to reading.
+    Leave,
 }
 
-/// The bytes the non-gutter parts of a row span in its text: where the first starts to where the
-/// last ends.
-fn extent(parts: &[Part]) -> Option<(usize, usize)> {
-    let mut span: Option<(usize, usize)> = None;
-    for (part, start) in parts.iter().zip(starts_of(parts)) {
-        if !part.gutter {
-            let end = start + part.text.len();
-            span = Some(span.map_or((start, end), |(first, _)| (first, end)));
-        }
-    }
-    span
-}
-
-/// A text with its lines' trailing blanks and its ends cut: what two spellings of one block are
-/// compared by (oracle `normalized`).
-fn normalized(text: &str) -> String {
-    text.lines()
-        .map(str::trim_end)
-        .collect::<Vec<_>>()
-        .join("\n")
-        .trim()
-        .to_owned()
-}
-
-/// A drawn quote without the `>` marks of its lines.
-fn unquoted(text: &str) -> String {
-    text.lines()
-        .map(|line| {
-            let line = line.trim_start();
-            line.strip_prefix('>')
-                .map_or(line, |line| line.strip_prefix(' ').unwrap_or(line))
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-/// The code and the quotes of the source of a message, as the copy picker lists them: the code
-/// without its fence, a quote without its `>` marks and the directive lines of the agent app.
-fn sources(cutter: &Cutter, source: &str) -> (Vec<String>, Vec<String>) {
-    let (mut codes, mut quotes) = (Vec::new(), Vec::new());
-    for piece in (cutter.pieces)(source) {
-        match piece {
-            Piece::Code(content) => codes.push(content),
-            Piece::Quote { copied, .. } => quotes.push(copied),
-        }
-    }
-    (codes, quotes)
-}
-
-/// The code blocks and quotes a message or plan draws, each with the source the author wrote
-/// where one matches the drawn text (indented code and tables may have none: what is drawn is
-/// then copied).
-fn rendered_blocks(
-    row: usize,
-    item: &Item,
-    source: &str,
-    parts: &[Part],
-    reading: &Reading<'_>,
-    table: &'static Strings,
-    cutter: &Cutter,
-) -> Vec<Target> {
-    // The body is the last non-gutter parts, which must match the complete node sequence.
-    // A question cell can have an excluded prefix between Markdown sections.
-    let blocks = drawn_blocks(item, reading);
-    let Some(nodes) = markdown_text::nodes(&blocks) else {
-        return Vec::new();
-    };
-    let body = parts
-        .iter()
-        .enumerate()
-        .filter(|(_, part)| !part.gutter)
-        .collect::<Vec<_>>();
-    let Some(first) = body.len().checked_sub(nodes.len()) else {
-        return Vec::new();
-    };
-    let body = &body[first..];
-    if body
-        .iter()
-        .zip(&nodes)
-        .any(|((_, part), node)| part.text != node.text)
-    {
-        return Vec::new();
-    }
-    // where each part starts in the text of the row: a node's range is the node and its offset
-    let starts = starts_of(parts);
-    let end_of = |node: usize| starts[body[node].0] + body[node].1.text.len();
-    let (mut codes, mut quotes) = sources(cutter, source);
-    markdown_text::found(&blocks)
-        .into_iter()
-        .filter_map(|block| {
-            let (label, payload) = match block.kind {
-                Kind::Code => (
-                    table.copy_code,
-                    take_source(&mut codes, &block.text, normalized),
-                ),
-                Kind::Quote => (
-                    table.copy_quote,
-                    take_source(&mut quotes, &unquoted(&block.text), normalized),
-                ),
-                // a table is a block of its own where a fenced block of Markdown held it: the
-                // fence is gone from the drawing, its body is the payload; a table of the prose
-                // is no block
-                Kind::Table => (
-                    table.copy_code,
-                    Some(take_source(&mut codes, &block.text, cells_of)?),
-                ),
-            };
-            Some(Target {
-                row,
-                fill: block.top.map(Fill::Block),
-                range: starts[body[block.nodes.start].0]..end_of(block.nodes.end - 1),
-                label,
-                payload,
-            })
-        })
-        .collect()
-}
-
-/// The source in `pool` that reads as `drawn` by `key`, taken out of it.
-fn take_source(pool: &mut Vec<String>, drawn: &str, key: fn(&str) -> String) -> Option<String> {
-    let want = key(drawn);
-    let at = pool.iter().position(|source| key(source) == want)?;
-    Some(pool.remove(at))
-}
-
-/// The words of the cells of a table, drawn or written (`| A | B |`, its delimiter row left
-/// out): what a drawn table and its source are compared by.
-fn cells_of(text: &str) -> String {
-    text.lines()
-        .filter(|line| {
-            let rest = line.replace(['|', ':', '-', ' ', '\t'], "");
-            !(rest.is_empty() && line.contains('-'))
-        })
-        .flat_map(|line| line.split(|c: char| c == '|' || c.is_whitespace()))
-        .filter(|word| !word.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
-/// The code blocks and quotes written in a prompt, which is drawn as its source: found in its
-/// text by what they say (oracle `literal_block_ranges`).
-fn literal_blocks(
-    row: usize,
-    text: &str,
-    (first, last): (usize, usize),
-    source: &str,
-    table: &'static Strings,
-    cutter: &Cutter,
-) -> Vec<Target> {
-    let mut found = Vec::new();
-    let mut cursor = first;
-    for piece in (cutter.pieces)(source) {
-        match piece {
-            Piece::Code(content) => {
-                let normalized;
-                let drawn = if content.contains("\r\n") {
-                    normalized = content.replace("\r\n", "\n");
-                    normalized.as_str()
-                } else {
-                    content.as_str()
-                };
-                let drawn = drawn.trim_end_matches('\n');
-                if drawn.trim().is_empty() {
-                    continue;
-                }
-                if let Some(at) = text[cursor..last].find(drawn).map(|at| at + cursor) {
-                    let end = at + drawn.len();
-                    found.push(Target {
-                        row,
-                        fill: None,
-                        range: at..end,
-                        label: table.copy_code,
-                        payload: Some(content),
-                    });
-                    cursor = end;
-                }
-            }
-            Piece::Quote {
-                source: content,
-                copied,
-            } => {
-                let Some(line) = content.lines().find(|line| !line.trim().is_empty()) else {
-                    continue;
-                };
-                let Some(at) = text[cursor..last].find(line).map(|at| at + cursor) else {
-                    continue;
-                };
-                let start = text[..at]
-                    .rfind('\n')
-                    .map_or(0, |newline| newline + 1)
-                    .max(first);
-                // as many lines as the quote has, whether the drawing keeps its `>` marks or not;
-                // a blank line of its source is a line of the drawing where the drawing has one
-                // (the view draws the paragraphs of a quote on rows that follow each other)
-                let mut end = start;
-                let mut drawn = text[start..last].split_inclusive('\n').peekable();
-                for source in content.trim_end_matches('\n').lines() {
-                    let Some(line) = drawn.peek() else {
-                        break;
-                    };
-                    if source.trim().is_empty() && !unquoted(line).trim().is_empty() {
-                        continue;
-                    }
-                    end += line.len();
-                    drawn.next();
-                }
-                let end = text[..end].trim_end_matches('\n').len().max(start);
-                found.push(Target {
-                    row,
-                    fill: None,
-                    range: start..end,
-                    label: table.copy_quote,
-                    payload: Some(copied),
-                });
-                cursor = end;
-            }
-        }
-    }
-    found
-}
-
-/// What a key of copy mode does to the page.
+/// What a key of the mode asks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Step {
-    /// The target moved, or the key is the mode's and does nothing.
-    Moved,
-    /// Enter: copy the target, and go back to the last row once the host confirms.
-    Copy,
-    /// Esc: the mode ends, the transcript is at its last row.
-    Exit,
-    /// PageUp, PageDown: the transcript scrolls by pages.
-    Page(i8),
-}
-
-#[derive(Clone, Copy, Debug)]
-enum Do {
     Up,
     Down,
-    Home,
-    End,
+    First,
+    Last,
     Copy,
-    Exit,
-    Page(i8),
-    Other,
+    Leave,
+    Page,
 }
 
-/// The keys of the mode (`handle_copy_mode_key`): the vim pairs map onto the arrows; every other
-/// key is the mode's and does nothing, so no text reaches the composer.
-const KEYS: &[(&[&str], Do)] = &[
-    (&["up", "k"], Do::Up),
-    (&["down", "j"], Do::Down),
-    (&["home", "g"], Do::Home),
-    (&["end", "shift+g", "G"], Do::End),
-    (&["esc"], Do::Exit),
-    (&["enter"], Do::Copy),
-    (crate::keymap::COPY_KEYS, Do::Copy),
-    (&["pageup"], Do::Page(-1)),
-    (&["pagedown"], Do::Page(1)),
+/// The keys of the mode, spelled as in a keymap file (`keymap::meaning` reads them).
+pub const KEYS: &[(&[&str], Step)] = &[
+    (&["up", "k"], Step::Up),
+    (&["down", "j"], Step::Down),
+    (&["home", "g"], Step::First),
+    (&["end", "shift+g"], Step::Last),
+    (
+        &["enter", "ctrl+c", "super+c", "ctrl+shift+c", "ctrl+insert"],
+        Step::Copy,
+    ),
+    (&["escape"], Step::Leave),
+    (&["pageup", "pagedown"], Step::Page),
 ];
 
-fn what(key: &KeyPress) -> Do {
-    crate::keymap::meaning(KEYS, key).unwrap_or(Do::Other)
+#[derive(Clone)]
+pub struct CopyController {
+    /// The stop of the walk under the cursor; none while the mode is off.
+    pub target: Rc<ValueNotifier<Option<usize>>>,
+    /// The stops, cut when the mode began.
+    walk: Rc<ValueNotifier<Rc<[Target]>>>,
 }
 
-impl Data {
-    fn source(&self) -> Option<&Target> {
-        match &self.at {
-            Cursor::Response => self.response.as_ref().map(|(_, target)| target.as_ref()),
-            Cursor::Piece { source, .. } => Some(source),
-        }
-    }
-
-    /// Only paint an item that still represents the retained copy source.
-    fn painted(&self) -> Option<&Target> {
-        match &self.at {
-            Cursor::Response => {
-                let (key, response) = self.response.as_ref()?;
-                let (current, target) = self.targets.response.as_ref()?;
-                (current == key && target.same_source(response)).then_some(target.as_ref())
-            }
-            Cursor::Piece { at, .. } => self
-                .targets
-                .list
-                .get((*at)?)
-                .map(|(_, target)| target.as_ref()),
+impl Default for CopyController {
+    fn default() -> Self {
+        CopyController {
+            target: Rc::new(ValueNotifier::new(None)),
+            walk: Rc::new(ValueNotifier::new(Rc::from([]))),
         }
     }
 }
 
-/// `/copy` over the transcript of `ui`: the mode begins at the last row, on the last response.
-/// Refused (false) while Find or another mode of input holds the keys.
-pub fn enter(ui: &ThreadUi, cutter: Cutter) -> bool {
-    if ui.input() != Input::Plain {
-        return false;
-    }
-    ui.copy.begin(&ui.follow, cutter);
-    ui.modes.hold(Input::Copy);
-    true
-}
-
-impl CopyMode {
-    fn notify(&self) {
-        self.0.ticks.set_value(self.0.ticks.value().wrapping_add(1));
+impl CopyController {
+    /// Cuts the walk and puts the cursor on its last stop: the whole response, which is there (and
+    /// copies nothing) when the thread has none.
+    pub fn begin(&self, cutter: Cutter, doc: &Doc) {
+        let walk = walk_of(cutter, doc);
+        let last = walk.len().saturating_sub(1);
+        self.walk.set_value(walk.into());
+        self.go(doc, last);
     }
 
-    /// Copy mode is on.
-    pub fn active(&self) -> bool {
-        self.0.data.borrow().active
+    /// Ends the mode: nothing is marked.
+    pub fn end(&self) {
+        self.walk.set_value(Rc::from([]));
+        self.target.set_value(None);
     }
 
-    /// The mode begins: the transcript goes to its last row and the first target is chosen with
-    /// the first targets the pane reads (`begin_copy_mode`).
-    pub fn begin(&self, follow: &Follow, cutter: Cutter) {
-        {
-            let mut data = self.0.data.borrow_mut();
-            if data.active {
-                return;
-            }
-            follow.jump_to_latest();
-            data.active = true;
-            data.placed = false;
-            data.at = Cursor::Response;
-            data.shown = None;
-            data.response = None;
-            data.pending = None;
-            data.follow = Some(follow.clone());
-            data.cutter = Some(cutter);
-        }
-        self.notify();
-    }
-
-    /// The mode ends: the area lets go of the target.
-    pub fn end(&self, selection: &TextSelection) {
-        self.leave();
-        selection.controller().clear();
-    }
-
-    /// The mode ends, what is selected left as it is: a copy that follows clears it when it is
-    /// delivered.
-    pub fn leave(&self) {
-        {
-            let mut data = self.0.data.borrow_mut();
-            data.active = false;
-            data.at = Cursor::Response;
-            data.response = None;
-            data.shown = None;
-            data.targets = Rc::default();
-        }
-        self.notify();
-    }
-
-    /// What the feature that began the mode reads of a source with.
-    pub fn cutter(&self) -> Option<Cutter> {
-        self.0.data.borrow().cutter
-    }
-
-    /// The reader whose list the mode began over (Esc goes back to its last row).
-    pub fn reader(&self) -> Option<Follow> {
-        self.0.data.borrow().follow.clone()
-    }
-
-    /// What the cell of `row` of the list fills while the mode holds a piece of it as the target
-    /// (the oracle paints all the cells of the target's rows, blank ones included).
-    pub fn fill_of(&self, row: usize) -> Option<Fill> {
-        if !self.active() {
-            return None;
-        }
-        self.0
-            .data
-            .borrow()
-            .painted()
-            .filter(|target| target.row == row)
-            .and_then(|target| target.fill)
-    }
-
-    /// What the footer's first row calls the target held (`code block`), once the mode is on; none
-    /// where there is no target (the footer then says the whole response, as the oracle does).
-    pub fn label(&self) -> Option<&'static str> {
-        if !self.active() {
-            return None;
-        }
-        self.0.data.borrow().source().map(|target| target.label)
-    }
-
-    /// The targets the pane last read (what the footer and the cursor choose among).
-    pub fn targets(&self) -> Rc<Targets> {
-        self.0.data.borrow().targets.clone()
-    }
-
-    /// The targets the pane read: the first read chooses where the mode starts (the whole last
-    /// response, else the last piece).
-    pub fn read(&self, targets: &Rc<Targets>) {
-        let changed = {
-            let mut data = self.0.data.borrow_mut();
-            if !data.active {
-                return;
-            }
-            let changed = !Rc::ptr_eq(&data.targets, targets) && *data.targets != **targets;
-            if changed {
-                if let Cursor::Piece { id, source, at } = &mut data.at {
-                    *at = targets.position_of(id, source);
-                }
-                data.targets = targets.clone();
-            }
-            // A read without targets places nothing; capture the first available revision.
-            let placed =
-                !data.placed && (data.targets.response.is_some() || !data.targets.list.is_empty());
-            if placed {
-                data.placed = true;
-                data.response = data.targets.response.clone();
-                data.at = if data.response.is_some() {
-                    Cursor::Response
-                } else {
-                    data.targets.pick(data.targets.list.len() - 1)
-                };
-                data.reveal = true;
-                data.shown = None;
-            }
-            changed || placed
+    /// One step of the mode. Without a cursor (the mode is off) the step is not the mode's.
+    pub fn run(&self, doc: &Doc, step: Step) -> Keyed {
+        let Some(at) = self.target.value() else {
+            return Keyed::Pass;
         };
-        if changed {
-            self.notify();
-        }
-    }
-
-    /// A key of the mode: what the page does of it (every key is the mode's, one that is none of
-    /// its table does nothing).
-    pub fn key(&self, key: &KeyPress) -> Option<Step> {
-        if !self.active() {
-            return None;
-        }
-        let step = match what(key) {
-            Do::Up => self.go(|at, n, _| match at {
-                None => n.checked_sub(1).map(Some),
-                Some(at) => at.checked_sub(1).map(Some),
-            }),
-            Do::Down => self.go(|at, n, response| match at {
-                None => None,
-                Some(at) if at + 1 < n => Some(Some(at + 1)),
-                Some(_) => response.then_some(None),
-            }),
-            Do::Home => self.go(|_, n, _| (n > 0).then_some(Some(0))),
-            Do::End => self.go(|_, n, response| {
-                if response {
-                    Some(None)
-                } else {
-                    n.checked_sub(1).map(Some)
-                }
-            }),
-            Do::Copy => Step::Copy,
-            Do::Exit => Step::Exit,
-            Do::Page(pages) => Step::Page(pages),
-            Do::Other => Step::Moved,
+        let last = self.walk.with(|walk| walk.len().saturating_sub(1));
+        let go = |to| {
+            self.go(doc, to);
+            Keyed::Taken
         };
-        Some(step)
-    }
-
-    /// Moves the target as `to` says (from the one held, how many pieces there are and whether
-    /// there is a whole response), or leaves it where `to` has no answer.
-    fn go(&self, to: impl Fn(Option<usize>, usize, bool) -> Option<Option<usize>>) -> Step {
-        {
-            let mut data = self.0.data.borrow_mut();
-            let (n, response) = (data.targets.list.len(), data.response.is_some());
-            let at = match &data.at {
-                Cursor::Piece { at, .. } => *at,
-                Cursor::Response => None,
-            };
-            if let Some(next) = to(at, n, response) {
-                let next = next.map_or(Cursor::Response, |at| data.targets.pick(at));
-                if next != data.at {
-                    data.at = next;
-                    data.shown = None;
-                    data.reveal = true;
+        match step {
+            Step::Up => go(at.saturating_sub(1)),
+            Step::Down => go((at + 1).min(last)),
+            Step::First => go(0),
+            Step::Last => go(last),
+            Step::Copy => match self.current() {
+                Some(target) if !target.payload.is_empty() => Keyed::Copy {
+                    whole: target.label == Label::Whole,
+                    payload: target.payload,
+                },
+                // nothing to copy: the mode ends as it does when something was
+                _ => {
+                    self.end();
+                    Keyed::Leave
                 }
+            },
+            Step::Leave => {
+                self.end();
+                Keyed::Leave
             }
+            Step::Page => Keyed::Pass,
         }
-        self.notify();
-        Step::Moved
     }
 
-    /// The row the target moved to, once: the pane scrolls it into view.
-    pub fn reveal(&self) -> Option<usize> {
-        if !std::mem::take(&mut self.0.data.borrow_mut().reveal) {
-            return None;
-        }
-        self.0.data.borrow().painted().map(|target| target.row)
+    /// The stop under the cursor.
+    pub fn current(&self) -> Option<Target> {
+        let at = self.target.value()?;
+        self.walk.with(|walk| walk.get(at).cloned())
     }
 
-    /// The target is shown as the selection of the area (it paints it REVERSED, as the oracle
-    /// does).
-    pub fn show(&self, rows: &Rc<RowTexts>, selection: &TextSelection, scroll: &ListController) {
-        let controller = selection.controller();
-        let data = self.0.data.borrow();
-        let painted = data.painted();
-        let wanted = painted.map(|target| (target.row, target.range.clone(), rows.revision_of()));
-        if wanted.is_some() && data.shown == wanted {
-            return;
-        }
-        let filled = painted.is_some_and(|target| target.fill.is_some());
-        drop(data);
-        match &wanted {
-            Some((row, range, _)) if !filled => {
-                if !rows.select_in_row(scroll, &controller, *row, range.start, range.end) {
-                    // the list is not laid out yet: asked again by the next build
-                    return;
-                }
-            }
-            _ => controller.clear(),
-        }
-        self.0.data.borrow_mut().shown = wanted;
+    /// What the cell of `item` fills: the target's mark, when the target is in it.
+    pub fn fill_of(&self, item: &ItemKey) -> Option<Fill> {
+        self.current()
+            .filter(|t| t.item.as_ref() == Some(item))
+            .map(|t| t.fill)
     }
 
-    /// Enter: what the target copies as is kept for the copy the page sends next ([`shape`]), and
-    /// the mode ends with the selection left for that copy to read and clear.
-    ///
-    /// [`shape`]: CopyMode::shape
-    pub fn copying(&self) {
-        {
-            let mut data = self.0.data.borrow_mut();
-            data.pending = data
-                .source()
-                .and_then(|target| target.payload.clone())
-                .map(|text| Payload {
-                    text,
-                    format: if data.at == Cursor::Response {
-                        CopyFormat::Markdown
-                    } else {
-                        CopyFormat::PlainText
-                    },
-                });
+    /// The cursor to stop `to`, its row shown.
+    fn go(&self, doc: &Doc, to: usize) {
+        self.target.set_value(Some(to));
+        let row = self
+            .current()
+            .and_then(|target| target.item)
+            .and_then(|item| doc.plan.position(&rtwk::Key::value(item)));
+        if let Some(row) = row {
+            doc.list.ensure_index_visible(row);
         }
-        self.leave();
-    }
-
-    /// What Enter chose to copy: the copy of a target that is filled, not selected, has this for
-    /// its text.
-    pub fn kept(&self) -> Option<String> {
-        self.0
-            .data
-            .borrow()
-            .pending
-            .as_ref()
-            .map(|payload| payload.text.clone())
-    }
-
-    /// The copy of the selection the page is about to send, as the target copies: its own source
-    /// where it has one. A copy that is not the mode's (nothing was kept) is left as it is.
-    pub fn shape(&self, mut job: CopyJob) -> CopyJob {
-        if let Some(payload) = self.0.data.borrow_mut().pending.take() {
-            job.text = payload.text;
-            job.format = payload.format;
-            return job;
-        }
-        self.marked(job)
-    }
-
-    /// A copy of what the reader selected in a Markdown message also offers the selection as
-    /// Markdown (`markdown_copy`: its HTML flavour keeps the words' formatting), the plain text
-    /// the same.
-    #[must_use]
-    pub fn marked(&self, mut job: CopyJob) -> CopyJob {
-        if job.format == CopyFormat::PlainText
-            && let Some(source) = self.0.marks.selected(&job.text)
-        {
-            job.format = CopyFormat::MarkdownSelection(source.into());
-        }
-        job
     }
 }
 
-/// Copying as a mode of the transcript (`mode_list!`): no fixture states of its own.
-pub struct Mode;
-
-impl TranscriptMode for Mode {
-    const NAME: &'static str = "copy";
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use pretty_assertions::assert_eq;
-
-    fn job(text: &str) -> CopyJob {
-        CopyJob {
-            text: text.to_owned(),
-            format: CopyFormat::PlainText,
-            destination: CopyDestination::Clipboard,
-            completion: None,
+/// The walk: what the rows show, oldest first, the whole latest response last.
+fn walk_of(cutter: Cutter, doc: &Doc) -> Vec<Target> {
+    let mut walk = Vec::new();
+    let mut response = None;
+    for row in &doc.plan.rows {
+        let Row::Cell { at, .. } = row else { continue };
+        let Some(first) = at.first() else { continue };
+        let Some((key, item)) = doc
+            .transcript
+            .get(first.index)
+            .filter(|(key, _)| **key == first.key)
+        else {
+            continue;
+        };
+        let stop = |fill, label, payload: String| Target {
+            item: Some(key.clone()),
+            fill,
+            label,
+            payload,
+        };
+        match item {
+            Item::User(prompt) if !prompt.text.trim().is_empty() => {
+                walk.push(stop(Fill::Row, Label::User, prompt.text.clone()));
+                // typed text with elements in it is not Markdown the cell draws as blocks
+                if prompt.elements.is_empty() {
+                    walk.extend(
+                        blocks_of(&prompt.text, cutter.strip).map(|(block, label, payload)| {
+                            stop(Fill::Block(block), label, payload)
+                        }),
+                    );
+                }
+            }
+            Item::Agent { text, .. } | Item::Plan { text } => {
+                walk.extend(
+                    blocks_of(text, cutter.strip)
+                        .map(|(block, label, payload)| stop(Fill::Block(block), label, payload)),
+                );
+                response = Some((key, text));
+            }
+            _ => {}
         }
     }
-
-    /// The app has kept `done` as the newest answer, under `request`.
-    fn answer(log: &mut CopyLog, request: u64, done: Done) {
-        log.take_in(Some((request, &done)));
+    let whole = response.and_then(|(key, text)| Some((key, (cutter.whole)(text, doc.cwd)?)));
+    // a thread with nothing in it still begins the mode, on a whole response that copies nothing
+    if whole.is_some() || walk.is_empty() {
+        walk.push(Target {
+            item: whole.as_ref().map(|(key, _)| (*key).clone()),
+            fill: Fill::Row,
+            label: Label::Whole,
+            payload: whole.map(|(_, payload)| payload).unwrap_or_default(),
+        });
     }
+    walk
+}
 
-    fn feedback(log: &CopyLog) -> Option<Feedback> {
-        log.shown().0
+/// The code blocks and quotes among the top-level blocks of `source`'s Markdown, each with its
+/// index (the cell's own `Fill::Block`) and what Enter copies: the code as written, the quote's
+/// text without its directive lines (a quote of directives only is no stop).
+fn blocks_of(
+    source: &str,
+    strip: fn(&str) -> String,
+) -> impl Iterator<Item = (usize, Label, String)> {
+    parse_markdown(source)
+        .into_iter()
+        .enumerate()
+        .filter_map(move |(index, block)| match &*block {
+            MdBlock::CodeBlock(code) => Some((index, Label::Code, code.code.clone())),
+            MdBlock::BlockQuote(inside) => {
+                let mut text = String::new();
+                plain(inside, &mut text);
+                let copied: String = text.split_inclusive('\n').map(strip).collect();
+                (!copied.trim().is_empty()).then_some((index, Label::Quote, copied))
+            }
+            _ => None,
+        })
+}
+
+/// The text of `blocks`, a line for each paragraph (what a quote says without its marks).
+///
+/// Markdown to plain text is app code, by the person's decision (2026-11-30): rtwk parses the
+/// blocks (`parse_markdown`, as the cell does) and gives no text of a document that is not
+/// mounted, and what `/copy` puts on the clipboard is the oracle's wording of a quote.
+fn plain(blocks: &[Block], out: &mut String) {
+    for block in blocks {
+        match &**block {
+            MdBlock::Paragraph(inlines)
+            | MdBlock::Heading {
+                children: inlines, ..
+            } => {
+                inline(inlines, out);
+                out.push('\n');
+            }
+            MdBlock::CodeBlock(code) => out.push_str(&code.code),
+            MdBlock::BlockQuote(inside)
+            | MdBlock::Alert {
+                children: inside, ..
+            } => {
+                plain(inside, out);
+            }
+            MdBlock::List(list) => {
+                for item in &list.items {
+                    plain(&item.children, out);
+                }
+            }
+            _ => {}
+        }
     }
+}
 
-    #[test]
-    fn nothing_is_shown_until_the_host_answers() {
-        let mut log = CopyLog::default();
-        log.ask(&job("row 03"));
-        assert_eq!(feedback(&log), None);
-    }
-
-    #[test]
-    fn a_confirmed_copy_is_counted_in_what_was_copied_not_in_bytes() {
-        let mut log = CopyLog::default();
-        let (request, _) = log.ask(&job("größe ✓"));
-        answer(&mut log, request, Done::Copy(Ok(CopyStatus::Confirmed)));
-        let got = feedback(&log).expect("feedback");
-        assert_eq!(got.result, Ok(CopyStatus::Confirmed));
-        assert_eq!(got.characters, 7);
-    }
-
-    #[test]
-    fn a_failure_keeps_only_that_it_failed() {
-        let mut log = CopyLog::default();
-        let (request, _) = log.ask(&job("x"));
-        answer(&mut log, request, Done::Copy(Err("no tool".into())));
-        assert_eq!(feedback(&log).expect("feedback").result, Err(()));
-    }
-
-    #[test]
-    fn a_pending_copy_that_ends_is_a_new_answer() {
-        let mut log = CopyLog::default();
-        let (request, _) = log.ask(&job("abc"));
-        answer(&mut log, request, Done::Copy(Ok(CopyStatus::Pending(1))));
-        let pending = feedback(&log).expect("feedback");
-        assert_eq!(pending.result, Ok(CopyStatus::Pending(1)));
-        answer(&mut log, request, Done::Copy(Ok(CopyStatus::Confirmed)));
-        let done = feedback(&log).expect("feedback");
-        assert_eq!(done.result, Ok(CopyStatus::Confirmed));
-        assert!(done.version > pending.version);
-    }
-
-    #[test]
-    fn an_already_finished_request_cannot_replace_newer_feedback() {
-        let mut log = CopyLog::default();
-        let (first, _) = log.ask(&job("abc"));
-        answer(&mut log, first, Done::Copy(Ok(CopyStatus::Confirmed)));
-        let (second, _) = log.ask(&job("def"));
-        answer(&mut log, second, Done::Copy(Ok(CopyStatus::Pending(1))));
-        let latest = feedback(&log);
-        answer(&mut log, first, Done::Copy(Ok(CopyStatus::Confirmed)));
-        assert_eq!(feedback(&log), latest);
-    }
-
-    #[test]
-    fn a_busy_answer_leaves_the_copy_under_way_showing() {
-        let mut log = CopyLog::default();
-        let (first, _) = log.ask(&job("abc"));
-        answer(&mut log, first, Done::Copy(Ok(CopyStatus::Pending(1))));
-        let under_way = feedback(&log);
-        let (second, _) = log.ask(&job("def"));
-        answer(&mut log, second, Done::Copy(Ok(CopyStatus::Busy)));
-        assert_eq!(feedback(&log), under_way);
-        // and what the first comes to afterwards is shown
-        answer(&mut log, first, Done::Copy(Ok(CopyStatus::Confirmed)));
-        assert_eq!(
-            feedback(&log).expect("feedback").result,
-            Ok(CopyStatus::Confirmed)
-        );
-    }
-
-    #[test]
-    fn busy_alone_is_shown() {
-        let mut log = CopyLog::default();
-        let (request, _) = log.ask(&job("abc"));
-        answer(&mut log, request, Done::Copy(Ok(CopyStatus::Busy)));
-        assert_eq!(
-            feedback(&log).expect("feedback").result,
-            Ok(CopyStatus::Busy)
-        );
-    }
-
-    #[test]
-    fn an_answer_to_another_ask_is_none_of_its_business() {
-        let mut log = CopyLog::default();
-        log.ask(&job("abc"));
-        answer(&mut log, 7, Done::Copy(Ok(CopyStatus::Confirmed)));
-        assert_eq!(feedback(&log), None);
+fn inline(inlines: &[MdInline], out: &mut String) {
+    for part in inlines {
+        match part {
+            MdInline::Text(text) => out.push_str(text.as_str()),
+            MdInline::Code(code) => out.push_str(code),
+            MdInline::Emphasis(children)
+            | MdInline::Strong(children)
+            | MdInline::Strikethrough(children)
+            | MdInline::Link { children, .. }
+            | MdInline::Image { children, .. }
+            | MdInline::Reference { children, .. } => inline(children, out),
+            MdInline::SoftBreak => out.push(' '),
+            MdInline::HardBreak => out.push('\n'),
+            _ => {}
+        }
     }
 }
 
 /// Every cell of its box reversed over what the child drew (a foreground painter): the copy
-/// mode's target fill, the oracle's selection style on all of the target's cells, blanks and
-/// padding included. A cell keeps its other attributes and colors; the selection is not
-/// drawn on a filled target, so the two never toggle each other.
+/// mode's target fill, the oracle's selection style on all of the target's cells, blanks, tables
+/// and padding included. A cell keeps its other attributes and colors.
 #[derive(Debug)]
 struct Reversed;
 
@@ -1133,8 +410,8 @@ impl CellPainter for Reversed {
     fn paint(&self, canvas: &mut Canvas<'_>, width: i32, height: i32) {
         let (ox, oy) = (canvas.origin_x(), canvas.origin_y());
         let (cx0, cy0, cx1, cy1) = canvas.clip_bounds();
-        let (x0, x1) = ((ox).max(cx0), (ox + width).min(cx1));
-        for ay in (oy).max(cy0)..(oy + height).min(cy1) {
+        let (x0, x1) = (ox.max(cx0), (ox + width).min(cx1));
+        for ay in oy.max(cy0)..(oy + height).min(cy1) {
             for ax in x0..x1 {
                 let at = (ax as usize, ay as usize);
                 let id = canvas.surface().style(at.0, at.1);
@@ -1161,6 +438,9 @@ impl CellPainter for Reversed {
 }
 
 /// `child` with every cell of its box reversed ([`Reversed`]).
-pub fn reversed(child: impl Into<rtwk::AnyWidget>) -> CustomPaint {
-    CustomPaint::new().foreground_painter(Reversed).child(child)
+pub fn reversed(child: impl Into<rtwk::AnyWidget>) -> rtwk::AnyWidget {
+    CustomPaint::new()
+        .foreground_painter(Reversed)
+        .child(child)
+        .into()
 }

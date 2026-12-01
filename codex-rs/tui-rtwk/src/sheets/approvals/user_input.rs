@@ -14,6 +14,7 @@ use std::time::Duration;
 use rtwk::binding::{AppBinding, Timer};
 use rtwk::editing::{EditingKeys, TextEditingController, TextField};
 use rtwk::focus::{Focus, FocusNode, KeyEventResult, KeyPress};
+use rtwk::foundation::{Listenable, Listening};
 use rtwk::layout::{
     BoxConstraints, BoxWidget, Column, ConstrainedBox, CrossAxisAlignment, EdgeInsets, Expanded,
     Flexible, MainAxisAlignment, MainAxisSize, Padding, Row, UNBOUNDED,
@@ -36,9 +37,10 @@ use super::strings::{self, Strings};
 use super::tips;
 use crate::app::theme::Tokens;
 use crate::app::view::Hs;
-use crate::pages::session::composer::{Composer, plain};
+use crate::l10n::Lang;
+use crate::pages::session::composer::ComposerControllers;
+use crate::pages::session::composer::variants::{Look, PlainComposer};
 use crate::widgets::options::{OptionRow, OptionStyles, Options};
-use crate::widgets::thread_ui::ThreadUi;
 
 /// The dialog of the `request_user_input` request `key` (`prompt` holds its questions).
 #[derive(Clone, Debug, PartialEq)]
@@ -71,25 +73,20 @@ struct QuestionState {
     selected: bool,
     committed: bool,
     notes_open: bool,
-    /// The notes' controllers: the plain-text composer's (`plain::ui`); `notes` is its text.
-    ui: Rc<ThreadUi>,
-    notes: TextEditingController,
-    node: FocusNode,
+    /// The notes' controllers: the plain-text composer's; `c.text` is their text.
+    c: ComposerControllers,
 }
 
 impl QuestionState {
     /// A question's own state: its options' cursor, its notes and their focus node.
     fn new(question: &Question) -> QuestionState {
         let options = input::has_options(question);
-        let ui = plain::ui();
         QuestionState {
             options: Options::new(),
             selected: options,
             committed: false,
             notes_open: !options,
-            notes: ui.composer.clone(),
-            ui,
-            node: FocusNode::new(),
+            c: ComposerControllers::plain(Lang::default()),
         }
     }
 }
@@ -110,6 +107,8 @@ pub struct UserInputViewState {
     elapsed: Duration,
     snoozed: bool,
     timer: Option<Timer>,
+    /// What the notes say when they change.
+    heard: Option<Listening>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -147,7 +146,7 @@ pub enum Msg {
     /// A tap moved the cursor to a row.
     Moved(usize),
     /// Enter in the notes.
-    Submitted(Rc<str>),
+    Submitted,
     /// The notes changed under the user's hands.
     Edited,
     /// The frame that built the notes is done: they take the keys.
@@ -175,6 +174,7 @@ impl StatefulWidget for UserInputView {
             elapsed: Duration::ZERO,
             snoozed: false,
             timer: None,
+            heard: None,
         }
     }
 }
@@ -226,7 +226,7 @@ impl UserInputViewState {
             .map(|state| Draft {
                 choice: state.selected.then(|| state.options.cursor()),
                 committed: state.committed,
-                notes: state.notes.text().to_string(),
+                notes: state.c.draft.sent_text(),
             })
             .collect()
     }
@@ -237,7 +237,7 @@ impl UserInputViewState {
             || self
                 .questions
                 .get(index)
-                .is_some_and(|state| state.notes_open || !state.notes.text().trim().is_empty())
+                .is_some_and(|state| state.notes_open || !state.c.text.text().trim().is_empty())
     }
 
     fn respond(&self, w: &UserInputView, cx: &mut Cx<'_, Self>) {
@@ -337,7 +337,7 @@ impl UserInputViewState {
     /// options (`clear_notes_and_focus_options`).
     fn close_notes(&mut self) {
         let state = &mut self.questions[self.current];
-        state.notes.clear();
+        state.c.text.clear();
         state.committed = false;
         state.notes_open = false;
         self.notes_focus = false;
@@ -348,7 +348,7 @@ impl UserInputViewState {
         let state = &mut self.questions[self.current];
         state.notes_open = true;
         self.notes_focus = true;
-        state.node.request_focus();
+        state.c.node.request_focus();
     }
 
     fn go_next_or_submit(&mut self, w: &UserInputView, cx: &mut Cx<'_, Self>) {
@@ -404,6 +404,16 @@ impl State for UserInputViewState {
     fn init_state(&mut self, w: &UserInputView, cx: &mut Cx<'_, Self>) {
         let send = cx.local_sender();
         let keymap = read::<Keymap, _>(cx);
+        let notes: Vec<Option<Rc<dyn Listenable>>> = self
+            .questions
+            .iter()
+            .map(|state| Some(state.c.text.listenable() as Rc<dyn Listenable>))
+            .collect();
+        self.heard = Some(Listening::new(
+            cx,
+            Rc::new(<dyn Listenable>::merge(notes)),
+            Msg::Edited,
+        ));
         self.node
             .set_on_key_event(Some(Rc::new(move |_, key: KeyPress| {
                 // Any key of the dialog ends the countdown, whether the dialog takes it or not.
@@ -430,10 +440,13 @@ impl State for UserInputViewState {
             timer.cancel();
         }
         self.node.set_on_key_event(None);
+        if let Some(heard) = &self.heard {
+            heard.cancel();
+        }
         self.confirm.dispose();
         for state in &self.questions {
             state.options.dispose();
-            state.notes.dispose();
+            state.c.text.dispose();
         }
     }
 
@@ -444,7 +457,12 @@ impl State for UserInputViewState {
                 return Rebuild::Yes;
             }
             Msg::Tick => return self.tick(w, cx),
-            Msg::Edited => self.stop_countdown(),
+            Msg::Edited => {
+                if let Some(heard) = &self.heard {
+                    heard.handled();
+                }
+                self.stop_countdown();
+            }
             _ => {}
         }
         let questions = w.questions();
@@ -466,8 +484,8 @@ impl State for UserInputViewState {
             }
             Msg::CtrlC => {
                 let state = &mut self.questions[self.current];
-                if self.notes_focus && !state.notes.text().is_empty() {
-                    state.notes.clear();
+                if self.notes_focus && !state.c.text.text().is_empty() {
+                    state.c.text.clear();
                     state.committed = false;
                     state.notes_open = true;
                 } else {
@@ -494,7 +512,7 @@ impl State for UserInputViewState {
                 state.options.clear();
                 state.committed = false;
                 state.notes_open = false;
-                state.notes.clear();
+                state.c.text.clear();
             }
             Msg::Pick if in_options => {
                 let state = &mut self.questions[self.current];
@@ -540,7 +558,8 @@ impl State for UserInputViewState {
                 state.selected = true;
                 state.committed = false;
             }
-            Msg::Submitted(text) if self.notes_focus || !has_options => {
+            Msg::Submitted if self.notes_focus || !has_options => {
+                let text = self.questions[self.current].c.draft.sent_text();
                 if text.trim().is_empty() {
                     // The composer submits nothing empty: Enter does not advance.
                     return Rebuild::No;
@@ -554,7 +573,7 @@ impl State for UserInputViewState {
             }
             Msg::FocusNotes => {
                 if self.notes_focus {
-                    self.questions[self.current].node.request_focus();
+                    self.questions[self.current].c.node.request_focus();
                 }
                 return Rebuild::No;
             }
@@ -698,20 +717,19 @@ impl UserInputViewState {
                 // `TextField(obscureText: true)`, one line, behind the dialog's keys (the door
                 // rtwk gives an app for keys of the fields below it).
                 let field = TextField::new()
-                    .controller(state.notes.clone())
+                    .controller(state.c.text.clone())
                     .placeholder(placeholder)
                     .placeholder_style(tokens.dim())
                     .obscure_text(true)
                     .obscuring_character("*")
-                    .focus_node(state.node.clone())
+                    .focus_node(state.c.node.clone())
                     .autofocus(self.notes_focus)
-                    .on_submitted(cx.map(Msg::Submitted))
-                    .on_changed(cx.map(|_: Rc<str>| Msg::Edited));
+                    .on_submitted(cx.map(|_: Rc<str>| Msg::Submitted));
                 let field = EditingKeys::new(
                     crate::keymap::press::yielding(move |notes, key, _| take(notes, key)),
                     field,
                 )
-                .controller(state.notes.clone());
+                .controller(state.c.text.clone());
                 Row::new()
                     .child(Padding::new(
                         EdgeInsets::only(0, 0, 1, 0),
@@ -721,14 +739,21 @@ impl UserInputViewState {
                     .into()
             } else {
                 // `ChatComposerConfig::plain_text`: `!`, `/` and `?` stay text, no popups.
-                Composer::plain(state.ui.clone(), state.node.clone())
-                    .placeholder(placeholder)
-                    .prompt_style(tokens.dim().attrs(Attrs::BOLD))
-                    .autofocus(self.notes_focus)
-                    .on_keys(move |notes, key, _| take(notes, key))
-                    .on_submitted(cx.map(Msg::Submitted))
-                    .on_changed(cx.map(|_: Rc<str>| Msg::Edited))
-                    .into()
+                PlainComposer {
+                    c: state.c.clone(),
+                    look: Look {
+                        placeholder: Some(placeholder),
+                        prompt: Some(tokens.dim().attrs(Attrs::BOLD)),
+                        autofocus: self.notes_focus,
+                        ..Look::default()
+                    },
+                    on_submit: Some(cx.send(Msg::Submitted)),
+                    on_too_long: None,
+                    owner: Some(Rc::new(move |notes: &TextEditingController, key, _| {
+                        take(notes, key)
+                    })),
+                }
+                .into()
             };
             let composer: AnyWidget = Column::new()
                 .main_axis_size(MainAxisSize::Min)

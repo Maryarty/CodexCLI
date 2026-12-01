@@ -151,11 +151,7 @@ pub fn view(item: &Item, env: &CellEnv<'_>, place: &Place) -> AnyWidget {
         return AnyWidget::default();
     };
     let sections = question_sections(text, questions.as_deref().unwrap_or_default());
-    if !sections.is_empty() {
-        return below(place.separator, questions_view(sections, env, place.fill));
-    }
-    below(
-        place.separator,
+    let body = if sections.is_empty() {
         message_filled(
             text,
             place.streaming,
@@ -170,8 +166,16 @@ pub fn view(item: &Item, env: &CellEnv<'_>, place: &Place) -> AnyWidget {
                 Some(Fill::Block(block)) => Some(block),
                 _ => None,
             },
-        ),
-    )
+        )
+    } else {
+        questions_view(sections, env, place.fill)
+    };
+    // the whole response is the copy target: every cell of its rows is reversed
+    let body = match place.fill {
+        Some(Fill::Row) => crate::pages::session::transcript::copy::reversed(body),
+        _ => body,
+    };
+    below(place.separator, body)
 }
 
 fn questions_view(sections: Vec<(&str, &str)>, env: &CellEnv<'_>, fill: Option<Fill>) -> AnyWidget {

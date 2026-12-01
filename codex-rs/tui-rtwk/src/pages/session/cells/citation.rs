@@ -14,7 +14,6 @@
 //! HTML, the source text is put back: those stay literal.
 
 use std::borrow::Cow;
-use std::cell::RefCell;
 use std::sync::Arc;
 
 use rtwk::gestures::ExcludeSelection;
@@ -128,7 +127,30 @@ impl PartialEq for Cited {
 
 #[derive(Default)]
 struct CitedState {
-    live: RefCell<Option<LiveMarkdown>>,
+    live: Option<LiveMarkdown>,
+    rendering: Rendering,
+    view: Option<MarkdownView>,
+}
+
+impl CitedState {
+    fn sync(&mut self, widget: &Cited, rendering: Rendering) {
+        self.rendering = rendering;
+        let cwd = widget.cwd.as_deref();
+        let view = if widget.live {
+            let stream = self.live.get_or_insert_with(LiveMarkdown::default);
+            render(
+                stream_preview::visible(&widget.source),
+                cwd,
+                widget.strings,
+                rendering,
+                Some(stream),
+            )
+        } else {
+            self.live = None;
+            view_with(&widget.source, false, cwd, widget.strings, rendering)
+        };
+        self.view = Some(view);
+    }
 }
 
 impl StatefulWidget for Cited {
@@ -145,94 +167,97 @@ impl State for CitedState {
     type Widget = Cited;
     type Msg = ();
 
-    fn build(&self, widget: &Cited, cx: &mut Cx<'_, Self>) -> AnyWidget {
+    fn did_change_dependencies(&mut self, widget: &Cited, cx: &mut Cx<'_, Self>) {
         // a tree with no app above it (a widget on its own) has the config's defaults
         let rendering = Provider::<TuiSettings>::maybe_of(cx, true)
             .map_or_else(Rendering::default, |settings| settings.rendering);
-        let cwd = widget.cwd.as_deref();
-        let mut live = self.live.borrow_mut();
-        let view = if widget.live {
-            let stream = live.get_or_insert_with(LiveMarkdown::default);
-            render(
-                stream_preview::visible(&widget.source),
-                cwd,
-                widget.strings,
-                rendering,
-                Some(stream),
-            )
-        } else {
-            *live = None;
-            view_with(&widget.source, false, cwd, widget.strings, rendering)
+        if self.view.is_none() || self.rendering != rendering {
+            self.sync(widget, rendering);
+        }
+    }
+
+    fn did_update_widget(&mut self, old: &Cited, widget: &Cited, _cx: &mut Cx<'_, Self>) {
+        if self.view.is_none()
+            || old.source != widget.source
+            || old.live != widget.live
+            || old.cwd != widget.cwd
+            || !std::ptr::eq(old.strings, widget.strings)
+        {
+            self.sync(widget, self.rendering);
+        }
+    }
+
+    fn build(&self, widget: &Cited, _cx: &mut Cx<'_, Self>) -> AnyWidget {
+        let Some(view) = self.view.clone() else {
+            return AnyWidget::default();
         };
         if let Some(filled) = &widget.filled
             && let Some(blocks) = view.blocks.clone()
             && filled.block < blocks.len()
         {
-            return self.filled(widget, filled, &blocks, &view);
+            return filled_rows(&widget.theme, filled, &blocks, &view.definitions);
         }
         crate::widgets::markdown::themed(view, widget.theme.clone()).into()
     }
 }
 
-impl CitedState {
-    /// The message as its rows: the blocks before the filled one, the filled one in a box of the
-    /// full width, the blocks after; the blank row between two blocks of a document is one
-    /// `SizedBox` between them, so the rows are those of the whole view.
-    fn filled(
-        &self,
-        widget: &Cited,
-        filled: &Filled,
-        blocks: &[Block],
-        view: &MarkdownView,
-    ) -> AnyWidget {
-        let at = filled.block;
-        let mut column = Column::new()
-            .main_axis_size(MainAxisSize::Min)
-            .cross_axis_alignment(CrossAxisAlignment::Stretch);
-        let mut first = true;
-        for (range, fill) in [
-            (0..at, false),
-            (at..at + 1, true),
-            (at + 1..blocks.len(), false),
-        ] {
-            if range.is_empty() {
-                continue;
-            }
-            if !first {
-                column = column.child(SizedBox::new(None, Some(1), None));
-            }
-            let part = crate::widgets::markdown::themed(
-                MarkdownView::blocks(blocks[range].to_vec(), view.definitions.clone()),
-                widget.theme.clone(),
-            );
-            // the bullet again, kept as room and not painted, in the rows after the first
-            let bullet = Text::new(filled.bullet.clone()).style(filled.bullet_style.clone());
-            let gutter: AnyWidget = if first {
-                bullet.into()
-            } else {
-                Visibility::new(false, bullet)
-                    .maintain_state(true)
-                    .maintain_size(true)
-                    .into()
-            };
-            let row = Row::new()
-                .cross_axis_alignment(CrossAxisAlignment::Start)
-                .spacing(1)
-                .overflow_intended(true)
-                .child(ExcludeSelection::new(gutter))
-                .child(Expanded::new(
-                    1,
-                    Padding::new(EdgeInsets::only(0, 0, 1, 0), part),
-                ));
-            column = column.child(if fill {
-                AnyWidget::from(crate::pages::session::transcript::copy::reversed(row))
-            } else {
-                row.into()
-            });
-            first = false;
+/// The message as its rows: the blocks before the filled one, the filled one in a box of the
+/// full width, the blocks after; the blank row between two blocks of a document is one
+/// `SizedBox` between them, so the rows are those of the whole view. A prompt's body is cut the
+/// same way (its mark is the bullet).
+pub fn filled_rows(
+    theme: &MarkdownTheme,
+    filled: &Filled,
+    blocks: &[Block],
+    definitions: &Definitions,
+) -> AnyWidget {
+    let at = filled.block;
+    let mut column = Column::new()
+        .main_axis_size(MainAxisSize::Min)
+        .cross_axis_alignment(CrossAxisAlignment::Stretch);
+    let mut first = true;
+    for (range, fill) in [
+        (0..at, false),
+        (at..at + 1, true),
+        (at + 1..blocks.len(), false),
+    ] {
+        if range.is_empty() {
+            continue;
         }
-        column.into()
+        if !first {
+            column = column.child(SizedBox::new(None, Some(1), None));
+        }
+        let part = crate::widgets::markdown::themed(
+            MarkdownView::blocks(blocks[range].to_vec(), definitions.clone()),
+            theme.clone(),
+        );
+        // the bullet again, kept as room and not painted, in the rows after the first
+        let bullet = Text::new(filled.bullet.clone()).style(filled.bullet_style.clone());
+        let gutter: AnyWidget = if first {
+            bullet.into()
+        } else {
+            Visibility::new(false, bullet)
+                .maintain_state(true)
+                .maintain_size(true)
+                .into()
+        };
+        let row = Row::new()
+            .cross_axis_alignment(CrossAxisAlignment::Start)
+            .spacing(1)
+            .overflow_intended(true)
+            .child(ExcludeSelection::new(gutter))
+            .child(Expanded::new(
+                1,
+                Padding::new(EdgeInsets::only(0, 0, 1, 0), part),
+            ));
+        column = column.child(if fill {
+            crate::pages::session::transcript::copy::reversed(row)
+        } else {
+            row.into()
+        });
+        first = false;
     }
+    column.into()
 }
 
 #[derive(Default)]

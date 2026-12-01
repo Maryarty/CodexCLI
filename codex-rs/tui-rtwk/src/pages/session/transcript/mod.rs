@@ -1,107 +1,76 @@
-//! `transcript`: the transcript viewport node (`view`), its reading modes (`pager`, `select`,
-//! `copy`), Find, activity focus, pinned prompt header, inline history and debug-menu entries.
+//! The transcript of a thread: rows of its cells in a lazy list, selected, found and copied
+//! through one `SelectionArea`, with the reader's modes as controllers.
+//!
+//! ## Tree (model B, person 2026-11-30)
+//! ```text
+//! PlanScope(detailed) — Provider<Rc<Plan>>, above the transcript AND the composer's mode
+//! │                      layers and the page's actions: ONE plan for list, F4, Find, Copy  plan.rs
+//! Transcript (StatelessWidget, ui)                                                   view.rs
+//! ├ fullscreen: Stack
+//! │ ├ Selectable(modes) → SelectionArea(controller: modes.area)               selection.rs
+//! │ │ └ SingleChildScrollView(controller: follow's ScrollController — stick_to_end is its)
+//! │ │   └ ListView::builder(plan.rows.len() + 1, RowView).lazy_window()
+//! │ │       .region_text(|i, width, out| text of row i, multi-line, as it is NOW)
+//! │ │       the item past the rows is of no height (`G-new-list-tall-last`)
+//! │ │     └ RowView → the cells/ widget; its Text/Markdown select natively       rows.rs
+//! │ │       folds → ExpansionTile(controller follows modes.open, one way)      fold_tile.rs
+//! │ └ PromptHeader: listens to the list's visible_items_listenable()          prompt_header.rs
+//! └ inline: Static(rows that are final) + live rows; scrollback and selection are the terminal's inline.rs
+//! ```
+//! Rows are in the plan's order, oldest first (no `reverse`, no index mapping).
+//!
+//! ## State and its owner
+//! - Thread data: `ThreadModel` via `select` (no copies). The plan: `Provider<Rc<Plan>>`.
+//! - Scroll: the thread's controller in `ThreadUi.follow` (survives a thread switch).
+//! - Item addressing (jump/ensure N, visible range, (item, byte) ⇄ point, older rows joining):
+//!   the thread's `ListController` (`ThreadUi.follow.list()`, apart from the scroll view's `follow.scroll()`), given to the list from its first
+//!   build; the modes' `Doc`s and the header hold it, nothing wraps it.
+//! - Modes and the `SelectionAreaController`: [`TranscriptModes`], made by the SessionPage State,
+//!   given down by `Provider`. A mode's state is in `ValueNotifier`s (no `RefCell`).
+//! - The mouse's selection is rtwk's `SelectionArea` configured by [`selection::Selectable`]
+//!   (the highlight, copy on release or PRIMARY, a click on a link, a clicked point that holds
+//!   Enter); a copy it asks carries the reading surface's epoch (`modes.epoch()`), and one asked
+//!   on a surface the reader has left (a press, a scroll, a covered page) does nothing to the
+//!   page when the host confirms it.
+//! - Marks: all go through `modes.area` — a Find match is `select_between`, select mode's caret
+//!   and mark are `set_decorations` (rtwk's keyboard caret does not fit select mode: gap row
+//!   `G-new-sel-visual-caret`; no widget of ours draws one), copy's target is `reversed(..)` around its cell.
+//! - What is open: `modes.open` (the truth); a tile's controller follows it, a tap writes it.
+//! - Keys of a mode: a table from the keymap (`crate::keymap`) to the page's intents, raised by
+//!   the composer's mode layer (`intents::raise`); a mode's controller has methods, not a `key()`
+//!   dispatcher. F4 walks folds by FOCUS: each fold/disclosure tile has a `FocusNode`; F4
+//!   requests focus; ↑/↓ move focus (an unbuilt target: `list.jump_to_index` first, then focus).
+//!
+//! ## rtwk used (pin 9877)
+//! ListView::lazy_window/region_text, SingleChildScrollView, ScrollController (stick_to_end),
+//! SelectionArea + SelectionAreaController (select_between, start/end, set_decorations, caret
+//! decorations), ExpansionTile/ExpansionController, FocusNode, BoxWidget + DefaultTextStyle
+//! (copy's fill), parse_markdown (copy's blocks — the same blocks the cell draws), Static.
 
-use rtwk::widgets::Text;
-use rtwk::{AnyWidget, Cx, State, StatefulWidget, impl_widget};
-
-use codex_tui_core::screens::Kind;
-
-use crate::app::debug::DebugEntry;
-use crate::app::debug::DebugOpen;
-
-/// The slot of the transcript in the debug menu.
-pub const NAME: &str = "transcript";
-pub const ID: &str = "S10";
-pub const KIND: Kind = Kind::Part;
-
-pub mod activity_focus;
+pub mod activity;
 pub mod browsing;
-mod copy_feedback;
+pub mod calls;
+pub mod copy;
+pub mod copy_feedback;
 pub mod find;
-pub mod find_footer;
+pub mod fold_tile;
 pub mod follow;
+pub mod footers;
 pub mod history;
-pub(super) mod inline_history;
-pub mod item_text;
+pub mod inline;
 pub mod markdown_copy;
 pub mod markdown_text;
-pub mod mode_keys;
+pub mod modes;
+pub mod pager;
+pub mod plan;
 pub mod prompt_header;
-pub(super) mod row_text;
+pub mod rows;
+pub mod select;
+pub mod selection;
+pub mod slot;
 pub mod strings;
-pub mod turn_details;
 pub mod view;
 
-/// A mode of the transcript: the marker type `Mode` of a file of this directory; `build.rs` lists
-/// it in `mode_list!` and declares its module from the file. The state a mode keeps is its own (its
-/// page or sheet, `thread_ui::Input` says which one the reader holds); the list is what the
-/// directory assembles from the files.
-pub trait TranscriptMode {
-    /// The mode's name: `pager`, `sheet`, `select`, `copy`.
-    const NAME: &'static str;
-
-    /// The entries of the debug menu the mode has (its screens on made-up data).
-    fn debug_entries() -> Vec<DebugEntry> {
-        Vec::new()
-    }
-}
-
-include!(concat!(env!("OUT_DIR"), "/transcript.rs"));
-
-macro_rules! mode_dirs {
-    ($($file:ident;)*) => {
-        /// What the debug menu lists for this directory: the entries of the modes, in list order
-        /// (the static pager over the document a fixture script gives the model, the sheet over a
-        /// transcript).
-        pub fn debug_entries() -> Vec<DebugEntry> {
-            let mut entries = Vec::new();
-            $(entries.extend(<$file::Mode as TranscriptMode>::debug_entries());)*
-            entries
-        }
-
-        /// The names of the modes, in list order.
-        pub fn modes() -> Vec<&'static str> {
-            vec![$(<$file::Mode as TranscriptMode>::NAME,)*]
-        }
-    };
-}
-
-mode_list!(mode_dirs);
-
-/// The part as a widget, placed by the chat screen's subtree.
-pub fn part() -> AnyWidget {
-    Screen.into()
-}
-
-/// Opens the empty form of this slot (debug menu), as a page.
-pub fn open_empty() -> DebugOpen {
-    DebugOpen::Route(|_| Screen.into())
-}
-
-/// The empty screen widget of this slot.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Screen;
-
-/// Widget state: ids, drafts and controllers only (R14).
-#[derive(Debug)]
-pub struct ScreenState;
-
-impl StatefulWidget for Screen {
-    type State = ScreenState;
-
-    fn create_state(&self) -> ScreenState {
-        ScreenState
-    }
-}
-
-impl_widget!(stateful eq Screen);
-
-impl State for ScreenState {
-    type Widget = Screen;
-    type Msg = ();
-
-    fn build(&self, _: &Screen, cx: &mut Cx<'_, Self>) -> AnyWidget {
-        let shared = crate::l10n::strings::of(cx);
-        Text::new(shared.empty_slot(NAME, ID).to_string()).into()
-    }
-}
+pub use modes::{Mode, TranscriptModes};
+pub use slot::{ID, KIND, NAME, Screen, debug_entries, open_empty};
+pub use view::Transcript;

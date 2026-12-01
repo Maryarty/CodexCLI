@@ -21,9 +21,9 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use rtwk::binding::AppBinding;
-use rtwk::editing::{KeyCx, TextEditingController};
-use rtwk::focus::{Focus, FocusNode, KeyPress};
-use rtwk::foundation::{Listenable, VoidCallback};
+use rtwk::editing::{KeyCx, TakeKey, TextEditingController};
+use rtwk::focus::{Focus, KeyPress};
+use rtwk::foundation::{Listenable, ListenableBuilder, VoidCallback};
 use rtwk::layout::{
     BoxConstraints, BoxWidget, Column, ConstrainedBox, CrossAxisAlignment, EdgeInsets, Expanded,
     Flexible, MainAxisSize, Padding, Row, SizedBox, UNBOUNDED,
@@ -36,13 +36,14 @@ use rtwk::{AnyWidget, Cx, Handler, LayoutBuilder, Rebuild, State, StatefulWidget
 use rtwk_core::unicode::TextSegmenter;
 
 use codex_tui_core::keymap::fixed;
-use codex_tui_core::kit::vim::{Vim, VimMode};
+use codex_tui_core::kit::vim::VimMode;
 
 use crate::app::theme::Tokens;
 use crate::keymap::{bind_fixed, pressed_fixed};
-use crate::pages::session::composer::{Composer, plain};
+use crate::l10n::Lang;
+use crate::pages::session::composer::ComposerControllers;
+use crate::pages::session::composer::variants::{Look, PlainComposer};
 use crate::sheets::dialogs::strings;
-use crate::widgets::thread_ui::ThreadUi;
 
 /// The rows the input grows to (`desired_height` clamps its height to `1..=8`).
 const MAX_ROWS: usize = 8;
@@ -98,7 +99,7 @@ pub struct TextPrompt {
     pub keep_open: bool,
     /// The controllers of the field, when the owner holds them (the debug entries set up a
     /// prompt's state before the suggestion arrives); the prompt makes its own when none.
-    pub ui: Option<Rc<ThreadUi>>,
+    pub controllers: Option<ComposerControllers>,
     /// The prompt takes all the room it is given, its hint on the last row.
     pub fill: bool,
 }
@@ -117,8 +118,8 @@ impl PartialEq for TextPrompt {
             && self.on_cancel == other.on_cancel
             && self.keep_open == other.keep_open
             && self.fill == other.fill
-            && match (&self.ui, &other.ui) {
-                (Some(a), Some(b)) => Rc::ptr_eq(a, b),
+            && match (&self.controllers, &other.controllers) {
+                (Some(a), Some(b)) => a.text == b.text,
                 (None, None) => true,
                 _ => false,
             }
@@ -146,7 +147,7 @@ impl TextPrompt {
             submit_label: None,
             on_cancel: None,
             keep_open: false,
-            ui: None,
+            controllers: None,
             fill: false,
         }
     }
@@ -195,8 +196,8 @@ impl TextPrompt {
 
     /// The field's controllers are the owner's.
     #[must_use]
-    pub fn with_ui(mut self, ui: Rc<ThreadUi>) -> TextPrompt {
-        self.ui = Some(ui);
+    pub fn with_controllers(mut self, c: ComposerControllers) -> TextPrompt {
+        self.controllers = Some(c);
         self
     }
 
@@ -209,8 +210,7 @@ impl TextPrompt {
 }
 
 pub struct TextPromptState {
-    ui: Rc<ThreadUi>,
-    node: FocusNode,
+    c: ComposerControllers,
     /// The text the prompt knows: what it put in the field, or what the field held when it last
     /// changed. Shared with the field's listener.
     seen: Rc<RefCell<Rc<str>>>,
@@ -221,16 +221,12 @@ pub struct TextPromptState {
     settled: bool,
     /// The suggestion was put in the field.
     applied: bool,
-    /// What the hint said at the last build: the mode and whether Esc goes to the editor.
-    shown: Cell<(Option<VimMode>, bool)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Msg {
     /// Esc reached the dialog: the field did not take it.
     Esc,
-    /// A key went to the field: the mode or the pending command may have changed with it.
-    Keyed,
     /// Enter in the field.
     Submit(Rc<str>),
 }
@@ -240,14 +236,15 @@ impl StatefulWidget for TextPrompt {
 
     fn create_state(&self) -> TextPromptState {
         TextPromptState {
-            ui: self.ui.clone().unwrap_or_else(plain::ui),
-            node: FocusNode::new(),
+            c: self
+                .controllers
+                .clone()
+                .unwrap_or_else(|| ComposerControllers::plain(Lang::default())),
             seen: Rc::new(RefCell::new(Rc::from(""))),
             edited: Rc::new(Cell::new(false)),
             watch: None,
             settled: false,
             applied: false,
-            shown: Cell::new((None, false)),
         }
     }
 }
@@ -256,13 +253,9 @@ impl_widget!(stateful eq TextPrompt);
 
 /// The mode the hint names, and whether Esc is the editor's (Insert or Replace mode, or a
 /// command waiting: `should_handle_vim_insert_escape`).
-fn editing_state(ui: &ThreadUi) -> (Option<VimMode>, bool) {
-    ui.draft.with_vim(|v| {
-        (
-            v.is_enabled().then(|| v.mode()),
-            v.is_enabled() && v.owns_escape(),
-        )
-    })
+fn editing_state(c: &ComposerControllers) -> (Option<VimMode>, bool) {
+    let on = c.vim.enabled();
+    (on.then(|| c.vim.mode()), on && c.vim.owns_escape())
 }
 
 impl TextPromptState {
@@ -283,16 +276,16 @@ impl TextPromptState {
         }
         // the field's own change of text is no edit: the prompt knows it before it happens
         *self.seen.borrow_mut() = Rc::from(text.as_str());
-        self.ui.composer.reset(text);
-        if self.ui.draft.vim_enabled() {
-            self.ui.draft.with_vim(Vim::text_replaced);
+        self.c.text.reset(text);
+        if self.c.vim.enabled() {
+            self.c.vim.text_replaced();
         }
         self.applied = true;
     }
 
     fn unwatch(&mut self) {
         if let Some(callback) = self.watch.take() {
-            self.ui.composer.listenable().remove_listener(&callback);
+            self.c.text.listenable().remove_listener(&callback);
         }
     }
 }
@@ -303,23 +296,20 @@ impl State for TextPromptState {
 
     fn init_state(&mut self, w: &TextPrompt, cx: &mut Cx<'_, Self>) {
         *self.seen.borrow_mut() = Rc::from(w.initial.as_str());
-        self.ui.composer.reset(&w.initial);
+        self.c.text.reset(&w.initial);
         if w.vim.unwrap_or_else(|| chat_vim(cx)) {
-            self.ui.draft.start_in_vim_insert(&self.ui.composer);
+            self.c.vim.set_enabled(true);
+            self.c.vim.reset_for_new_buffer();
         }
-        let (c, seen, edited) = (
-            self.ui.composer.clone(),
-            self.seen.clone(),
-            self.edited.clone(),
-        );
+        let (c, seen, edited) = (self.c.clone(), self.seen.clone(), self.edited.clone());
         let watch: VoidCallback = Rc::new(move || {
-            let now = c.text();
+            let now = c.text.text();
             if now != *seen.borrow() {
                 *seen.borrow_mut() = now;
                 edited.set(true);
             }
         });
-        self.ui.composer.listenable().add_listener(watch.clone());
+        self.c.text.listenable().add_listener(watch.clone());
         self.watch = Some(watch);
         self.apply(w);
     }
@@ -336,7 +326,7 @@ impl State for TextPromptState {
         match msg {
             Msg::Esc => {
                 // Esc a command waits for is the editor's, whatever reached the dialog
-                if editing_state(&self.ui).1 {
+                if editing_state(&self.c).1 {
                     return Rebuild::No;
                 }
                 match &w.on_cancel {
@@ -344,13 +334,6 @@ impl State for TextPromptState {
                     None => close_dialog::<_, ()>(cx, None),
                 }
                 Rebuild::No
-            }
-            Msg::Keyed => {
-                if editing_state(&self.ui) == self.shown.get() {
-                    Rebuild::No
-                } else {
-                    Rebuild::Yes
-                }
             }
             Msg::Submit(text) if text.trim().is_empty() => Rebuild::No,
             Msg::Submit(text) => {
@@ -366,8 +349,6 @@ impl State for TextPromptState {
     fn build(&self, w: &TextPrompt, cx: &mut Cx<'_, Self>) -> AnyWidget {
         let tokens = Tokens::of(cx);
         let s = strings::of(cx);
-        let (mode, escape) = editing_state(&self.ui);
-        self.shown.set((mode, escape));
         let (loading, applied) = w
             .labels
             .unwrap_or((s.prompt_suggestion_loading, s.prompt_suggestion_ready));
@@ -376,56 +357,50 @@ impl State for TextPromptState {
             (_, true) => Some(applied),
             _ => w.context,
         };
-        let hint = format!(
-            "{} {}{}{} {}",
-            s.prompt_hint_enter,
-            w.submit_label.unwrap_or(s.prompt_submit),
-            s.prompt_hint_join,
-            s.prompt_hint_esc,
-            if escape {
-                s.prompt_normal_mode
-            } else {
-                s.prompt_back
-            },
-        );
-        let vim = mode.map(|mode| {
-            let (text, style) = match mode {
-                VimMode::Normal => (s.prompt_vim_normal, tokens.accent()),
-                VimMode::Insert => (s.prompt_vim_insert, tokens.success()),
-                VimMode::Replace => (s.prompt_vim_replace, tokens.info()),
-            };
-            (text, style)
-        });
+        let submit_label = w.submit_label.unwrap_or(s.prompt_submit);
 
-        // The keys the prompt reads before the field: the field's Tab is the composer's submit
-        // (a burst's Tab is the burst's), the prompt's is nothing; each key may change the mode.
+        // The keys the prompt reads before the field: Esc the editor does not own is the prompt's,
+        // before Normal mode's own cancel takes it (`prefer_esc_to_handle_key_event`: the view
+        // cancels, the text area never sees it). The field's Tab is the composer's submit (a
+        // paste's Tab is the paste's), the prompt's is nothing.
         let send = cx.local_sender();
-        let ui = self.ui.clone();
+        let c = self.c.clone();
         let clock = AppBinding::maybe_of(cx).map(|binding| binding.clock());
-        let take = move |_: &TextEditingController, key: &KeyPress, _: KeyCx| -> bool {
-            // Esc the editor does not own is the prompt's, before Normal mode's own cancel takes it
-            // (`prefer_esc_to_handle_key_event`: the view cancels, the text area never sees it)
-            if pressed_fixed(fixed::DISMISS, key) && !editing_state(&ui).1 {
-                send(Msg::Esc);
-                return true;
-            }
-            send(Msg::Keyed);
-            if !pressed_fixed(fixed::TAB, key) {
-                return false;
-            }
-            let in_burst = clock.as_ref().is_some_and(|clock| {
-                let now = clock.now();
-                ui.draft
-                    .burst(|b| b.direct_insert_newline_should_insert(now))
-            });
-            ui.draft.with_vim(|v| v.is_normal()) || !in_burst
+        let owner: TakeKey = {
+            let (send, c) = (send.clone(), c.clone());
+            Rc::new(
+                move |_: &TextEditingController, key: &KeyPress, _: KeyCx| -> bool {
+                    if pressed_fixed(fixed::DISMISS, key) && !editing_state(&c).1 {
+                        send(Msg::Esc);
+                        return true;
+                    }
+                    if !pressed_fixed(fixed::TAB, key) {
+                        return false;
+                    }
+                    let pasting = clock
+                        .as_ref()
+                        .is_some_and(|clock| c.burst.pasting(clock.now()));
+                    (c.vim.enabled() && c.vim.mode() == VimMode::Normal) || !pasting
+                },
+            )
         };
-        let input = Composer::plain(self.ui.clone(), self.node.clone())
-            .placeholder(w.placeholder)
-            .prompt_style(tokens.accent())
-            .max_lines(if w.fill { ALL_ROWS } else { MAX_ROWS })
-            .on_keys(take)
-            .on_submitted(cx.map(Msg::Submit));
+        let submitted = {
+            let c = self.c.clone();
+            cx.map(move |()| Msg::Submit(Rc::from(c.draft.sent_text())))
+        };
+        let input = PlainComposer {
+            c: self.c.clone(),
+            look: Look {
+                placeholder: Some(w.placeholder),
+                prompt: Some(tokens.accent()),
+                max_lines: Some(if w.fill { ALL_ROWS } else { MAX_ROWS }),
+                ..Look::default()
+            },
+            on_submit: Some(submitted),
+            on_too_long: None,
+            owner: Some(owner),
+        };
+        let modes = self.c.vim.listenable();
 
         let title = w.title.clone();
         let fill = w.fill;
@@ -466,7 +441,32 @@ impl State for TextPromptState {
             let field = Row::new()
                 .child(Expanded::new(1, input.clone()))
                 .child(SizedBox::new(Some(2), None, None));
-            let hint = hint_row(&tokens, seg, &hint, vim.clone(), width);
+            // the hint names the mode and what Esc does: it builds again when Vim moves
+            let hint = {
+                let (c, tokens) = (c.clone(), tokens.clone());
+                ListenableBuilder::new(modes.clone(), move |_, _| {
+                    let (mode, escape) = editing_state(&c);
+                    let esc = if escape {
+                        s.prompt_normal_mode
+                    } else {
+                        s.prompt_back
+                    };
+                    let hint = format!(
+                        "{} {}{}{} {}",
+                        s.prompt_hint_enter,
+                        submit_label,
+                        s.prompt_hint_join,
+                        s.prompt_hint_esc,
+                        esc
+                    );
+                    let vim = mode.map(|mode| match mode {
+                        VimMode::Normal => (s.prompt_vim_normal, tokens.accent()),
+                        VimMode::Insert => (s.prompt_vim_insert, tokens.success()),
+                        VimMode::Replace => (s.prompt_vim_replace, tokens.info()),
+                    });
+                    hint_row(&tokens, seg, &hint, vim, width)
+                })
+            };
             let panel = Column::new()
                 .main_axis_size(if fill {
                     MainAxisSize::Max

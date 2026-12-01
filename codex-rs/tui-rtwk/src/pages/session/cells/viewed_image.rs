@@ -148,7 +148,7 @@ impl State for ViewedImageCellState {
                 .main_axis_size(MainAxisSize::Min)
                 .cross_axis_alignment(CrossAxisAlignment::Stretch)
                 .child(text)
-                .child(artifact_preview(preview))
+                .child(artifact_preview(cx, preview))
                 .into(),
             None => text,
         };

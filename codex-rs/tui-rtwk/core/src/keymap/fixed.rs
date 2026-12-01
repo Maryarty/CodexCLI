@@ -341,7 +341,10 @@ pub const TABLE: &[Fixed] = &[
     },
     Fixed {
         id: SHELL_PREFIX,
-        bindings: &[exact(Key::Char('!'), Mods::NONE)],
+        bindings: &[
+            exact(Key::Char('!'), Mods::NONE),
+            exact(Key::Char('!'), Mods::SHIFT),
+        ],
     },
     Fixed {
         id: SLASH_COMPLETE,

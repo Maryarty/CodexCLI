@@ -58,6 +58,13 @@ impl Default for Room {
 }
 
 impl Room {
+    /// The width of the inline region, where a row of it is built to be written to the terminal's
+    /// history (`RowView::room`): the history cannot ask a `LayoutBuilder` for it at the row's
+    /// first layout, so a row there is told it. None everywhere else.
+    pub fn told<S>(cx: &mut rtwk::Cx<'_, S>) -> Option<i32> {
+        rtwk::provider::Provider::<Room>::maybe_of(cx, true).map(|room| room.width)
+    }
+
     pub(super) fn after(self, prefix: &str) -> Self {
         Self {
             width: self
@@ -181,6 +188,37 @@ fn one(text: String) -> Texts {
 /// The texts of `item`.
 pub fn texts(item: &Item, env: &Env<'_>) -> Texts {
     texts_at(item, env, &ReadContext::default())
+}
+
+/// The texts of the cell that `items` make, read in a room `width` columns wide: a run of tool
+/// calls is one cell (its first item's), any other item is its own. What a `SelectionArea` over
+/// the mounted cell selects, as far as a cell's own `Text`s say; `Gap` where a rtwk widget makes
+/// the text.
+pub fn run_texts(items: &[&Item], env: &Env<'_>, cwd: Option<&str>, width: i32) -> Texts {
+    let Some(first) = items.first() else {
+        return Texts::Exact(Vec::new());
+    };
+    let cx = ReadContext {
+        cwd,
+        room: Room {
+            width,
+            ..Room::default()
+        },
+        ..ReadContext::default()
+    };
+    match first {
+        Item::Tool(_) => {
+            let calls: Vec<&ToolActivity> = items
+                .iter()
+                .filter_map(|item| match item {
+                    Item::Tool(tool) => Some(tool.as_ref()),
+                    _ => None,
+                })
+                .collect();
+            tool_texts(&calls, env, cx.room, cx.inline).map_or(Texts::Gap(Gap::Rows), Texts::Exact)
+        }
+        _ => texts_at(first, env, &cx),
+    }
 }
 
 pub(crate) fn texts_at(item: &Item, env: &Env<'_>, cx: &ReadContext<'_>) -> Texts {

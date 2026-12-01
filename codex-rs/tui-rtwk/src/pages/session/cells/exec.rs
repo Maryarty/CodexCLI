@@ -1,7 +1,7 @@
 //! The shell calls (oracle `exec_cell/render.rs`, `history_cell/exec.rs`):
 //! a command with its output tail, and a run of exploration calls merged into
 //! one `Explored` cell. The bullet, the control and the expanded flag are the
-//! row's (`transcript_activity.rs`).
+//! row's (`tool_rows.rs`).
 
 use std::borrow::Cow;
 use std::time::Duration;
@@ -296,60 +296,6 @@ fn hidden_output_lines(
 
 fn multiline(command: &str) -> bool {
     command.lines().nth(1).is_some()
-}
-
-/// Whether a shell row has a control independent of its output.
-fn has_command_control(tool: &ToolActivity) -> bool {
-    let ToolKind::Shell {
-        command, actions, ..
-    } = &tool.kind
-    else {
-        return false;
-    };
-    !actions.is_empty() || multiline(&command_text(command))
-}
-
-/// Whether the first call draws a control while it is closed.
-pub(in crate::pages::session) fn has_control(
-    tool: &ToolActivity,
-    strings: &Strings,
-    room: Room,
-    inline: bool,
-) -> bool {
-    if let Some(head) = Headline::of(&[tool], strings)
-        && display::applies(&head, tool, inline)
-    {
-        // the scrollback spelling names its hidden lines and has no control of its own
-        return !inline && display::plan(tool, &head, strings, room).hidden;
-    }
-    has_command_control(tool) || has_output_control(tool, None, strings, room)
-}
-
-/// Which streaming shell rows can change eligibility without a structural or metadata change.
-pub(in crate::pages::session) fn tracks_output_control(
-    tool: &ToolActivity,
-    initial: usize,
-) -> bool {
-    initial <= PREVIEW_LINES && !has_command_control(tool)
-}
-
-pub(in crate::pages::session) fn has_output_control(
-    tool: &ToolActivity,
-    streamed_lines: Option<usize>,
-    strings: &Strings,
-    room: Room,
-) -> bool {
-    let enough_lines = if let Some(retained) = tool.retained_output() {
-        retained.retained_lines() > PREVIEW_LINES
-    } else if let Some(current) = streamed_lines.or_else(|| {
-        tool.streamed_output_line_counts()
-            .map(|(_, current)| current)
-    }) {
-        current > PREVIEW_LINES
-    } else {
-        plain_output(tool).lines().nth(PREVIEW_LINES).is_some()
-    };
-    enough_lines || hidden_by_width(&preview_tail(tool, strings), room) > 0
 }
 
 /// What the header of a shell row says, in words: the one place the title, the count of failures

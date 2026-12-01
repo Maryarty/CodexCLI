@@ -25,6 +25,7 @@ use rtwk::binding::{AppBinding, Timer};
 use rtwk::focus::FocusNode;
 use rtwk::foundation::{Listenable, VoidCallback};
 use rtwk::layout::{CellPainter, CustomPaint};
+use rtwk::provider::Provider;
 use rtwk::text::segmenter_of;
 use rtwk::{AnyWidget, Cx, Handler, Rebuild, State, StatefulWidget, impl_widget};
 use rtwk_core::canvas::Canvas;
@@ -35,8 +36,8 @@ use codex_tui_core::commands::{CommandFlags, ServiceTierCommand};
 
 use crate::app::theme::Rgb;
 use crate::app::theme::effort::{Colors, blend, channels, dot_style};
+use crate::pages::session::thread_ui::ThreadUi;
 use crate::widgets::composer_sparkle::{Draft, FRAME_TICK, IDLE_FADE, IDLE_TIMEOUT, Phase};
-use crate::widgets::thread_ui::ThreadUi;
 
 /// The glyphs of the dots (`DOTS`): one or two of the eight braille points.
 pub const DOTS: [char; 8] = ['⠁', '⠂', '⠄', '⠈', '⠐', '⠠', '⡀', '⢀'];
@@ -212,13 +213,14 @@ impl SparkleState {
         let text: VoidCallback = {
             let (ui, tell) = (w.ui.clone(), tell);
             Rc::new(move || {
-                let text = ui.composer.text();
-                ui.sparkle.text_changed(&text, ui.draft.searching());
+                let text = ui.composer.text.text();
+                ui.sparkle
+                    .text_changed(&text, ui.composer.history.searching());
                 tell(Msg::Poke);
             })
         };
         w.ui.sparkle.listenable().add_listener(poke.clone());
-        w.ui.composer.listenable().add_listener(text.clone());
+        w.ui.composer.text.listenable().add_listener(text.clone());
         w.focus.add_listener(poke.clone());
         self.listening = Some(Listening {
             ui: w.ui.clone(),
@@ -238,6 +240,7 @@ impl SparkleState {
             listening
                 .ui
                 .composer
+                .text
                 .listenable()
                 .remove_listener(&listening.text);
             listening.focus.remove_listener(&listening.poke);
@@ -323,7 +326,9 @@ impl State for SparkleState {
                 protected: i32::try_from(segmenter_of(cx).width(w.placeholder)).unwrap_or(i32::MAX),
             });
         }
-        paint.child(w.child.clone()).into()
+        Provider::value(w.ui.sparkle.clone())
+            .child(paint.child(w.child.clone()))
+            .into()
     }
 }
 
@@ -334,11 +339,11 @@ impl SparkleState {
     /// due. `build` only paints the verdict.
     fn judge(&mut self, w: &Sparkle, cx: &mut Cx<'_, Self>) {
         let sparkle = &w.ui.sparkle;
-        let draft = &w.ui.draft;
+        let draft = &w.ui.composer.draft;
         sparkle.offer(w.eligible);
-        let text = w.ui.composer.text();
+        let text = w.ui.composer.text.text();
         let empty = text.is_empty() && !draft.shell();
-        sparkle.settle(&text, empty, draft.searching());
+        sparkle.settle(&text, empty, w.ui.composer.history.searching());
         self.shown = self.due(w, cx, empty);
     }
 
@@ -364,7 +369,7 @@ impl SparkleState {
             || w.hidden
             || !empty
             || sparkle.draft() == Draft::Command
-            || w.ui.draft.in_burst()
+            || w.ui.composer.burst.in_burst()
         {
             self.cancel_timer();
             return None;

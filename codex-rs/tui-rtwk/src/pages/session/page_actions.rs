@@ -1,7 +1,7 @@
 //! What the page's intents do (`session_page.rs` binds them): plain functions over the thread's
 //! controllers and the app's providers. Esc's ladder, Ctrl+C and Ctrl+D, the transcript's
-//! scroll, the overlay, the presets menu and the banner; the chat's key actions are in
-//! `chat_keys.rs`.
+//! scroll, the overlay and the banner; the chat's key actions are in `chat_keys.rs`, the presets
+//! menu's in `page_actions/presets.rs`.
 
 use std::rc::Rc;
 
@@ -9,37 +9,35 @@ use rtwk::navigation::{Navigator, PageRoute};
 use rtwk::provider::read;
 use rtwk::{Cx, State};
 
-use codex_tui_core::app::{Intent as AppIntent, Session, SessionSlice};
+use codex_tui_core::app::Intent as AppIntent;
 use codex_tui_core::commands::{SlashCommand, Target};
 use codex_tui_core::keymap::actions::{CHAT_INTERRUPT_TURN, PAGER_CLOSE_TRANSCRIPT};
 use codex_tui_core::keymap::fixed;
 use codex_tui_core::screens::backtrack::{EscStep, Targets};
-use codex_tui_core::screens::select::models;
-use codex_tui_core::screens::select::quick_dials::{
-    Composer as DialComposer, Gate, Open, Settings,
-};
 use codex_tui_core::screens::select::reasoning::Direction;
-use codex_tui_core::screens::select::{Intent as SelectIntent, QueueDialog, QueueOpen};
-use codex_tui_core::screens::{ScreenIntent, ScreenStates, ScreenThreadIntent, chat};
-use codex_tui_core::threads::{DueCommand, Queued, Ran, ThreadModel, UserMessage};
+use codex_tui_core::screens::{ScreenIntent, ScreenThreadIntent, chat};
+use codex_tui_core::threads::{DueCommand, Note, NoteKey, Ran, ThreadModel, Toggle};
 
 use crate::app::debug::menu::DebugMenu;
 use crate::app::view::Hs;
 use crate::features::{self, PageKey};
-use crate::pages::session::actions::{reasoning_shortcut, reserve_only, run};
+use crate::pages::session::actions::reasoning_shortcut;
+use crate::pages::session::backtrack;
 use crate::pages::session::banners::BannerGate;
-use crate::pages::session::composer::queue::{DeferredLine, Delivery, message};
 use crate::pages::session::composer::{clear_sent, submission};
 use crate::pages::session::composer_slot::{self, send};
 use crate::pages::session::intents::{Banner, Scroll};
-use crate::pages::session::live::browse::Browse;
+use crate::pages::session::live::browse::{self, Browse};
 use crate::pages::session::open::open;
 use crate::pages::session::session_page::St;
 use crate::pages::session::side_pane;
-use crate::pages::session::transcript::mode_keys;
-use crate::pages::session::transcript::selection::Key as SelectionKey;
-use crate::sheets::select::hud::{self, Step as PresetStep};
-use crate::widgets::thread_ui::{Overlay, OverlayController, ThreadUi};
+use crate::pages::session::thread_ui::{Overlay, OverlayController, ThreadUi};
+use crate::pages::session::transcript::TranscriptModes;
+use crate::sheets::select::hud::Step as PresetStep;
+
+mod presets;
+pub(super) use presets::presets;
+pub(in crate::pages::session) use super::reading::{copy, selection};
 
 pub(super) fn hs<S: 'static>(cx: &mut Cx<'_, S>) -> Rc<Hs> {
     read::<Hs, _>(cx)
@@ -50,21 +48,20 @@ pub(super) fn hs<S: 'static>(cx: &mut Cx<'_, S>) -> Rc<Hs> {
 pub(super) fn ctrl_c<S: 'static>(ui: &ThreadUi, cx: &mut Cx<'_, S>) {
     let hs = hs(cx);
     if send::provisional(cx) {
-        if ui.composer.text().is_empty() {
+        if ui.composer.text.text().is_empty() {
             cx.emit(&hs.quit, ());
         } else {
             clear_sent(ui);
-            ui.draft.clear_confirmed();
+            ui.composer.draft.clear_confirmed();
         }
         return;
     }
     ui.modes.interrupt();
-    let words = crate::pages::session::composer::strings::of(cx);
-    let draft = ui.draft.submission(&ui.composer, |n| words.image(n));
+    let draft = ui.composer.draft.message(&[]);
     if draft.text.is_empty()
         && draft.images.is_empty()
         && draft.remote_images.is_empty()
-        && !ui.draft.shell()
+        && !ui.composer.draft.shell()
         && side_pane::interrupt_side(cx)
     {
         return;
@@ -84,7 +81,7 @@ pub(super) fn ctrl_c<S: 'static>(ui: &ThreadUi, cx: &mut Cx<'_, S>) {
 pub(super) fn ctrl_d<S: 'static>(ui: &ThreadUi, cx: &mut Cx<'_, S>) {
     let hs = hs(cx);
     if send::provisional(cx) {
-        if ui.composer.text().is_empty() {
+        if ui.composer.text.text().is_empty() {
             cx.emit(&hs.quit, ());
         }
         return;
@@ -92,7 +89,7 @@ pub(super) fn ctrl_d<S: 'static>(ui: &ThreadUi, cx: &mut Cx<'_, S>) {
     if feature_takes(PageKey::Quit, ui, cx, &hs) {
         return;
     }
-    if ui.composer.text().is_empty() && !read::<ThreadModel, _>(cx).is_running() {
+    if ui.composer.text.text().is_empty() && !read::<ThreadModel, _>(cx).is_running() {
         cx.emit(&hs.quit, ());
     }
 }
@@ -109,29 +106,38 @@ fn feature_takes<S: 'static>(key: PageKey, ui: &ThreadUi, cx: &mut Cx<'_, S>, hs
     }
 }
 
-/// Esc, the page's ladder: the overlay, the confirmed startup draft, browsing, the detailed
-/// transcript's backtrack, the reader's way back, a running turn, a page over another, the
-/// backtrack's priming. The questions' editor and the locks take Esc themselves.
-pub(super) fn escape<S: 'static>(ui: &ThreadUi, overlay: &OverlayController, cx: &mut Cx<'_, S>) {
+/// Esc, the page's ladder: the overlay, a banner that can be dismissed, the confirmed startup
+/// draft, browsing, the detailed transcript's backtrack, the reader's way back, a running turn, a
+/// page over another, the backtrack's priming. The questions' editor and the locks take Esc
+/// themselves.
+pub(super) fn escape<S: 'static>(s: &St, cx: &mut Cx<'_, S>) {
+    let (ui, overlay) = (&s.ui, &s.overlay);
     let (modes, hs) = (&ui.modes, hs(cx));
+    // Esc on an empty shell prompt leaves shell mode, before anything else of the ladder
+    if ui.composer.text.text().is_empty() && ui.composer.draft.set_shell(false) {
+        return;
+    }
     if overlay.value() != Overlay::None {
         overlay.set_value(Overlay::None);
         return;
     }
+    if dismissible(s, cx) {
+        banner(&s.banner, cx, Banner::Dismiss);
+        return;
+    }
     // Esc cancels the confirmed startup draft: the text stays (`cancel_startup_submission`)
-    if ui.draft.clear_confirmed() || send::provisional(cx) {
+    if ui.composer.draft.clear_confirmed() || send::provisional(cx) {
         return;
     }
     let thread = read::<ThreadModel, _>(cx);
     if modes.browsing() {
-        modes.cancel_browsing(&ui.follow);
+        modes.leave_browsing();
         return;
     }
     // the detailed transcript with an empty composer: Esc browses the prompts; with none to
     // browse the transcript closes and the chat says so
-    if modes.detailed() && ui.composer.text().is_empty() {
+    if modes.detailed() && ui.composer.text.text().is_empty() {
         let targets = Targets::of(thread.transcript(), thread.can_load_history());
-        modes.remember_browsing(&ui.follow);
         if modes.esc(Some(thread.id()), targets) == EscStep::NoPrevious {
             modes.close();
             no_previous(&thread, cx, &hs);
@@ -143,12 +149,12 @@ pub(super) fn escape<S: 'static>(ui: &ThreadUi, overlay: &OverlayController, cx:
         crate::keymap::press_for(fixed::ESCAPE)
             .is_some_and(|esc| crate::keymap::pressed(&keymap, id, &esc))
     };
-    if ui.may_close_transcript() && esc_is(PAGER_CLOSE_TRANSCRIPT) {
-        modes.switch_details(&ui.follow, ui.find.active(), true);
+    if may_close_transcript(ui, &s.ui.reader) && esc_is(PAGER_CLOSE_TRANSCRIPT) {
+        modes.close();
         return;
     }
     // Esc is the reader's way back before it is the chat's (`handle_scroll_key`)
-    let empty = ui.composer.text().is_empty();
+    let empty = ui.composer.text.text().is_empty();
     let editing = thread.screen_slots().backtrack.editing();
     let away = ui.follow.away();
     if away && (!empty || thread.can_interrupt() || editing) {
@@ -173,7 +179,6 @@ pub(super) fn escape<S: 'static>(ui: &ThreadUi, overlay: &OverlayController, cx:
         let targets = Targets::of(thread.transcript(), thread.can_load_history());
         match modes.chat_esc(Some(thread.id()), empty, targets) {
             EscStep::Primed { .. } => {
-                modes.remember_browsing(&ui.follow);
                 if away {
                     ui.follow.jump_to_latest();
                 }
@@ -191,6 +196,27 @@ pub(super) fn escape<S: 'static>(ui: &ThreadUi, overlay: &OverlayController, cx:
             }
         }
     }
+}
+
+/// A banner stands that Esc dismisses: the draft is empty (no paste on its way) and no turn runs
+/// (`dismissible` is the banner's own say).
+fn dismissible<S: 'static>(s: &St, cx: &mut Cx<'_, S>) -> bool {
+    let keys = s.banner.keys.get();
+    let c = &s.ui.composer;
+    keys.backend.is_some()
+        && keys.dismissible
+        && c.text.text().is_empty()
+        && !c.burst.in_burst()
+        && !read::<ThreadModel, _>(cx).task_running()
+}
+
+/// The detailed transcript (Ctrl+T) is open with no other mode of the reader on it: its close
+/// key (and Esc) closes it.
+pub(super) fn may_close_transcript(ui: &ThreadUi, modes: &TranscriptModes) -> bool {
+    ui.modes.detailed()
+        && !ui.modes.browsing()
+        && modes.mode.value() == crate::pages::session::transcript::Mode::Reading
+        && !modes.area.has_selection()
 }
 
 fn no_previous<S: 'static>(thread: &ThreadModel, cx: &mut Cx<'_, S>, hs: &Hs) {
@@ -227,7 +253,11 @@ pub(super) fn scroll<S: 'static>(ui: &ThreadUi, cx: &mut Cx<'_, S>, to: Scroll) 
     match to {
         Scroll::Page(pages) => ui.follow.page(i64::from(pages)),
         Scroll::Top => crate::pages::session::transcript::history::to_beginning(cx, &ui.follow),
-        Scroll::Latest => ui.follow.jump_to_latest(),
+        // the way to the latest lets the range go
+        Scroll::Latest => {
+            ui.reader.let_go();
+            ui.follow.jump_to_latest();
+        }
     }
 }
 
@@ -236,9 +266,20 @@ pub(super) fn queue<S: State>(ui: &ThreadUi, cx: &mut Cx<'_, S>) {
     send::queue_draft(ui, cx, &hs);
 }
 
-pub(super) fn pick<S: State>(ui: &ThreadUi, cx: &mut Cx<'_, S>, text: &Rc<str>) {
+/// A command picked in the popup. A page's own handler has no `Actions` above it to ask for the
+/// `/presets` menu: it opens it here, as `due` does.
+pub(super) fn pick<S: State>(
+    ui: &ThreadUi,
+    overlay: &OverlayController,
+    cx: &mut Cx<'_, S>,
+    text: &Rc<str>,
+) {
     let hs = hs(cx);
-    send::picked(text, ui, cx, &hs);
+    if let Some(Ran::Dispatched(d)) = send::picked(text, ui, cx, &hs)
+        && d.command == Some(SlashCommand::Presets)
+    {
+        presets(ui, overlay, cx, PresetStep::Open);
+    }
 }
 
 /// The edit-queued key: the questions' editor opens when questions wait, else the newest queued
@@ -250,9 +291,20 @@ pub(super) fn edit_queued<S: 'static>(ui: &ThreadUi, cx: &mut Cx<'_, S>) {
 
 /// `←` on an empty composer: the agents page.
 pub(super) fn agents<S: 'static>(ui: &ThreadUi, cx: &mut Cx<'_, S>) {
-    if ui.composer.text().is_empty() || read::<ThreadModel, _>(cx).read_only() {
+    if ui.composer.text.text().is_empty() || read::<ThreadModel, _>(cx).read_only() {
         open(cx, Target::Agents);
     }
+}
+
+/// The Vim toggle key was pressed: the chat says which way it went.
+pub(super) fn vim_toggled<S: 'static>(cx: &mut Cx<'_, S>, on: bool) {
+    let hs = hs(cx);
+    let thread = super::thread_address(&read::<ThreadModel, _>(cx));
+    let note = Note::from(NoteKey::Toggled(Toggle::Vim, on));
+    cx.emit(
+        &hs.screen,
+        ScreenIntent::from(chat::Intent::Note { thread, note }),
+    );
 }
 
 /// `?`: the shortcut overlay above the composer.
@@ -289,122 +341,34 @@ pub(super) fn change_host<S: 'static>(overlay: &OverlayController, cx: &mut Cx<'
     }
 }
 
-pub(super) fn selection<S: 'static>(ui: &ThreadUi, cx: &mut Cx<'_, S>, key: SelectionKey) {
-    let hs = hs(cx);
-    mode_keys::selected(ui, &hs, cx, key);
+/// A key of the pager, in a page that only reads: the transcript scrolls.
+pub(super) fn pager<S: 'static>(
+    ui: &ThreadUi,
+    cx: &mut Cx<'_, S>,
+    msg: &crate::pages::session::transcript::pager::Msg,
+) {
+    use crate::pages::session::transcript::pager::Msg;
+    match msg {
+        // the ends are the chat's Ctrl+Home and Ctrl+End: older pages are waited for
+        Msg::Top => scroll(ui, cx, Scroll::Top),
+        Msg::Bottom => scroll(ui, cx, Scroll::Latest),
+        _ => browse::pager(msg, &ui.modes, &ui.follow),
+    }
 }
 
+/// What a key of prompt browsing does; Enter's prompt is edited by the thread.
 pub(super) fn browse<S: 'static>(ui: &ThreadUi, cx: &mut Cx<'_, S>, step: Browse) {
     let hs = hs(cx);
-    mode_keys::browsed(ui, &hs, cx, step);
-}
-
-/// A key of the `/presets` menu (`Step::Open`: the command, which opens it where presets can be
-/// used); any other key closes it and goes on.
-pub(super) fn presets<S: State>(
-    ui: &ThreadUi,
-    overlay: &OverlayController,
-    cx: &mut Cx<'_, S>,
-    key: PresetStep,
-) {
-    let hs = hs(cx);
-    let gate = gate_of(cx);
-    let dial = |open| ScreenIntent::Select(SelectIntent::Quick { gate, open });
-    if key == PresetStep::Open {
-        cx.emit(&hs.screen, dial(Open::Menu));
-        if gate == Gate::Ready {
-            overlay.set_value(Overlay::Presets);
-        }
-        return;
-    }
-    if key == PresetStep::Hold || overlay.value() != Overlay::Presets {
-        return;
-    }
-    overlay.set_value(Overlay::None);
-    let states = read::<ScreenStates, _>(cx);
-    let quick = &states.select.quick;
-    // a digit with a preset runs it as typed, behind the draft (`recall_quick_dial`)
-    if let Some(input) = hud::recalled(key, quick) {
-        if gate == Gate::Ready {
-            ui.follow.jump_to_latest();
-            recall(&input, ui, cx, &hs);
-        } else {
-            cx.emit(&hs.screen, dial(Open::Menu));
-        }
-        return;
-    }
-    let settings = key.wants_settings().then(|| settings_of(cx, &states));
-    let composer = key.wants_composer().then(|| composer_of(ui, cx, &states));
-    if let Some(open) = hud::opening(key, quick, settings, composer) {
-        let intent = if gate != Gate::Ready || matches!(open, Open::Recall(_)) {
-            SelectIntent::Quick { gate, open }
-        } else {
-            SelectIntent::OpenQueueDialog(Box::new(QueueOpen {
-                thread: read::<ThreadModel, _>(cx).id().clone(),
-                issued: None,
-                dialog: QueueDialog::Preset { gate, open },
-            }))
-        };
-        cx.emit(&hs.screen, ScreenIntent::Select(intent));
-    }
-}
-
-/// `quick_dials_available`: a conversation that takes no direct input, or one not configured
-/// yet, has no presets.
-fn gate_of<S: 'static>(cx: &mut Cx<'_, S>) -> Gate {
-    let states = read::<ScreenStates, _>(cx);
     let thread = read::<ThreadModel, _>(cx);
-    if states.chat.flags.side_conversation_active || thread.screen_slots().chat.parent_owned {
-        Gate::Blocked
-    } else if !matches!(read::<SessionSlice, _>(cx).status, Session::Ready) {
-        Gate::Starting
-    } else {
-        Gate::Ready
-    }
-}
-
-fn settings_of<S: 'static>(cx: &mut Cx<'_, S>, states: &ScreenStates) -> Settings {
-    let (session, thread) = (read::<SessionSlice, _>(cx), read::<ThreadModel, _>(cx));
-    let facts = &states.chat.status;
-    let current = models::Current {
-        reserve: reserve_only(&session, states, &thread),
-        ..models::Current::from_facts(facts)
-    };
-    Settings::from_facts(facts, current)
-}
-
-fn composer_of<S: 'static>(
-    ui: &ThreadUi,
-    cx: &mut Cx<'_, S>,
-    states: &ScreenStates,
-) -> DialComposer {
-    let draft = message(&submission(ui), ui, cx, states);
-    DialComposer {
-        images: !draft.images.is_empty() || !draft.remote_images.is_empty(),
-        mentions: !draft.mentions.is_empty(),
-        text: draft.text,
-    }
-}
-
-/// The preset's input as typed: behind a running turn it waits in the queue, else it runs now.
-fn recall<S: State>(input: &str, ui: &ThreadUi, cx: &mut Cx<'_, S>, hs: &Hs) {
-    let thread = read::<ThreadModel, _>(cx);
-    let message = UserMessage::text(input);
-    if thread.is_running() {
-        let queued =
-            ScreenThreadIntent::Chat(chat::ThreadIntent::Queue(Queued::of(message, false)));
-        cx.emit(&hs.thread_screen, (thread.id().clone(), queued));
-    } else {
-        let deferred = Some(DeferredLine::Preset(&message));
-        run(
-            input,
-            deferred,
-            ui,
-            cx,
-            hs,
-            Delivery::Drain,
-            &mut Some(Ran::Submitted),
-        );
+    let targets = Targets::of(thread.transcript(), thread.can_load_history());
+    browse::take(&step, &ui.modes, &ui.follow, targets.count);
+    if step == Browse::Confirm
+        && let Some(chosen) = ui.modes.confirm(Some(thread.id()), targets.count)
+    {
+        ui.modes.close();
+        if let Some(intent) = backtrack::edit_intent(cx, &thread, &chosen) {
+            cx.emit(&hs.thread_screen, (thread.id().clone(), intent));
+        }
     }
 }
 

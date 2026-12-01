@@ -1,8 +1,9 @@
 //! Shard `pager` (S16): the static pager (`pager_overlay.rs`, `StaticOverlay`) is a
 //! full-screen sheet of the session transcript's directory
 //! (`src/pages/session/transcript/pager.rs`, chunk transcript); the transcript
-//! overlay's tests are the transcript sheet's (`sheet.rs`), the ones that need
-//! selection texts, a live feed or the history states say what they wait for.
+//! overlay's tests run on the transcript alone (`view_only`: the page shows the details in place,
+//! it has no overlay with a title row, a status row and hints); the ones that are about that chrome
+//! are n/a with the reason.
 
 use crate::kit::{self, Owner, Screen};
 
@@ -74,38 +75,29 @@ fn empty_pending_select_mode_closes_instead_of_retaining_overlay_focus() {
 // ORACLE pager_overlay/transcript_tests.rs:45 select_enter_closes_and_remapped_action_marks_in_the_inline_overlay kind=ui owner=chat-live
 #[test]
 fn select_enter_closes_and_remapped_action_marks_in_the_inline_overlay() {
-    fn sheet(keymap: &'static [(&'static str, &'static str)]) -> Screen {
-        let s = Screen::build(Owner::ChatLive)
+    fn reader(keymap: &'static [(&'static str, &'static str)]) -> Screen {
+        Screen::build(Owner::ChatLive)
             .size(40, 8)
             .keymap(keymap)
-            .sheet_fixture("sheet_copy_me")
-            .open();
-        s.assert_contains("T R A N S C R I P T");
-        s
+            .fixture("sheet_copy_me")
+            .view_only()
+            .open()
     }
     // `find_transcript` remapped to `v`: select mode, begun, keeps `v` for its mark (the `c` of `copy me`)
-    let mut s = sheet(&[("global.find_transcript", "v")]);
+    let mut s = reader(&[("global.find_transcript", "v")]);
     s.keys("leader [");
     s.keys("v");
     s.assert_style_in("copy me", 0, "reversed");
     s.assert_style_in("copy me", 1, "!reversed");
     // the same key outside select mode begins Find: the next `v` is its query, and no select mode begins
-    let mut s = sheet(&[("global.find_transcript", "v")]);
+    let mut s = reader(&[("global.find_transcript", "v")]);
     s.keys("v");
     s.assert_contains("Find:");
     s.keys("v");
     s.assert_contains("Find: v");
     s.assert_absent("v mark");
-    // the pager's own find key remapped to Enter: Enter in select mode (nothing marked) closes the sheet
-    let mut s = sheet(&[("global.find_transcript", "v"), ("pager.find", "enter")]);
-    s.keys("leader [");
-    s.assert_contains("v mark");
-    s.keys("enter");
-    s.assert_absent("T R A N S C R I P T");
-    // the oracle's last case begins copy mode on an ordinary answer (`begin_copy_mode`) and copies
-    // with Enter, which closes the overlay once the copy is delivered: copy mode is begun by
-    // `/copy` over the chat's own transcript and has no key on a sheet yet, so that case is
-    // f-copy-mode's (the sheet's `Step::CopyAndFollow` here closes it the same way for select mode)
+    // the oracle's last two cases close the overlay (Enter with nothing marked under the pager's own
+    // find key remapped to Enter, and Enter on a copied answer): the port has no overlay to close
 }
 
 // ORACLE pager_overlay/transcript_tests.rs:113 scrolling_prepend_and_resize_preserve_reading_content kind=ui owner=chat-live
@@ -114,9 +106,8 @@ fn scrolling_prepend_and_resize_preserve_reading_content() {
     let mut s = Screen::build(Owner::ChatLive)
         .size(40, 12)
         .replay(Vec::new())
-        .view_overlay()
+        .view_only()
         .open();
-    s.wait_for("T R A N S C R I P T");
     s.history_page(kit::turns_of("line", 0..30), Some("cursor-1"));
     s.keys("home");
     // The reader moves away from the pending jump to the beginning while the page is in flight.
@@ -129,7 +120,7 @@ fn scrolling_prepend_and_resize_preserve_reading_content() {
     s.assert_contains("line 12");
     let before = s.shot();
     s.history_page(kit::turns_of("older", 0..1), None);
-    s.assert_same_rows_in(&before, 1..8);
+    s.assert_same_rows_in(&before, 0..8);
     s.resize(24, 9);
     s.assert_contains("line 12");
     s.assert_absent("line 29");
@@ -174,7 +165,8 @@ fn pager_bindings_use_rendered_page_height_and_keep_control_f_navigation() {
     // the same rendered page height, so the pair restores the screen
     let mut s = Screen::build(Owner::ChatLive)
         .size(40, 11)
-        .sheet_fixture("sheet_basic")
+        .fixture("sheet_basic")
+        .view_only()
         .open();
     s.keys("home pagedown");
     let initial = s.shot();
@@ -194,7 +186,7 @@ fn focus_loss_stops_edge_drag_and_preserves_selection_after_focus_returns() {
     let mut s = Screen::build(Owner::ChatLive)
         .size(40, 12)
         .script(include_str!("fixtures/transcript_view_5/rows40.jsonl"))
-        .view_overlay()
+        .view_only()
         .open();
     s.keys("ctrl+home");
     let from = u16::try_from(s.row_of("row 01")).unwrap();
@@ -220,7 +212,7 @@ fn opening_find_retains_the_selected_mutable_revision() {
     let mut s = Screen::build(Owner::ChatLive)
         .size(60, 12)
         .live()
-        .view_overlay()
+        .view_only()
         .open();
     s.feed(r#"{"step":"notify","message":{"method":"turn/started","params":{"threadId":"thread-1","turn":{"id":"t","rootTurnId":null,"items":[],"itemsView":"full","status":"inProgress","error":null,"startedAt":null,"completedAt":null,"durationMs":null}}}}
 {"step":"notify","message":{"method":"item/started","params":{"threadId":"thread-1","turnId":"t","startedAtMs":0,"item":{"type":"dynamicToolCall","id":"tool","namespace":null,"tool":"inspect","arguments":{},"status":"inProgress","contentItems":null,"success":null,"durationMs":null}}}}
@@ -234,7 +226,7 @@ fn opening_find_retains_the_selected_mutable_revision() {
     s.assert_contains("Find:");
     s.assert_find_query("");
     s.keys("esc");
-    s.assert_same_rows_in(&before, 1..11);
+    s.assert_same_rows_in(&before, 0..9);
     s.assert_contains("Calling inspect");
 }
 
@@ -246,19 +238,18 @@ fn jump_top_holds_the_visible_page_until_all_history_arrives() {
     let mut s = Screen::build(Owner::ChatLive)
         .size(27, 8)
         .replay(Vec::new())
-        .view_overlay()
+        .view_status()
         .open();
-    s.wait_for("T R A N S C R I P T");
     s.history_page(kit::turns_of("line", 0..8), Some("cursor-1"));
     let initial = s.shot();
     // Home asks for the older page and holds the rows in view
     s.keys("home");
-    s.assert_contains("↑ Loading… · end latest");
+    s.assert_contains("↑ Loading…");
     s.assert_same_rows_in(&initial, 0..4);
     // the earlier page arrives; Home asks for the next and the rows are still the first page's
     s.history_page(kit::turns_of("earlier", 0..3), Some("cursor-2"));
     s.keys("home");
-    s.assert_contains("↑ Loading… · end latest");
+    s.assert_contains("↑ Loading…");
     s.assert_same_rows_in(&initial, 0..4);
     // the oldest page is the last: the beginning is the first entry of the thread (the session's
     // heading, where the oracle's cells have none) and nothing is loading
@@ -274,15 +265,15 @@ fn jump_top_holds_the_visible_page_until_all_history_arrives() {
 // ORACLE pager_overlay/transcript_tests.rs:505 highlighting_reveals_prompt_body_when_only_padding_is_visible kind=ui owner=chat-live
 #[test]
 fn highlighting_reveals_prompt_body_when_only_padding_is_visible() {
-    // 120x10: the sheet keeps four rows for the transcript, which at its end
+    // 120x10: the chat keeps four rows for the transcript, which at its end
     // shows the answer and only the prompt's bottom padding
     let mut s = Screen::build(Owner::ChatLive)
         .size(120, 10)
-        .sheet_fixture("sheet_reveal")
+        .fixture("sheet_reveal")
         .open();
     s.assert_absent("first prompt");
-    // Esc marks a prompt (the oracle's `set_highlight_cell(Some(0))`)
-    s.keys("esc");
+    // the second Esc marks a prompt (the oracle's `set_highlight_cell(Some(0))`)
+    s.keys("esc esc");
     s.assert_contains("first prompt");
     // exactly the body is reversed: not the `›` before it, no other cell
     let rows = s.rows();
@@ -331,7 +322,8 @@ fn transcript_overlay_snapshots_paginated_history_states() {
 fn transcript_overlay_preserves_semantic_web_links() {
     let s = Screen::build(Owner::ChatLive)
         .size(24, 10)
-        .sheet_fixture("sheet_link")
+        .fixture("sheet_link")
+        .view_only()
         .open();
     // the link wraps over rows: every cell of the first piece links to the whole target
     s.assert_link(
@@ -395,7 +387,7 @@ fn completing_agent_and_plan_streams_preserves_reading_in_later_fragments() {
         let mut s = Screen::build(Owner::ChatLive)
             .size(40, 9)
             .live()
-            .view_overlay()
+            .view_only()
             .open();
         s.feed(r#"{"step":"notify","message":{"method":"turn/started","params":{"threadId":"thread-1","turn":{"id":"t","items":[],"itemsView":"full","status":"inProgress"}}}}"#);
         let mut source = String::new();
@@ -421,7 +413,7 @@ fn completing_agent_and_plan_streams_preserves_reading_in_later_fragments() {
                 "phase": null, "memoryCitation": null, "moderation": null,
                 "delivery": null, "questions": null},
         }}}).to_string());
-        s.assert_same_rows_in(&before, 1..5);
+        s.assert_same_rows_in(&before, 0..5);
     }
 }
 
@@ -437,9 +429,8 @@ fn navigation_supersedes_home_before_and_after_the_first_draw() {
             let mut s = Screen::build(Owner::ChatLive)
                 .size(40, 10)
                 .replay(Vec::new())
-                .view_overlay()
+                .view_only()
                 .open();
-            s.wait_for("T R A N S C R I P T");
             s.history_page(kit::turns_of("line", 0..30), Some("cursor-1"));
             if home {
                 s.keys("home");
@@ -451,7 +442,7 @@ fn navigation_supersedes_home_before_and_after_the_first_draw() {
         let mut actual = open(true);
         // Home asked for the page; the later key won
         actual.history_page(kit::turns_of("received older history", 0..1), None);
-        actual.assert_same_rows_in(&expected.shot(), 1..6);
+        actual.assert_same_rows_in(&expected.shot(), 0..6);
     }
 }
 

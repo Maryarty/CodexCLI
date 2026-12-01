@@ -18,9 +18,9 @@ use codex_tui_core::screens::chat::facts::{FlashTone, Flashed};
 
 use crate::app::theme::Tokens;
 use crate::pages::session::strings as chat_strings;
+use crate::pages::session::thread_ui::ThreadUi;
 use crate::widgets::adaptive_row::{Adaptive, AdaptiveRow, Give};
 use crate::widgets::status_line::SEPARATOR;
-use crate::widgets::thread_ui::ThreadUi;
 
 use super::{indented, live_modes, passive_row, strings};
 

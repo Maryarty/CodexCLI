@@ -23,16 +23,10 @@
 ratchet build_purity src/app/terminal_effects.rs 1
 # layout: the page and the scroll extent of the disclosure, set in its LayoutBuilder; handler: the paste
 ratchet build_purity src/features/feedback/note.rs 3
-# memo: the editing mode the hints read (`shown`)
-ratchet build_purity src/features/prompt.rs 1
 # handler: the scroll notification of the setup list
 ratchet build_purity src/features/settings/setup.rs 1
 # memo: the keys the gate reads (`gate.keys`) are cleared and filled while the banners are built
 ratchet build_purity src/pages/session/banners.rs 1
-# memo: the live markdown's cache of a streaming citation
-ratchet build_purity src/pages/session/cells/citation.rs 1
-# memo: the keymap cell and the mirror of mode and running that the key handler reads
-ratchet build_purity src/pages/session/composer/alone.rs 3
 # handler: the scroll notification cancels a link press
 ratchet build_purity src/pages/session/transcript/selection.rs 1
 # layout: the marked row, set in the sign-in form's builder

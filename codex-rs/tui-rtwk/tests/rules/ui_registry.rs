@@ -1,4 +1,4 @@
-//! The UI hubs' registries (ADR-012 for the UI, `docs/rtwk-port/architecture.md`): where a target opens, what an item or a mode of the transcript draws is a file and one
+//! The UI hubs' registries (ADR-012 for the UI, `docs/rtwk-port/architecture.md`): where a target opens, what an item of the transcript draws is a file and one
 //! line of a list, never an arm of a hub's match. Each list has a registration test (its files
 //! exist and have the shape the list's generator needs, no file is left out), each hub a
 //! ratchet (no arm of a registry's kind in the hub, its line count only falls), and the
@@ -28,7 +28,6 @@ fn read(rel: &str) -> String {
 /// files of its directory (`pub mod` lines and the list macro).
 fn hub_text(dir: &str) -> String {
     let generated = match dir {
-        TRANSCRIPT => registry::modes_text(&crate_dir().join(dir)),
         CELLS => registry::cells_text(&crate_dir().join(dir)),
         _ => panic!("{dir} has no generated list"),
     }
@@ -250,7 +249,7 @@ fn only_open_matches_on_target() {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Registry 3: cells (`src/pages/session/cells/`, `cell_list!`) and the transcript's modes
+// Registry 3: cells (`src/pages/session/cells/`, `cell_list!`)
 
 const CELLS: &str = "src/pages/session/cells";
 
@@ -354,64 +353,6 @@ fn dispatch_holds_no_item_arm() {
     );
 }
 
-const TRANSCRIPT: &str = "src/pages/session/transcript";
-
-#[test]
-fn mode_list_names_a_mode_file_each() {
-    let text = hub_text(TRANSCRIPT);
-    let list = entries(&text, "mode_list");
-    assert!(!list.is_empty(), "mode_list! has no entry");
-    let mut fails = Vec::new();
-    let mut names = BTreeSet::new();
-    for file in &list {
-        let path = format!("{TRANSCRIPT}/{file}.rs");
-        if !exists(&path) {
-            fails.push(format!("mode_list! names `{file}`, {path} is not a file"));
-            continue;
-        }
-        if !text.lines().any(|line| {
-            line.trim() == format!("pub mod {file};") || line.trim() == format!("mod {file};")
-        }) {
-            fails.push(format!("{path} is no module of transcript/mod.rs"));
-        }
-        let source = read(&path);
-        if !source.contains("pub struct Mode;") {
-            fails.push(format!("{path} has no `pub struct Mode;`"));
-        }
-        if !source.contains("impl TranscriptMode for Mode") {
-            fails.push(format!("{path} has no `impl TranscriptMode for Mode`"));
-        }
-        let name = code(&source)
-            .into_iter()
-            .find(|line| line.contains("const NAME: &'static str"))
-            .map(|line| line.trim().to_owned());
-        match name {
-            Some(name) if !names.insert(name.clone()) => {
-                fails.push(format!("{path}: `{name}` is the name of another mode too"));
-            }
-            Some(_) => {}
-            None => fails.push(format!("{path} has no `const NAME`")),
-        }
-    }
-    assert_clean("the transcript's mode list", fails);
-}
-
-/// The debug menu's entries of the transcript are the modes': `transcript/mod.rs` keeps no
-/// fixture of a mode.
-#[test]
-fn transcript_mod_keeps_no_mode() {
-    let text = hub_text(TRANSCRIPT);
-    let mut fails = Vec::new();
-    for banned in ["DebugEntry::new", "fixture", "fn pager_", "fn sheet_"] {
-        if code(&text).iter().any(|line| line.contains(banned)) {
-            fails.push(format!(
-                "{TRANSCRIPT}/mod.rs holds `{banned}`: a mode's fixture is its file's"
-            ));
-        }
-    }
-    assert_clean("the transcript's hub", fails);
-}
-
 // ---------------------------------------------------------------------------------------------
 // The doors of a feature: `FeatureView::cell`, `actions`
 
@@ -449,26 +390,22 @@ fn feature_view_has_the_cell_and_actions_doors() {
 // ---------------------------------------------------------------------------------------------
 // The lists are the files' (fw-hubs-c5): no hand line of a list, no cell file without its head
 
-/// The hubs take their list from `build.rs` (`include!`), so a slice, action, mode or cell
+/// The hubs take their list from `build.rs` (`include!`), so a slice, action or cell
 /// is a file and two branches that each add one do not meet on a line.
 #[test]
 fn the_lists_are_generated_from_the_files() {
     let mut fails = Vec::new();
-    for (hub, include, list) in [
-        (TRANSCRIPT, "/transcript.rs", "mode_list"),
-        (CELLS, "/cells.rs", "cell_list"),
-    ] {
-        let text = read(&format!("{hub}/mod.rs"));
-        if !text.contains(&format!(
-            "include!(concat!(env!(\"OUT_DIR\"), \"{include}\"));"
-        )) {
-            fails.push(format!(
-                "{hub}/mod.rs does not include `{include}` of build.rs"
-            ));
-        }
-        if text.contains(&format!("macro_rules! {list}")) {
-            fails.push(format!("{hub}/mod.rs writes `{list}!` by hand"));
-        }
+    let (hub, include, list) = (CELLS, "/cells.rs", "cell_list");
+    let text = read(&format!("{hub}/mod.rs"));
+    if !text.contains(&format!(
+        "include!(concat!(env!(\"OUT_DIR\"), \"{include}\"));"
+    )) {
+        fails.push(format!(
+            "{hub}/mod.rs does not include `{include}` of build.rs"
+        ));
+    }
+    if text.contains(&format!("macro_rules! {list}")) {
+        fails.push(format!("{hub}/mod.rs writes `{list}!` by hand"));
     }
     let text = read("src/features/mod.rs");
     if !text.contains("include!(concat!(env!(\"OUT_DIR\"), \"/features.rs\"));") {
@@ -543,13 +480,13 @@ fn every_cell_view_has_its_head_line() {
 
 const HUBS: &[(&str, usize)] = &[
     ("src/pages/session/open.rs", 78),
-    ("src/pages/session/actions.rs", 468),
+    ("src/pages/session/actions.rs", 461),
     ("src/pages/session/cells/dispatch.rs", 93),
-    ("src/pages/session/transcript/mod.rs", 108),
-    ("src/pages/session/session_page.rs", 252),
-    ("src/pages/session/page_actions.rs", 442),
+    ("src/pages/session/transcript/mod.rs", 76),
+    ("src/pages/session/session_page.rs", 221),
+    ("src/pages/session/page_actions.rs", 432),
     ("src/pages/session/bottom_pane.rs", 635),
-    ("src/pages/session/composer_slot.rs", 655),
+    ("src/pages/session/composer_slot.rs", 584),
 ];
 
 #[test]
@@ -559,7 +496,7 @@ fn hubs_only_shrink() {
         let current = lines_of(rel);
         if current > *budget {
             fails.push(format!(
-                "{rel}: {current} lines > the budget {budget}; what the hub gained is a file of a registry (cells/, transcript/<mode>.rs, a slice's opener)"
+                "{rel}: {current} lines > the budget {budget}; what the hub gained is a file of a registry (cells/, a slice's opener)"
             ));
         }
     }

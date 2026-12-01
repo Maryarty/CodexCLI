@@ -1,11 +1,11 @@
-//! Find's footer and query, read and set by the finder's handle: the oracle's view tests ask
-//! `view.footer(width, Reduced)` apart from the buffer (the bare view draws no footer), read the
-//! editor's text (`search.editor.text()`) and set the query by `paste_search`.
+//! Find's footer and query, read and set by the thread's `TranscriptModes.find`: the oracle's view
+//! tests ask `view.footer(width, Reduced)` apart from the buffer, read the editor's text
+//! (`search.editor.text()`) and set the query by `paste_search`.
 
 use codex_tui_core::app::Command;
 use codex_tui_core::app::effects::Ask as Effect;
-use codex_tui_rtwk::pages::session::transcript::find;
-use codex_tui_rtwk::pages::session::transcript::find_footer;
+use codex_tui_rtwk::app::UiApp;
+use codex_tui_rtwk::pages::session::transcript::footers::find_spellings;
 use codex_tui_rtwk::pages::session::transcript::strings::EN;
 
 use super::{Screen, agent_turn, assert_same, snap_rows};
@@ -14,8 +14,12 @@ impl Screen {
     /// The status row Find says at `width` columns: the first of its spellings that fits (the
     /// oracle's `view.footer(width, ..)` while a search is open).
     pub fn find_footer(&mut self, width: usize) -> String {
-        let finder = find::finder(&self.thread_ui());
-        let spellings = find_footer::candidates(&EN, &finder.status());
+        let ui = self.thread_ui();
+        let history = self
+            .h
+            .t
+            .read_app(|app: &UiApp| app.core.active_thread().history_state());
+        let spellings = find_spellings(&EN, &ui.reader.find, history);
         spellings
             .iter()
             .find(|line| line.chars().count() <= width)
@@ -36,15 +40,13 @@ impl Screen {
 
     /// The query is `text`, as typed (the finder scans for it, its match is shown).
     pub fn find_query(&mut self, text: &str) -> &mut Screen {
-        let finder = find::finder(&self.thread_ui());
-        finder.query().set_text(text);
-        finder.changed();
+        self.thread_ui().reader.find.query.set_text(text);
         self.wait(50)
     }
 
     /// The oracle asserts the query the editor holds (`search.editor.text()`) is `want`.
     pub fn assert_find_query(&mut self, want: &str) {
-        let got = find::finder(&self.thread_ui()).query().text().to_string();
+        let got = self.thread_ui().reader.find.query.text().to_string();
         if got != want {
             // a long query is told by its length, its first difference and its end
             let tell = |text: &str| {

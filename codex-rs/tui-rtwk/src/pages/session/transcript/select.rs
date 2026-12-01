@@ -1,888 +1,472 @@
-//! Select mode (oracle `transcript_view/select_mode.rs`, `select_mode/motion.rs`): a caret that
-//! the keyboard moves over the text of the transcript, a mark that starts a range at it, and the
-//! keys that copy the range or let it go. `leader [` (the keymap's `select_transcript`) begins it.
+//! Select mode (`leader [`): a keyboard caret and a mark over the rows' text. rtwk's keyboard
+//! caret (`SelectionArea::keyboard`, `set_caret`) is a point with an exclusive selection and
+//! moves only by its own keys; the oracle's is a cell with an inclusive mark and vim motions
+//! (gap row `G-new-sel-visual-caret`). So the controller keeps the caret and the mark as
+//! (row, byte) and gives them to the area the way an app does ("a search selects its match"):
+//! the marked range is `area.select_between` over `list.selection_point`, the caret one
+//! `SelectionDecoration::caret` through `area.set_decorations`, the caret's row is kept in view
+//! by `list.ensure_index_visible`. No widget of ours draws a caret.
 //!
-//! The model is a controller (Flutter's `ValueNotifier<SelectState>`), one per thread, held by
-//! the thread's `ThreadUi` (`ThreadUi::held`; `of` finds it from the finder that travels with
-//! the thread's controllers): the key action begins it, the page's key handler moves it (`key`),
-//! the pane gives it the rows (`RowTexts`, the transcript as the list's selection reads it) and
-//! shows it by asking the selection area for the caret's grapheme, or the marked range (`show`),
-//! and the footer says what the keys do (`hints`). Nothing here is drawn: the area paints the
-//! range REVERSED as the oracle does, and the caret's cell reversed, bold and underlined as a
-//! decoration (`decorate`; the oracle's `render_select_cursor`).
-//!
-//! The caret and the mark are bytes of ONE text, the list's (`RowTexts::flat`: the rows joined by
-//! a line break, the text the area selects in), moved with the editing buffer's own grapheme and
-//! word steps; what is the oracle's is the rules: a caret stops on the lines that are not gutters,
-//! left, right and the word steps skip blank lines, up and down keep a display column. A page is
-//! the rows in view of the list, less one, and half a page half of them, rounded up; the pager's
-//! keys (rebound or not) move the caret where the mode's own do not name them.
-//!
-//! A Find accepted in the mode closes and leaves its query here (the oracle keeps it open and
-//! reading, and shows the mode's footer all the same): `n` looks for the match before the caret,
-//! `N` for the one after the grapheme it is on, and the caret goes to it (`find::repeat`).
-
-#[path = "select/keyboard.rs"]
-mod keyboard;
+//! The text the caret walks is the rows' region text, the one the list selects in: the rows that
+//! have text, joined by line breaks, in a `TextBuffer`; its lines, characters and words are the
+//! motions ([`Motion`]). A key of the mode is looked up in [`KEYS`] and run with
+//! [`run`](SelectController::run); the controller has no key dispatcher.
 
 use std::cell::Cell;
-use std::ops::Range;
 use std::rc::Rc;
 
-use rtwk::focus::KeyPress;
+use rtwk::editing::TextBuffer;
 use rtwk::foundation::ValueNotifier;
-use rtwk::gestures::SelectionDecoration;
-use rtwk::render::Pen;
+use rtwk::gestures::{SelectionAreaController, SelectionDecoration};
+use rtwk::render::{Pen, TextMode, string_width};
+use rtwk::style::Attrs;
+
 use rtwk::scroll::ListController;
-use rtwk::style::{Attrs, Style};
 
-use codex_tui_core::keymap::Keymap;
-use codex_tui_core::keymap::actions::{
-    GLOBAL_SELECT_TRANSCRIPT, PAGER_HALF_PAGE_DOWN, PAGER_HALF_PAGE_UP, PAGER_JUMP_BOTTOM,
-    PAGER_JUMP_TOP, PAGER_PAGE_DOWN, PAGER_PAGE_UP, PAGER_SCROLL_DOWN, PAGER_SCROLL_UP,
-};
-
-use Motion::{Beginning, End, Left, LineEnd, LineStart, Right, Rows};
-use Motion::{WordBackward, WordEnd, WordForward};
-
-use super::TranscriptMode;
-use super::find::{self, Direction, Finder, Flat, RowTexts};
-use crate::keymap::{chords_of, pressed};
-use crate::widgets::thread_ui::{Follow, TextSelection};
-pub use crate::widgets::transcript_ui::Select;
-use crate::widgets::transcript_ui::{
-    SelectData as Data, SelectMark as Mark, SelectMotion as Motion, SelectUnit as Unit,
-};
-
-/// A place in the transcript: a row of the list (oldest first) and a byte of its text.
+/// Where the caret is: a row (oldest first) and a byte in its text.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Pos {
+pub struct Caret {
     pub row: usize,
-    pub offset: usize,
+    pub byte: usize,
 }
 
-/// What the page does about a key of select mode.
+/// A mark: the fixed end, and whether it marks whole lines (`V`) or characters (`v`); the caret
+/// is the other end.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Mark {
+    pub anchor: Caret,
+    pub lines: bool,
+}
+
+/// What the mode asks of the one who owns the modes after a command.
+#[derive(Debug, PartialEq, Eq)]
 pub enum Step {
-    /// The model moved: nothing else to do.
+    /// The caret or the mark moved (or the command changed nothing).
     Moved,
-    /// `y` and the copy chords: copy what is marked.
-    Copy,
-    /// Enter with a mark: copy it and go to the last row once it is delivered.
-    CopyAndFollow,
-    /// Enter without a mark, `q`, Esc without a mark: the mode ends.
-    Exit,
-    /// `/`: Find opens over the transcript.
+    /// Copy `text`; `latest` (Enter) then follows the transcript's tail when the copy is confirmed.
+    Copy { text: String, latest: bool },
+    /// The mode ended (already cleaned): back to reading.
+    Leave,
+    /// `/`: begin Find; the caret and the mark stay held.
     Find,
 }
 
-/// What a key means in select mode, before the caret's text is read.
+/// The text the caret walks and the places it names: the area the page selects in and its item
+/// list (its item addressing), the rows' region text as the list gives it, how many lines a page is.
+pub struct Doc<'a> {
+    pub area: &'a SelectionAreaController,
+    pub list: &'a ListController,
+    pub rows: usize,
+    pub page: usize,
+    pub text: &'a dyn Fn(usize) -> String,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Do {
-    Copy,
-    Enter,
-    Esc,
+pub enum Motion {
+    Left,
+    Right,
+    Up,
+    Down,
+    PageUp,
+    PageDown,
+    HalfUp,
+    HalfDown,
+    First,
+    Last,
+    LineStart,
+    LineEnd,
+    Word,
+    WordBack,
+    WordEnd,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Verb {
+    /// A motion; the flag: it extends a mark (starts one) as Shift+arrow does.
+    Go(Motion, bool),
+    /// `v` (false) and `V` (true).
+    Mark(bool),
+    Swap,
+    /// Copy; the flag: and follow the tail (Enter).
+    Copy(bool),
+    Escape,
     Quit,
     Find,
-    Mark(Unit),
-    Swap,
-    Repeat(bool),
-    Extend(Motion),
-    Go(Motion),
-    /// A page of the list's height, less one row, towards the sign's end.
-    Page(isize),
-    /// Half the list's height, rounded up.
-    Half(isize),
 }
 
-/// The mode's keys (the table of `handle_select_mode_key`).
-const KEYS: &[(&[&str], Do)] = &[
-    (crate::keymap::COPY_KEYS, Do::Copy),
-    (&["y"], Do::Copy),
-    (&["enter"], Do::Enter),
-    (&["esc"], Do::Esc),
-    (&["q"], Do::Quit),
-    (&["/"], Do::Find),
-    (&["v", "space"], Do::Mark(Unit::Character)),
-    (&["shift+v", "V"], Do::Mark(Unit::Line)),
-    (&["o"], Do::Swap),
-    (&["n"], Do::Repeat(false)),
-    (&["shift+n", "N"], Do::Repeat(true)),
-    (&["shift+left"], Do::Extend(Left)),
-    (&["shift+right"], Do::Extend(Right)),
-    (&["shift+up"], Do::Extend(Rows(-1))),
-    (&["shift+down"], Do::Extend(Rows(1))),
-    (&["left", "h"], Do::Go(Left)),
-    (&["right", "l"], Do::Go(Right)),
-    (&["up", "k"], Do::Go(Rows(-1))),
-    (&["down", "j"], Do::Go(Rows(1))),
-    (&["w"], Do::Go(WordForward)),
-    (&["b"], Do::Go(WordBackward)),
-    (&["e"], Do::Go(WordEnd)),
-    (&["home", "0"], Do::Go(LineStart)),
-    (&["end", "$", "shift+$"], Do::Go(LineEnd)),
-    (&["pageup", "ctrl+b"], Do::Page(-1)),
-    (&["pagedown", "ctrl+f"], Do::Page(1)),
-    (&["ctrl+u"], Do::Half(-1)),
-    (&["ctrl+d"], Do::Half(1)),
-    (&["g", "ctrl+home"], Do::Go(Beginning)),
-    (&["shift+g", "G", "ctrl+end"], Do::Go(End)),
+/// The keys of the mode, spelled as in a keymap file (`keymap::meaning` reads them).
+pub const KEYS: &[(&[&str], Verb)] = &[
+    (&["left", "h"], Verb::Go(Motion::Left, false)),
+    (&["right", "l"], Verb::Go(Motion::Right, false)),
+    (&["up", "k"], Verb::Go(Motion::Up, false)),
+    (&["down", "j"], Verb::Go(Motion::Down, false)),
+    (&["shift+left"], Verb::Go(Motion::Left, true)),
+    (&["shift+right"], Verb::Go(Motion::Right, true)),
+    (&["shift+up"], Verb::Go(Motion::Up, true)),
+    (&["shift+down"], Verb::Go(Motion::Down, true)),
+    (&["pageup", "ctrl+b"], Verb::Go(Motion::PageUp, false)),
+    (&["pagedown", "ctrl+f"], Verb::Go(Motion::PageDown, false)),
+    (&["ctrl+u"], Verb::Go(Motion::HalfUp, false)),
+    (&["ctrl+d"], Verb::Go(Motion::HalfDown, false)),
+    (&["ctrl+home", "g"], Verb::Go(Motion::First, false)),
+    (&["ctrl+end", "shift+g"], Verb::Go(Motion::Last, false)),
+    (&["home", "0"], Verb::Go(Motion::LineStart, false)),
+    (&["end", "$"], Verb::Go(Motion::LineEnd, false)),
+    (&["w"], Verb::Go(Motion::Word, false)),
+    (&["b"], Verb::Go(Motion::WordBack, false)),
+    (&["e"], Verb::Go(Motion::WordEnd, false)),
+    (&["v", "space"], Verb::Mark(false)),
+    (&["shift+v"], Verb::Mark(true)),
+    (&["o"], Verb::Swap),
+    (
+        &["y", "ctrl+c", "super+c", "ctrl+insert"],
+        Verb::Copy(false),
+    ),
+    (&["enter"], Verb::Copy(true)),
+    (&["escape"], Verb::Escape),
+    (&["q"], Verb::Quit),
+    (&["/"], Verb::Find),
 ];
 
-/// What `key` does in select mode, if it does anything.
-fn what(key: &KeyPress) -> Option<Do> {
-    crate::keymap::meaning(KEYS, key)
+#[derive(Clone)]
+pub struct SelectController {
+    pub caret: Rc<ValueNotifier<Caret>>,
+    pub mark: Rc<ValueNotifier<Option<Mark>>>,
+    /// The column up and down keep over lines shorter than it.
+    column: Rc<Cell<Option<usize>>>,
 }
 
-/// What a key does of the chord that begins select mode.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Chord {
-    /// The leader: the next key may complete the chord.
-    Waiting,
-    /// The chord is complete: `select_transcript` (`begin_select_mode`).
-    Begin,
-}
-
-/// `select_transcript` is a chord (the leader, then `[` by default): `leader` is the flag the
-/// host keeps between the two keys. `None` where the key is no part of it.
-pub fn chord(keymap: &Keymap, leader: &Cell<bool>, key: &KeyPress) -> Option<Chord> {
-    let chords = chords_of(keymap, GLOBAL_SELECT_TRANSCRIPT);
-    if leader.replace(false) {
-        chords
-            .iter()
-            .any(|(_, done)| done.accepts_press(key))
-            .then_some(Chord::Begin)
-    } else if chords.iter().any(|(prefix, _)| prefix.accepts_press(key)) {
-        leader.set(true);
-        Some(Chord::Waiting)
-    } else {
-        None
+impl Default for SelectController {
+    fn default() -> Self {
+        SelectController {
+            caret: Rc::new(ValueNotifier::new(Caret::default())),
+            mark: Rc::new(ValueNotifier::new(None)),
+            column: Rc::new(Cell::new(None)),
+        }
     }
 }
 
-/// What the pager's keys (`keymap.pager`: rebound or not) do in select mode: they move the caret
-/// where the mode's own keys do not name them (`pager_motion`).
-fn pager(keymap: &Keymap, key: &KeyPress) -> Option<Do> {
-    [
-        (PAGER_JUMP_TOP, Do::Go(Motion::Beginning)),
-        (PAGER_JUMP_BOTTOM, Do::Go(Motion::End)),
-        (PAGER_SCROLL_UP, Do::Go(Motion::Rows(-1))),
-        (PAGER_SCROLL_DOWN, Do::Go(Motion::Rows(1))),
-        (PAGER_PAGE_UP, Do::Page(-1)),
-        (PAGER_PAGE_DOWN, Do::Page(1)),
-        (PAGER_HALF_PAGE_UP, Do::Half(-1)),
-        (PAGER_HALF_PAGE_DOWN, Do::Half(1)),
-    ]
-    .into_iter()
-    .find_map(|(id, what)| pressed(keymap, id, key).then_some(what))
+/// The rows that have text, joined by line breaks (as the list joins its items' text): where the
+/// caret can stand is a grapheme's start, or the one place of an empty line.
+struct Walk {
+    text: String,
+    buffer: TextBuffer,
+    /// The row and the offset in `text` where its text starts, in order.
+    rows: Vec<(usize, usize)>,
 }
 
-impl Select {
-    /// Notifies when the mode begins, ends or moves.
-    pub fn listenable(&self) -> Rc<ValueNotifier<u32>> {
-        self.0.ticks.clone()
-    }
-
-    fn notify(&self) {
-        self.0.ticks.set_value(self.0.ticks.value().wrapping_add(1));
-    }
-
-    /// Edits the state, then tells the listeners: the one way a method here changes it.
-    fn set(&self, change: impl FnOnce(&mut Data)) {
-        change(&mut self.0.data.borrow_mut());
-        self.notify();
-    }
-
-    /// Select mode is on.
-    pub fn active(&self) -> bool {
-        self.0.data.borrow().active
-    }
-
-    /// Whether a range is marked.
-    pub fn marked(&self) -> bool {
-        self.0.data.borrow().mark.is_some()
-    }
-
-    /// `select_transcript`: the mode begins where the reader is; the caret is placed with the
-    /// first rows the pane reads.
-    pub fn begin(&self, follow: &Follow) {
-        if self.active() {
-            return;
-        }
-        self.set(|data| {
-            *data = Data {
-                active: true,
-                adopt: true,
-                follow: Some(follow.clone()),
-                watched: data.watched,
-                ..Data::default()
+impl Walk {
+    fn of(doc: &Doc) -> Walk {
+        let mut text = String::new();
+        let mut rows = Vec::new();
+        for row in 0..doc.rows {
+            let own = (doc.text)(row);
+            if own.is_empty() {
+                continue;
             }
-        });
-    }
-
-    /// The mode ends: nothing is marked and the area lets go.
-    pub fn end(&self, selection: &TextSelection) {
-        if self.active() {
-            self.leave();
-            selection.controller().clear();
+            if !rows.is_empty() {
+                text.push('\n');
+            }
+            rows.push((row, text.len()));
+            text.push_str(&own);
+        }
+        Walk {
+            buffer: TextBuffer::new(&text),
+            text,
+            rows,
         }
     }
 
-    /// The mode ends, what is selected left as it is: a copy that follows clears it when it is
-    /// delivered.
-    pub fn leave(&self) {
-        self.set(|data| {
-            data.active = false;
-            data.mark = None;
-            data.shown = None;
-            data.rows = None;
-            data.query.clear();
-        });
-    }
-
-    /// Whether a Find was accepted in this mode: its query is what `n` and `N` look for, and what
-    /// Enter on an empty query goes back to.
-    pub fn remembers(&self) -> bool {
-        let data = self.0.data.borrow();
-        data.active && !data.query.is_empty()
-    }
-
-    /// What the footer says: the keys of the mode, by whether a range is marked.
-    pub fn hints(&self) -> Option<bool> {
-        let data = self.0.data.borrow();
-        data.active.then_some(data.mark.is_some())
-    }
-
-    /// The caret goes to the match of an accepted Find (`accept_search_into_select_mode`; a range
-    /// that was marked stays, its active end moves), and `query` is what `n` and `N` look for.
-    pub fn land(&self, hit: Pos, query: &str) {
-        if !self.active() {
-            return;
-        }
-        self.set(|data| {
-            let at = data
-                .rows
-                .as_ref()
-                .map(|rows| place(rows.flat(), rows.flat_offset(hit.row, hit.offset)));
-            data.query = find::fold(query);
-            data.cursor = at.unwrap_or(data.cursor);
-            data.column = None;
-            data.reveal = true;
-            data.shown = None;
-        });
-    }
-
-    /// A key of the mode: what the page does of it, or `None` where the key is not the mode's.
-    pub fn key(&self, keymap: &Keymap, key: &KeyPress) -> Option<Step> {
-        if !self.active() {
-            return None;
-        }
-        let what = what(key).or_else(|| pager(keymap, key))?;
-        let rows = self.0.data.borrow().rows.clone()?;
-        let marked = self.marked();
-        self.0.data.borrow_mut().beginning = false;
-        let step = match what {
-            Do::Copy if marked => Step::Copy,
-            Do::Enter if marked => Step::CopyAndFollow,
-            Do::Esc if marked => {
-                self.clear_mark();
-                Step::Moved
-            }
-            Do::Enter | Do::Esc | Do::Quit => Step::Exit,
-            Do::Find => Step::Find,
-            Do::Mark(unit) => {
-                self.mark(unit);
-                Step::Moved
-            }
-            Do::Swap => {
-                self.swap();
-                Step::Moved
-            }
-            Do::Repeat(newer) => {
-                self.again(&rows, newer);
-                Step::Moved
-            }
-            Do::Extend(motion) => {
-                if !marked {
-                    self.mark(Unit::Character);
-                }
-                self.go(&rows, motion);
-                Step::Moved
-            }
-            Do::Go(motion) => {
-                self.go(&rows, motion);
-                self.0.data.borrow_mut().beginning = motion == Motion::Beginning;
-                Step::Moved
-            }
-            Do::Page(pages) => {
-                self.go(&rows, Motion::Rows(pages * (self.height() - 1).max(1)));
-                Step::Moved
-            }
-            Do::Half(pages) => {
-                self.go(
-                    &rows,
-                    Motion::Rows(pages * ((self.height() + 1) / 2).max(1)),
-                );
-                Step::Moved
-            }
-            Do::Copy => Step::Moved,
-        };
-        self.notify();
-        Some(step)
-    }
-
-    /// A key of the mode, while Find is not asking (`handle_select_mode_key`): the model takes it
-    /// and the mode does what the step says (a copy lets the mark go, Enter's copy leaves the mode
-    /// with what it selected, Exit ends it, `/` opens Find from where the reader is); `host` is
-    /// told the step first, for what is the host's (the copy itself, the way out). Whether the key
-    /// was the mode's; a key that is not goes on.
-    pub fn take(
-        &self,
-        keymap: &Keymap,
-        key: &KeyPress,
-        selection: &TextSelection,
-        finder: &Finder,
-        host: &dyn Fn(Step),
-    ) -> bool {
-        if !self.active() || finder.active() {
-            return false;
-        }
-        let Some(step) = self.key(keymap, key) else {
-            return false;
-        };
-        host(step);
-        match step {
-            Step::Moved => {}
-            Step::Copy => self.copied(),
-            Step::CopyAndFollow => self.leave(),
-            Step::Exit => self.end(selection),
-            Step::Find => {
-                if let Some(follow) = self.reader() {
-                    finder.begin(&follow, selection);
-                }
-            }
-        }
-        true
-    }
-
-    /// A copy was asked for: what was marked is let go, the caret stays on its grapheme.
-    pub fn copied(&self) {
-        self.set(|data| {
-            data.mark = None;
-            data.column = None;
-            data.shown = None;
-        });
-    }
-
-    fn clear_mark(&self) {
-        let mut data = self.0.data.borrow_mut();
-        data.mark = None;
-        data.column = None;
-        data.shown = None;
-    }
-
-    fn mark(&self, unit: Unit) {
-        let mut data = self.0.data.borrow_mut();
-        data.column = None;
-        data.shown = None;
-        data.mark = match data.mark {
-            Some(held) if held.unit == unit => None,
-            Some(held) => Some(Mark { unit, ..held }),
-            None => Some(Mark {
-                anchor: data.cursor,
-                unit,
-            }),
-        };
-    }
-
-    fn swap(&self) {
-        let mut data = self.0.data.borrow_mut();
-        if let Some(mark) = data.mark {
-            let cursor = std::mem::replace(&mut data.cursor, mark.anchor);
-            data.mark = Some(Mark {
-                anchor: cursor,
-                ..mark
-            });
-            data.column = None;
-            data.shown = None;
-            data.reveal = true;
+    /// The offset of `at` (a row that lost its text takes the next one's start).
+    fn offset(&self, at: Caret) -> usize {
+        match self.rows.iter().find(|(row, _)| *row >= at.row) {
+            Some(&(row, start)) if row == at.row => (start + at.byte).min(self.text.len()),
+            Some(&(_, start)) => start,
+            None => self.text.len(),
         }
     }
 
-    /// The rows in view: the list's own height, where it has been laid out (a page and half a
-    /// page are `area.height` in the oracle's select mode).
-    fn height(&self) -> isize {
-        let follow = self.0.data.borrow().follow.clone();
-        let height = follow.map_or(0, |follow| {
-            follow
-                .scroll()
-                .as_scroll_controller()
-                .try_position()
-                .map_or(0, |position| position.viewport_dimension())
-        });
-        isize::try_from(height).unwrap_or(0)
-    }
-
-    fn go(&self, rows: &RowTexts, motion: Motion) {
-        let (cursor, column) = {
-            let data = self.0.data.borrow();
-            (data.cursor, data.column)
-        };
-        let (to, column) = moved(rows.flat(), cursor, column, motion, false);
-        self.move_to(to, column);
-    }
-
-    /// The caret goes to `to` and the pane scrolls it into view.
-    fn move_to(&self, to: usize, column: Option<usize>) {
-        let mut data = self.0.data.borrow_mut();
-        data.cursor = to;
-        data.column = column;
-        data.shown = None;
-        data.reveal = true;
-    }
-
-    /// `n` (older) and `N` (newer): the next match of the accepted Find's query from the caret
-    /// (`repeat_select_search`): before it for older, after the grapheme it is on for newer, never
-    /// wrapping. The caret goes to the match, a range marked going on from it.
-    fn again(&self, rows: &RowTexts, newer: bool) {
-        let (query, cursor) = {
-            let data = self.0.data.borrow();
-            (data.query.clone(), data.cursor)
-        };
-        if query.is_empty() {
-            return;
+    /// The caret at `offset`.
+    fn caret(&self, offset: usize) -> Caret {
+        let at = self.rows.partition_point(|(_, start)| *start <= offset);
+        let (row, start) = self.rows[at.saturating_sub(1)];
+        Caret {
+            row,
+            byte: offset - start,
         }
-        let flat = rows.flat();
-        let (from, direction) = if newer {
-            let after = flat
-                .line_at(cursor)
-                .map_or(cursor, |line| flat.grapheme_end(cursor, line));
-            (after, Direction::Newer)
+    }
+
+    fn line(&self, offset: usize) -> usize {
+        self.buffer.line_of(offset)
+    }
+
+    /// The first stop of `line`.
+    fn first(&self, line: usize) -> usize {
+        self.buffer.line_start(line)
+    }
+
+    /// The last stop of `line`: its last grapheme's start, the one place of an empty line.
+    fn last(&self, line: usize) -> usize {
+        let (start, end) = (self.buffer.line_start(line), self.buffer.line_end(line));
+        if start == end {
+            start
         } else {
-            (cursor, Direction::Older)
-        };
-        let (row, offset) = rows.row_at(from);
-        if let Some(hit) = find::repeat(rows, &query, (row, offset), direction) {
-            self.move_to(
-                place(flat, rows.flat_offset(hit.row, hit.range.start)),
-                None,
-            );
+            self.buffer.character_start_before(end)
         }
     }
 
-    /// The pane gives the mode the rows it reads (while it is on). Places the caret the first
-    /// time. Whether the mode stays: it ends where nothing is selectable.
-    pub fn read(&self, rows: &Rc<RowTexts>) -> bool {
-        let stops = &rows.flat().stops;
-        let mut data = self.0.data.borrow_mut();
-        if !data.active {
+    fn lines(&self) -> usize {
+        self.buffer.line_count()
+    }
+
+    /// The stop of `line` at `column` cells, or the last one the line has.
+    fn at_column(&self, line: usize, column: usize) -> usize {
+        let (start, end) = (self.buffer.line_start(line), self.buffer.line_end(line));
+        let mut stop = start;
+        while stop < end {
+            let next = self.buffer.character_end_after(stop);
+            if width(&self.text[start..next]) > column {
+                break;
+            }
+            stop = next;
+        }
+        if stop == end && stop > start {
+            self.buffer.character_start_before(stop)
+        } else {
+            stop
+        }
+    }
+
+    /// The column in cells of the stop at `offset`.
+    fn column(&self, offset: usize) -> usize {
+        width(&self.text[self.first(self.line(offset))..offset])
+    }
+
+    /// Where `motion` takes the caret from `at`; none where it cannot go. `page` lines make a page.
+    fn go(&self, at: usize, motion: Motion, column: usize, page: usize) -> Option<usize> {
+        let line = self.line(at);
+        let by = |n: isize| {
+            let to = line.saturating_add_signed(n).min(self.lines() - 1);
+            Some(self.at_column(to, column))
+        };
+        let half = isize::try_from(page.div_ceil(2).max(1)).unwrap_or(1);
+        let whole = isize::try_from(page.saturating_sub(1).max(1)).unwrap_or(1);
+        let b = &self.buffer;
+        match motion {
+            Motion::Left if at > self.first(line) => Some(b.character_start_before(at)),
+            Motion::Left => line.checked_sub(1).map(|up| self.last(up)),
+            Motion::Right => {
+                let next = b.character_end_after(at);
+                let more = line + 1 < self.lines();
+                if next < b.line_end(line) {
+                    Some(next)
+                } else {
+                    more.then(|| self.first(line + 1))
+                }
+            }
+            Motion::Up => by(-1),
+            Motion::Down => by(1),
+            Motion::PageUp => by(-whole),
+            Motion::PageDown => by(whole),
+            Motion::HalfUp => by(-half),
+            Motion::HalfDown => by(half),
+            Motion::First => Some(0),
+            Motion::Last => Some(self.last(self.lines() - 1)),
+            Motion::LineStart => Some(self.first(line)),
+            Motion::LineEnd => Some(self.last(line)),
+            Motion::Word => {
+                let end = b.word_end_after(at, false);
+                let next = b.word_end_after(end, false);
+                (next > end).then(|| b.word_start_before(next, false))
+            }
+            Motion::WordBack => Some(b.word_start_before(at, false)).filter(|s| *s < at),
+            Motion::WordEnd => {
+                let end = b.word_end_after(b.character_end_after(at), false);
+                Some(b.character_start_before(end)).filter(|s| *s > at)
+            }
+        }
+    }
+
+    /// The offsets `[from, to)` a mark between `a` and `b` (either order) covers.
+    fn marked(&self, a: usize, b: usize, lines: bool) -> (usize, usize) {
+        let (lo, hi) = (a.min(b), a.max(b));
+        let at = self.line(hi);
+        if lines {
+            return (self.first(self.line(lo)), self.buffer.line_end(at));
+        }
+        let end = if hi == self.buffer.line_end(at) {
+            hi
+        } else {
+            self.buffer.character_end_after(hi)
+        };
+        (lo, end)
+    }
+}
+
+fn width(text: &str) -> usize {
+    string_width(text, TextMode::Graphemes, 1)
+}
+
+impl SelectController {
+    /// Starts the mode at the last line of the thread; false when nothing in it can be selected.
+    pub fn begin(&self, doc: &Doc) -> bool {
+        let walk = Walk::of(doc);
+        if walk.rows.is_empty() {
             return false;
         }
-        data.rows = Some(rows.clone());
-        // nothing to select (no line with a character in it): `begin_select_mode` is refused
-        if stops.iter().all(Range::is_empty) {
-            data.active = false;
-            data.refused = true;
-            drop(data);
-            self.notify();
-            return false;
-        }
-        if !std::mem::replace(&mut data.placed, true) {
-            let last = stops.iter().rev().find(|line| !line.is_empty());
-            data.cursor = last.or(stops.last()).map_or(0, |line| line.start);
-        }
-        // rows that changed under the caret: it stays on a place that is still there
-        if rows.flat().line_at(data.cursor).is_none() {
-            let near = stops.iter().rev().find(|line| line.start <= data.cursor);
-            data.cursor = near.or(stops.first()).map_or(0, |line| line.start);
-        }
+        self.mark.set_value(None);
+        self.column.set(None);
+        self.put(doc, &walk, walk.first(walk.lines() - 1), false);
         true
     }
 
-    /// `g` waits for the older pages to bring the first row.
-    pub fn beginning(&self) -> bool {
-        let data = self.0.data.borrow();
-        data.active && data.beginning
+    /// Ends the mode: no mark, no caret on the screen, nothing selected.
+    pub fn end(&self, area: &SelectionAreaController) {
+        self.mark.set_value(None);
+        self.column.set(None);
+        area.clear_decorations();
+        area.clear();
     }
 
-    /// The last page is in: the caret goes to the first row (`complete_select_beginning`).
-    pub fn finish_beginning(&self) {
-        let rows = {
-            let mut data = self.0.data.borrow_mut();
-            std::mem::take(&mut data.beginning)
-                .then(|| data.rows.clone())
-                .flatten()
-        };
-        if let Some(rows) = rows {
-            self.go(&rows, Motion::Beginning);
-            self.notify();
+    /// The caret lands on `at` (Find accepted a match), the mark, if any, keeps its end.
+    pub fn land(&self, doc: &Doc, at: Caret) {
+        self.column.set(None);
+        let walk = Walk::of(doc);
+        if !walk.rows.is_empty() {
+            self.put(doc, &walk, walk.offset(at), true);
         }
     }
 
-    /// The pages were refused: the wait for the first row ends where the caret is.
-    pub fn cancel_beginning(&self) {
-        self.0.data.borrow_mut().beginning = false;
-    }
-
-    /// The row the caret is on, once, when it moved (the pane scrolls it into view).
-    pub fn reveal(&self) -> Option<usize> {
-        let mut data = self.0.data.borrow_mut();
-        let moved = std::mem::take(&mut data.reveal);
-        let rows = data.rows.as_ref()?;
-        moved.then(|| rows.row_at(data.cursor).0)
-    }
-
-    /// What the area is to select: the caret's grapheme, or the marked range.
-    fn range(&self, flat: &Flat) -> Option<Range<usize>> {
-        let data = self.0.data.borrow();
-        let cursor = data.cursor;
-        let (lo, hi) = match data.mark {
-            Some(mark) => (mark.anchor.min(cursor), mark.anchor.max(cursor)),
-            None => (cursor, cursor),
-        };
-        let (first, last) = (flat.line_at(lo)?, flat.line_at(hi)?);
-        match data.mark.map(|mark| mark.unit) {
-            Some(Unit::Line) => Some(first.start..last.end),
-            _ => {
-                let end = flat.grapheme_end(hi, last);
-                (end > hi || lo < hi).then_some(lo..end)
+    /// Runs a command of [`KEYS`].
+    pub fn run(&self, doc: &Doc, command: Verb) -> Step {
+        match command {
+            Verb::Go(motion, extend) => self.go(doc, motion, extend),
+            Verb::Copy(latest) => return self.copy(doc, latest),
+            Verb::Escape if self.mark.value().is_some() => {
+                self.mark.set_value(None);
+                self.show(doc);
             }
+            Verb::Escape | Verb::Quit => {
+                self.end(doc.area);
+                return Step::Leave;
+            }
+            Verb::Find => return Step::Find,
+            Verb::Mark(lines) => self.marked(doc, lines),
+            Verb::Swap => self.swap(doc),
         }
+        Step::Moved
     }
 
-    /// The caret's cell, bold and underlined whatever else is selected (the oracle's
-    /// `render_select_cursor`): the area draws the pen over the cell's text and the selection's
-    /// REVERSED over both. `rows` is what the pane reads, none where it reads nothing; the
-    /// mode being off, the decoration is let go. Asked only when the cell or the rows changed.
-    ///
-    /// Flutter: a `TextSpan` of the caret's grapheme in `SelectableRegion`'s second highlight.
-    pub fn decorate(
-        &self,
-        rows: Option<&Rc<RowTexts>>,
-        selection: &TextSelection,
-        scroll: &ListController,
-    ) {
-        let rows = rows.filter(|_| self.active());
-        let cell = rows.and_then(|rows| {
-            let flat = rows.flat();
-            let cursor = self.0.data.borrow().cursor;
-            let line = flat.line_at(cursor)?;
-            let end = flat.grapheme_end(cursor, line);
-            (end > cursor).then(|| (cursor..end, rows.revision_of()))
-        });
-        {
-            let mut data = self.0.data.borrow_mut();
-            if data.decorated == cell {
-                return;
-            }
-            data.decorated.clone_from(&cell);
+    /// The caret moves by `motion` (a motion that cannot go leaves it), extending the mark when
+    /// `extend` (a mark is started at the caret if there is none).
+    pub fn go(&self, doc: &Doc, motion: Motion, extend: bool) {
+        let walk = Walk::of(doc);
+        if walk.rows.is_empty() {
+            return;
         }
-        let decorations = match (cell, rows) {
-            (Some((cell, _)), Some(rows)) => {
-                let (row, start) = rows.row_at(cell.start);
-                let end = start + cell.len();
-                match rows
-                    .point(scroll, row, start)
-                    .zip(rows.point(scroll, row, end))
-                {
-                    Some((from, to)) => vec![SelectionDecoration::new(
-                        from.object,
-                        from.offset..to.offset,
-                        caret_pen(),
-                    )],
-                    None => Vec::new(),
-                }
-            }
-            _ => Vec::new(),
+        let at = walk.offset(self.caret.value());
+        let vertical = matches!(
+            motion,
+            Motion::Up
+                | Motion::Down
+                | Motion::PageUp
+                | Motion::PageDown
+                | Motion::HalfUp
+                | Motion::HalfDown
+        );
+        let column = match self.column.get() {
+            Some(column) if vertical => column,
+            _ => walk.column(at),
         };
-        selection.controller().set_decorations(decorations);
-    }
-
-    /// Shows what the mode holds in the selection area: the caret's grapheme or the marked range
-    /// (a range across rows is a selection of the list as a whole: both ends are the list's own
-    /// points, `ListController::selection_point`).
-    pub fn show(&self, rows: &Rc<RowTexts>, selection: &TextSelection, scroll: &ListController) {
-        let controller = selection.controller();
-        if !self.0.attached.replace(true) {
-            // a selection that is let go from outside (a delivered copy, a click) is asked for
-            // again: the caret is always shown
-            let (watched, again) = (controller.clone(), self.clone());
-            controller.add_listener(Rc::new(move || {
-                if !watched.has_selection() && again.active() {
-                    again.set(|data| data.shown = None);
-                }
+        self.column.set(vertical.then_some(column));
+        if extend && self.mark.value().is_none() {
+            self.mark.set_value(Some(Mark {
+                anchor: walk.caret(at),
+                lines: false,
             }));
         }
-        let entering = std::mem::take(&mut self.0.data.borrow_mut().adopt);
-        if entering
-            && let Some((start, end)) = controller.start().zip(controller.end())
-            && let Some((range, whole_lines)) = mouse_range(
-                rows.flat(),
-                &controller.text(),
-                (start.object == end.object).then_some(start.offset),
-            )
-        {
-            let flat = rows.flat();
-            let mut data = self.0.data.borrow_mut();
-            let unit = if whole_lines {
-                Unit::Line
-            } else {
-                Unit::Character
-            };
-            data.mark = Some(Mark {
-                anchor: range.start,
-                unit,
-            });
-            data.cursor = flat.buffer.character_start_before(range.end);
-            data.reveal = false;
-        }
-        let wanted = self.range(rows.flat());
-        self.show_range(rows, selection, scroll, wanted);
+        let to = walk.go(at, motion, column, doc.page).unwrap_or(at);
+        self.put(doc, &walk, to, true);
     }
 
-    fn show_range(
-        &self,
-        rows: &Rc<RowTexts>,
-        selection: &TextSelection,
-        scroll: &ListController,
-        wanted: Option<Range<usize>>,
-    ) {
-        let controller = selection.controller();
-        let key = wanted.map(|range| (range, rows.revision_of()));
-        if key.is_some() && self.0.data.borrow().shown == key {
-            return;
+    /// The marked text goes to the clipboard; `latest` (Enter) then follows the tail. With nothing
+    /// marked Enter ends the mode and the others do nothing.
+    fn copy(&self, doc: &Doc, latest: bool) -> Step {
+        let text = doc.area.text();
+        match (text.is_empty(), latest) {
+            (true, true) => {
+                self.end(doc.area);
+                Step::Leave
+            }
+            (true, false) => Step::Moved,
+            _ => Step::Copy { text, latest },
         }
-        let Some((range, _)) = key.clone() else {
-            controller.clear();
-            self.0.data.borrow_mut().shown = None;
-            return;
-        };
-        let ((first, from), (last, to)) = (rows.row_at(range.start), rows.row_at(range.end));
-        let ends = rows
-            .point(scroll, first, from)
-            .zip(rows.point(scroll, last, to));
-        let Some((start, end)) = ends else {
-            // the list is not laid out yet: asked again by the next build
-            self.notify();
+    }
+
+    /// `v` / `V`: marks from the caret; the same again clears it; the other kind changes the kind.
+    fn marked(&self, doc: &Doc, lines: bool) {
+        let caret = self.caret.value();
+        match self.mark.value() {
+            Some(m) if m.lines == lines => self.mark.set_value(None),
+            Some(m) => self.mark.set_value(Some(Mark { lines, ..m })),
+            None => self.mark.set_value(Some(Mark {
+                anchor: caret,
+                lines,
+            })),
+        }
+        self.show(doc);
+    }
+
+    /// The caret and the mark as they are, given to the area again.
+    fn show(&self, doc: &Doc) {
+        let walk = Walk::of(doc);
+        if !walk.rows.is_empty() {
+            self.put(doc, &walk, walk.offset(self.caret.value()), false);
+        }
+    }
+
+    /// `o`: the caret and the mark's fixed end change places.
+    fn swap(&self, doc: &Doc) {
+        let Some(mark) = self.mark.value() else {
             return;
         };
-        controller.select_between(start, end);
-        self.0.data.borrow_mut().shown = key;
-    }
-
-    /// The reader whose list the mode began over (Find opens from it).
-    pub fn reader(&self) -> Option<Follow> {
-        self.0.data.borrow().follow.clone()
-    }
-
-    /// Whether the pane refused the mode, once: it began where nothing is selectable
-    /// (`begin_select_mode` is refused, and a sheet that was to hold it is done).
-    pub fn refused(&self) -> bool {
-        std::mem::take(&mut self.0.data.borrow_mut().refused)
-    }
-
-    /// Whether the mode's listener has been put on the pane (`watched`), once.
-    pub fn watching(&self) -> bool {
-        !std::mem::replace(&mut self.0.data.borrow_mut().watched, true)
-    }
-}
-
-/// The ordinary transcript selects its rendered children, so what the area holds is a text. Match
-/// it against the logical text of the select mode, excluding gutters: the range of the list's text
-/// it is, and whether it is whole lines. A renderer's byte offset can identify repeated words on
-/// one line; repeated matches at the same offset have no unambiguous anchor.
-fn mouse_range(flat: &Flat, selected: &str, offset: Option<usize>) -> Option<(Range<usize>, bool)> {
-    let selected = selected.trim_end_matches('\n');
-    if selected.is_empty() {
-        return None;
-    }
-    let mut text = String::new();
-    let mut starts = Vec::new();
-    for line in &flat.stops {
-        starts.push(text.len());
-        text.push_str(&flat.text[line.clone()]);
-        text.push('\n');
-    }
-    let locate = |at: usize| {
-        let nth = starts.partition_point(|start| *start <= at) - 1;
-        (&flat.stops[nth], flat.stops[nth].start + at - starts[nth])
-    };
-    // A selected substring may overlap another occurrence ("aa" in "aaa").
-    let first_char = selected.chars().next()?.len_utf8();
-    let mut after = 0;
-    let mut matches = std::iter::from_fn(|| {
-        let start = text.get(after..)?.find(selected)? + after;
-        after = start + first_char;
-        Some(start)
-    })
-    .peekable();
-    let first = matches.next()?;
-    let start = if matches.peek().is_some() {
-        let offset = offset?;
-        let mut at_offset = std::iter::once(first)
-            .chain(matches)
-            .filter(|&index| locate(index).1 - locate(index).0.start == offset);
-        let only = at_offset.next()?;
-        at_offset.next().is_none().then_some(only)?
-    } else {
-        first
-    };
-    let ((first, from), (last, to)) = (locate(start), locate(start + selected.len()));
-    Some((from..to, from == first.start && to == last.end))
-}
-
-/// Where a caret stands for a match that starts at `at`: on the grapheme there, where that is a
-/// stop; the end of a line is not (the match began on its line break): the next line's start, or
-/// the last grapheme where none follows (`move_select_cursor_to_search_match`).
-fn place(flat: &Flat, at: usize) -> usize {
-    let next = || flat.stops.iter().find(|line| line.start > at);
-    let Some(line) = flat.line_at(at) else {
-        // a match in a gutter: the next line there is a stop on
-        return next().or(flat.stops.last()).map_or(at, |line| line.start);
-    };
-    if line.is_empty() {
-        line.start
-    } else if at >= line.end {
-        next().map_or_else(|| last_grapheme(flat, line), |line| line.start)
-    } else {
-        let end = flat.grapheme_end(at, line);
-        flat.buffer
-            .character_start_before_in(end, line.start, line.end)
-    }
-}
-
-/// The start of the last grapheme of `line` (its start where it is empty).
-fn last_grapheme(flat: &Flat, line: &Range<usize>) -> usize {
-    flat.buffer
-        .character_start_before_in(line.end, line.start, line.end)
-}
-
-/// What the caret's cell is drawn in whatever else is selected: the oracle's `render_select_cursor`
-/// patches reversed, bold and underlined on it, so it stays reversed while Find shows a match
-/// elsewhere.
-fn caret_pen() -> Pen {
-    Style::new()
-        .attrs(Attrs::REVERSE | Attrs::BOLD | Attrs::UNDERLINE)
-        .pen()
-}
-
-/// The display column of `offset` in `line`.
-fn column_of(flat: &Flat, line: &Range<usize>, offset: usize) -> usize {
-    rtwk_core::unicode::string_width(
-        &flat.text[line.start..offset.max(line.start)],
-        rtwk_core::unicode::TextMode::Graphemes,
-        1,
-    )
-}
-
-/// The byte of `line` at display column `column`, or its last grapheme (`boundary`: its end).
-fn offset_at(flat: &Flat, line: &Range<usize>, column: usize, boundary: bool) -> usize {
-    let mut offset = line.start;
-    while offset < line.end {
-        let next = flat.grapheme_end(offset, line);
-        if next <= offset || column_of(flat, line, next) > column {
-            break;
+        let walk = Walk::of(doc);
+        let caret = self.caret.value();
+        self.mark.set_value(Some(Mark {
+            anchor: caret,
+            ..mark
+        }));
+        if !walk.rows.is_empty() {
+            self.put(doc, &walk, walk.offset(mark.anchor), true);
         }
-        if next >= line.end {
-            return if boundary {
-                line.end
-            } else {
-                last_grapheme(flat, line)
-            };
-        }
-        offset = next;
     }
-    offset
-}
 
-/// Where `motion` takes the caret from `cursor`, and the display column to keep (up and down).
-/// `boundary`: the caret may stand after the last grapheme of a line (a range's active end).
-fn moved(
-    flat: &Flat,
-    cursor: usize,
-    column: Option<usize>,
-    motion: Motion,
-    boundary: bool,
-) -> (usize, Option<usize>) {
-    let stops = &flat.stops;
-    let Some(here) = flat
-        .index_at(cursor)
-        .or_else(|| (!stops.is_empty()).then_some(0))
-    else {
-        return (cursor, None);
-    };
-    let (line, buffer) = (&stops[here], &flat.buffer);
-    let (start, end) = (line.start, line.end);
-    // the blank lines between are not stops
-    let before = || stops[..here].iter().rev().find(|line| !line.is_empty());
-    let after = || stops[here + 1..].iter().find(|line| !line.is_empty());
-    let to = match motion {
-        Motion::Left if cursor > start => buffer.character_start_before_in(cursor, start, end),
-        Motion::Left => before().map_or(cursor, |line| {
-            if boundary {
-                line.end
-            } else {
-                last_grapheme(flat, line)
-            }
-        }),
-        Motion::Right => {
-            let next = flat.grapheme_end(cursor, line);
-            if next < end || (boundary && next > cursor) {
-                next
-            } else {
-                after().map_or(cursor, |line| line.start)
-            }
+    /// Moves the caret to `to` and shows it; the marked range goes to the area. The list scrolls to
+    /// the caret's row when the caret moved (`reveal`), not where the mode began (the reader is
+    /// where it is) or shows what it has again.
+    fn put(&self, doc: &Doc, walk: &Walk, to: usize, reveal: bool) {
+        let caret = walk.caret(to);
+        self.caret.set_value(caret);
+        let point = |at: usize| {
+            let at = walk.caret(at);
+            doc.list.selection_point(at.row, at.byte)
+        };
+        let Some(at) = point(to) else {
+            return;
+        };
+        let range = self.mark.value().map(|m| {
+            let (from, end) = walk.marked(walk.offset(m.anchor), to, m.lines);
+            (point(from), point(end))
+        });
+        match range {
+            Some((Some(a), Some(b))) => doc.area.select_between(a, b),
+            _ => doc.area.clear(),
         }
-        Motion::Rows(by) => {
-            let target = here.saturating_add_signed(by).min(stops.len() - 1);
-            if target == here {
-                return (cursor, column);
-            }
-            let column = column.unwrap_or_else(|| column_of(flat, line, cursor));
-            return (
-                offset_at(flat, &stops[target], column, boundary),
-                Some(column),
-            );
+        let pen = Pen::new().attrs(Attrs::BOLD | Attrs::UNDERLINE | Attrs::REVERSE);
+        doc.area
+            .set_decorations(vec![SelectionDecoration::caret(at.object, at.offset, pen)]);
+        if reveal {
+            doc.list.ensure_index_visible(caret.row);
         }
-        Motion::LineStart => start,
-        Motion::LineEnd => last_grapheme(flat, line),
-        Motion::Beginning => stops[0].start,
-        Motion::End => last_grapheme(flat, &stops[stops.len() - 1]),
-        Motion::WordForward => {
-            let word_end = buffer.word_end_after_in(cursor, false, start, end);
-            if word_end < end {
-                let next_end = buffer.word_end_after_in(word_end, false, start, end);
-                let next = buffer.word_start_before_in(next_end, false, start, end);
-                next.max(word_end.min(next_end))
-            } else {
-                after().map_or(cursor, |line| line.start)
-            }
-        }
-        Motion::WordBackward if cursor > start => {
-            buffer.word_start_before_in(cursor, false, start, end)
-        }
-        Motion::WordBackward => before().map_or(cursor, |line| {
-            buffer.word_start_before_in(line.end, false, line.start, line.end)
-        }),
-        Motion::WordEnd => {
-            let word_end = buffer.word_end_after_in(cursor, false, start, end);
-            if word_end > flat.grapheme_end(cursor, line) {
-                buffer.character_start_before_in(word_end, start, end)
-            } else {
-                after().map_or(cursor, |line| {
-                    let word_end =
-                        buffer.word_end_after_in(line.start, false, line.start, line.end);
-                    buffer.character_start_before_in(word_end, line.start, line.end)
-                })
-            }
-        }
-    };
-    (to, None)
-}
-
-/// The caret as a mode of the transcript (`mode_list!`): no fixture states of its own.
-pub struct Mode;
-
-impl TranscriptMode for Mode {
-    const NAME: &'static str = "caret";
+    }
 }

@@ -18,9 +18,10 @@ use super::intents::*;
 use super::page_actions as act;
 use super::session_page::{SessionPage, SessionPageScope, St};
 use super::side_pane;
+use super::transcript::TranscriptModes;
+use super::transcript::find::Phase;
 use crate::app::start_page::ProvisionalDraft;
-use crate::widgets::finder::Mode as FindMode;
-use crate::widgets::thread_ui::ThreadUi;
+use crate::pages::session::thread_ui::ThreadUi;
 
 impl SessionPageScope {
     /// The page's actions: one per intent, each enabled by what it needs. What the model says
@@ -35,17 +36,16 @@ impl SessionPageScope {
         let (can_interrupt, running) =
             select::<ThreadModel, _, _>(cx, |t| (t.can_interrupt(), t.task_running()));
         let voice = keys::voice_mutable(cx);
-        let rest = at_rest(cx, ui);
-        let composer = composer_free(cx, ui);
+        let rest = at_rest(cx, ui, &self.ui.reader);
+        let composer = composer_free(cx, ui, &self.ui.reader);
         let control = host_control(cx);
-        let (browsing, closable, found) = (ui.clone(), ui.clone(), ui.clone());
+        let (browsing, closable) = (ui.clone(), ui.clone());
+        let modes = self.ui.reader.clone();
         let (closing, browse) = (rest.clone(), rest.clone());
         Actions::new(child)
             .action(on(cx, |s, _: InterruptIntent, cx| act::ctrl_c(&s.ui, cx)))
             .action(on(cx, |s, _: QuitIntent, cx| act::ctrl_d(&s.ui, cx)))
-            .action(on(cx, |s, _: EscapeIntent, cx| {
-                act::escape(&s.ui, &s.overlay, cx)
-            }))
+            .action(on(cx, |s, _: EscapeIntent, cx| act::escape(s, cx)))
             .action(on(cx, |_, _: DebugMenuIntent, cx| act::debug_menu(cx)))
             .action(on(cx, |s, i: ScrollIntent, cx| act::scroll(&s.ui, cx, i.0)))
             .action(when(
@@ -78,27 +78,25 @@ impl SessionPageScope {
                     act::change_host(&s.overlay, cx)
                 })
                 .enabled(control),
-                composer.clone(),
+                composer,
             ))
             .action(on(cx, |s, i: SelectionIntent, cx| {
-                act::selection(&s.ui, cx, i.0)
+                act::selection(&s.ui.reader, cx, i.0)
             }))
-            .action(when(
-                on(cx, |s, i: FoundIntent, cx| act::selection(&s.ui, cx, i.0)),
-                move || found.find.paused() && !found.select.active(),
-            ))
             .action(when(
                 on(cx, |s, i: BrowseIntent, cx| act::browse(&s.ui, cx, i.0)),
                 move || browse() && browsing.modes.browsing(),
             ))
+            .action(on(cx, |s, i: PagerIntent, cx| act::pager(&s.ui, cx, &i.0)))
             .action(
                 on(cx, |_, i: WorkspaceIntent, cx| side_pane::take(cx, i.0))
                     .enabled(w.presentation.focused()),
             )
-            .action(on(cx, |s, i: PickIntent, cx| act::pick(&s.ui, cx, &i.0)))
-            .action(on(cx, |s, _: FindIntent, _| keys::find(&s.ui)))
-            .action(on(cx, |s, _: FocusActivityIntent, _| {
-                keys::focus_activity(&s.ui)
+            .action(on(cx, |s, i: PickIntent, cx| {
+                act::pick(&s.ui, &s.overlay, cx, &i.0)
+            }))
+            .action(on(cx, |_, i: VimToggledIntent, cx| {
+                act::vim_toggled(cx, i.0)
             }))
             .action(on(cx, |s, _: OpenTranscriptIntent, _| {
                 keys::open_transcript(&s.ui)
@@ -107,13 +105,7 @@ impl SessionPageScope {
                 on(cx, |s, _: CloseTranscriptIntent, _| {
                     keys::close_transcript(&s.ui)
                 }),
-                move || closing() && closable.may_close_transcript(),
-            ))
-            .action(when(
-                on(cx, |s, _: SelectTranscriptIntent, _| {
-                    keys::select_transcript(&s.ui)
-                }),
-                composer,
+                move || closing() && act::may_close_transcript(&closable, &modes),
             ))
             .action(on(cx, |_, _: CycleModeIntent, cx| keys::cycle_mode(cx)))
             .action(on(cx, |_, i: PermissionsIntent, cx| {
@@ -182,10 +174,10 @@ impl<T: Intent + Clone, F: Fn() -> bool + 'static> Action<T> for When<T, F> {
 pub(super) fn queue_ready(ui: &Rc<ThreadUi>, running: bool) -> impl Fn() -> bool + 'static {
     let ui = ui.clone();
     move || {
-        let shell = ui.draft.shell();
+        let shell = ui.composer.draft.shell();
         (running || !shell)
-            && !(ui.composer.text().is_empty() && !shell)
-            && ui.draft.search_state().is_none()
+            && !(ui.composer.text.text().is_empty() && !shell)
+            && !ui.composer.history.searching()
     }
 }
 
@@ -194,18 +186,20 @@ pub(super) fn queue_ready(ui: &Rc<ThreadUi>, running: bool) -> impl Fn() -> bool
 pub(super) fn at_rest<S: 'static>(
     cx: &mut Cx<'_, S>,
     ui: &Rc<ThreadUi>,
+    modes: &TranscriptModes,
 ) -> impl Fn() -> bool + Clone + use<S> {
     let provisional = Provider::<ProvisionalDraft>::maybe_of(cx, true).is_some_and(|p| p.0);
-    let ui = ui.clone();
-    move || !provisional && !ui.draft.searching() && ui.find.mode() != FindMode::Editing
+    let (ui, find) = (ui.clone(), modes.find.phase.clone());
+    move || !provisional && !ui.composer.history.searching() && find.value() != Phase::Editing
 }
 
 /// Nothing but the composer stands in its place: no read-only notice, no lock, no questions editor.
 pub(super) fn composer_free<S: 'static>(
     cx: &mut Cx<'_, S>,
     ui: &Rc<ThreadUi>,
+    modes: &TranscriptModes,
 ) -> impl Fn() -> bool + Clone + use<S> {
-    let rest = at_rest(cx, ui);
+    let rest = at_rest(cx, ui, modes);
     let (read_only, locked) =
         select::<ThreadModel, _, _>(cx, |t| (t.read_only(), composer_slot::lock_of(t).is_some()));
     let id = read::<ThreadModel, _>(cx).id().clone();

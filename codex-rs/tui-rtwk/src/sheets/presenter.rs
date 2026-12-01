@@ -252,7 +252,14 @@ pub fn present(app: &mut UiApp, cx: &mut AppCx<'_, '_, UiApp>) {
         && let Some(now) = delay.0.now()
     {
         let active = app.core.session().active.clone();
-        if let Some(keyed) = app.ui.thread_ui.get(active.as_ref()).draft.last_keyed() {
+        if let Some(keyed) = app
+            .ui
+            .thread_ui
+            .get(active.as_ref())
+            .composer
+            .draft
+            .last_keyed()
+        {
             app.ui.presenter.typed(keyed);
         }
         if let Some(left) = app.ui.presenter.wait(family, now) {

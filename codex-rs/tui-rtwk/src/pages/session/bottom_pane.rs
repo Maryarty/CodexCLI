@@ -36,7 +36,7 @@ use crate::pages::session::backtrack::EditWatch;
 use crate::pages::session::banners::{
     BackendBanners, BannerGate, NoticeLine, ReserveSelector, reserve_of,
 };
-use crate::pages::session::composer::vim;
+use crate::pages::session::composer::edit_keys::agents_key_available;
 use crate::pages::session::footer::StatusRows;
 use crate::pages::session::live::limits;
 use crate::pages::session::slice::{self, Drawn};
@@ -45,13 +45,14 @@ use crate::pages::session::status_surfaces::{
     self, StatusContext, TitleInputs, line_interests, raise,
 };
 use crate::pages::session::strings as chat_strings;
+use crate::pages::session::thread_ui::{Overlay, OverlayController, ThreadUi, merged};
+use crate::pages::session::transcript::TranscriptModes;
 use crate::pages::session::{hook_reveal, transcript, window_title};
 use crate::sheets::approvals::PendingThreadsBanner;
 use crate::sheets::dialogs::{Panel, shortcut_panel};
 use crate::sheets::pets::ambient;
 use crate::sheets::select::hud;
 use crate::widgets::status_line::{SEPARATOR, status_spans, thread_color};
-use crate::widgets::thread_ui::{Overlay, OverlayController, ThreadUi, merged};
 
 mod page;
 
@@ -151,7 +152,7 @@ impl StatelessWidget for Content {
             presentation: self.presentation,
         };
         let guarded =
-            crate::pages::session::footer::safety::slot(ui, ui.composer_node.clone(), body.into());
+            crate::pages::session::footer::safety::slot(ui, ui.composer.node.clone(), body.into());
         column().child(guarded).into()
     }
 }
@@ -232,7 +233,7 @@ impl StatelessWidget for BottomOverlay {
     fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
         let (ui, show) = (self.ui.clone(), self.show);
         // the panel over the composer gives way to a history search
-        let draft = (show == Overlay::Shortcuts).then(|| ui.draft.flags());
+        let draft = (show == Overlay::Shortcuts).then(|| ui.draft_flags());
         let listen = Rc::new(<dyn Listenable>::merge([
             Some(OverlayController::listen(cx)),
             draft,
@@ -241,7 +242,7 @@ impl StatelessWidget for BottomOverlay {
             let shown = OverlayController::of(cx).value() == show;
             match show {
                 Overlay::Presets if shown => hud::view(cx),
-                Overlay::Shortcuts if shown && ui.draft.search_state().is_none() => {
+                Overlay::Shortcuts if shown && !ui.composer.history.searching() => {
                     shortcuts(cx, &ui)
                 }
                 _ => SizedBox::shrink().into(),
@@ -264,7 +265,7 @@ fn shortcuts<S: 'static>(cx: &mut Cx<'_, S>, ui: &ThreadUi) -> AnyWidget {
     let panel = Panel {
         running,
         // the empty prompt's `←` opens the agents page: the panel names it as the footer does
-        agents: !starting && vim::agents_key_available(&ui.draft, &keymap),
+        agents: !starting && agents_key_available(&ui.composer, &keymap),
         queue: starting,
         esc_primed: ui.modes.primed() && targets.count > 0,
         // the terminal's keyboard protocol is not a fact a widget can read yet
@@ -342,7 +343,7 @@ leaf!(BackendControl,);
 impl StatelessWidget for BackendControl {
     fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
         let ui = self.ui.clone();
-        let listen = merged([OverlayController::listen(cx), ui.draft.flags()]);
+        let listen = merged([OverlayController::listen(cx), ui.draft_flags()]);
         ListenableBuilder::new(listen, move |cx, _| {
             let thread = watch::<ThreadModel, _>(cx);
             let offer =
@@ -351,7 +352,7 @@ impl StatelessWidget for BackendControl {
                 s.cycle_label(&thread, offer)
             });
             let covered = OverlayController::of(cx).value() != Overlay::None
-                || ui.draft.search_state().is_some();
+                || ui.composer.history.searching();
             let (words, tokens) = (chat_strings::of(cx), Tokens::of(cx));
             match label {
                 Some(label) if !covered => Row::new()
@@ -425,13 +426,14 @@ impl StatelessWidget for ComposerGap {
                 // the reader's gap sets itself apart from a row above it with a blank row
                 let above = !run.read_only
                     && (run.word(&session, reconnecting) != "Ready" || run.has_activity_rows());
-                transcript::follow::gap(cx, ui.follow.clone(), ui.selection.clone(), above, notice)
+                let area = read::<TranscriptModes, _>(cx).area.clone();
+                transcript::follow::gap(cx, ui.follow.clone(), area, above, notice)
             }
         };
-        let (mentions, slash) = (ui.draft.mentions(), ui.draft.slash());
+        let (mentions, slash) = (ui.composer.mentions.clone(), ui.composer.slash.clone());
         let listen = Rc::new(<dyn Listenable>::merge([
-            Some(mentions.listenable() as Rc<dyn Listenable>),
-            Some(slash.listenable() as Rc<dyn Listenable>),
+            Some(mentions.session().clone() as Rc<dyn Listenable>),
+            Some(slash.shown().clone() as Rc<dyn Listenable>),
             Some(ui.questions.listenable()),
         ]));
         ListenableBuilder::new(listen, move |cx, _| {
@@ -464,7 +466,7 @@ impl StatelessWidget for BottomLine {
             let pane = if line {
                 AnyWidget::from(StatusRows {
                     spans: status_line(cx),
-                    composer: ui.composer.clone(),
+                    composer: ui.composer.text.clone(),
                     footer: Some(footer),
                 })
             } else {
@@ -617,7 +619,7 @@ impl StatelessWidget for AmbientPet {
             };
             let hidden = OverlayController::of(cx).value() != Overlay::None
                 || !presentation.focused()
-                || ui.draft.search_state().is_some()
+                || ui.composer.history.searching()
                 || composer_slot::editing(&ui, asking);
             let pet = ambient::Pet {
                 thread,

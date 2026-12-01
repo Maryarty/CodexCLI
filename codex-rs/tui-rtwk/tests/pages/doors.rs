@@ -265,39 +265,40 @@ mod kit_seeds {
 }
 
 mod find_in_thread_ui {
-    use codex_tui_rtwk::pages::session::transcript::find::{self, Mode};
-    use codex_tui_rtwk::widgets::thread_ui::{Input, ThreadUi};
+    use std::rc::Rc;
+
+    use codex_tui_rtwk::l10n::Lang;
+    use codex_tui_rtwk::pages::session::thread_ui::ThreadUi;
+    use codex_tui_rtwk::pages::session::transcript::find::Phase;
 
     use crate::kit::{Owner, Screen};
 
     const NEEDLES: &str = include_str!("../oracle/fixtures/transcript_view_4/find_jump.jsonl");
 
-    /// Find is the thread's own (`ThreadUi::find`, no registry keyed by thread), it is
-    /// `Input::Find` while it is open, and its bar stands in the bottom pane below the composer.
+    /// Find is the thread's own (`ThreadUi.reader.find`, no registry keyed by thread) and goes
+    /// from closed to typing to reading and back with the keys of the page.
     #[test]
-    fn find_is_held_by_the_thread_ui_and_says_its_input() {
+    fn find_is_held_by_the_thread_ui_and_follows_its_keys() {
         let mut s = Screen::build(Owner::ChatLive)
             .size(80, 24)
             .script(NEEDLES)
             .open();
         let ui = s.thread_ui();
-        assert_eq!(ui.input(), Input::Plain);
-        assert_eq!(find::finder(&ui).mode(), Mode::Closed);
+        let phase = || ui.reader.find.phase.value();
+        assert_eq!(phase(), Phase::Closed);
         s.keys("f3");
-        assert_eq!(ui.input(), Input::Find);
-        assert_eq!(find::finder(&ui).mode(), Mode::Editing);
+        assert_eq!(phase(), Phase::Editing);
         s.type_text("needle two");
         s.keys("enter");
-        assert_eq!(find::finder(&ui).mode(), Mode::Reading);
-        assert!(find::reading(&ui).is_some());
-        assert_eq!(ui.input(), Input::Find);
+        assert_eq!(phase(), Phase::Reading);
+        assert!(ui.reader.find.current.value().is_some());
         s.keys("esc");
-        assert_eq!(ui.input(), Input::Plain);
-        assert!(find::reading(&ui).is_none());
+        assert_eq!(phase(), Phase::Closed);
+        assert!(ui.reader.find.current.value().is_none());
         // another thread's controllers have a finder of their own
-        let other = ThreadUi::default();
-        assert!(find::finder(&other) != find::finder(&ui));
-        assert_eq!(other.input(), Input::Plain);
+        let other = ThreadUi::new(Lang::En);
+        assert!(!Rc::ptr_eq(&other.reader.find.phase, &ui.reader.find.phase));
+        assert_eq!(other.reader.find.phase.value(), Phase::Closed);
     }
 
     /// The bar is the last thing of the bottom pane: Find's rows are below the composer's prompt.
@@ -884,7 +885,7 @@ mod config_panel_opens_the_live_setups {
 }
 
 /// F4 reaches the cells that disclose details (doors-r3, item 7): their open state is the
-/// thread's controller (`ThreadUi::disclosed`), which a row says (`cells::disclosure::tile`).
+/// owner's answer under a `tile_with`; a cell outside a tile keeps its own flag.
 mod disclosed_cells {
     use rtwk::layout::{Column, CrossAxisAlignment, MainAxisSize};
     use rtwk::style::Style;
@@ -892,11 +893,14 @@ mod disclosed_cells {
     use rtwk::{AnyWidget, Cx, Rebuild, State, StatefulWidget, impl_widget};
     use rtwk_test::{Options, Tester};
 
+    use std::cell::Cell as Counter;
+    use std::rc::Rc;
+
+    use rtwk::focus::FocusNode;
+
     use codex_tui_core::ids::{ItemId, TurnId};
     use codex_tui_core::threads::ItemKey;
-    use codex_tui_rtwk::pages::session::cells::disclosure::{disclosing, expanded, tile};
-    use codex_tui_rtwk::pages::session::transcript::activity_focus::Activity;
-    use codex_tui_rtwk::widgets::thread_ui::ThreadUi;
+    use codex_tui_rtwk::pages::session::cells::disclosure::{disclosing, expanded, tile_with};
 
     /// A cell of the kind the transcript has (`ToolRowState`): its flag, its summary, its body
     /// when open, and the control.
@@ -947,65 +951,55 @@ mod disclosed_cells {
         }
     }
 
-    /// The activity of the thread `ui` is: the controller a row's `tile` holds.
-    fn activity(ui: &ThreadUi) -> Activity {
-        ui.activity.clone()
-    }
-
     fn mount(cell: impl Into<AnyWidget>) -> Tester {
         let mut t = Tester::with(Options::new().size(24, 6));
         t.pump_widget(cell);
         t
     }
 
-    /// The controller opens the cell the way F4's `Enter` will, and the cell closes again when it
-    /// is told so; the row's control is on the row below the cell's rows.
+    /// Under a tile the owner says whether the cell is open, and a tap on the control is told to
+    /// it (the owner builds the row again with its answer).
     #[test]
-    fn the_controller_opens_and_closes_a_cell_under_a_tile() {
-        let ui = ThreadUi::default();
-        let mut t = mount(tile(&activity(&ui), key(), Cell.into()));
+    fn under_a_tile_the_owner_says_whether_the_cell_is_open() {
+        #[derive(Clone)]
+        struct TileHost {
+            open: bool,
+            taps: Rc<Counter<u32>>,
+        }
+        struct TileHostState;
+        impl StatefulWidget for TileHost {
+            type State = TileHostState;
+            fn create_state(&self) -> TileHostState {
+                TileHostState
+            }
+        }
+        impl_widget!(stateful TileHost);
+        impl State for TileHostState {
+            type Widget = TileHost;
+            type Msg = ();
+            fn build(&self, w: &TileHost, cx: &mut Cx<'_, Self>) -> AnyWidget {
+                let counted = w.taps.clone();
+                let toggle = cx.callback(move |_, ()| counted.set(counted.get() + 1));
+                tile_with(key(), w.open, false, FocusNode::new(), toggle, Cell.into())
+            }
+        }
+
+        let taps = Rc::new(Counter::new(0));
+        let tile = |open: bool| TileHost {
+            open,
+            taps: taps.clone(),
+        };
+        let mut t = mount(tile(false));
         assert!(t.screen().contains("Show details"), "{}", t.screen());
         assert!(!t.screen().contains("the body"));
-        ui.disclosed().set(&key(), true);
-        t.pump();
-        assert!(t.screen().contains("the body"), "{}", t.screen());
-        assert!(t.screen().contains("Hide details"));
-        ui.disclosed().set(&key(), false);
-        t.pump();
-        assert!(!t.screen().contains("the body"), "{}", t.screen());
-    }
-
-    /// A tap on the control goes through the controller: it says the cell is open, and names the
-    /// cell among those F4 may walk.
-    #[test]
-    fn a_tap_on_the_control_is_the_controllers() {
-        let ui = ThreadUi::default();
-        let mut t = mount(tile(&activity(&ui), key(), Cell.into()));
-        assert!(ui.disclosed().known().contains(&key()));
-        assert!(!ui.disclosed().is_open(&key()));
         // the control stands a quarter of the width in, on the row below the summary
         t.click(6, 1);
         t.pump();
-        assert!(ui.disclosed().is_open(&key()), "{}", t.screen());
+        assert_eq!(taps.get(), 1, "{}", t.screen());
+        assert!(!t.screen().contains("the body"), "the owner decides");
+        t.pump_widget(tile(true));
         assert!(t.screen().contains("the body"), "{}", t.screen());
-        // the row of the control moved down with the body
-        t.click(6, 2);
-        t.pump();
-        assert!(!ui.disclosed().is_open(&key()), "{}", t.screen());
-    }
-
-    /// The controller is the thread's: one per `ThreadUi`, shared by its clones, and a key it was
-    /// not told of is closed.
-    #[test]
-    fn each_thread_has_its_own_controller() {
-        let (ui, other) = (ThreadUi::default(), ThreadUi::default());
-        let clone = ui.clone();
-        assert!(ui.disclosed() == clone.disclosed());
-        assert!(ui.disclosed() != other.disclosed());
-        ui.disclosed().set(&key(), true);
-        assert!(!other.disclosed().is_open(&key()));
-        assert!(!ui.disclosed().toggle(&key()));
-        assert!(ui.disclosed().toggle(&key()));
+        assert!(t.screen().contains("Hide details"));
     }
 
     /// A cell outside a tile keeps its own flag, as before.
@@ -1320,45 +1314,28 @@ mod snapshot_cuts {
     }
 }
 
-/// doors-r3 item 6: Find's scan is the widget's, reachable for the select mode's `n` / `N`.
+/// doors-r3 item 6: Find's scan is a function of the rows' text.
 mod finder_search {
-    use std::borrow::Cow;
+    use codex_tui_rtwk::pages::session::transcript::find::scan;
 
-    use codex_tui_rtwk::widgets::finder::{self, Direction, Rows};
-
-    struct Lines(&'static [&'static str]);
-
-    impl Rows for Lines {
-        fn count(&self) -> usize {
-            self.0.len()
-        }
-
-        fn text(&self, row: usize) -> Cow<'_, str> {
-            Cow::Borrowed(self.0[row])
-        }
+    fn rows() -> Vec<String> {
+        ["one Needle", "two", "NEEDLE needle", "four"]
+            .map(str::to_owned)
+            .to_vec()
     }
 
-    const ROWS: Lines = Lines(&["one Needle", "two", "NEEDLE needle", "four"]);
-
     #[test]
-    fn the_query_is_folded_and_the_scan_goes_on_from_a_place_without_wrapping() {
-        assert_eq!(finder::fold("NeedLE İ"), "needle i\u{307}");
-        let query = finder::fold("Needle");
-        let hit = |from, direction| finder::search(&ROWS, &query, from, direction);
-        let newer = hit((0, 0), Direction::Newer).expect("in the first row");
-        assert_eq!((newer.row, newer.range), (0, 4..10));
-        // on from that match: the next row that has one, then its second match
-        let next = hit((0, 10), Direction::Newer).expect("in the third row");
-        assert_eq!((next.row, next.range), (2, 0..6));
-        let next = hit((2, 6), Direction::Newer).expect("its second match");
-        assert_eq!((next.row, next.range), (2, 7..13));
-        assert!(hit((2, 13), Direction::Newer).is_none(), "never wraps");
-        let older = hit((2, 7), Direction::Older).expect("before the byte");
-        assert_eq!((older.row, older.range), (2, 0..6));
-        let older = hit((2, 0), Direction::Older).expect("in an older row");
-        assert_eq!(older.row, 0);
-        assert!(hit((0, 4), Direction::Older).is_none(), "never wraps");
-        assert!(finder::search(&ROWS, "", (0, 0), Direction::Newer).is_none());
+    fn the_query_is_folded_and_every_match_is_found_in_order() {
+        let found = |query: &str| {
+            scan(&rows(), query)
+                .into_iter()
+                .map(|m| (m.row, m.range))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(found("NeedLE"), [(0, 4..10), (2, 0..6), (2, 7..13)]);
+        assert!(found("").is_empty());
+        let dotted = scan(&["NeedLE İ".to_owned()], "needle i");
+        assert_eq!(dotted.len(), 1, "the dotted capital I folds to `i`");
     }
 }
 

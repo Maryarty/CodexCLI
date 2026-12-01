@@ -1,6 +1,6 @@
 //! Writes the registration lists of the UI crate (OUT_DIR), from the files (`test-mods/registry.rs`,
 //! fw-hubs-c5): `features.rs` (the `pub mod` lines of `src/features/<f>` and `sheet_list!`),
-//! `transcript.rs` (`mode_list!`), `cells.rs` (`cell_list!`).
+//! `cells.rs` (`cell_list!`).
 //! Each hub `include!`s its file. It watches `src/` directories only (the sources of this crate
 //! anyway) and the slices of core's `src/features`, never a test file.
 
@@ -19,27 +19,23 @@ fn write(out: &Path, name: &str, text: Result<String, String>) {
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=test-mods/registry.rs");
-    let manifest = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR for build scripts"));
+    let manifest = PathBuf::from(
+        std::env::var_os("CARGO_MANIFEST_DIR")
+            .expect("cargo sets CARGO_MANIFEST_DIR for build scripts"),
+    );
     let core = manifest.join("core").join("src").join("features");
     let src = manifest.join("src");
     let session = src.join("pages").join("session");
     for dir in [&core, &src.join("features")] {
         println!("cargo:rerun-if-changed={}", dir.display());
     }
-    for sub in ["transcript", "cells"] {
-        println!("cargo:rerun-if-changed={}", session.join(sub).display());
-    }
+    println!("cargo:rerun-if-changed={}", session.join("cells").display());
     let out = PathBuf::from(std::env::var_os("OUT_DIR").expect("cargo sets OUT_DIR"));
     let slices = registry::core_features(&core).unwrap_or_else(|e| panic!("core features: {e}"));
     write(
         &out,
         "features.rs",
         registry::ui_features_text(&src.join("features"), &slices),
-    );
-    write(
-        &out,
-        "transcript.rs",
-        registry::modes_text(&session.join("transcript")),
     );
     write(
         &out,

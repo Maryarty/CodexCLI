@@ -21,40 +21,21 @@ use codex_tui_core::keymap::actions::GLOBAL_COPY;
 use super::{FeatureAction, FeatureView, InPlace, Shown};
 use crate::app::view::Hs;
 use crate::pages::session::strings::Strings as SessionStrings;
+use crate::pages::session::thread_ui::ThreadUi;
 use crate::pages::session::transcript::copy as copy_mode;
-use crate::widgets::thread_ui::ThreadUi;
+use crate::pages::session::transcript::modes::Mode;
 
 /// `/copy` on the chat's own transcript (oracle `show_copy_picker`: the transcript is owned):
 /// copy mode begins over `ui`'s transcript, a cursor on the last response, and no sheet opens.
-/// False where it cannot begin (Find or another mode of input holds the keys): the picker shows
-/// as it does for a transcript the chat does not own. The presenter that shows `Wish::Picker`
-/// asks this of the thread's `ThreadUi` first (`FeatureView::in_place`).
+/// False where no page stands to begin it, or Find or select holds the keys: the picker shows as
+/// it does for a transcript the chat does not own. The presenter that shows `Wish::Picker` asks this of the thread's `ThreadUi`
+/// first (`FeatureView::in_place`).
 pub fn begins_mode(ui: &ThreadUi) -> bool {
-    copy_mode::enter(
-        ui,
-        copy_mode::Cutter {
-            pieces,
+    ui.reader.mode.value() == Mode::Reading
+        && ui.copy_wish.ask(copy_mode::Cutter {
+            strip: strip_line_directives,
             whole: copy_markdown,
-        },
-    )
-}
-
-/// The code blocks and quotes written in `source`, the pieces the mode copies alone (a page does
-/// not name this feature, so the mode is handed this).
-fn pieces(source: &str) -> Vec<copy_mode::Piece> {
-    targets::extract(source)
-        .into_iter()
-        .map(|target| match target {
-            targets::Target::Code { content, .. } => copy_mode::Piece::Code(content),
-            targets::Target::Quote(source) => {
-                let copied = source
-                    .split_inclusive('\n')
-                    .map(strip_line_directives)
-                    .collect();
-                copy_mode::Piece::Quote { source, copied }
-            }
         })
-        .collect()
 }
 
 impl FeatureView for Copier {

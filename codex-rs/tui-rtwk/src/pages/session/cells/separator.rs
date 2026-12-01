@@ -10,6 +10,7 @@ use rtwk::style::{Attrs, Style};
 use rtwk::widgets::Text;
 use rtwk::{AnyWidget, LayoutBuilder};
 
+use codex_tui_core::screens::ScreenStates;
 use codex_tui_core::screens::cells::{ClockFormat, RuntimeMetrics, Totals, ViewerClock};
 use codex_tui_core::threads::TurnTiming;
 
@@ -18,6 +19,33 @@ use super::strings::Strings;
 /// The indent of every row (oracle: two spaces) while the width is more than two.
 const INDENT: i32 = 2;
 const INDENT_FROM: i32 = 3;
+
+/// The viewer's clock and the day it says it is: what a label reads of the time, and what
+/// redraws one at midnight.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Viewer {
+    pub clock: ViewerClock,
+    pub today: Option<NaiveDate>,
+}
+
+impl Viewer {
+    pub fn of(states: &ScreenStates) -> Self {
+        let clock = states.cells.clock;
+        Viewer {
+            clock,
+            today: viewer_date(states.agents.now, clock),
+        }
+    }
+
+    /// What a label of a turn with these metrics reads.
+    pub fn facts(self, metrics: Option<&RuntimeMetrics>) -> Facts<'_> {
+        Facts {
+            today: self.today,
+            clock: self.clock,
+            metrics,
+        }
+    }
+}
 
 /// What the label reads besides the turn's own timing.
 #[derive(Clone, Copy)]

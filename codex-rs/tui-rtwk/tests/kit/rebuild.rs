@@ -36,7 +36,7 @@ impl Screen {
             let ui = app.ui.thread_ui.get(active.as_ref());
             *grab_controllers.borrow_mut() = format!(
                 "{:?} {:?} {:?}",
-                ui.composer.text(),
+                ui.composer.text.text(),
                 ui.sparkle.phase(),
                 ui.sparkle.draft()
             );

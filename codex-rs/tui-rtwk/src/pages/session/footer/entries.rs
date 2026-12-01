@@ -12,8 +12,8 @@ use rtwk::{AnyWidget, Cx, StatelessWidget, impl_widget};
 use codex_tui_core::threads::ThreadModel;
 
 use crate::app::debug::{DebugEntry, EntryOpen};
+use crate::pages::session::thread_ui::ThreadUi;
 use crate::sheets::dialogs::{Panel, shortcut_panel_fixed};
-use crate::widgets::thread_ui::ThreadUi;
 
 use super::FooterSlot;
 
@@ -55,7 +55,7 @@ impl StatelessWidget for Overlay {
 fn passive_footer(draft_empty: bool) -> AnyWidget {
     let ui = Rc::new(ThreadUi::default());
     if !draft_empty {
-        ui.composer.set_text("draft");
+        ui.composer.text.set_text("draft");
     }
     FooterSlot::new(ui).agents(false).into()
 }

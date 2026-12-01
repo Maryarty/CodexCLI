@@ -56,17 +56,17 @@ fn diff_honors_its_pager_bindings_and_restores_chat_at_a_narrow_width() {
 }
 
 #[test]
-fn the_transcript_overlay_closes_with_the_configured_transcript_key() {
+fn the_detailed_transcript_closes_with_the_configured_transcript_key() {
     let mut s = Screen::build(Owner::ChatLive)
         .size(40, 12)
         .keymap(&[("pager.close_transcript", "f8")])
-        .sheet_fixture("sheet_basic")
+        .fixture("sheet_basic")
         .open();
-    s.keys("ctrl+t");
-    s.assert_contains("T R A N S C R I P T");
+    // the details begin at the last row: the page's own key goes to the first
+    s.keys("ctrl+t ctrl+home");
+    s.assert_contains("Detailed reasoning goes here.");
     s.keys("f8");
-    s.assert_absent("T R A N S C R I P T");
-    s.assert_contains("debug screens");
+    s.assert_absent("Detailed reasoning goes here.");
 }
 
 #[test]
@@ -206,7 +206,9 @@ fn ctrl_t_restores_each_presentation_to_its_own_reading_position() {
         .open();
     s.keys("pageup");
     let compact = s.shot();
-    s.keys("ctrl+t pageup pageup");
+    // the keys one frame apart: a page key in the frame of the switch is `G-new-scroll-before-layout`
+    s.keys("ctrl+t");
+    s.keys("pageup pageup");
     s.assert_rows_differ(&compact);
     let detailed = s.shot();
     s.keys("ctrl+t");

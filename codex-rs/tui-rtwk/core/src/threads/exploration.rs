@@ -180,22 +180,21 @@ impl Transcript {
                 continue;
             };
             let tool = Arc::make_mut(tool);
-            if tool.interrupt() {
-                continue;
-            }
-            tool.status = ToolStatus::Failed;
-            let elapsed = tool.started_ms.map_or(0, |started| {
-                u64::try_from(now_ms.saturating_sub(started)).unwrap_or(0)
-            });
-            if let ToolKind::Shell {
-                exit_code,
-                duration_ms,
-                ..
-            } = &mut tool.kind
-            {
-                *exit_code = Some(exit_code.filter(|code| *code != 0).unwrap_or(1));
-                // the time it ran until the turn ended (oracle `mark_failed`)
-                duration_ms.get_or_insert(elapsed);
+            if !tool.interrupt() {
+                tool.status = ToolStatus::Failed;
+                let elapsed = tool.started_ms.map_or(0, |started| {
+                    u64::try_from(now_ms.saturating_sub(started)).unwrap_or(0)
+                });
+                if let ToolKind::Shell {
+                    exit_code,
+                    duration_ms,
+                    ..
+                } = &mut tool.kind
+                {
+                    *exit_code = Some(exit_code.filter(|code| *code != 0).unwrap_or(1));
+                    // the time it ran until the turn ended (oracle `mark_failed`)
+                    duration_ms.get_or_insert(elapsed);
+                }
             }
             self.item_revision += 1;
             self.activity_revision += 1;

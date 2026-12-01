@@ -5,7 +5,7 @@
 //! core's `tests/all.rs` have no list: `build.rs` of `test-mods` writes it from the files
 //! (`core_all!` for the core), and `tests/rules/test_roots.rs` keeps hand-written `mod` lines out
 //! of the UI roots. The registration lists of the sources (`feature_list!`,
-//! `mode_list!`, `cell_list!`, `sheet_list!`) are written the same way (`test-mods/registry.rs`);
+//! `cell_list!`, `sheet_list!`) are written the same way (`test-mods/registry.rs`);
 //! the tests at the end bite on its scans.
 
 #![allow(clippy::expect_used, clippy::disallowed_methods)]
@@ -177,8 +177,7 @@ fn the_feature_scan_bites() {
     );
 }
 
-/// The cell head line is read from the first lines only; an action file and a mode file are found
-/// by their impl.
+/// The cell head line is read from the first lines only.
 #[test]
 fn the_ui_list_scans_bite() {
     assert_eq!(
@@ -189,16 +188,4 @@ fn the_ui_list_scans_bite() {
     assert_eq!(registry::cell_pattern("//! doc\n// cell:\n"), None);
     let late = format!("{}// cell: Item::User(_)\n", "//\n".repeat(20));
     assert_eq!(registry::cell_pattern(&late), None);
-    let modes = tempfile::tempdir().expect("a temp dir");
-    put(
-        modes.path(),
-        "pager.rs",
-        "impl TranscriptMode for Mode {}\n",
-    );
-    put(modes.path(), "history.rs", "pub fn not_a_mode() {}\n");
-    let text = registry::modes_text(modes.path()).expect("modes");
-    assert!(
-        text.contains("pager;") && !text.contains("history"),
-        "{text}"
-    );
 }

@@ -41,7 +41,7 @@ pub(super) enum Seed {
     /// A screen directory's own row of the debug menu: its live opening, no fixture.
     Dir(&'static str),
     Script(&'static str),
-    /// A standalone test-only transcript sheet fixture (formerly `entry("transcript", "sheet_*")`).
+    /// A standalone test-only transcript overlay over one of `tests/kit/fixtures/sheet_*.jsonl`.
     SheetFixture(&'static str),
 }
 
@@ -83,7 +83,9 @@ pub struct Open {
     pub(super) view_only: bool,
     /// The view alone shows the compact transcript (`Open::view_compact`).
     pub(super) compact: bool,
-    /// The view alone is the pager's sheet with its chrome (`Open::view_overlay`).
+    /// The view alone has the pager's status row under it (`Open::view_status`).
+    pub(super) status: bool,
+    /// The view alone is wrapped in the oracle's pager overlay chrome (`Open::view_overlay`).
     pub(super) overlay: bool,
 }
 
@@ -116,6 +118,7 @@ impl Screen {
             usage: super::usage::Host::default(),
             view_only: false,
             compact: false,
+            status: false,
             overlay: false,
         }
     }
@@ -186,7 +189,7 @@ impl Open {
         self
     }
 
-    /// A standalone test-only transcript sheet over one of `tests/kit/fixtures/sheet_*.jsonl`.
+    /// A standalone test-only transcript overlay over one of `tests/kit/fixtures/sheet_*.jsonl`.
     pub fn sheet_fixture(mut self, name: &'static str) -> Open {
         self.seed = Seed::SheetFixture(name);
         self
@@ -205,6 +208,23 @@ impl Open {
     pub fn script(mut self, jsonl: &'static str) -> Open {
         self.seed = Seed::Script(jsonl);
         self
+    }
+
+    /// The live chat, fed one of the kit's transcripts (`tests/kit/fixtures/<name>.jsonl`): a
+    /// prompt, a reasoning summary and an answer of forty rows (`sheet_basic`), three prompts
+    /// with a short answer each (`sheet_prompts`), a prompt scrolled out of its four rows
+    /// (`sheet_reveal`), a wrapped link (`sheet_link`), a text to copy (`sheet_copy_me`), no
+    /// entry at all (`sheet_empty`).
+    pub fn fixture(self, name: &str) -> Open {
+        self.script(match name {
+            "sheet_basic" => include_str!("fixtures/sheet_basic.jsonl"),
+            "sheet_reveal" => include_str!("fixtures/sheet_reveal.jsonl"),
+            "sheet_link" => include_str!("fixtures/sheet_link.jsonl"),
+            "sheet_empty" => include_str!("fixtures/sheet_empty.jsonl"),
+            "sheet_copy_me" => include_str!("fixtures/sheet_copy_me.jsonl"),
+            "sheet_prompts" => include_str!("fixtures/sheet_prompts.jsonl"),
+            other => panic!("unknown kit fixture `{other}`"),
+        })
     }
 
     /// Start the real app view with a frame loop that accepts its quit action.
@@ -308,18 +328,25 @@ impl Open {
 
     /// The transcript view alone over the compact presentation, as the oracle's find tests over
     /// hidden content drive it (`TranscriptView` with `detailed` false: a cell shows less than it
-    /// holds). `view_only` shows the detailed transcript of the Ctrl+T sheet, where nothing is
-    /// hidden.
+    /// holds). `view_only` shows the detailed transcript (Ctrl+T's), where nothing is hidden.
     pub fn view_compact(mut self) -> Open {
         self.view_only = true;
         self.compact = true;
         self
     }
 
-    /// The transcript sheet with the pager's chrome (the title row, the status row, the hint
-    /// rows: the oracle's `TranscriptOverlay` at its terminal size) over the live thread, so the
-    /// history pages (`replay`, `history_page`) and the effects work as for `view_only`. For
-    /// `live()` and `script(..)`.
+    /// The transcript view alone with the status row of the oracle's pager overlay under it (one
+    /// row always: what it says (an older page on its way, the way back to the latest) does not
+    /// move the rows), as the overlay's history tests drive it. The title and hint rows are not
+    /// part of the port's view.
+    pub fn view_status(mut self) -> Open {
+        self.view_only = true;
+        self.status = true;
+        self
+    }
+
+    /// The transcript view wrapped in the oracle's pager overlay chrome (the title row, the status
+    /// row, the hint rows) over the live thread, for the oracle's `TranscriptOverlay` tests.
     pub fn view_overlay(mut self) -> Open {
         self.view_only = true;
         self.overlay = true;
@@ -439,7 +466,7 @@ impl Open {
     fn live_harness(&self) -> Harness {
         let mut h = self.driven(false);
         if self.view_only {
-            super::view::mount(&mut h, self.compact, self.overlay);
+            super::view::mount(&mut h, self.compact, self.status, self.overlay);
         }
         if self.held_start {
             h.fake.hold_thread_start();
@@ -620,10 +647,8 @@ impl Screen {
         let text = text.to_string();
         self.h.t.update_app(move |app: &mut UiApp, _| {
             let ui = app.ui.thread_ui.get(app.core.session().active.as_ref());
-            ui.draft.clear();
-            ui.composer.reset("");
-            ui.composer.insert(&text);
-            ui.draft.sync(&ui.composer);
+            ui.composer.draft.clear();
+            ui.composer.draft.edited(&text);
         });
         self.h.advance(100);
     }
@@ -635,8 +660,7 @@ impl Screen {
         );
         self.h.t.update_app(move |app: &mut UiApp, _| {
             let ui = app.ui.thread_ui.get(app.core.session().active.as_ref());
-            ui.draft
-                .set_remote_images(&ui.composer, urls, |n| format!("[Image #{n}]"));
+            ui.composer.remote.set(urls);
         });
         self.h.advance(100);
     }

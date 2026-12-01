@@ -4,7 +4,7 @@
 //! the intent of its action (`intents.rs`). The page's `Shortcuts` lists them (a key the page
 //! binds twice goes to the first), its `Actions` run the bodies, one fn per action.
 //!
-//! Only the actions of the chat's hub role are here: those that open a screen, start history
+//! Only the page's own actions are here: those that open a screen, start history
 //! search or switch a mode of the page. The keys of what a feature owns are the feature's
 //! (`features::actions`); the rest (copy, clear terminal, interrupt of a running turn, ...) belong
 //! to the widgets that own what they act on.
@@ -16,12 +16,14 @@ use rtwk::{AnyWidget, Cx};
 use codex_tui_core::commands::VoiceControl;
 use codex_tui_core::features::FeatureStates;
 use codex_tui_core::keymap::actions::{
+    CHAT_DECREASE_REASONING_EFFORT, CHAT_EDIT_QUEUED_MESSAGE, CHAT_INCREASE_REASONING_EFFORT,
     CHAT_INTERRUPT_TURN, CHAT_NEXT_PERMISSION_MODE, CHAT_PREVIOUS_PERMISSION_MODE,
     CHAT_TOGGLE_VOICE, GLOBAL_FIND_TRANSCRIPT, GLOBAL_FOCUS_ACTIVITY, GLOBAL_OPEN_TRANSCRIPT,
     GLOBAL_OPEN_WARNINGS, GLOBAL_SELECT_TRANSCRIPT, GLOBAL_TOGGLE_RAW_OUTPUT,
     GLOBAL_TOGGLE_SIDE_CONVERSATION, VOICE_TOGGLE_VOICE_MUTE,
 };
 use codex_tui_core::keymap::{ActionId, Keymap, fixed};
+use codex_tui_core::screens::select::reasoning::Direction;
 use codex_tui_core::screens::{ScreenIntent, ScreenStates, ScreenThreadIntent, chat};
 use codex_tui_core::threads::ThreadModel;
 
@@ -29,10 +31,11 @@ use super::actions::refuses_parent_owned;
 use super::intents::*;
 use super::open::open_warnings;
 use super::page_actions::hs;
-use super::transcript::find;
+use super::session_page::St;
+use super::side_pane;
 use crate::app::view::Hs;
 use crate::features::{self, KeyCx};
-use crate::widgets::thread_ui::{Input, ThreadUi};
+use crate::pages::session::thread_ui::ThreadUi;
 
 /// The keys of an action's ids, each bound to `intent`.
 fn bound<T: Intent + PartialEq + Clone>(
@@ -48,24 +51,27 @@ fn bound<T: Intent + PartialEq + Clone>(
 }
 
 /// The hardwired keys (Ctrl+C and Ctrl+D, Esc, Tab, the debug key, the transcript's page and edge
-/// keys). The debug key waits while it begins a leader chord.
-pub fn fixed_keys(keymap: &Keymap, workspace: bool) -> Vec<(KeyPress, AnyIntent)> {
+/// keys). The debug key waits while it begins a leader chord. A page that only reads (`reader`)
+/// has the pager's page keys instead of the chat's.
+pub fn fixed_keys(keymap: &Keymap, workspace: bool, reader: bool) -> Vec<(KeyPress, AnyIntent)> {
     let mut keys = bound(keymap, &[fixed::INTERRUPT_OR_QUIT], InterruptIntent);
     keys.extend(bound(keymap, &[fixed::QUIT_ON_EMPTY], QuitIntent));
     keys.extend(bound(keymap, &[fixed::ESCAPE], EscapeIntent));
     let mut debug = bound(keymap, &[fixed::DEBUG_KEY], DebugMenuIntent);
-    debug.retain(|(key, _)| !super::composer::chords::is_any_chord_prefix(keymap, workspace, key));
+    debug.retain(|(key, _)| !super::leader::is_prefix(keymap, workspace, key));
     keys.extend(debug);
-    keys.extend(bound(
-        keymap,
-        &[fixed::TRANSCRIPT_PAGE_UP],
-        ScrollIntent(Scroll::Page(-1)),
-    ));
-    keys.extend(bound(
-        keymap,
-        &[fixed::TRANSCRIPT_PAGE_DOWN],
-        ScrollIntent(Scroll::Page(1)),
-    ));
+    if !reader {
+        keys.extend(bound(
+            keymap,
+            &[fixed::TRANSCRIPT_PAGE_UP],
+            ScrollIntent(Scroll::Page(-1)),
+        ));
+        keys.extend(bound(
+            keymap,
+            &[fixed::TRANSCRIPT_PAGE_DOWN],
+            ScrollIntent(Scroll::Page(1)),
+        ));
+    }
     let top = [fixed::TRANSCRIPT_TOP, fixed::TRANSCRIPT_TOP_ALT];
     keys.extend(bound(keymap, &top, ScrollIntent(Scroll::Top)));
     let latest = [fixed::TRANSCRIPT_LATEST, fixed::TRANSCRIPT_LATEST_ALT];
@@ -139,42 +145,16 @@ pub fn voice_mutable<S: 'static>(cx: &mut Cx<'_, S>) -> bool {
     select::<ScreenStates, bool, _>(cx, |screens| screens.voice.has_control_owner())
 }
 
-/// `find_transcript`: a search lets go of the stop in focus (`begin_search`).
-pub fn find(ui: &ThreadUi) {
-    let finder = find::finder(ui);
-    ui.activity.leave();
-    finder.begin(&ui.follow, &ui.selection);
-}
-
-/// `focus_activity`: the details of the Ctrl+T transcript are all open, nothing to fold there.
-pub fn focus_activity(ui: &ThreadUi) {
-    if ui.modes.detailed() {
-        return;
-    }
-    // a selection ends where the focus begins
-    if !ui.activity.focused() {
-        ui.selection.controller().clear();
-    }
-    ui.activity.begin();
-}
-
 /// `open_transcript`: the transcript shows its details, or goes back.
 pub fn open_transcript(ui: &ThreadUi) {
-    ui.modes.switch_details(&ui.follow, ui.find.active(), false);
+    ui.modes.toggle_detailed();
 }
 
 /// The pager's close key: the detailed transcript back to compact mode.
 pub fn close_transcript(ui: &ThreadUi) {
-    ui.modes.switch_details(&ui.follow, ui.find.active(), true);
-}
-
-/// `select_transcript`: select mode on the transcript (Find's own keys hold while it is open).
-pub fn select_transcript(ui: &ThreadUi) {
-    if ui.find.active() {
-        return;
+    if ui.modes.detailed() && !ui.modes.browsing() {
+        ui.modes.close();
     }
-    ui.select.begin(&ui.follow);
-    ui.modes.hold(Input::Select);
 }
 
 /// `cycle_collaboration_mode`: Plan and Default in turn.
@@ -239,20 +219,54 @@ pub fn feature<S: 'static>(cx: &mut Cx<'_, S>, ui: &ThreadUi, id: ActionId) {
     features::run_action(id, &mut KeyCx::new(&thread, &draft, &mut say));
 }
 
-/// The selection's keys while Find holds a match: the query's field has the focus, not the
-/// composer, so the composer's layers do not see them (the action says when they are the page's).
-pub(super) fn found_layer(child: AnyWidget) -> AnyWidget {
-    use super::transcript::selection::Key;
-    let table: [(&[&str], Key); 3] = [
-        (crate::keymap::COPY_KEYS, Key::Copy),
-        (&["enter"], Key::CopyAndFollow),
-        (&["esc"], Key::Clear),
-    ];
-    let bound = table.iter().flat_map(|(names, key)| {
-        names
-            .iter()
-            .filter_map(|name| KeyCombo::parse(name).ok())
-            .map(|combo| (combo, AnyIntent::new(FoundIntent(*key))))
-    });
-    Shortcuts::combos(bound, child).into()
+/// The page's own keys: the fixed keys and the chat's key actions, but those a workspace pane
+/// claims.
+pub(super) fn page_keys(
+    keymap: &Keymap,
+    workspace: bool,
+    reader: bool,
+) -> Vec<(KeyPress, AnyIntent)> {
+    let mut keys = fixed_keys(keymap, workspace, reader);
+    keys.extend(chat_keys(keymap));
+    keys.retain(|(key, _)| !(workspace && side_pane::claims_key(keymap, key)));
+    keys
+}
+
+/// The footer's entries are these bindings' hints: every key it shows is bound here.
+pub(super) fn hints(cx: &mut Cx<'_, St>, keymap: &Keymap, child: AnyWidget) -> AnyWidget {
+    let pages = crate::l10n::strings::of(cx).pages;
+    let bind = |id, intent: AnyIntent| crate::keymap::bindings(keymap, id, &intent);
+    // Shift+Left is the edit-queued key before it is Left's agents (the chat's own keys first)
+    let mut named = bind(CHAT_EDIT_QUEUED_MESSAGE, AnyIntent::new(EditQueuedIntent));
+    named.push(("left".to_string(), AnyIntent::new(AgentsIntent)));
+    named.push((
+        pages.key_shortcuts.to_string(),
+        AnyIntent::new(ShortcutsIntent),
+    ));
+    let lower = AnyIntent::new(ReasoningIntent(Direction::Lower));
+    named.extend(bind(CHAT_DECREASE_REASONING_EFFORT, lower));
+    let higher = AnyIntent::new(ReasoningIntent(Direction::Raise));
+    named.extend(bind(CHAT_INCREASE_REASONING_EFFORT, higher));
+    Shortcuts::new(crate::keymap::first_of_each(named), child)
+        .hints([
+            ("left", pages.hint_agents),
+            (pages.key_shortcuts, pages.hint_shortcuts),
+        ])
+        .into()
+}
+
+/// `keys` bound to their intents over `child`; a key two sources name goes to the first.
+pub(super) fn layer(keys: Vec<(KeyPress, AnyIntent)>, child: AnyWidget) -> AnyWidget {
+    let mut seen = Vec::new();
+    let mut bound = Vec::new();
+    for (key, intent) in keys {
+        let combo = KeyCombo::of(key);
+        if !seen.contains(&combo) {
+            seen.push(combo);
+            bound.push((combo, intent));
+        }
+    }
+    Shortcuts::combos(bound, child)
+        .debug_label("session-page")
+        .into()
 }

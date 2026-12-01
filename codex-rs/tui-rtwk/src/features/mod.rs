@@ -34,7 +34,7 @@ use codex_tui_core::keymap::ActionId;
 use crate::app::debug::Dir;
 use crate::app::view::Hs;
 use crate::pages::session::strings::Strings as SessionStrings;
-use crate::widgets::thread_ui::ThreadUi;
+use crate::pages::session::thread_ui::ThreadUi;
 
 pub mod prompt;
 
@@ -140,9 +140,9 @@ pub trait FeatureView: Feature {
         None
     }
 
-    /// A text the feature hands the composer of `thread` (the external editor's edit): numbered,
-    /// read from the app through `cx`. None: nothing waits.
-    fn handed<S: 'static>(_thread: &ThreadId, _cx: &mut Cx<'_, S>) -> Option<(u64, String)> {
+    /// A text the feature hands a composer (the external editor's edit): the thread it is for,
+    /// its number and the text, until the composer took it (`taken`).
+    fn handed(_states: &FeatureStates) -> Option<(ThreadId, u64, String)> {
         None
     }
 
@@ -285,11 +285,9 @@ pub fn verb_by<S: 'static>(cx: &mut Cx<'_, S>, hs: &Hs, intent: impl Into<Featur
 
 pub use copy::supersede_status_copy;
 pub(crate) use images::{
-    ArtifactInterest, Receipt as ArtifactReceipt, attachment as attachment_thumbnail,
-    freeze as freeze_artifact, interest as artifact_interest, preview as artifact_preview,
-    receipt as artifact_receipt, request as artifact_request, scope as artifact_scope,
+    ArtifactInterest, attachment as attachment_thumbnail, interest as artifact_interest, pending as artifact_pending,
+    preview as artifact_preview, request as artifact_request, scope as artifact_scope,
     snapshot as artifact_snapshot, source as artifact_source, watch as watch_artifact,
-    watch_readiness as watch_artifact_readiness,
 };
 pub(crate) use pets::{PetIntent, PetPhase, PetVisit, is_pet_disable};
 pub(crate) use small_cmds::strings::row as daybreak_row;
@@ -505,13 +503,13 @@ macro_rules! view_cells {
 
 macro_rules! view_handed {
     ($($name:ident => $variant:ident;)*) => {
-        /// The text a feature hands the composer of `thread`, the first in list order.
+        /// The text a feature hands a composer, the first in list order, with the thread it is
+        /// for.
         #[allow(unused_variables)]
-        pub fn handed<S: 'static>(thread: &ThreadId, cx: &mut Cx<'_, S>) -> Option<(u64, String)> {
+        pub fn handed(states: &FeatureStates) -> Option<(ThreadId, u64, String)> {
             let mut text = None;
             $(
-            let own = <codex_tui_core::features::$name::$variant as FeatureView>::handed(thread, cx);
-            text = text.or(own);
+            text = text.or(<codex_tui_core::features::$name::$variant as FeatureView>::handed(states));
             )*
             text
         }

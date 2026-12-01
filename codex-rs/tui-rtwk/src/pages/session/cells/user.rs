@@ -11,6 +11,7 @@
 //! spans carry the element style.
 
 use codex_tui_core::threads::UserPrompt;
+
 use rtwk::AnyWidget;
 use rtwk::gestures::ExcludeSelection;
 use rtwk::layout::{
@@ -19,7 +20,7 @@ use rtwk::layout::{
 };
 use rtwk::style::{Attrs, Span, Style};
 use rtwk::text::DefaultTextStyle;
-use rtwk::widgets::Text;
+use rtwk::widgets::{Builder, Text};
 use rtwk_rich::markdown::{MarkdownTheme, MdBlock, MdInline, parse_markdown};
 
 use crate::app::theme::Tokens;
@@ -27,6 +28,7 @@ use crate::pages::session::strings::Strings as Chat;
 
 use crate::pages::session::transcript::copy::Fill;
 
+use super::citation::{Filled, filled_rows};
 use super::dispatch::{CellEnv, Place, below};
 use super::strings::Strings;
 use super::text::{Gap, Part, Texts};
@@ -42,6 +44,11 @@ pub struct Look<'a> {
     /// The marked prompt of a browsing sheet: its body reversed, the mark as it is
     /// (oracle `TranscriptView::set_highlight`).
     pub highlighted: bool,
+    /// The copy mode's block of the body, drawn apart and filled (a quote or a code block).
+    pub block: Option<usize>,
+    /// The whole prompt is the copy target: every cell of its rows is reversed, the padding ones
+    /// included (its surface is the reversed one: a box paints its cells whole).
+    pub filled: bool,
 }
 
 /// The texts of the cell: a label for each attached image, then the prompt
@@ -79,6 +86,8 @@ pub fn panel(prompt: &UserPrompt, look: &Look<'_>, joins_previous: bool) -> BoxW
         cells,
         markdown,
         highlighted,
+        block,
+        filled,
     } = look;
     let shown = prompt.shown();
     let text = shown.text.trim_end();
@@ -100,7 +109,22 @@ pub fn panel(prompt: &UserPrompt, look: &Look<'_>, joins_previous: bool) -> BoxW
                 .children(labels.map(Into::into)),
         ));
     }
-    if !text.is_empty() {
+    if let Some(block) = block
+        && !text.is_empty()
+        && prompt.elements.is_empty()
+        && has_markup(text)
+    {
+        // the rows of the body, the block's reversed, the mark in front of the first
+        content = content.child(filled_body(
+            text,
+            (*markdown).clone(),
+            Filled {
+                block: *block,
+                bullet: chat.prompt.trim_end().to_owned(),
+                bullet_style: tokens.history_prompt_mark(),
+            },
+        ));
+    } else if !text.is_empty() {
         let body: AnyWidget = if prompt.elements.is_empty() && has_markup(text) {
             crate::widgets::markdown::source(text, (*markdown).clone()).into()
         } else if shown.elements.is_empty() {
@@ -140,10 +164,36 @@ pub fn panel(prompt: &UserPrompt, look: &Look<'_>, joins_previous: bool) -> BoxW
                 )),
         );
     }
+    let reverse = Style::new().attrs(Attrs::REVERSE);
+    let (surface, content): (Style, AnyWidget) = if *filled {
+        (
+            surface.clone().attrs(Attrs::REVERSE),
+            DefaultTextStyle::new(reverse, content).into(),
+        )
+    } else {
+        (surface.clone(), content.into())
+    };
     BoxWidget::new()
-        .style(surface.clone())
+        .style(surface)
         .padding(EdgeInsets::only(0, i32::from(!joins_previous), 0, 1))
         .child(content)
+}
+
+/// The Markdown `text` of a prompt in the rows of its blocks, `filled.block` apart: parsed where
+/// the widget is built, for the math preference is read there (`widgets::markdown::source`).
+fn filled_body(text: &str, theme: MarkdownTheme, filled: Filled) -> AnyWidget {
+    let text = text.to_owned();
+    Builder::new(move |cx| {
+        let view =
+            crate::widgets::markdown::view(&text, crate::widgets::markdown::math_preference(cx));
+        match view.blocks.clone() {
+            Some(blocks) if filled.block < blocks.len() => {
+                filled_rows(&theme, &filled, &blocks, &view.definitions)
+            }
+            _ => crate::widgets::markdown::themed(view, theme.clone()).into(),
+        }
+    })
+    .into()
 }
 
 /// Whether Markdown changes how `text` reads (links, emphasis, code, lists,
@@ -187,16 +237,15 @@ pub fn view(item: &Item, env: &CellEnv<'_>, place: &Place) -> AnyWidget {
             cells: env.cells,
             markdown: env.markdown,
             highlighted: place.highlighted,
+            block: match place.fill {
+                Some(Fill::Block(block)) => Some(block),
+                _ => None,
+            },
+            filled: place.fill == Some(Fill::Row),
         },
         place.joins_prompt,
     );
-    // the prompt is the copy target as a whole: the oracle fills every cell of its rows, the
-    // padding ones included
-    let panel: AnyWidget = match place.fill {
-        Some(Fill::Row) => crate::pages::session::transcript::copy::reversed(panel).into(),
-        _ => panel.into(),
-    };
-    below(place.separator && !place.joins_prompt, panel)
+    below(place.separator && !place.joins_prompt, panel.into())
 }
 
 /// A spoken prompt (a voice caption of the user; oracle `UserMessagePresentation::Spoken`): the

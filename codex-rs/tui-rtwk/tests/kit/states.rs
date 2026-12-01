@@ -305,6 +305,7 @@ impl Screen {
                 .thread_ui
                 .get(app.core.session().active.as_ref())
                 .composer
+                .text
                 .text()
                 .to_string()
         });
@@ -322,6 +323,7 @@ impl Screen {
                 .thread_ui
                 .get(app.core.session().active.as_ref())
                 .composer
+                .text
                 .text()
                 .to_string()
         });

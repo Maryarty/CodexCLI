@@ -19,47 +19,63 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use rtwk::app::{AppView, ViewCx, ViewFn};
-use rtwk::foundation::{ValueListenableBuilder, ValueNotifier};
+use rtwk::foundation::{Listenable, ListenableBuilder, Listening, ValueListenableBuilder, ValueNotifier};
 use rtwk::gestures::MouseTracker;
-use rtwk::layout::{Column, CrossAxisAlignment, Expanded};
+use rtwk::layout::{Column, CrossAxisAlignment, Expanded, MainAxisSize, SizedBox};
 use rtwk::navigation::{Navigator, PageRoute};
-use rtwk::provider::{MultiProvider, Provider};
+use rtwk::provider::{MultiProvider, Provider, read, select};
 use rtwk::style::Span;
-use rtwk::widgets::{Builder, Text};
+use rtwk::text::{Text, TextOverflow, segmenter_of};
+use rtwk::widgets::Builder;
 use rtwk::{AnyWidget, Cx, LayoutBuilder, Rebuild, State, StatefulWidget, impl_widget};
 use rtwk_core::input::{Mods, MouseEvent, MouseKind};
 
 use codex_tui_core::app::{AppEv, Intent};
 use codex_tui_core::ids::{BackendId, RequestKey, ThreadId, Ticket};
+use codex_tui_core::keymap::Keymap;
+use codex_tui_core::keymap::actions::{PAGER_CLOSE, PAGER_FIND, PAGER_JUMP_BOTTOM};
 use codex_tui_core::screens::{ScreenIntent, ScreenThreadIntent};
+use codex_tui_core::threads::{HistoryState, ThreadModel};
 use codex_tui_rtwk::app::UiApp;
 use codex_tui_rtwk::app::debug::seeded::{Seeded, SeededScope};
 use codex_tui_rtwk::app::run::{localized, root};
+use codex_tui_rtwk::app::theme::Tokens;
 use codex_tui_rtwk::app::view::Hs;
+use codex_tui_rtwk::keymap;
 use codex_tui_rtwk::l10n::Lang;
-use codex_tui_rtwk::pages::session::transcript::follow;
+use codex_tui_rtwk::pages;
+use codex_tui_rtwk::pages::session::thread_ui::ThreadUi;
+use codex_tui_rtwk::pages::session::transcript::follow::{self, Back};
+use codex_tui_rtwk::pages::session::transcript::modes::Mode;
+use codex_tui_rtwk::pages::session::transcript::strings::{self, Strings};
+use codex_tui_rtwk::pages::session::transcript::{browsing, history, pager};
 use codex_tui_rtwk::services::backend::fake::FakeServer;
 use codex_tui_rtwk::services::shell::Backend;
-use codex_tui_rtwk::widgets::thread_ui::ThreadUi;
 
-use super::sheet;
 use crate::common::{Harness, ms};
 use crate::kit::Screen;
 
 /// Puts the transcript alone in place of the harness app's home. The app (its core, its
 /// controllers, its backend link) is the one running; the spare given to `AppView` is dropped
-/// unused, as its state is only the initial one.
-pub(super) fn mount(h: &mut Harness, compact: bool, overlay: bool) {
+/// unused, as its state is only the initial one. The reader shows the details of the cells
+/// (Ctrl+T's presentation) unless `compact`; with `status`, a status row under it; with `overlay`,
+/// the oracle's pager overlay chrome around it.
+pub(super) fn mount(h: &mut Harness, compact: bool, status: bool, overlay: bool) {
     mount_with(
         h,
         if overlay {
             overlay_view
-        } else if compact {
-            compact_view
+        } else if status {
+            status_view
         } else {
             view
         },
     );
+    if !compact {
+        // the first thread to start takes the blank controllers over
+        h.t.update_app(|app: &mut UiApp, _| app.ui.thread_ui.get(None).modes.open());
+        h.t.pump_for(ms(20));
+    }
 }
 
 fn mount_with(h: &mut Harness, view: ViewFn<UiApp>) {
@@ -81,17 +97,20 @@ fn mount_with(h: &mut Harness, view: ViewFn<UiApp>) {
 }
 
 fn view(app: &UiApp, cx: &mut ViewCx<'_, '_, UiApp>) -> AnyWidget {
-    home(app, cx, sheet::seeded_bare)
+    home(app, cx, pages::session::reader)
 }
 
-/// The sheet with the pager's chrome (`Chrome::Overlay`).
 fn overlay_view(app: &UiApp, cx: &mut ViewCx<'_, '_, UiApp>) -> AnyWidget {
-    home(app, cx, sheet::seeded)
+    home(app, cx, overlay_seeded)
 }
 
-/// The same with the compact transcript (`Chrome::Compact`).
-fn compact_view(app: &UiApp, cx: &mut ViewCx<'_, '_, UiApp>) -> AnyWidget {
-    home(app, cx, sheet::seeded_bare_compact)
+fn overlay_seeded(seeded: &Seeded<'_>) -> AnyWidget {
+    let ui = seeded.thread_ui.get(seeded.core.session().active.as_ref());
+    OverlayChrome {
+        ui,
+        child: pages::session::reader(seeded),
+    }
+    .into()
 }
 
 type SheetSpec = (&'static str, fn(&Seeded<'_>) -> AnyWidget);
@@ -107,16 +126,19 @@ fn sheet_fixture_view(app: &UiApp, cx: &mut ViewCx<'_, '_, UiApp>) -> AnyWidget 
     home_widget(app, cx, PushSheet { script, build }.into())
 }
 
-/// Mounts a standalone `TranscriptSheet` seeded from a test fixture script on top of a
-/// `"debug screens"` sentinel route (mirroring the deleted `transcript/sheet.rs` debug entries).
+/// Mounts the reader wrapped in the oracle's overlay chrome on top of a `"debug screens"` sentinel
+/// route for the `sheet_*` fixtures.
 pub(super) fn mount_sheet_fixture(h: &mut Harness, name: &'static str) {
-    let (script, chrome) = sheet::fixture_script(name);
-    let build: fn(&Seeded<'_>) -> AnyWidget = match chrome {
-        sheet::Chrome::Overlay => sheet::seeded,
-        sheet::Chrome::Bare => sheet::seeded_bare,
-        sheet::Chrome::Compact => sheet::seeded_bare_compact,
+    let script = match name {
+        "sheet_basic" => include_str!("fixtures/sheet_basic.jsonl"),
+        "sheet_reveal" => include_str!("fixtures/sheet_reveal.jsonl"),
+        "sheet_link" => include_str!("fixtures/sheet_link.jsonl"),
+        "sheet_empty" => include_str!("fixtures/sheet_empty.jsonl"),
+        "sheet_copy_me" => include_str!("fixtures/sheet_copy_me.jsonl"),
+        "sheet_prompts" => include_str!("fixtures/sheet_prompts.jsonl"),
+        other => panic!("unknown test sheet fixture `{other}`"),
     };
-    NEXT_SHEET.with(|slot| *slot.borrow_mut() = Some((script, build)));
+    NEXT_SHEET.with(|slot| *slot.borrow_mut() = Some((script, overlay_seeded)));
     mount_with(h, sheet_fixture_view);
 }
 
@@ -165,6 +187,232 @@ impl State for PushSheetState {
     }
 }
 
+/// Test-only oracle `TranscriptOverlay` chrome around the production `pages::session::reader`:
+/// top `/ T R A N S C R I P T /` header, status row and pager hints below, and route pop when
+/// select mode is refused on an empty transcript.
+#[derive(Clone)]
+struct OverlayChrome {
+    ui: Rc<ThreadUi>,
+    child: AnyWidget,
+}
+
+impl PartialEq for OverlayChrome {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.ui, &other.ui) && self.child == other.child
+    }
+}
+
+struct OverlayChromeState {
+    mode: Option<Listening>,
+}
+
+impl StatefulWidget for OverlayChrome {
+    type State = OverlayChromeState;
+
+    fn create_state(&self) -> Self::State {
+        OverlayChromeState { mode: None }
+    }
+}
+
+impl_widget!(stateful eq OverlayChrome);
+
+impl State for OverlayChromeState {
+    type Widget = OverlayChrome;
+    type Msg = ();
+
+    fn init_state(&mut self, w: &OverlayChrome, cx: &mut Cx<'_, Self>) {
+        self.mode = Some(Listening::new(cx, w.ui.reader.mode.clone(), ()));
+    }
+
+    fn dispose(&mut self) {
+        if let Some(mode) = &self.mode {
+            mode.cancel();
+        }
+    }
+
+    fn update(&mut self, (): (), w: &OverlayChrome, cx: &mut Cx<'_, Self>) -> Rebuild {
+        if let Some(mode) = &self.mode {
+            mode.handled();
+        }
+        if w.ui.reader.mode.value() == Mode::Reading
+            && read::<ThreadModel, _>(cx).transcript().is_empty()
+        {
+            Navigator::maybe_pop(cx);
+        }
+        Rebuild::No
+    }
+
+    fn build(&self, w: &OverlayChrome, cx: &mut Cx<'_, Self>) -> AnyWidget {
+        let table = strings::of(cx);
+        let tokens = Tokens::of(cx);
+        let keymap = keymap::keymap(cx);
+        let (dim, bold, accent) = (tokens.dim(), tokens.bold(), tokens.accent());
+        let (follow, modes) = (w.ui.follow.clone(), w.ui.modes.clone());
+        let state = select::<ThreadModel, _, _>(cx, ThreadModel::history_state);
+        let listenable = <dyn Listenable>::merge([
+            Some(follow.listenable()),
+            Some(modes.listenable() as Rc<dyn Listenable>),
+        ]);
+        let latest = pager::hint(&keymap, PAGER_JUMP_BOTTOM, table.key_end);
+        let bottom = ListenableBuilder::new(Rc::new(listenable), move |_, _| {
+            let browse = modes.browsing();
+            let look = history::Look {
+                accent: accent.clone(),
+                dim: dim.clone(),
+                key: bold.clone(),
+            };
+            let hints = overlay_second(&keymap, modes.selected().is_some(), table);
+            let mut rows = Column::new()
+                .main_axis_size(MainAxisSize::Min)
+                .cross_axis_alignment(CrossAxisAlignment::Stretch);
+            if browse {
+                rows = rows
+                    .child(browsing::row(
+                        table,
+                        browsing::details_label(&keymap),
+                        bold.clone(),
+                        accent.clone(),
+                        dim.clone(),
+                    ))
+                    .child(pager::hint_row(
+                        &pager::navigation(&keymap, table),
+                        table,
+                        dim.clone(),
+                    ))
+                    .child(pager::hint_row(&hints, table, dim.clone()));
+            } else if follow.reading() || history::pending(state) {
+                rows = rows
+                    .child(overlay_status(
+                        follow.reading(),
+                        true,
+                        follow.unseen(),
+                        state,
+                        table,
+                        &look,
+                        latest.clone(),
+                    ))
+                    .child(SizedBox::new(None, Some(3), None));
+            } else {
+                rows = rows
+                    .child(overlay_status(
+                        false, false, false, state, table, &look, None,
+                    ))
+                    .child(pager::hint_row(
+                        &pager::navigation(&keymap, table),
+                        table,
+                        dim.clone(),
+                    ))
+                    .child(pager::hint_row(&hints, table, dim.clone()))
+                    .child(SizedBox::new(None, Some(1), None));
+            }
+            rows.into()
+        });
+        Column::new()
+            .cross_axis_alignment(CrossAxisAlignment::Stretch)
+            .child(pager::header(table.sheet_title, table, tokens.dim()))
+            .child(Expanded::new(1, w.child.clone()))
+            .child(bottom)
+            .into()
+    }
+}
+
+fn overlay_second(keymap: &Keymap, highlight: bool, table: &'static Strings) -> Vec<pager::Pair> {
+    let mut pairs = vec![
+        (
+            pager::hint(keymap, PAGER_CLOSE, table.key_close)
+                .into_iter()
+                .collect(),
+            table.hint_close,
+        ),
+        (
+            pager::hint(keymap, PAGER_FIND, table.key_find)
+                .into_iter()
+                .collect(),
+            table.hint_find,
+        ),
+        (vec![table.key_esc.to_owned()], table.hint_browse),
+    ];
+    if highlight {
+        pairs.push((vec![table.key_right.to_owned()], table.hint_edit_next));
+        pairs.push((vec![table.key_enter.to_owned()], table.hint_edit_message));
+    }
+    pairs
+}
+
+fn overlay_status(
+    away: bool,
+    passive: bool,
+    news: bool,
+    history: HistoryState,
+    table: &'static Strings,
+    look: &history::Look,
+    latest: Option<String>,
+) -> AnyWidget {
+    let look = look.clone();
+    let (key, dim) = (look.key.clone(), look.dim.clone());
+    LayoutBuilder::new(move |cx, constraints| {
+        let segmenter = segmenter_of(cx);
+        let navigation = if away {
+            latest
+                .as_ref()
+                .map(|label| {
+                    vec![
+                        Span::styled(label.clone(), key.clone()),
+                        Span::styled(table.latest_action, dim.clone()),
+                    ]
+                })
+                .unwrap_or_default()
+        } else if passive {
+            Vec::new()
+        } else {
+            vec![
+                Span::styled(table.status_select_key, key.clone()),
+                Span::styled(table.status_select_action, dim.clone()),
+            ]
+        };
+        let fits = |spans: &[Span]| {
+            let cells: usize = spans.iter().map(|span| segmenter.width(&span.text)).sum();
+            i32::try_from(cells).unwrap_or(i32::MAX) <= constraints.max_width
+        };
+        let say = history::Say {
+            history,
+            news,
+            navigation: &navigation,
+            selected: false,
+        };
+        let chosen = if passive {
+            history::candidates(table, &look, &say, &fits)
+                .into_iter()
+                .find(|spans| fits(spans))
+                .unwrap_or_default()
+        } else {
+            history::whole(table, &look, &say)
+        };
+        Text::rich_line(chosen).overflow(TextOverflow::Clip).into()
+    })
+    .into()
+}
+
+fn status_view(app: &UiApp, cx: &mut ViewCx<'_, '_, UiApp>) -> AnyWidget {
+    home(app, cx, |seeded| {
+        let ui = seeded.thread_ui.get(seeded.core.session().active.as_ref());
+        let status = Builder::new(move |cx| {
+            follow::footer(
+                cx,
+                ui.follow.clone(),
+                ui.reader.area.clone(),
+                Back::End,
+                SizedBox::shrink().into(),
+            )
+        });
+        Column::new()
+            .cross_axis_alignment(CrossAxisAlignment::Stretch)
+            .child(Expanded::new(1, pages::session::reader(seeded)))
+            .child(SizedBox::new(None, Some(1), Some(status.into())))
+            .into()
+    })
+}
+
 type GapHint = (&'static str, &'static str, &'static str);
 
 thread_local! {
@@ -203,14 +451,14 @@ fn composer_gap_view(app: &UiApp, cx: &mut ViewCx<'_, '_, UiApp>) -> AnyWidget {
             follow::gap(
                 cx,
                 ui.follow.clone(),
-                ui.selection.clone(),
+                ui.reader.area.clone(),
                 false,
                 Some(notice.into()),
             )
         });
         Column::new()
             .cross_axis_alignment(CrossAxisAlignment::Stretch)
-            .child(Expanded::new(1, sheet::seeded_bare(seeded)))
+            .child(Expanded::new(1, pages::session::reader(seeded)))
             .child(gap)
             .into()
     })

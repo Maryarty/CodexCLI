@@ -17,6 +17,7 @@ use codex_tui_core::ids::ThreadId;
 use codex_tui_core::threads::{Item, ItemKey};
 
 use super::FeatureView;
+use crate::pages::session::cells::text::Room;
 use crate::pages::session::strings::Strings;
 use crate::widgets::interest::Interest;
 
@@ -69,75 +70,27 @@ pub(crate) fn interest(
     ArtifactInterest { source, preview }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Receipt {
-    Ready(ImageSnapshot),
-    Unavailable,
+/// Whether the host has not answered yet for `interest`: a row of this artifact is not final.
+pub(crate) fn pending(features: &FeatureStates, interest: &ArtifactInterest) -> bool {
+    matches!(features.images.readiness(interest), Readiness::Pending)
 }
 
-pub(crate) fn receipt(features: &FeatureStates, interest: &ArtifactInterest) -> Option<Receipt> {
-    match features.images.readiness(interest) {
-        Readiness::Pending => None,
-        Readiness::Ready(snapshot) => Some(Receipt::Ready(snapshot.clone())),
-        Readiness::Unavailable => Some(Receipt::Unavailable),
-    }
-}
-
-pub(crate) fn watch_readiness<S>(cx: &mut Cx<'_, S>, interest: ArtifactInterest) {
-    select::<FeatureStates, _, _>(cx, move |features| {
-        !matches!(features.images.readiness(&interest), Readiness::Pending)
-    });
-}
-
-/// A native row keeps its completed read through the terminal receipt even after the
-/// live row and the history watcher release their interest.
-pub(crate) fn freeze(receipt: Receipt, child: AnyWidget) -> AnyWidget {
-    Provider::value(receipt)
-        .update_should_notify(|old, new| old != new)
-        .child(child)
-        .into()
-}
-
-pub(crate) enum Read {
-    Live(ArtifactInterest),
-    Frozen(Receipt),
-}
-
-pub(crate) fn request<S>(cx: &mut Cx<'_, S>, preview: bool) -> Option<Read> {
-    if let Some(receipt) = Provider::<Receipt>::maybe_of(cx, true) {
-        return Some(Read::Frozen((*receipt).clone()));
-    }
+/// What a cell of an artifact reads: its source (`scope`) as the cell wants it shown.
+pub(crate) fn request<S>(cx: &mut Cx<'_, S>, preview: bool) -> Option<ArtifactInterest> {
     let source = Provider::<Source>::maybe_of(cx, true)?;
-    Some(Read::Live(interest(
-        (*source).clone(),
-        GraphicsScope::of(cx),
-        preview,
-    )))
+    Some(interest((*source).clone(), GraphicsScope::of(cx), preview))
 }
 
-pub(crate) fn snapshot<S>(cx: &mut Cx<'_, S>, read: &Read) -> Option<ImageSnapshot> {
-    match read {
-        Read::Live(read) => live_snapshot(cx, read),
-        Read::Frozen(Receipt::Ready(snapshot)) => Some(snapshot.clone()),
-        Read::Frozen(Receipt::Unavailable) => None,
-    }
-}
-
-fn live_snapshot<S>(cx: &mut Cx<'_, S>, read: &ArtifactInterest) -> Option<ImageSnapshot> {
+pub(crate) fn snapshot<S>(cx: &mut Cx<'_, S>, read: &ArtifactInterest) -> Option<ImageSnapshot> {
     let read = read.clone();
     select::<FeatureStates, Option<ImageSnapshot>, _>(cx, move |features| {
         features.images.snapshot(&read).cloned()
     })
 }
 
-pub(crate) fn watch(read: Option<Read>, child: AnyWidget) -> AnyWidget {
-    match read {
-        Some(Read::Live(read)) => Interest::new(read, child).into(),
-        _ => child,
-    }
-}
-
-/// Read and watch one visible draft attachment through the same host snapshot door as artifacts.
+/// One visible draft attachment, read and watched through the same host snapshot door as the
+/// artifacts: `child` is given its preview (none until the host has read the file) and wants it
+/// read for as long as it is mounted.
 pub(crate) fn attachment<S>(
     cx: &mut Cx<'_, S>,
     thread: ThreadId,
@@ -154,14 +107,22 @@ pub(crate) fn attachment<S>(
         },
         preview: Some(size),
     };
-    let preview = live_snapshot(cx, &read).and_then(|snapshot| snapshot.preview);
+    let preview = snapshot(cx, &read).and_then(|snapshot| snapshot.preview);
     Interest::new(read, child(preview)).into()
 }
 
-pub(crate) fn preview(snapshot: ImagePreview) -> AnyWidget {
-    LayoutBuilder::new(move |_, room| {
-        // Leave the two-column transcript inset and enough room to inspect the image.
-        let columns = room.max_width.saturating_sub(2).min(48);
+/// `child`, for as long as it is mounted, wants the artifact read.
+pub(crate) fn watch(read: Option<ArtifactInterest>, child: AnyWidget) -> AnyWidget {
+    match read {
+        Some(read) => Interest::new(read, child).into(),
+        None => child,
+    }
+}
+
+pub(crate) fn preview<S>(cx: &mut Cx<'_, S>, snapshot: ImagePreview) -> AnyWidget {
+    // leave the two-column transcript inset and enough room to inspect the image
+    let image = move |width: i32| {
+        let columns = width.saturating_sub(2).min(48);
         if columns < 8 {
             return AnyWidget::default();
         }
@@ -170,6 +131,9 @@ pub(crate) fn preview(snapshot: ImagePreview) -> AnyWidget {
             Image::memory(snapshot.png.clone()),
         );
         ExcludeSelection::new(Align::new(Alignment::CENTER, image).height_factor(1)).into()
-    })
-    .into()
+    };
+    match Room::told(cx) {
+        Some(width) => image(width),
+        None => LayoutBuilder::new(move |_, room| image(room.max_width)).into(),
+    }
 }

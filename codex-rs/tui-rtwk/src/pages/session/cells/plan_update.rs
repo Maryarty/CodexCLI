@@ -77,12 +77,14 @@ impl State for PlanUpdateCellState {
         }
         let seg = segmenter_of(cx);
         let compact = compact(update, &tokens, strings);
-        let shown = if self.expanded {
+        // under a transcript row the open set says whether it is open
+        let expanded = super::disclosure::expanded(cx, self.expanded);
+        let shown = if expanded {
             revealed(update, &tokens, strings)
         } else {
             compact.clone()
         };
-        let label = if self.expanded {
+        let label = if expanded {
             strings.hide_details
         } else {
             strings.show_details
@@ -92,7 +94,7 @@ impl State for PlanUpdateCellState {
             shown,
             label,
             tokens.dim().attrs(Attrs::DIM),
-            self.expanded,
+            expanded,
         );
         let update = update.clone();
         LayoutBuilder::new(move |_, room| {

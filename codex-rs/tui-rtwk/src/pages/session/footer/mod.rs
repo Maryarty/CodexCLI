@@ -33,9 +33,9 @@ use rtwk::{AnyWidget, Cx};
 use codex_tui_core::keymap::actions::COMPOSER_TOGGLE_SHORTCUTS;
 
 use crate::app::theme::Tokens;
+use crate::pages::session::thread_ui::ThreadUi;
 use crate::widgets::adaptive_row::{Adaptive, AdaptiveRow, Give};
 use crate::widgets::status_line::SEPARATOR;
-use crate::widgets::thread_ui::ThreadUi;
 
 use indicators::{
     AgentName, Agents, Context, Goal, Ide, Plan, Queue, Shell, Shortcuts, Side, Vim, Voice,

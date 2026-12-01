@@ -5,7 +5,6 @@
 pub mod strings;
 
 use rtwk::Cx;
-use rtwk::provider::{Provider, select};
 
 use codex_tui_core::features::FeatureStates;
 use codex_tui_core::features::external_editor::{ExternalEditor, Intent, Note};
@@ -21,16 +20,11 @@ impl FeatureView for ExternalEditor {
         strings::note(note)
     }
 
-    /// The text the editor left for the composer of `thread`, numbered, until the composer
-    /// applied it (`State::edited`). Where the app's features are not provided (a composer shown
-    /// alone) there is none.
-    fn handed<S: 'static>(thread: &ThreadId, cx: &mut Cx<'_, S>) -> Option<(u64, String)> {
-        Provider::<FeatureStates>::maybe_of(cx, false)?;
-        let thread = thread.clone();
-        select::<FeatureStates, _, _>(cx, move |states| {
-            let edited = states.external_editor.edited.as_ref()?;
-            (edited.thread == thread).then(|| (edited.seq, edited.text.clone()))
-        })
+    /// The text the editor left, numbered, for the composer of its thread, until that composer
+    /// applied it (`State::edited`).
+    fn handed(states: &FeatureStates) -> Option<(ThreadId, u64, String)> {
+        let edited = states.external_editor.edited.as_ref()?;
+        Some((edited.thread.clone(), edited.seq, edited.text.clone()))
     }
 
     /// The composer applied the edit numbered `number`: the feature forgets it.

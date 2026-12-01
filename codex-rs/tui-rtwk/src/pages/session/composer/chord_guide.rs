@@ -24,10 +24,12 @@ use rtwk::{
 
 use crate::app::theme::Tokens;
 use crate::pages::session::strings::{self, Strings};
-use crate::widgets::composer_draft::CHORD_REVEAL_DELAY;
 use crate::widgets::hud::{column_count, grid, item};
 
-use super::chords::{CancelLeaderChordIntent, EditorChordIntent};
+use super::chords::CancelChord;
+
+/// How long a held chord waits before its guide shows (`CHORD_REVEAL_DELAY`).
+const CHORD_REVEAL_DELAY: std::time::Duration = std::time::Duration::from_millis(350);
 
 /// How much the block tints the page's background (`SHORTCUT_HUD_TINT`).
 const TINT: f64 = 0.052;
@@ -200,16 +202,9 @@ fn held_prefix<S>(cx: &Cx<'_, S>) -> Option<String> {
         let Binding::Intent(intent) = &active.binding else {
             return None;
         };
-        if let Some(editor) = intent.downcast_ref::<EditorChordIntent>() {
-            return Some(editor.prefix_label.clone());
-        }
-        // a leader prefix names itself in its cancel binding (empty: a workspace prefix, no guide)
-        if let Some(cancel) = intent.downcast_ref::<CancelLeaderChordIntent>()
-            && !cancel.prefix_label.is_empty()
-        {
-            return Some(cancel.prefix_label.clone());
-        }
-        None
+        // a prefix names itself in its cancel binding (empty: a workspace prefix, no guide)
+        let cancel = intent.downcast_ref::<CancelChord>()?;
+        (!cancel.prefix_label.is_empty()).then(|| cancel.prefix_label.clone())
     })
 }
 
@@ -234,21 +229,18 @@ fn active_guide_rows<S>(cx: &Cx<'_, S>) -> Option<(String, Vec<GuideRow>)> {
         let Binding::Intent(intent) = &active.binding else {
             continue;
         };
-        let (key, label) = if let Some(editor) = intent.downcast_ref::<EditorChordIntent>() {
-            title.get_or_insert_with(|| editor.prefix_label.clone());
-            (editor.key_label.clone(), editor.action_label.clone())
-        } else if let Some(cancel) = intent.downcast_ref::<CancelLeaderChordIntent>() {
+        if let Some(cancel) = intent.downcast_ref::<CancelChord>() {
             if !cancel.prefix_label.is_empty() {
                 title.get_or_insert_with(|| cancel.prefix_label.clone());
             }
             continue;
-        } else if let Some(hint) = &active.hint {
-            // a leader chord: its keys after the prefix, and its action's name as the hint
-            let key = active.label(Some(&|combo| KeyHintsBar::signs(combo, &Glyphs::UNICODE)));
-            (key, hint.to_string())
-        } else {
+        }
+        // a chord: its keys after the prefix, and its action's name as the hint
+        let Some(hint) = &active.hint else {
             continue;
         };
+        let key = active.label(Some(&|combo| KeyHintsBar::signs(combo, &Glyphs::UNICODE)));
+        let label = hint.to_string();
         match rows.iter_mut().find(|(_, existing)| *existing == label) {
             Some((keys, _)) => {
                 if !keys.contains(&key) {
