@@ -9,7 +9,6 @@
 //! actions under it as a `Wrap` of tappable hints, which breaks between the
 //! hints where the width gives out.
 
-use rtwk::focus::KeyPress;
 use rtwk::gestures::GestureDetector;
 use rtwk::gestures::PointerEvent;
 use rtwk::layout::{
@@ -19,10 +18,7 @@ use rtwk::style::Span;
 use rtwk::widgets::Text;
 use rtwk::{AnyWidget, Cx, Handler};
 
-use codex_tui_core::keymap::{Keymap, fixed};
-
 use crate::app::theme::Tokens;
-use crate::keymap::presses;
 use crate::pages::session::strings::Strings;
 
 /// What a key or a tap of the notice asks for: `c` continues in a new chat, `n` starts fresh,
@@ -156,24 +152,4 @@ pub(in crate::pages::session) fn footer(
         );
     }
     Padding::new(EdgeInsets::only(2, 0, 0, 0), hints).into()
-}
-
-/// The keys of the notice (`handle_key_event`'s `has_provider_error` arm):
-/// plain presses only; Esc is the page's own.
-pub(in crate::pages::session) fn keys(
-    keymap: &Keymap,
-    can_continue: bool,
-    show_center: bool,
-) -> Vec<(KeyPress, LockKey)> {
-    let mut actions = vec![(fixed::PROVIDER_NEW, LockKey::New)];
-    if can_continue {
-        actions.push((fixed::PROVIDER_CONTINUE, LockKey::Continue));
-    }
-    if show_center {
-        actions.push((fixed::OPEN_AGENTS_FROM_LEFT, LockKey::Center));
-    }
-    actions
-        .into_iter()
-        .flat_map(|(id, lock)| presses(keymap, id).into_iter().map(move |key| (key, lock)))
-        .collect()
 }

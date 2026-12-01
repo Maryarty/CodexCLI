@@ -372,11 +372,11 @@ fn composer(
     if offline(cx, &id) {
         restricted = Some(Restricted::Disconnected);
     }
-    let session = read::<SessionSlice, _>(cx);
-    if held.state == ComposerState::Open
-        && (session.cloud_switch == Some(CloudSwitch::Connecting)
-            || session.new_session == Some(NewSession::Pending))
-    {
+    let handoff = select::<SessionSlice, bool, _>(cx, |s| {
+        s.cloud_switch == Some(CloudSwitch::Connecting)
+            || s.new_session == Some(NewSession::Pending)
+    });
+    if held.state == ComposerState::Open && handoff {
         restricted = Some(Restricted::DraftHandoff);
     }
     // the gate of the draft's keys: a turn runs, a message or a question waits for its edit

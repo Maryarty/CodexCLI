@@ -991,6 +991,8 @@ pub struct CodexApp {
     reserve_returns: BTreeMap<ThreadId, banners::ReserveReturn>,
     /// Models rejecting images in the last catalog read on each connection.
     image_restrictions: BTreeMap<BackendId, ImageRestrictions>,
+    /// In-flight unarchive requests started from the archived read-only notice (`u`).
+    unarchiving_read_only: BTreeMap<Ticket, ThreadId>,
 }
 
 struct ImageRestrictions {
@@ -1079,6 +1081,7 @@ impl CodexApp {
             modes: Vec::new(),
             reserve_returns: BTreeMap::new(),
             image_restrictions: BTreeMap::new(),
+            unarchiving_read_only: BTreeMap::new(),
         }
     }
 
@@ -3153,7 +3156,28 @@ fn apply_reply(app: &mut CodexApp, ticket: Ticket, reply: Reply, fx: &mut AppFx)
                 }
             }
             AppCtx::Agents(ctx) => screen_answer(app, address.backend, ctx, answer, fx),
-            AppCtx::Resume(ctx) => resume_answer(app, ctx, answer, fx),
+            AppCtx::Resume(ctx) => {
+                if let resume::Ctx::Unarchive((_, thread)) = &ctx
+                    && app.unarchiving_read_only.remove(&ticket).is_some()
+                {
+                    match answer {
+                        Answer::Screen(ScreenReply::Resume(resume::Reply::Unarchived {
+                            ..
+                        })) => {
+                            open_thread(app, thread, fx);
+                        }
+                        Answer::Failed(error) if agents::is_active_writer(&error) => {
+                            open_thread(app, thread, fx);
+                        }
+                        Answer::Failed(error) => {
+                            apply_thread(app, thread, ThreadEv::Failure(Failure::from(error)), fx);
+                        }
+                        _ => {}
+                    }
+                    return;
+                }
+                resume_answer(app, ctx, answer, fx);
+            }
             AppCtx::Select(ctx) => {
                 if let Answer::Screen(ScreenReply::Select(screens::select::Reply::Models(models))) =
                     &answer
@@ -3219,19 +3243,19 @@ fn apply_reply(app: &mut CodexApp, ticket: Ticket, reply: Reply, fx: &mut AppFx)
                         active: active_backend(app) == backend,
                         ..(*read).clone()
                     };
-                    quota_plan = told
-                        .codex
-                        .as_ref()
-                        .and_then(|sample| sample.plan)
-                        .filter(|plan| *plan != codex_protocol::account::PlanType::Unknown);
-                    if told.active
-                        && let Some(plan) = quota_plan
-                        && let Some(status::Account::ChatGpt { plan: held, .. }) =
-                            Rc::make_mut(&mut app.screens).status.account.as_mut()
-                    {
-                        *held = Some(plan);
-                    }
                     if !overtaken {
+                        quota_plan = told
+                            .codex
+                            .as_ref()
+                            .and_then(|sample| sample.plan)
+                            .filter(|plan| *plan != codex_protocol::account::PlanType::Unknown);
+                        if told.active
+                            && let Some(plan) = quota_plan
+                            && let Some(status::Account::ChatGpt { plan: held, .. }) =
+                                Rc::make_mut(&mut app.screens).status.account.as_mut()
+                        {
+                            *held = Some(plan);
+                        }
                         install_rates(app, backend, limits);
                     }
                     let now = app.now.secs();
@@ -3826,6 +3850,9 @@ fn apply_intent(app: &mut CodexApp, intent: Intent, fx: &mut AppFx) {
             )));
             apply_thread(app, &thread, ev, fx);
         }
+        Intent::Screen(ScreenIntent::Chat(chat::Intent::Unarchive(thread))) => {
+            unarchive_read_only_thread(app, &thread, fx);
+        }
         Intent::Screen(ScreenIntent::Select(intent)) => {
             select::intent(app, intent, fx);
             confirmed(app, fx);
@@ -4237,6 +4264,33 @@ fn resume_answer(app: &mut CodexApp, ctx: resume::Ctx, answer: Answer, fx: &mut 
     send_resume(app, outs, fx);
     if let Some(id) = Rc::make_mut(&mut app.screens).resume.restored.take() {
         open_thread(app, &id, fx);
+    }
+}
+
+/// Unarchives an archived read-only thread (`u` on the archived notice) and resumes it once done.
+fn unarchive_read_only_thread(app: &mut CodexApp, thread: &ThreadId, fx: &mut AppFx) {
+    if !app.threads.get(thread).is_some_and(|t| t.archived())
+        || app.unarchiving_read_only.values().any(|id| id == thread)
+    {
+        return;
+    }
+    let backend = app.screens.agents.owner_of(thread.as_str());
+    let ctx = AppCtx::Resume(resume::Ctx::Unarchive((backend, thread.clone())));
+    let command = ScreenCommand::Resume(resume::Command::Unarchive {
+        backend,
+        thread: thread.clone(),
+    });
+    let mut minted = None;
+    fx.ask(app, ctx, |_, ticket| {
+        minted = Some(ticket);
+        Command::Screen {
+            ticket,
+            thread: ThreadId::default(),
+            command,
+        }
+    });
+    if let Some(ticket) = minted {
+        app.unarchiving_read_only.insert(ticket, thread.clone());
     }
 }
 

@@ -89,8 +89,9 @@ pub struct State {
     /// account has no thread usage has none.
     cards: BTreeMap<u64, Option<ThreadUsage>>,
     /// `/status` cards that opened while the plan had no thread usage yet (e.g. `Plus` before a
-    /// rate-limit refresh corrects the plan to `Ent26`): promoted into `cards` once available.
-    pending_cards: Vec<u64>,
+    /// rate-limit refresh corrects the plan to `Ent26`): keyed by request id with owning thread,
+    /// promoted into `cards` once available for that thread.
+    pending_cards: BTreeMap<u64, ThreadId>,
 }
 
 impl State {
@@ -128,26 +129,50 @@ impl State {
 /// `/status` made a card (`request_thread_usage_for_status`): when the account has a thread usage
 /// the card holds the figure there is now, and waits for the one the request brings.
 fn open_card(state: &mut State, request: u64, cx: &mut AppCx<'_>) {
-    if state.cards.contains_key(&request) {
-        return;
-    }
     let Some(active) = cx.view().active().cloned() else {
         return;
     };
-    let machine_ctx = ctx(state, cx.view());
-    if !state.machine.is_available(active.as_str(), &machine_ctx) {
-        if !state.pending_cards.contains(&request) {
-            state.pending_cards.push(request);
-        }
+    open_card_for(state, request, &active, cx);
+}
+
+fn open_card_for(state: &mut State, request: u64, thread: &ThreadId, cx: &mut AppCx<'_>) {
+    if state.cards.contains_key(&request) {
         return;
     }
-    let held = state.estimate_of(&active).cloned();
+    let machine_ctx = ctx(state, cx.view());
+    if !state.machine.is_available(thread.as_str(), &machine_ctx) {
+        state
+            .pending_cards
+            .entry(request)
+            .or_insert_with(|| thread.clone());
+        return;
+    }
+    let held = state.estimate_of(thread).cloned();
     state.cards.insert(request, held);
     if let Some(asked) = state
         .machine
-        .for_status(active.as_str(), request, &machine_ctx)
+        .for_status(thread.as_str(), request, &machine_ctx)
     {
         ask(cx, asked);
+    }
+}
+
+fn promote_pending_cards(state: &mut State, thread: &ThreadId, cx: &mut AppCx<'_>) {
+    if state.pending_cards.is_empty() {
+        return;
+    }
+    let machine_ctx = ctx(state, cx.view());
+    if !state.machine.is_available(thread.as_str(), &machine_ctx) {
+        return;
+    }
+    let ready: Vec<u64> = state
+        .pending_cards
+        .iter()
+        .filter_map(|(&request, owner)| (owner == thread).then_some(request))
+        .collect();
+    for request in ready {
+        state.pending_cards.remove(&request);
+        open_card_for(state, request, thread, cx);
     }
 }
 
@@ -260,6 +285,7 @@ impl Feature for ThreadUsageCost {
     /// `ensure_thread_usage_requested`: a thread that is shown has its usage asked once, when a
     /// figure of it is shown.
     fn on_shown(state: &mut State, thread: &ThreadId, cx: &mut AppCx<'_>) {
+        promote_pending_cards(state, thread, cx);
         if !is_shown(state) && state.cards.is_empty() {
             return;
         }
@@ -305,7 +331,7 @@ impl Feature for ThreadUsageCost {
     }
 
     /// A quota read can correct the billing plan (e.g. `Plus` -> `Ent26`) while a `/status` card
-    /// is still refreshing: promote any waiting cards now that thread usage is available.
+    /// is still refreshing: promote waiting cards belonging to the active thread once available.
     fn on_rate_limits_read(
         state: &mut State,
         _backend: crate::ids::BackendId,
@@ -318,13 +344,7 @@ impl Feature for ThreadUsageCost {
         let Some(active) = cx.view().active().cloned() else {
             return;
         };
-        let machine_ctx = ctx(state, cx.view());
-        if !state.machine.is_available(active.as_str(), &machine_ctx) {
-            return;
-        }
-        for request in std::mem::take(&mut state.pending_cards) {
-            open_card(state, request, cx);
-        }
+        promote_pending_cards(state, &active, cx);
     }
 
     /// The settlement and the retries are moments the clock is asked to say.

@@ -455,6 +455,8 @@ pub enum Intent {
     RawOutput(bool),
     /// `/title` and `/statusline` with items: session-only, nothing is written to the config.
     StatusOverride(StatusOverride),
+    /// Unarchive an archived read-only thread and resume it (`u` on the archived notice).
+    Unarchive(ThreadId),
 }
 
 /// The status surfaces a command set for this session (`StatusSurfaceOverrides`): what is none
@@ -536,7 +538,8 @@ pub fn apply_intent(model: &mut Model, intent: Intent, fx: &mut AppFx) {
         Intent::Session { .. }
         | Intent::ControlVoice { .. }
         | Intent::Shell { .. }
-        | Intent::Safety { .. } => {}
+        | Intent::Safety { .. }
+        | Intent::Unarchive(_) => {}
         Intent::Note { thread: None, note } => model.notes.push(note),
         Intent::RawOutput(enabled) => model.raw_output = enabled,
         Intent::StatusOverride(set) => {

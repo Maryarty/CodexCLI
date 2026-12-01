@@ -132,16 +132,22 @@ pub(in crate::pages::session) fn startup_ready<S: State>(
     }
 }
 
-/// A key of the external writer's notice.
+/// A key of the external writer's or archived thread's notice.
 pub(super) fn read_only<S: 'static>(key: ReadOnlyKey, ui: &ThreadUi, cx: &mut Cx<'_, S>, hs: &Hs) {
     let thread = read::<ThreadModel, _>(cx);
     if !thread.read_only() {
         return;
     }
     match key {
-        ReadOnlyKey::Retry => cx.emit(&hs.open_thread, thread.id().clone()),
-        ReadOnlyKey::Fork => {
+        ReadOnlyKey::Retry if !thread.archived() => {
+            cx.emit(&hs.open_thread, thread.id().clone());
+        }
+        ReadOnlyKey::Fork if !thread.archived() => {
             let intent = codex_tui_core::screens::agents::Intent::Fork(thread.id().to_string());
+            cx.emit(&hs.screen, ScreenIntent::from(intent));
+        }
+        ReadOnlyKey::Unarchive if thread.archived() => {
+            let intent = chat::Intent::Unarchive(thread.id().clone());
             cx.emit(&hs.screen, ScreenIntent::from(intent));
         }
         ReadOnlyKey::Quit => cx.emit(&hs.quit, ()),
@@ -149,6 +155,7 @@ pub(super) fn read_only<S: 'static>(key: ReadOnlyKey, ui: &ThreadUi, cx: &mut Cx
             ui.modes.close();
             open(cx, Target::Agents);
         }
+        _ => {}
     }
 }
 

@@ -4,7 +4,8 @@
 
 use std::rc::Rc;
 
-use rtwk::focus::Focus;
+use rtwk::focus::{Actions, AnyIntent, CallbackAction, Focus, Intent, KeyCombo, Shortcuts};
+use rtwk::foundation::ListenableBuilder;
 use rtwk::gestures::PointerEvent;
 use rtwk::layout::SizedBox;
 use rtwk::provider::{read, select};
@@ -25,14 +26,47 @@ use crate::pages::session::thread_ui::ThreadUi;
 
 use super::{lock_of, send};
 
-/// A key of the external writer's notice.
+/// A key of the external writer's or archived thread's notice.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ReadOnlyKey {
     Retry,
     Fork,
+    Unarchive,
     Quit,
     Center,
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ReadOnlyRetryIntent;
+impl Intent for ReadOnlyRetryIntent {}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ReadOnlyForkIntent;
+impl Intent for ReadOnlyForkIntent {}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ReadOnlyUnarchiveIntent;
+impl Intent for ReadOnlyUnarchiveIntent {}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ReadOnlyQuitIntent;
+impl Intent for ReadOnlyQuitIntent {}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ReadOnlyCenterIntent;
+impl Intent for ReadOnlyCenterIntent {}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ProviderNewIntent;
+impl Intent for ProviderNewIntent {}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ProviderContinueIntent;
+impl Intent for ProviderContinueIntent {}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ProviderOthersIntent;
+impl Intent for ProviderOthersIntent {}
 
 // ------------------------------------------------------------- read-only notice --
 
@@ -74,18 +108,15 @@ impl State for ReadOnlyNoticeState {
         if w.footer {
             return external_writer::footer(cx, strings, &tokens, archived);
         }
-        let key = |cx: &Cx<'_, Self>, key: ReadOnlyKey| {
-            let ui = w.ui.clone();
-            cx.callback_with(move |_, (): (), cx| {
-                let hs = read::<Hs, _>(cx);
-                send::read_only(key, &ui, cx, &hs);
-                Rebuild::No
-            })
-        };
         let ui = w.ui.clone();
+        let tap_key = if archived {
+            ReadOnlyKey::Unarchive
+        } else {
+            ReadOnlyKey::Retry
+        };
         let retry = cx.callback_with(move |_, _: PointerEvent, cx| {
             let hs = read::<Hs, _>(cx);
-            send::read_only(ReadOnlyKey::Retry, &ui, cx, &hs);
+            send::read_only(tap_key, &ui, cx, &hs);
             Rebuild::No
         });
         let notice = external_writer::notice(cx, strings, &tokens, archived, retry);
@@ -93,21 +124,74 @@ impl State for ReadOnlyNoticeState {
         // the notice stands where the composer stands: it holds the composer's node, so the
         // keys that go back to the composer (a walk of the disclosures ending, a mode leaving)
         // come to it
-        let mut focus = Focus::new(notice)
+        let focus = Focus::new(notice)
             .focus_node(w.ui.composer.node.clone())
             .can_request_focus(true)
             .autofocus();
-        for (id, which) in [
-            (fixed::RETRY_WRITER, ReadOnlyKey::Retry),
-            (fixed::FORK_WRITER, ReadOnlyKey::Fork),
-            (fixed::QUIT_READ_ONLY, ReadOnlyKey::Quit),
-            (fixed::ESCAPE, ReadOnlyKey::Center),
+        let mut combos = Vec::new();
+        for (id, intent) in [
+            (fixed::RETRY_WRITER, AnyIntent::new(ReadOnlyRetryIntent)),
+            (fixed::FORK_WRITER, AnyIntent::new(ReadOnlyForkIntent)),
+            (fixed::QUIT_READ_ONLY, AnyIntent::new(ReadOnlyQuitIntent)),
+            (fixed::ESCAPE, AnyIntent::new(ReadOnlyCenterIntent)),
         ] {
             for press in crate::keymap::presses(&keymap, id) {
-                focus = focus.bind(press, key(cx, which));
+                combos.push((KeyCombo::of(press), intent.clone()));
             }
         }
-        focus.into()
+        for spec in ["u", "shift+u"] {
+            if let Ok(combo) = KeyCombo::parse(spec) {
+                combos.push((combo, AnyIntent::new(ReadOnlyUnarchiveIntent)));
+            }
+        }
+        let shortcuts = Shortcuts::combos(combos, focus).debug_label("read-only-notice");
+        let on_retry = {
+            let ui = w.ui.clone();
+            cx.callback_with(move |_, _: ReadOnlyRetryIntent, cx| {
+                let hs = read::<Hs, _>(cx);
+                send::read_only(ReadOnlyKey::Retry, &ui, cx, &hs);
+                Rebuild::No
+            })
+        };
+        let on_fork = {
+            let ui = w.ui.clone();
+            cx.callback_with(move |_, _: ReadOnlyForkIntent, cx| {
+                let hs = read::<Hs, _>(cx);
+                send::read_only(ReadOnlyKey::Fork, &ui, cx, &hs);
+                Rebuild::No
+            })
+        };
+        let on_unarchive = {
+            let ui = w.ui.clone();
+            cx.callback_with(move |_, _: ReadOnlyUnarchiveIntent, cx| {
+                let hs = read::<Hs, _>(cx);
+                send::read_only(ReadOnlyKey::Unarchive, &ui, cx, &hs);
+                Rebuild::No
+            })
+        };
+        let on_quit = {
+            let ui = w.ui.clone();
+            cx.callback_with(move |_, _: ReadOnlyQuitIntent, cx| {
+                let hs = read::<Hs, _>(cx);
+                send::read_only(ReadOnlyKey::Quit, &ui, cx, &hs);
+                Rebuild::No
+            })
+        };
+        let on_center = {
+            let ui = w.ui.clone();
+            cx.callback_with(move |_, _: ReadOnlyCenterIntent, cx| {
+                let hs = read::<Hs, _>(cx);
+                send::read_only(ReadOnlyKey::Center, &ui, cx, &hs);
+                Rebuild::No
+            })
+        };
+        Actions::new(shortcuts)
+            .action(CallbackAction::new(on_retry).enabled(!archived))
+            .action(CallbackAction::new(on_fork).enabled(!archived))
+            .action(CallbackAction::new(on_unarchive).enabled(archived))
+            .action(CallbackAction::new(on_quit))
+            .action(CallbackAction::new(on_center))
+            .into()
     }
 }
 
@@ -193,25 +277,36 @@ impl State for ProviderLockState {
     fn build(&self, w: &ProviderLock, cx: &mut Cx<'_, Self>) -> AnyWidget {
         let (strings, tokens) = (chat_strings::of(cx), Tokens::of(cx));
         let keymap = crate::keymap::keymap(cx);
-        let show_center =
-            crate::pages::session::composer::edit_keys::agents_key_available(&w.ui.composer, &keymap);
-        let ui = w.ui.clone();
-        let sends = move |cx: &Cx<'_, Self>, key: LockKey| {
-            let ui = ui.clone();
-            cx.callback_with(move |_, (): (), cx| {
-                let hs = read::<Hs, _>(cx);
-                send::lock(key, &ui, cx, &hs);
-                Rebuild::No
-            })
-        };
         if w.footer {
-            return provider_error::footer(strings, &tokens, w.can_continue, show_center, |key| {
-                let tap = sends(cx, key);
+            let tap = |key: LockKey| {
+                let ui = w.ui.clone();
                 cx.callback_with(move |_, _: PointerEvent, cx| {
-                    cx.emit(&tap, ());
+                    let hs = read::<Hs, _>(cx);
+                    send::lock(key, &ui, cx, &hs);
                     Rebuild::No
                 })
-            });
+            };
+            let on_continue = tap(LockKey::Continue);
+            let on_new = tap(LockKey::New);
+            let on_center = tap(LockKey::Center);
+            let on_others = tap(LockKey::Others);
+            let ui = w.ui.clone();
+            let can_continue = w.can_continue;
+            return ListenableBuilder::new(w.ui.composer.vim.listenable(), move |_, _| {
+                let show_center =
+                    crate::pages::session::composer::edit_keys::agents_key_available(
+                        &ui.composer,
+                        &keymap,
+                    );
+                provider_error::footer(strings, &tokens, can_continue, show_center, |key| match key
+                {
+                    LockKey::Continue => on_continue.clone(),
+                    LockKey::New => on_new.clone(),
+                    LockKey::Center => on_center.clone(),
+                    LockKey::Others => on_others.clone(),
+                })
+            })
+            .into();
         }
         let notice = provider_error::notice(
             cx,
@@ -225,17 +320,53 @@ impl State for ProviderLockState {
         // the notice stands where the composer stands: it holds the composer's node, so the
         // keys that go back to the composer (a walk of the disclosures ending, a mode leaving)
         // come to it
-        let mut focus = Focus::new(notice)
+        let focus = Focus::new(notice)
             .focus_node(w.ui.composer.node.clone())
             .can_request_focus(true)
             .autofocus();
-        for (press, key) in provider_error::keys(&keymap, w.can_continue, show_center) {
-            focus = focus.bind(press, sends(cx, key));
+        let mut combos = Vec::new();
+        for (id, intent) in [
+            (fixed::PROVIDER_NEW, AnyIntent::new(ProviderNewIntent)),
+            (
+                fixed::PROVIDER_CONTINUE,
+                AnyIntent::new(ProviderContinueIntent),
+            ),
+            (fixed::ESCAPE, AnyIntent::new(ProviderOthersIntent)),
+        ] {
+            for press in crate::keymap::presses(&keymap, id) {
+                combos.push((KeyCombo::of(press), intent.clone()));
+            }
         }
-        for press in crate::keymap::presses(&keymap, fixed::ESCAPE) {
-            focus = focus.bind(press, sends(cx, LockKey::Others));
-        }
-        focus.into()
+        let shortcuts = Shortcuts::combos(combos, focus).debug_label("provider-lock");
+        let on_new = {
+            let ui = w.ui.clone();
+            cx.callback_with(move |_, _: ProviderNewIntent, cx| {
+                let hs = read::<Hs, _>(cx);
+                send::lock(LockKey::New, &ui, cx, &hs);
+                Rebuild::No
+            })
+        };
+        let on_continue = {
+            let ui = w.ui.clone();
+            cx.callback_with(move |_, _: ProviderContinueIntent, cx| {
+                let hs = read::<Hs, _>(cx);
+                send::lock(LockKey::Continue, &ui, cx, &hs);
+                Rebuild::No
+            })
+        };
+        let on_others = {
+            let ui = w.ui.clone();
+            cx.callback_with(move |_, _: ProviderOthersIntent, cx| {
+                let hs = read::<Hs, _>(cx);
+                send::lock(LockKey::Others, &ui, cx, &hs);
+                Rebuild::No
+            })
+        };
+        Actions::new(shortcuts)
+            .action(CallbackAction::new(on_new))
+            .action(CallbackAction::new(on_continue).enabled(w.can_continue))
+            .action(CallbackAction::new(on_others))
+            .into()
     }
 }
 
