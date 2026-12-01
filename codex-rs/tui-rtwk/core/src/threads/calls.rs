@@ -28,11 +28,8 @@ impl Item {
                     ..
                 }
             )),
-            Self::Patch(_)
-            | Self::Web(_)
-            | Self::ImageView { .. }
-            | Self::Generated(_)
-            | Self::PlanUpdate(_) => 1,
+            Self::Patch(_) | Self::Web(_) | Self::ImageView { .. } | Self::PlanUpdate(_) => 1,
+            Self::Generated(image) => usize::from(!image.is_turn_output()),
             _ => 0,
         }
     }

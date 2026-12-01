@@ -575,6 +575,15 @@ impl Open {
         })
     }
 
+    /// The chat owns its transcript and mounts the workspace side pane (document reader tabs).
+    pub fn workspace_panes(self) -> Open {
+        self.tui(TuiSettings {
+            transcript_owned: true,
+            workspace_enabled: true,
+            ..TuiSettings::default()
+        })
+    }
+
     /// A variable of the app's environment.
     pub fn env(mut self, name: &'static str, value: &'static str) -> Open {
         self.env.vars.push((name, value));

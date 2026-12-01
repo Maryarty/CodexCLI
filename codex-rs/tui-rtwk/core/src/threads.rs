@@ -591,10 +591,39 @@ impl Transcript {
         {
             self.activity_revision += 1;
         }
+        let turn_output =
+            matches!(entry.item.as_ref(), Item::Generated(image) if image.is_turn_output());
         let before = Rc::make_mut(&mut self.items).insert(key.clone(), entry);
         if live.is_none() && before.is_none() {
-            Rc::make_mut(&mut self.order).push(key);
+            Self::insert_ordered(Rc::make_mut(&mut self.order), &self.items, key, turn_output);
         }
+    }
+
+    /// Keeps completed generated images with saved artifacts after the rest of their turn
+    /// (oracle `PendingGeneratedImages` flushed at turn end).
+    fn insert_ordered(
+        order: &mut Vec<ItemKey>,
+        items: &HashMap<ItemKey, ItemEntry>,
+        key: ItemKey,
+        turn_output: bool,
+    ) {
+        if !turn_output {
+            let mut at = order.len();
+            while at > 0
+                && order[at - 1].turn == key.turn
+                && matches!(
+                    items.get(&order[at - 1]).map(|entry| entry.item.as_ref()),
+                    Some(Item::Generated(image)) if image.is_turn_output()
+                )
+            {
+                at -= 1;
+            }
+            if at < order.len() {
+                order.insert(at, key);
+                return;
+            }
+        }
+        order.push(key);
     }
 
     /// The turn of the last entry.
@@ -676,7 +705,12 @@ impl Transcript {
                         (item.clone(), text.len())
                     }
                     None => {
-                        Rc::make_mut(&mut self.order).push(entry.key().clone());
+                        Self::insert_ordered(
+                            Rc::make_mut(&mut self.order),
+                            &self.items,
+                            entry.key().clone(),
+                            false,
+                        );
                         self.layout_revision += 1;
                         (
                             ItemEntry::updated(None, kind.empty(), &mut self.item_revision),
@@ -866,8 +900,12 @@ impl Transcript {
                 true
             }
         });
-        let mut keys = Vec::with_capacity(items.len());
-        for (item, entry) in items {
+        let (mut regular, turn_outputs): (Vec<_>, Vec<_>) = items
+            .into_iter()
+            .partition(|(_, item)| !matches!(item, Item::Generated(image) if image.is_turn_output()));
+        regular.extend(turn_outputs);
+        let mut keys = Vec::with_capacity(regular.len());
+        for (item, entry) in regular {
             let key = ItemKey {
                 turn: turn.clone(),
                 item,

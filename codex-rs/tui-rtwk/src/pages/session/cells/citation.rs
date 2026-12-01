@@ -34,7 +34,7 @@ use codex_tui_core::app::facts::{Rendering, TuiSettings};
 use codex_tui_core::threads::citations::{Directive, directives, label};
 use codex_tui_core::threads::{inline_vis, stream_preview};
 
-use crate::widgets::markdown::{empty_stream, prepared, stream as parse};
+use crate::widgets::markdown::{empty_stream, prepared, prepared_interactive, stream as parse};
 
 use super::markdown::{LiveTableSource, plain_lists, preferred};
 use super::strings::Strings;
@@ -144,10 +144,11 @@ impl CitedState {
                 widget.strings,
                 rendering,
                 Some(stream),
+                true,
             )
         } else {
             self.live = None;
-            view_with(&widget.source, false, cwd, widget.strings, rendering)
+            render(&widget.source, cwd, widget.strings, rendering, None, true)
         };
         self.view = Some(view);
     }
@@ -289,6 +290,7 @@ impl Default for LiveParser {
 struct PreparedBlocks {
     cwd: Option<String>,
     lists: bool,
+    interactive: bool,
     definitions: Definitions,
     settled: Vec<Block>,
 }
@@ -318,6 +320,7 @@ impl LiveParser {
         cwd: Option<&str>,
         lists: bool,
         math: bool,
+        interactive: bool,
     ) -> MarkdownView {
         self.update(source, math);
         let settled = self.stream.settled();
@@ -326,23 +329,39 @@ impl LiveParser {
         let cache = self.prepared.get_or_insert_with(|| PreparedBlocks {
             cwd: cwd.map(str::to_owned),
             lists,
+            interactive,
             definitions: definitions.clone(),
             settled: Vec::new(),
         });
-        if cache.definitions != definitions || cache.cwd.as_deref() != cwd || cache.lists != lists {
+        if cache.definitions != definitions
+            || cache.cwd.as_deref() != cwd
+            || cache.lists != lists
+            || cache.interactive != interactive
+        {
             // A new reference definition can change an earlier, already parsed block.
             cache.definitions = definitions.clone();
             cache.cwd = cwd.map(str::to_owned);
             cache.lists = lists;
+            cache.interactive = interactive;
             cache.settled.clear();
         }
         let before = cache.settled.len();
-        cache
-            .settled
-            .extend(prepare(&blocks[before..settled], &definitions, cwd, lists));
+        cache.settled.extend(prepare(
+            &blocks[before..settled],
+            &definitions,
+            cwd,
+            lists,
+            interactive,
+        ));
         let mut drawn = Vec::with_capacity(blocks.len());
         drawn.extend(cache.settled.iter().cloned());
-        drawn.extend(prepare(&blocks[settled..], &definitions, cwd, lists));
+        drawn.extend(prepare(
+            &blocks[settled..],
+            &definitions,
+            cwd,
+            lists,
+            interactive,
+        ));
         MarkdownView::blocks(drawn, definitions)
     }
 }
@@ -352,11 +371,19 @@ fn prepare(
     definitions: &Definitions,
     cwd: Option<&str>,
     lists: bool,
+    interactive: bool,
 ) -> Vec<Block> {
+    let apply = |blocks: &[Block]| {
+        if interactive {
+            prepared_interactive(blocks, definitions, cwd)
+        } else {
+            prepared(blocks, definitions, cwd)
+        }
+    };
     if lists {
-        prepared(blocks, definitions, cwd)
+        apply(blocks)
     } else {
-        prepared(&plain_lists(blocks), definitions, cwd)
+        apply(&plain_lists(blocks))
     }
 }
 
@@ -375,7 +402,7 @@ pub fn view_with(
     } else {
         source
     };
-    render(source, cwd, strings, rendering, None)
+    render(source, cwd, strings, rendering, None, false)
 }
 
 fn render(
@@ -384,13 +411,20 @@ fn render(
     strings: &Strings,
     rendering: Rendering,
     live: Option<&mut LiveMarkdown>,
+    interactive: bool,
 ) -> MarkdownView {
     let source = inline_vis::rewrite(source, strings.visualization_unavailable);
     if let Some(live) = live {
         let lifted = live.tables.prepare(&source, rendering.tables);
-        render_prepared(lifted, cwd, rendering, Some(&mut live.parser))
+        render_prepared(lifted, cwd, rendering, Some(&mut live.parser), interactive)
     } else {
-        render_prepared(&preferred(&source, rendering), cwd, rendering, None)
+        render_prepared(
+            &preferred(&source, rendering),
+            cwd,
+            rendering,
+            None,
+            interactive,
+        )
     }
 }
 
@@ -399,17 +433,24 @@ fn render_prepared(
     cwd: Option<&str>,
     rendering: Rendering,
     live: Option<&mut LiveParser>,
+    interactive: bool,
 ) -> MarkdownView {
     let found = directives(lifted);
     // The marker characters are the app's: text that holds them is shown as it is.
     if found.is_empty() || lifted.contains([OPEN, CLOSE]) {
         if let Some(live) = live {
-            return live.plain_view(lifted, cwd, rendering.lists, rendering.math);
+            return live.plain_view(lifted, cwd, rendering.lists, rendering.math, interactive);
         }
         let mut stream = parse(lifted, rendering.math);
         let definitions = stream.definitions().clone();
         return MarkdownView::blocks(
-            prepare(stream.blocks(), &definitions, cwd, rendering.lists),
+            prepare(
+                stream.blocks(),
+                &definitions,
+                cwd,
+                rendering.lists,
+                interactive,
+            ),
             definitions,
         );
     }
@@ -460,7 +501,7 @@ fn render_prepared(
         })
         .collect();
     MarkdownView::blocks(
-        prepare(&blocks, &definitions, cwd, rendering.lists),
+        prepare(&blocks, &definitions, cwd, rendering.lists, interactive),
         definitions,
     )
 }
@@ -765,6 +806,7 @@ mod tests {
             &EN,
             rendering,
             Some(stream),
+            false,
         )
     }
 

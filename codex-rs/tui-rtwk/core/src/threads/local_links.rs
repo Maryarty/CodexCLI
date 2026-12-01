@@ -9,6 +9,112 @@ use crate::threads::citations::{
     percent_decode, target,
 };
 
+/// One-based source position parsed from a local file link (`#L12C3` or `:12:3`).
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct SourceLocation {
+    pub line: usize,
+    pub column: usize,
+}
+
+/// Whether `destination` parses as a previewable local file link (oracle `sidebar_file_link`).
+pub fn is_previewable_file(destination: &str) -> bool {
+    parse_preview_target(destination).is_some()
+}
+
+/// Parses a Markdown link destination into a previewable local file path and optional source
+/// location (oracle `sidebar_file_link` / `parse_local_link_target`). A backslash in a POSIX
+/// `file://` URI is part of the filename and stays literal.
+pub fn parse_preview_target(destination: &str) -> Option<(String, Option<SourceLocation>)> {
+    if destination.len() > 8 * 1024
+        || destination.contains('?')
+        || destination.chars().any(char::is_control)
+        || (destination.starts_with("file://") && url::Url::parse(destination).ok()?.has_host())
+    {
+        return None;
+    }
+    let (path, location) = split_preview_target(destination)?;
+    let readable = !path.is_empty()
+        && path.len() <= 4096
+        && !path.ends_with('/')
+        && !path.starts_with(['~', '\\'])
+        && !path.starts_with("//")
+        && !path.chars().any(char::is_control)
+        && (path.starts_with('/') || url::Url::parse(&path).is_err());
+    readable.then_some((path, location))
+}
+
+fn split_preview_target(destination: &str) -> Option<(String, Option<SourceLocation>)> {
+    if destination.starts_with("file://") {
+        let (url, fragment) = destination
+            .split_once('#')
+            .map_or((destination, None), |(url, fragment)| (url, Some(fragment)));
+        let raw = target(url)?;
+        let path = if raw.starts_with('/') && !raw.starts_with("//") {
+            raw
+        } else {
+            normalize(&raw)
+        };
+        let location = match fragment {
+            Some(fragment) => Some(hash_source_location(fragment)?),
+            None => None,
+        };
+        return Some((path, location));
+    }
+    let mut path = destination;
+    let mut location = None;
+    // `#L..` wins when both forms are present, so `path#L10` is not a path ending in `:10`.
+    if let Some((candidate, fragment)) = destination.rsplit_once('#') {
+        location = Some(hash_source_location(fragment)?);
+        path = candidate;
+    }
+    if location.is_none()
+        && let Some(suffix) = colon_location_suffix(path)
+    {
+        path = &path[..path.len() - suffix.len()];
+        location = colon_source_location(suffix);
+    }
+    Some((normalize(&percent_decode(path)), location))
+}
+
+fn hash_source_location(fragment: &str) -> Option<SourceLocation> {
+    let (start, end) = match fragment.split_once('-') {
+        Some((start, end)) => (start, Some(end)),
+        None => (fragment, None),
+    };
+    let first = hash_source_point(start)?;
+    if let Some(end) = end {
+        hash_source_point(end)?;
+    }
+    Some(first)
+}
+
+fn hash_source_point(text: &str) -> Option<SourceLocation> {
+    let rest = text.strip_prefix('L')?;
+    let (line, column) = match rest.split_once('C') {
+        Some((line, column)) => (line, Some(column)),
+        None => (rest, None),
+    };
+    let digits = |text: &str| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
+    if !digits(line) || column.is_some_and(|column| !digits(column)) {
+        return None;
+    }
+    Some(SourceLocation {
+        line: line.parse::<usize>().ok()?.max(1),
+        column: column
+            .map_or(Some(1), |column| column.parse::<usize>().ok())?
+            .max(1),
+    })
+}
+
+fn colon_source_location(suffix: &str) -> Option<SourceLocation> {
+    let start = suffix.strip_prefix(':')?.split(['-', '–']).next()?;
+    let (line, column) = start.split_once(':').unwrap_or((start, "1"));
+    Some(SourceLocation {
+        line: line.parse::<usize>().ok()?.max(1),
+        column: column.parse::<usize>().ok()?.max(1),
+    })
+}
+
 /// Whether `destination` names a local file: `file://`, absolute, `~/`, `./`, `../`, UNC and
 /// drive-letter paths.
 pub fn is_local_path_like(destination: &str) -> bool {

@@ -328,7 +328,7 @@ fn body<S: State>(
                 let theme = Tokens::of(cx).transcript_markdown(cx);
                 let math = markdown::math_preference(cx);
                 let thread = tab.source.thread.clone();
-                let view = markdown::themed(markdown::view_in(&text, Some(cwd), math), theme);
+                let view = markdown::reader(markdown::reader_view(&text, Some(cwd), math), theme);
                 let taps =
                     cx.map(move |tap: MarkdownLinkTap| link(thread.clone(), tap.destination));
                 tab.settle(cx, None);

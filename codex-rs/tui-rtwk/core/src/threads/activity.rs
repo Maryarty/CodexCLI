@@ -137,6 +137,7 @@ impl ToolActivity {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct McpCall {
     pub server: String,
+    pub environment_id: Option<String>,
     pub tool: String,
     pub arguments: Value,
     /// `None` while the call runs; an error is the wire error's message.
@@ -511,6 +512,7 @@ pub(super) fn tool(payload: &ThreadItemPayload) -> Option<(ItemId, ToolActivity)
         ThreadItemPayload::McpToolCall {
             id,
             server,
+            environment_id,
             tool,
             status,
             arguments,
@@ -520,6 +522,7 @@ pub(super) fn tool(payload: &ThreadItemPayload) -> Option<(ItemId, ToolActivity)
         } => {
             let mut call = McpCall {
                 server: server.clone(),
+                environment_id: environment_id.clone(),
                 tool: tool.clone(),
                 arguments: arguments.clone(),
                 result: None,

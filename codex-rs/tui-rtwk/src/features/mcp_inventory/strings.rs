@@ -68,6 +68,14 @@ pub fn tool_count(count: usize) -> String {
     format!(" ({count} {unit})")
 }
 
+/// The server's display name, with its environment when it belongs to one.
+pub fn server_name(name: &str, environment_id: Option<&str>) -> String {
+    match environment_id {
+        Some(environment_id) => format!("{name} (environment {environment_id})"),
+        None => name.to_owned(),
+    }
+}
+
 /// `(uri)` after a resource's label.
 pub fn uri(uri: &str) -> String {
     format!("({uri})")
@@ -98,9 +106,9 @@ fn inventory(inventory: &Inventory) -> String {
     for server in &inventory.servers {
         let count = server.tools.len();
         let unit = if count == 1 { "tool" } else { "tools" };
+        let name = server_name(&server.name, server.environment_id.as_deref());
         lines.push(format!(
-            "  • {}: {} ({count} {unit})",
-            server.name,
+            "  • {name}: {} ({count} {unit})",
             connection(server.connection)
         ));
         if !inventory.full {

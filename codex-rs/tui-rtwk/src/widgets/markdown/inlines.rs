@@ -26,7 +26,19 @@ use rtwk_rich::markdown::{
     resolve_references,
 };
 
+use codex_tui_core::data::links::{LinkDisplay, web_destination};
 use codex_tui_core::threads::local_links;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LocalMode {
+    /// Local path-like links become code spans only (for text/copy models).
+    Plain,
+    /// Previewable local path-like links keep a clickable link node over their code span.
+    Interactive,
+    /// Document reader (`hide_reader_link_destination`): web and previewable local links hide
+    /// their destination when they have a visible label, and show their destination otherwise.
+    Reader,
+}
 
 /// `blocks` as the oracle reads them: references resolved, local links and line breaks
 /// rewritten (module doc), local file paths relative to `cwd`.
@@ -35,27 +47,58 @@ pub(super) fn rewritten(
     definitions: &Definitions,
     cwd: Option<&str>,
 ) -> Vec<Block> {
+    rewrite(blocks, definitions, cwd, LocalMode::Plain)
+}
+
+/// `rewritten` with clickable link targets preserved on previewable local file links.
+pub(super) fn rewritten_interactive(
+    blocks: &[Block],
+    definitions: &Definitions,
+    cwd: Option<&str>,
+) -> Vec<Block> {
+    rewrite(blocks, definitions, cwd, LocalMode::Interactive)
+}
+
+/// `rewritten` for the document reader: hides destinations for web and local file links that
+/// carry a visible label, and falls back to the visible destination when the label is empty or
+/// invisible.
+pub(super) fn rewritten_reader(
+    blocks: &[Block],
+    definitions: &Definitions,
+    cwd: Option<&str>,
+) -> Vec<Block> {
+    rewrite(blocks, definitions, cwd, LocalMode::Reader)
+}
+
+fn rewrite(
+    blocks: &[Block],
+    definitions: &Definitions,
+    cwd: Option<&str>,
+    mode: LocalMode,
+) -> Vec<Block> {
     resolve_references(blocks, definitions)
         .iter()
-        .map(|block| self::block(block, cwd))
+        .map(|block| self::block(block, cwd, mode))
         .collect()
 }
 
-fn block(block: &Block, cwd: Option<&str>) -> Block {
+fn block(block: &Block, cwd: Option<&str>, mode: LocalMode) -> Block {
     match &**block {
-        MdBlock::Paragraph(children) => Arc::new(MdBlock::Paragraph(inlines(children, cwd, true))),
+        MdBlock::Paragraph(children) => {
+            Arc::new(MdBlock::Paragraph(inlines(children, cwd, true, mode)))
+        }
         MdBlock::Heading { level, children } => Arc::new(MdBlock::Heading {
             level: *level,
-            children: inlines(children, cwd, true),
+            children: inlines(children, cwd, true, mode),
         }),
-        MdBlock::BlockQuote(children) => Arc::new(MdBlock::BlockQuote(blocks(children, cwd))),
+        MdBlock::BlockQuote(children) => Arc::new(MdBlock::BlockQuote(blocks(children, cwd, mode))),
         MdBlock::List(list) => Arc::new(MdBlock::List(MdList {
             items: list
                 .items
                 .iter()
                 .map(|item| {
                     Arc::new(MdListItem {
-                        children: blocks(&item.children, cwd),
+                        children: blocks(&item.children, cwd, mode),
                         checked: item.checked,
                     })
                 })
@@ -70,7 +113,10 @@ fn block(block: &Block, cwd: Option<&str>) -> Block {
         })),
         MdBlock::Table(table) => {
             let cells = |cells: &[Vec<MdInline>]| -> Vec<Vec<MdInline>> {
-                cells.iter().map(|cell| inlines(cell, cwd, false)).collect()
+                cells
+                    .iter()
+                    .map(|cell| inlines(cell, cwd, false, mode))
+                    .collect()
             };
             Arc::new(MdBlock::Table(MdTable {
                 align: table.align.clone(),
@@ -83,12 +129,12 @@ fn block(block: &Block, cwd: Option<&str>) -> Block {
     }
 }
 
-fn blocks(blocks: &[Block], cwd: Option<&str>) -> Vec<Block> {
-    blocks.iter().map(|b| block(b, cwd)).collect()
+fn blocks(blocks: &[Block], cwd: Option<&str>, mode: LocalMode) -> Vec<Block> {
+    blocks.iter().map(|b| block(b, cwd, mode)).collect()
 }
 
 /// `list` rewritten; `flow` is false inside a table cell, where a line break stays a space.
-fn inlines(list: &[MdInline], cwd: Option<&str>, flow: bool) -> Vec<MdInline> {
+fn inlines(list: &[MdInline], cwd: Option<&str>, flow: bool, mode: LocalMode) -> Vec<MdInline> {
     let mut out = Vec::with_capacity(list.len());
     // The last node written was a local link's path: `line_ends_with_local_link_target`.
     let mut after_link = false;
@@ -103,12 +149,26 @@ fn inlines(list: &[MdInline], cwd: Option<&str>, flow: bool) -> Vec<MdInline> {
             MdInline::Link {
                 destination,
                 children,
+                title,
+            } if mode == LocalMode::Reader => {
+                let (nodes, ended_local) = reader_link(destination, children, title, cwd, flow);
+                out.extend(nodes);
+                linked = flow && ended_local;
+            }
+            MdInline::Link {
+                destination,
+                children,
                 ..
             } if local_links::is_local_path_like(destination) => {
-                out.extend(local_link(destination, children, cwd));
+                out.extend(local_link(
+                    destination,
+                    children,
+                    cwd,
+                    mode == LocalMode::Interactive,
+                ));
                 linked = flow;
             }
-            _ => out.push(inline(node, cwd, flow)),
+            _ => out.push(inline(node, cwd, flow, mode)),
         }
         after_link = linked;
     }
@@ -120,9 +180,9 @@ fn colon_follows(node: Option<&MdInline>) -> bool {
     matches!(node, Some(MdInline::Text(text)) if text.trim_start().starts_with(':'))
 }
 
-fn inline(node: &MdInline, cwd: Option<&str>, flow: bool) -> MdInline {
+fn inline(node: &MdInline, cwd: Option<&str>, flow: bool, mode: LocalMode) -> MdInline {
     let children =
-        |children: &[MdInline]| -> Arc<[MdInline]> { inlines(children, cwd, flow).into() };
+        |children: &[MdInline]| -> Arc<[MdInline]> { inlines(children, cwd, flow, mode).into() };
     match node {
         MdInline::Emphasis(c) => MdInline::Emphasis(children(c)),
         MdInline::Strong(c) => MdInline::Strong(children(c)),
@@ -182,17 +242,246 @@ fn decoded(text: &str) -> String {
     out
 }
 
-/// A local link as nodes: `label (path)` where the label has text, `path` alone where not.
-/// The label's line breaks are spaces (`push_local_link_label_break`).
-fn local_link(destination: &str, label: &[MdInline], cwd: Option<&str>) -> Vec<MdInline> {
-    let path = MdInline::code(&local_links::display(destination, cwd));
-    if plain(label).trim().is_empty() {
-        return vec![path];
+/// A local link as nodes: `label (path)` where the label has visible text, `path` alone where
+/// not. The label's line breaks are spaces (`push_local_link_label_break`).
+fn local_link(
+    destination: &str,
+    label: &[MdInline],
+    cwd: Option<&str>,
+    link_files: bool,
+) -> Vec<MdInline> {
+    let display = local_links::display(destination, cwd);
+    let path = MdInline::code(&display);
+    let target = if link_files && local_links::is_previewable_file(destination) {
+        MdInline::Link {
+            destination: Arc::from(destination),
+            children: Arc::from([path]),
+            title: None,
+        }
+    } else {
+        path
+    };
+    if !has_visible_label(label) {
+        return vec![target];
     }
-    let mut out = inlines(label, cwd, false);
+    let mut out = inlines(
+        label,
+        cwd,
+        false,
+        if link_files {
+            LocalMode::Interactive
+        } else {
+            LocalMode::Plain
+        },
+    );
     spaced(&mut out);
-    out.extend([MdInline::text(" ("), path, MdInline::text(")")]);
+    out.extend([MdInline::text(" ("), target, MdInline::text(")")]);
     out
+}
+
+/// A link inside the document reader (`hide_reader_link_destination`): web and previewable local
+/// links hide their destination when they carry a visible label, and keep a visible destination
+/// when their label is empty, blank, or zero-width.
+fn reader_link(
+    destination: &Arc<str>,
+    label: &[MdInline],
+    title: &Option<Arc<str>>,
+    cwd: Option<&str>,
+    flow: bool,
+) -> (Vec<MdInline>, bool) {
+    let decoded_dest: Arc<str> = if matches!(label, [MdInline::Text(text)] if **text == **destination)
+    {
+        decoded(destination).into()
+    } else {
+        Arc::clone(destination)
+    };
+    let is_file = local_links::is_previewable_file(&decoded_dest);
+    let is_web = web_destination(&decoded_dest).is_some();
+    if is_file || is_web {
+        if has_visible_label(label) {
+            let children: Arc<[MdInline]> = if matches!(label, [MdInline::Text(text)] if **text == **destination)
+            {
+                Arc::from([MdInline::Text(MdText::new(Arc::clone(&decoded_dest)))])
+            } else {
+                inlines(label, cwd, flow, LocalMode::Reader).into()
+            };
+            return (
+                vec![MdInline::Link {
+                    destination: decoded_dest,
+                    children,
+                    title: title.clone(),
+                }],
+                false,
+            );
+        }
+        let visible = if is_file {
+            MdInline::code(&local_links::display(&decoded_dest, cwd))
+        } else {
+            MdInline::Text(MdText::new(Arc::clone(&decoded_dest)))
+        };
+        return (
+            vec![MdInline::Link {
+                destination: decoded_dest,
+                children: Arc::from([visible]),
+                title: title.clone(),
+            }],
+            is_file,
+        );
+    }
+    if local_links::is_local_path_like(&decoded_dest) {
+        return (local_link(&decoded_dest, label, cwd, false), true);
+    }
+    let children: Arc<[MdInline]> = inlines(label, cwd, flow, LocalMode::Reader).into();
+    (
+        expand_link_destination(&decoded_dest, &children, title, LinkDisplay::WithDestination),
+        false,
+    )
+}
+
+/// Expands link destinations on chat Markdown blocks so `MarkdownView` can run with
+/// `LinkDestinations::Hidden` without appending raw `file://` suffixes onto already-formatted
+/// local file links.
+pub(super) fn with_link_destinations(blocks: &[Block], display: LinkDisplay) -> Vec<Block> {
+    blocks
+        .iter()
+        .map(|block| link_block(block, display))
+        .collect()
+}
+
+fn link_block(block: &Block, display: LinkDisplay) -> Block {
+    match &**block {
+        MdBlock::Paragraph(children) => {
+            Arc::new(MdBlock::Paragraph(link_inlines(children, display)))
+        }
+        MdBlock::Heading { level, children } => Arc::new(MdBlock::Heading {
+            level: *level,
+            children: link_inlines(children, display),
+        }),
+        MdBlock::BlockQuote(children) => {
+            Arc::new(MdBlock::BlockQuote(with_link_destinations(children, display)))
+        }
+        MdBlock::List(list) => Arc::new(MdBlock::List(MdList {
+            items: list
+                .items
+                .iter()
+                .map(|item| {
+                    Arc::new(MdListItem {
+                        children: with_link_destinations(&item.children, display),
+                        checked: item.checked,
+                    })
+                })
+                .collect(),
+            ..list.clone()
+        })),
+        MdBlock::Table(table) => {
+            let cells = |cells: &[Vec<MdInline>]| -> Vec<Vec<MdInline>> {
+                cells
+                    .iter()
+                    .map(|cell| link_inlines(cell, display))
+                    .collect()
+            };
+            Arc::new(MdBlock::Table(MdTable {
+                align: table.align.clone(),
+                header: cells(&table.header),
+                rows: table.rows.iter().map(|row| cells(row)).collect(),
+            }))
+        }
+        _ => Arc::clone(block),
+    }
+}
+
+fn link_inlines(list: &[MdInline], display: LinkDisplay) -> Vec<MdInline> {
+    let mut out = Vec::with_capacity(list.len());
+    for node in list {
+        match node {
+            MdInline::Emphasis(c) => out.push(MdInline::Emphasis(link_inlines(c, display).into())),
+            MdInline::Strong(c) => out.push(MdInline::Strong(link_inlines(c, display).into())),
+            MdInline::Strikethrough(c) => {
+                out.push(MdInline::Strikethrough(link_inlines(c, display).into()));
+            }
+            MdInline::Link {
+                destination,
+                children,
+                title,
+            } => {
+                // Local path-like links already carry their formatted code span as their label.
+                if local_links::is_local_path_like(destination) {
+                    out.push(node.clone());
+                } else {
+                    let children: Arc<[MdInline]> = link_inlines(children, display).into();
+                    out.extend(expand_link_destination(
+                        destination,
+                        &children,
+                        title,
+                        display,
+                    ));
+                }
+            }
+            other => out.push(other.clone()),
+        }
+    }
+    out
+}
+
+fn expand_link_destination(
+    destination: &Arc<str>,
+    children: &Arc<[MdInline]>,
+    title: &Option<Arc<str>>,
+    display: LinkDisplay,
+) -> Vec<MdInline> {
+    if destination.is_empty() {
+        return vec![MdInline::Link {
+            destination: Arc::clone(destination),
+            children: Arc::clone(children),
+            title: title.clone(),
+        }];
+    }
+    let visible = has_visible_label(children);
+    let is_web = web_destination(destination).is_some();
+    if !visible {
+        return vec![MdInline::Link {
+            destination: Arc::clone(destination),
+            children: Arc::from([MdInline::Text(MdText::new(Arc::clone(destination)))]),
+            title: title.clone(),
+        }];
+    }
+    if display == LinkDisplay::LabelOnly && is_web {
+        return vec![MdInline::Link {
+            destination: Arc::clone(destination),
+            children: Arc::clone(children),
+            title: title.clone(),
+        }];
+    }
+    let label = plain(children);
+    let trimmed = label.trim();
+    if trimmed == destination.as_ref() || destination.strip_prefix("mailto:") == Some(trimmed) {
+        return vec![MdInline::Link {
+            destination: Arc::clone(destination),
+            children: Arc::clone(children),
+            title: title.clone(),
+        }];
+    }
+    vec![
+        MdInline::Link {
+            destination: Arc::clone(destination),
+            children: Arc::clone(children),
+            title: title.clone(),
+        },
+        MdInline::text(" ("),
+        MdInline::Link {
+            destination: Arc::clone(destination),
+            children: Arc::from([MdInline::Text(MdText::new(Arc::clone(destination)))]),
+            title: title.clone(),
+        },
+        MdInline::text(")"),
+    ]
+}
+
+/// Whether `nodes` have at least one visible non-whitespace character (oracle `has_visible_label`:
+/// excludes empty, whitespace-only, and zero-width labels such as `\u{200d}`).
+fn has_visible_label(nodes: &[MdInline]) -> bool {
+    let text = plain(nodes);
+    !text.trim().is_empty() && crate::widgets::measure::Measure::default().width(&text) > 0
 }
 
 /// A hard break in a label is a space as a soft break is.

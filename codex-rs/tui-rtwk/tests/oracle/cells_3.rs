@@ -564,10 +564,6 @@ fn ps_output_multiline_long_command_snapshot() {
 // ORACLE history_cell/tests.rs:940 cyber_policy_error_event_snapshot kind=snap owner=chat-live snap=cyber_policy_error_event_snapshot
 #[test]
 fn cyber_policy_error_event_snapshot() {
-    kit::pending(
-        kit::Owner::ChatLive,
-        "oracle 0.172 changed the snapshot cyber_policy_error_event_snapshot; the port fails: cyber_policy_error_event_snapshot: ours (right) differs from the oracle (left)",
-    );
     // No fact of the account: the refusal words as `Apply`.
     let mut s = Screen::build(Owner::ChatLive).size(80, 12).live().open();
     s.feed(&refusal("turn-1", CYBER));
@@ -577,10 +573,6 @@ fn cyber_policy_error_event_snapshot() {
 // ORACLE history_cell/tests.rs:947 cyber_policy_error_event_astra_snapshot kind=snap owner=chat-live snap=cyber_policy_error_event_astra_snapshot
 #[test]
 fn cyber_policy_error_event_astra_snapshot() {
-    kit::pending(
-        kit::Owner::ChatLive,
-        "oracle 0.172 changed the snapshot cyber_policy_error_event_astra_snapshot; the port fails: cyber_policy_error_event_astra_snapshot: ours (right) differs from the oracle (left)",
-    );
     // An eligible account on the Astra model, whose catalog lists no Daybreak program.
     let mut s = Screen::build(Owner::ChatLive)
         .size(80, 12)
@@ -625,13 +617,6 @@ fn safety_access_block_event_snapshot() {
 // ORACLE history_cell/tests.rs:978 cyber_policy_error_event_narrow_snapshot kind=snap owner=chat-live snap=cyber_policy_error_event_narrow_snapshot
 #[test]
 fn cyber_policy_error_event_narrow_snapshot() {
-    kit::pending(
-        kit::Owner::ChatLive,
-        "oracle 0.172 changed the snapshot cyber_policy_error_event_narrow_snapshot; the port fails: cyber_policy_error_event_narrow_snapshot: ours (right) differs from the oracle (left)",
-    );
-    // At 0.170 this test was a kit::delta (G49, TextWrap::Word does not break after `/`: the
-    // two links wrapped at the width where the oracle breaks after `https://`, `en/` and
-    // `enterprise-`); the 0.172 link differs first, so the verdict is pending until both go.
     let mut s = Screen::build(Owner::ChatLive).size(36, 20).live().open();
     s.feed(&refusal("turn-1", CYBER));
     s.assert_snap_region("cyber_policy_error_event_narrow_snapshot", info_row(&s), 0);

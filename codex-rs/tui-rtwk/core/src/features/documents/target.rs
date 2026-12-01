@@ -5,7 +5,7 @@ use std::path::Path;
 
 use crate::commands::resolve_directory;
 use crate::data::links::web_destination;
-use crate::threads::citations::{colon_location_suffix, normalize, percent_decode, target};
+use crate::threads::local_links::parse_preview_target;
 
 /// A position a link names: one-based line and column.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -26,22 +26,14 @@ impl File {
     /// that is not a file this reader opens (another host, a query, a URI scheme, a folder, a
     /// home path, a fragment that is no location).
     pub fn parse(destination: &str) -> Option<Self> {
-        if destination.len() > 8 * 1024
-            || destination.contains('?')
-            || destination.chars().any(char::is_control)
-            || (destination.starts_with("file://") && url::Url::parse(destination).ok()?.has_host())
-        {
-            return None;
-        }
-        let (path, location) = split(destination)?;
-        let readable = !path.is_empty()
-            && path.len() <= 4096
-            && !path.ends_with('/')
-            && !path.starts_with(['~', '\\'])
-            && !path.starts_with("//")
-            && !path.chars().any(char::is_control)
-            && (path.starts_with('/') || url::Url::parse(&path).is_err());
-        readable.then_some(Self { path, location })
+        let (path, location) = parse_preview_target(destination)?;
+        Some(Self {
+            path,
+            location: location.map(|loc| Location {
+                line: loc.line,
+                column: loc.column,
+            }),
+        })
     }
 
     /// A file the server itself named (a patch's path, a generated image): a literal path, with
@@ -122,76 +114,6 @@ impl Destination {
     }
 }
 
-/// The path text of a destination and the position it names (oracle `parse_local_link_target`).
-fn split(destination: &str) -> Option<(String, Option<Location>)> {
-    if destination.starts_with("file://") {
-        let (url, fragment) = destination
-            .split_once('#')
-            .map_or((destination, None), |(url, fragment)| (url, Some(fragment)));
-        let path = normalize(&target(url)?);
-        let location = match fragment {
-            Some(fragment) => Some(hash_location(fragment)?),
-            None => None,
-        };
-        return Some((path, location));
-    }
-    let mut path = destination;
-    let mut location = None;
-    // `#L..` wins when both forms are present, so `path#L10` is not a path ending in `:10`.
-    if let Some((candidate, fragment)) = destination.rsplit_once('#') {
-        location = Some(hash_location(fragment)?);
-        path = candidate;
-    }
-    if location.is_none()
-        && let Some(suffix) = colon_location_suffix(path)
-    {
-        path = &path[..path.len() - suffix.len()];
-        location = colon_location(suffix);
-    }
-    Some((normalize(&percent_decode(path)), location))
-}
-
-/// `L12`, `L12C3`, `L12C3-L14C9`: the first position. Any other fragment is no location.
-fn hash_location(fragment: &str) -> Option<Location> {
-    let (start, end) = match fragment.split_once('-') {
-        Some((start, end)) => (start, Some(end)),
-        None => (fragment, None),
-    };
-    let first = hash_point(start)?;
-    if let Some(end) = end {
-        hash_point(end)?;
-    }
-    Some(first)
-}
-
-fn hash_point(text: &str) -> Option<Location> {
-    let rest = text.strip_prefix('L')?;
-    let (line, column) = match rest.split_once('C') {
-        Some((line, column)) => (line, Some(column)),
-        None => (rest, None),
-    };
-    let digits = |text: &str| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
-    if !digits(line) || column.is_some_and(|column| !digits(column)) {
-        return None;
-    }
-    Some(Location {
-        line: line.parse::<usize>().ok()?.max(1),
-        column: column
-            .map_or(Some(1), |column| column.parse::<usize>().ok())?
-            .max(1),
-    })
-}
-
-/// `:12`, `:12:3`, `:12:3-14:9`: the first position.
-fn colon_location(suffix: &str) -> Option<Location> {
-    let start = suffix.strip_prefix(':')?.split(['-', '–']).next()?;
-    let (line, column) = start.split_once(':').unwrap_or((start, "1"));
-    Some(Location {
-        line: line.parse::<usize>().ok()?.max(1),
-        column: column.parse::<usize>().ok()?.max(1),
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -218,6 +140,10 @@ mod tests {
         let file = File::literal("README:22").unwrap_or_else(|| panic!("literal citation"));
         assert_eq!(file.path, "README:22");
         assert_eq!(file.location, None);
+        let posix = File::parse("file:///tmp/Guide%5Cnotes.md")
+            .unwrap_or_else(|| panic!("posix file uri"));
+        assert_eq!(posix.path, r"/tmp/Guide\notes.md");
+        assert_eq!(posix.location, None);
     }
 
     #[test]

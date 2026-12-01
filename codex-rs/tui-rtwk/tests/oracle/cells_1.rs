@@ -910,11 +910,7 @@ fn completed_stop_hook_multiline_system_message_prefixes_first_line_only() {
 // ORACLE history_cell/mcp_tests.rs:12 mcp_inventory_connection_states kind=snap owner=chat-live snap=mcp_inventory_connection_states
 #[test]
 fn mcp_inventory_connection_states() {
-    kit::pending(
-        kit::Owner::ChatLive,
-        "oracle 0.172 changed the test body and the snapshot mcp_inventory_connection_states; the port fails: mcp_inventory_connection_states: ours (right) differs from the oracle (left)",
-    );
-    // oracle: eight servers, one per connection state, no tools: the inventory's colours and words.
+    // oracle: eight servers, one per connection state, plus two per-environment servers, no tools.
     let mut s = Screen::build(Owner::ChatLive)
         .size(100, 24)
         .live()

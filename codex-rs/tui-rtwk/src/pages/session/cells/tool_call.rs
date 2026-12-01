@@ -52,7 +52,7 @@ pub fn mcp(call: &McpCall, env: &Env<'_>, inline_room: Option<Room>) -> Parts {
         && display::applies(call, true)
     {
         let plan = display::plan(call, strings, text_room(room));
-        return Parts::Rows(display::rows(call, &plan, tokens));
+        return Parts::Rows(display::rows(call, &plan, strings, tokens));
     }
     let preview = mcp_preview(call, strings, inline_room.map(text_room));
     let mut spans = Vec::new();
@@ -290,7 +290,8 @@ pub fn transcript(call: McpCall, strings: &'static Strings, tokens: Tokens) -> A
         let tokens = &tokens;
         let verb = expanded_verb(&call, strings);
         let args = call.arguments.to_string();
-        let invocation = vec![
+        let env = environment_suffix(&call, strings);
+        let mut invocation = vec![
             Span::styled(call.server.clone(), tokens.accent()),
             Span::new(INVOCATION_DOT),
             Span::styled(call.tool.clone(), tokens.accent()),
@@ -298,9 +299,13 @@ pub fn transcript(call: McpCall, strings: &'static Strings, tokens: Tokens) -> A
             Span::styled(args.clone(), tokens.dim().attrs(Attrs::DIM)),
             Span::new(INVOCATION_CLOSE),
         ];
+        if let Some(env) = &env {
+            invocation.push(Span::styled(env.clone(), tokens.dim().attrs(Attrs::DIM)));
+        }
         let inline = invocation_inline(
             &call,
             &args,
+            env.as_deref(),
             verb,
             Room {
                 width: room.max_width,
@@ -452,8 +457,25 @@ fn expanded_verb(call: &McpCall, strings: &Strings) -> &'static str {
     }
 }
 
-fn invocation_inline(call: &McpCall, args: &str, verb: &str, room: Room) -> bool {
-    let invocation = format!("{}.{}({args})", call.server, call.tool);
+pub(super) fn environment_suffix(call: &McpCall, strings: &Strings) -> Option<String> {
+    call.environment_id
+        .as_deref()
+        .map(|id| strings.label(strings.mcp_environment, id))
+}
+
+fn invocation_inline(
+    call: &McpCall,
+    args: &str,
+    env: Option<&str>,
+    verb: &str,
+    room: Room,
+) -> bool {
+    let invocation = format!(
+        "{}.{}({args}){}",
+        call.server,
+        call.tool,
+        env.unwrap_or_default()
+    );
     let reserved = room.segmenter.width(verb) + 1;
     i32::try_from(room.segmenter.width(&invocation)).unwrap_or(i32::MAX)
         <= room
@@ -480,11 +502,14 @@ pub(super) fn result_parts(index: usize, text: String, room: Option<Room>, parts
 pub(super) fn transcript_parts(call: &McpCall, s: &Strings, room: Room) -> Vec<Part> {
     let verb = expanded_verb(call, s);
     let args = call.arguments.to_string();
+    let env = environment_suffix(call, s);
     let invocation = format!(
-        "{}{INVOCATION_DOT}{}{INVOCATION_OPEN}{args}{INVOCATION_CLOSE}",
-        call.server, call.tool,
+        "{}{INVOCATION_DOT}{}{INVOCATION_OPEN}{args}{INVOCATION_CLOSE}{}",
+        call.server,
+        call.tool,
+        env.as_deref().unwrap_or_default(),
     );
-    let inline = invocation_inline(call, &args, verb, room);
+    let inline = invocation_inline(call, &args, env.as_deref(), verb, room);
     let mut parts = if inline {
         vec![Part::text(format!("{verb}{INLINE_GAP}{invocation}"))]
     } else {

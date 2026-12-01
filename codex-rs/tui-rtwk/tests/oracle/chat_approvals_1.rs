@@ -840,11 +840,8 @@ fn view_image_tool_call_preserves_foreign_path() {
 // ORACLE chatwidget/tests/exec_flow.rs:1154 image_generation_call_adds_history_cell kind=snap owner=dialogs-pane snap=failed_image_generation_call_history_snapshot snap=image_generation_call_history_snapshot
 #[test]
 fn image_generation_call_adds_history_cell() {
-    kit::pending(
-        kit::Owner::DialogsPane,
-        "oracle 0.172 changed the test body and the snapshot image_generation_call_history_snapshot; the port fails: image_generation_call_history_snapshot: ours (right) differs from the oracle (left)",
-    );
-    // oracle: a completed generation cell (saved to file:///tmp/ig-1.png), then a failed one.
+    // oracle: a completed generation (saved to file:///tmp/ig-1.png) settles after the final
+    // answer and before `Worked for 2s`, then a failed generation adds its own failure cell.
     let mut s = Screen::build(Owner::DialogsPane)
         .size(80, 24)
         .script(RUNNING_TURN)
@@ -861,8 +858,41 @@ fn image_generation_call_adds_history_cell() {
         "completed",
         serde_json::json!("/tmp/ig-1.png"),
     ));
-    let at = cell_at(&s, "• Generated Image:");
-    s.assert_snap_region("image_generation_call_history_snapshot", at, 0);
+    s.feed(&completed_item(&serde_json::json!({
+        "type": "agentMessage", "moderation": null, "id": "image-answer",
+        "text": "Here is the square.", "phase": "final_answer",
+        "memoryCitation": null, "delivery": null, "questions": null,
+        "startedAtMs": null, "completedAtMs": null
+    })));
+    s.feed(
+        &serde_json::json!({"step": "notify", "message": {"method": "turn/completed", "params": {
+            "threadId": "thread-1", "turn": {
+                "id": "turn-1", "rootTurnId": null, "items": [], "itemsView": "full",
+                "status": "completed", "error": null, "startedAt": null, "completedAt": null,
+                "durationMs": 2_000
+            }
+        }}})
+        .to_string(),
+    );
+    // The oracle's test stubs `FinalMessageSeparator` without its two-space indent (`Worked for 2s`);
+    // our transcript draws the real indented separator after the image cell.
+    s.assert_screen_row_then(
+        "• Here is the square.",
+        &[
+            "",
+            "• Generated Image:",
+            "  └ A tiny blue square",
+            "  └ Saved to: file:///tmp/ig-1.png",
+            "",
+        ],
+    );
+    let rows = s.rows();
+    let worked_y = rows
+        .iter()
+        .position(|row| row.trim_end() == "• Here is the square.")
+        .map(|y| y + 6)
+        .unwrap_or_else(|| panic!("missing final answer row:\n{rows:?}"));
+    s.assert_row_starts_with(worked_y, "  Worked for 2s");
     s.feed(&generation(
         "call-image-generation-failed",
         "failed",

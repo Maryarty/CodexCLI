@@ -33,7 +33,7 @@ use rtwk::{AnyWidget, Cx, Handler, State, StatefulWidget, impl_widget};
 use rtwk_rich::markdown::{
     Block, Definitions, Fence, FenceBuilders, LinkDestinations, MarkdownLinkTap, MarkdownStream,
     MarkdownTheme, MarkdownView, MdBlock, MdExtensions, MdInline, MdList, MdListItem, MdText,
-    MermaidOptions,
+    MermaidLinks, MermaidOptions,
 };
 
 use codex_tui_core::app::facts::{Rendering, TuiSettings};
@@ -112,13 +112,35 @@ pub fn view_in(source: &str, cwd: Option<&str>, math: bool) -> MarkdownView {
     let mut stream = stream(source, math);
     let blocks = stream.blocks().to_vec();
     let definitions = stream.definitions().clone();
-    MarkdownView::blocks(prepared(&blocks, &definitions, cwd), definitions)
+    MarkdownView::blocks(prepared_interactive(&blocks, &definitions, cwd), definitions)
+}
+
+/// `view_in` for the document reader (`hide_reader_link_destination`): web and previewable local
+/// links hide their destination when labelled, and keep a visible destination when empty or
+/// invisible.
+pub fn reader_view(source: &str, cwd: Option<&str>, math: bool) -> MarkdownView {
+    let mut stream = stream(source, math);
+    let blocks = stream.blocks().to_vec();
+    let definitions = stream.definitions().clone();
+    MarkdownView::blocks(
+        with_heading_markers(&inlines::rewritten_reader(&blocks, &definitions, cwd)),
+        definitions,
+    )
 }
 
 /// `blocks` as the view takes them: rewritten as the oracle reads them (`inlines.rs`), each
 /// heading with its marker.
 pub fn prepared(blocks: &[Block], definitions: &Definitions, cwd: Option<&str>) -> Vec<Block> {
     with_heading_markers(&inlines::rewritten(blocks, definitions, cwd))
+}
+
+/// `prepared` with clickable link targets retained on previewable local file links.
+pub fn prepared_interactive(
+    blocks: &[Block],
+    definitions: &Definitions,
+    cwd: Option<&str>,
+) -> Vec<Block> {
+    with_heading_markers(&inlines::rewritten_interactive(blocks, definitions, cwd))
 }
 
 /// `view` in `theme`. A web link's destination is written after its label as the oracle
@@ -129,6 +151,16 @@ pub fn themed(view: MarkdownView, theme: MarkdownTheme) -> Markdown {
     Markdown {
         content: Content::View(view),
         theme,
+        reader: false,
+    }
+}
+
+/// `view` in `theme` for the document reader (destinations already shaped by [`reader_view`]).
+pub fn reader(view: MarkdownView, theme: MarkdownTheme) -> Markdown {
+    Markdown {
+        content: Content::View(view),
+        theme,
+        reader: true,
     }
 }
 
@@ -139,6 +171,7 @@ pub fn source(text: impl Into<String>, theme: MarkdownTheme) -> Markdown {
     Markdown {
         content: Content::Source(text.into()),
         theme,
+        reader: false,
     }
 }
 
@@ -147,6 +180,7 @@ pub fn source(text: impl Into<String>, theme: MarkdownTheme) -> Markdown {
 pub struct Markdown {
     content: Content,
     theme: MarkdownTheme,
+    reader: bool,
 }
 
 /// What a [`Markdown`] draws: a view parsed by the caller, or the text to parse at build.
@@ -233,9 +267,14 @@ impl State for MarkdownState {
         // Read as the oracle reads it, once for the run (a `LazyLock`): the host's fact comes at
         // startup, and a message drawn before it is drawn again as its parent rebuilds. A tree
         // with no app above it (a widget on its own) has the oracle's default.
-        let destinations = match crate::app::theme::Tokens::link_display(cx) {
-            LinkDisplay::WithDestination => LinkDestinations::Suffix,
-            LinkDisplay::LabelOnly => LinkDestinations::Auto,
+        let link_display = crate::app::theme::Tokens::link_display(cx);
+        let mermaid_links = if widget.reader {
+            MermaidLinks::Hidden
+        } else {
+            match link_display {
+                LinkDisplay::WithDestination => MermaidLinks::Suffix,
+                LinkDisplay::LabelOnly => MermaidLinks::Auto,
+            }
         };
         // Only a web address is a hyperlink, as the oracle's `web_destination` has it: a
         // `mailto:` link shows its destination and is no hyperlink.
@@ -247,11 +286,32 @@ impl State for MarkdownState {
                 None => return AnyWidget::default(),
             },
         };
+        let (parsed, destinations) = if widget.reader {
+            (parsed, LinkDestinations::Hidden)
+        } else if let Some(blocks) = parsed.blocks.as_deref() {
+            (
+                MarkdownView::blocks(
+                    inlines::with_link_destinations(blocks, link_display),
+                    parsed.definitions.clone(),
+                ),
+                LinkDestinations::Hidden,
+            )
+        } else {
+            let destinations = match link_display {
+                LinkDisplay::WithDestination => LinkDestinations::Suffix,
+                LinkDisplay::LabelOnly => LinkDestinations::Auto,
+            };
+            (parsed, destinations)
+        };
         let markdown = parsed
             .theme(widget.theme.clone())
             .hyperlink_schemes(schemes)
             .link_destinations(destinations)
-            .mermaid(MermaidOptions::new().copy(CopyMode::Source));
+            .mermaid(
+                MermaidOptions::new()
+                    .copy(CopyMode::Source)
+                    .link_destinations(mermaid_links),
+            );
         let markdown = if mermaid_preference(cx) {
             markdown
         } else {

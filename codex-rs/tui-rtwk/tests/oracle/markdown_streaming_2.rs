@@ -582,10 +582,34 @@ fn label_only_and_fallback_presentations_snapshot() {
 // ORACLE markdown_render/web_links_tests.rs:200 empty_reader_local_links_keep_a_visible_destination kind=ui owner=chat-live
 #[test]
 fn empty_reader_local_links_keep_a_visible_destination() {
-    kit::pending(
-        kit::Owner::ChatLive,
-        "oracle 0.172 (new test, the re-pin carries no feature work): an empty reader keeps a visible destination for local links",
-    );
+    use serde_json::json;
+
+    let cases = [
+        "W10oZW1wdHkubWQp",             // [](empty.md)
+        "W10oLi9lbXB0eS5tZCk=",         // [](./empty.md)
+        "W10oc3JjL2VtcHR5Lm1kI0w0Mik=", // [](src/empty.md#L42)
+        "WyBdKC4vZW1wdHkubWQp",         // [ ](./empty.md)
+        "W+KAjV0oLi9lbXB0eS5tZCk=",     // [\u{200d}](./empty.md)
+    ];
+    for base64 in cases {
+        let mut s = Screen::build(Owner::ChatLive)
+            .size(120, 24)
+            .workspace_panes()
+            .live()
+            .open();
+        s.server_answers(
+            "thread/read",
+            json!({"thread": {"environments": [{"environmentId": "local", "cwd": "/w"}]}}),
+        );
+        s.server_answers("fs/readFile", json!({"dataBase64": base64}));
+        s.feed(&answer("Read [the doc](doc.md)."));
+        s.click_text("the doc");
+        s.wait(300);
+        s.assert_contains("empty.md");
+        s.click_text("empty.md");
+        s.wait(300);
+        s.assert_request_mentions("fs/readFile", "empty.md");
+    }
 }
 
 // ---- oracle: markdown_render_tests.rs (44 screen-level tests here; 0 state tests left to chat-live)
@@ -1095,8 +1119,21 @@ fn narrow_table_record_labels_keep_local_file_targets() {
 // ORACLE markdown_render_tests.rs:2262 posix_file_uri_keeps_literal_backslash_in_preview_target kind=ui owner=chat-live
 #[test]
 fn posix_file_uri_keeps_literal_backslash_in_preview_target() {
-    kit::pending(
-        kit::Owner::ChatLive,
-        "oracle 0.172 (new test, the re-pin carries no feature work): narrow header-only and record tables keep link columns, escaped pipes and local file targets; a POSIX file URI keeps a literal backslash in its preview target",
+    use serde_json::json;
+
+    let mut s = Screen::build(Owner::ChatLive)
+        .size(120, 24)
+        .workspace_panes()
+        .live()
+        .open();
+    s.server_answers(
+        "thread/read",
+        json!({"thread": {"environments": [{"environmentId": "local", "cwd": "/w"}]}}),
     );
+    s.server_answers("fs/readFile", json!({"dataBase64": ""}));
+    s.feed(&answer("[Guide](file:///tmp/Guide%5Cnotes.md)"));
+    s.assert_contains("/tmp/Guide/notes.md");
+    s.click_text("/tmp/Guide/notes.md");
+    s.wait(300);
+    s.assert_request_mentions("fs/readFile", r#""/tmp/Guide\\notes.md""#);
 }

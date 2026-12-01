@@ -75,6 +75,7 @@ pub fn server(status: &McpServerStatus) -> Server {
     tools.sort();
     Server {
         name: status.name.clone(),
+        environment_id: status.environment_id.clone(),
         connection,
         auth: status.auth_status,
         tools,

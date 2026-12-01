@@ -12,6 +12,7 @@ use codex_tui_core::threads::Notice;
 use rtwk::AnyWidget;
 use rtwk::layout::{Column, CrossAxisAlignment, EdgeInsets, MainAxisSize, Padding};
 use rtwk::style::{Attrs, Span};
+use rtwk::text::LineBreaks;
 use rtwk::widgets::Text;
 
 use crate::app::theme::Tokens;
@@ -45,7 +46,10 @@ pub fn words(notice: &Notice, strings: &Strings) -> Option<Words> {
                     vec![learn, (strings.cyber_apply_label, strings.cyber_apply_url)],
                 ),
                 Daybreak::Disabled => (strings.cyber_disabled_body, vec![learn]),
-                Daybreak::Astra => (strings.cyber_astra_body, vec![learn]),
+                Daybreak::Astra => (
+                    strings.cyber_astra_body,
+                    vec![(strings.learn_more, strings.cyber_astra_learn_more_url)],
+                ),
                 Daybreak::Enabled => (strings.cyber_enabled_body, vec![learn]),
             };
             Words {
@@ -98,10 +102,21 @@ pub fn cell(words: &Words, tokens: &Tokens, strings: &Strings) -> AnyWidget {
         ]))
         .child(inset(Text::new(words.message()).style(dim.clone())));
     for (label, url) in &words.actions {
-        column = column.child(inset(Text::rich(vec![
-            Span::styled([label, strings.action_separator].concat(), dim.clone()),
-            Span::styled(*url, tokens.accent().attrs(Attrs::UNDERLINE).link(*url)),
-        ])));
+        // `LineBreaks::SOLIDUS` skips `://` (UAX #14 SY × SY); a zero-width space after the
+        // scheme lets narrow cells break after `https://` as the oracle's `word_wrap_line` does,
+        // while `copy_as` keeps the copied URL clean.
+        let display_url = url.replacen("://", "://\u{200B}", 1);
+        column = column.child(inset(
+            Text::rich(vec![
+                Span::styled([label, strings.action_separator].concat(), dim.clone()),
+                Span::styled(
+                    display_url,
+                    tokens.accent().attrs(Attrs::UNDERLINE).link(*url),
+                )
+                .copy_as(*url),
+            ])
+            .line_breaks(LineBreaks::all()),
+        ));
     }
     column.into()
 }

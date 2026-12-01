@@ -69,6 +69,7 @@ pub struct Entry {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Server {
     pub name: String,
+    pub environment_id: Option<String>,
     pub connection: Connection,
     pub auth: Auth,
     /// The tool names, sorted. Their count is the summary's `(N tools)`.
@@ -244,7 +245,9 @@ feature! {
                     Note::Empty
                 } else {
                     let mut servers = done.servers;
-                    servers.sort_by(|a, b| a.name.cmp(&b.name));
+                    servers.sort_by(|a, b| {
+                        (&a.name, &a.environment_id).cmp(&(&b.name, &b.environment_id))
+                    });
                     Note::Inventory(Inventory {
                         servers,
                         full: done.full,

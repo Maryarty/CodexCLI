@@ -3423,6 +3423,7 @@ mod text_contract {
         let calls = [
             ToolKind::Mcp(McpCall {
                 server: "server".into(),
+                environment_id: None,
                 tool: "inspect".into(),
                 arguments: serde_json::json!({"path": "values"}),
                 result: Some(Err(
@@ -3466,6 +3467,7 @@ mod text_contract {
             Item::Tool(Arc::new(ToolActivity::new(
                 ToolKind::Mcp(McpCall {
                     server: "cua_repl".into(),
+                    environment_id: None,
                     tool: "js".into(),
                     arguments: serde_json::json!({"title": "Inspect computer screen"}),
                     result: Some(Err(message.into())),

@@ -23,7 +23,7 @@ use crate::pages::session::strings::INLINE_GAP;
 use super::super::strings::{INVOCATION_CLOSE, INVOCATION_DOT, INVOCATION_OPEN, Strings};
 use super::super::text::{Part, Room};
 use super::super::tool_rows::{BRANCH, BULLET, Rows, glyph_row, result_row};
-use super::{expanded_verb, inline_preview, invocation_inline, result_parts};
+use super::{environment_suffix, expanded_verb, inline_preview, invocation_inline, result_parts};
 
 /// The hanging indent of a wrapped invocation after `└ ` (four cells past the branch).
 const HANGING_INDENT: u16 = 4;
@@ -47,11 +47,14 @@ pub(super) struct Plan {
 pub(super) fn plan(call: &McpCall, strings: &Strings, room: Room) -> Plan {
     let verb = expanded_verb(call, strings);
     let args = call.arguments.to_string();
+    let env = environment_suffix(call, strings);
     let invocation = format!(
-        "{}{INVOCATION_DOT}{}{INVOCATION_OPEN}{args}{INVOCATION_CLOSE}",
-        call.server, call.tool,
+        "{}{INVOCATION_DOT}{}{INVOCATION_OPEN}{args}{INVOCATION_CLOSE}{}",
+        call.server,
+        call.tool,
+        env.as_deref().unwrap_or_default(),
     );
-    let beside = invocation_inline(call, &args, verb, room);
+    let beside = invocation_inline(call, &args, env.as_deref(), verb, room);
     Plan {
         verb,
         invocation,
@@ -60,22 +63,27 @@ pub(super) fn plan(call: &McpCall, strings: &Strings, room: Room) -> Plan {
     }
 }
 
-/// The invocation, painted: the server and the tool in the accent, the arguments dim.
-fn invocation_spans(call: &McpCall, tokens: &Tokens) -> Vec<Span> {
-    vec![
+/// The invocation, painted: the server and the tool in the accent, the arguments and environment dim.
+fn invocation_spans(call: &McpCall, strings: &Strings, tokens: &Tokens) -> Vec<Span> {
+    let dim = tokens.dim().attrs(Attrs::DIM);
+    let mut spans = vec![
         Span::styled(call.server.clone(), tokens.accent()),
         Span::new(INVOCATION_DOT),
         Span::styled(call.tool.clone(), tokens.accent()),
         Span::new(INVOCATION_OPEN),
-        Span::styled(call.arguments.to_string(), tokens.dim().attrs(Attrs::DIM)),
+        Span::styled(call.arguments.to_string(), dim.clone()),
         Span::new(INVOCATION_CLOSE),
-    ]
+    ];
+    if let Some(env) = environment_suffix(call, strings) {
+        spans.push(Span::styled(env, dim));
+    }
+    spans
 }
 
 /// The cell's rows, painted; no control (the inline viewport has none).
-pub(super) fn rows(call: &McpCall, plan: &Plan, tokens: &Tokens) -> Rows {
+pub(super) fn rows(call: &McpCall, plan: &Plan, strings: &Strings, tokens: &Tokens) -> Rows {
     let dim = tokens.dim().attrs(Attrs::DIM);
-    let spans = invocation_spans(call, tokens);
+    let spans = invocation_spans(call, strings, tokens);
     let mut body: Vec<AnyWidget> = Vec::new();
     let header: AnyWidget = if plan.beside {
         let mut header = vec![

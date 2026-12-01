@@ -19,7 +19,7 @@ use rtwk::widgets::Text;
 use codex_tui_core::threads::{Item, McpCall, ToolActivity, ToolKind};
 
 use super::strings::{INVOCATION_CLOSE, INVOCATION_DOT, INVOCATION_OPEN, Strings};
-use super::tool_call::{body_text, detail_rows};
+use super::tool_call::{body_text, detail_rows, environment_suffix};
 
 /// The lines of `source` (oracle `raw_lines_from_source`): split at each
 /// newline, a trailing newline leaving no last line, an empty source none.
@@ -42,9 +42,13 @@ fn mcp(call: &McpCall, strings: &Strings) -> Vec<String> {
     } else {
         strings.calling_tool
     };
+    let env = environment_suffix(call, strings);
     let mut lines = vec![format!(
-        "{verb} {}{INVOCATION_DOT}{}{INVOCATION_OPEN}{}{INVOCATION_CLOSE}",
-        call.server, call.tool, call.arguments
+        "{verb} {}{INVOCATION_DOT}{}{INVOCATION_OPEN}{}{INVOCATION_CLOSE}{}",
+        call.server,
+        call.tool,
+        call.arguments,
+        env.as_deref().unwrap_or_default()
     )];
     match &call.result {
         Some(Ok(result)) => {
@@ -133,9 +137,13 @@ pub fn run_lines(
         } else {
             strings.calling_tool
         };
+        let env = environment_suffix(call, strings);
         out.push(format!(
-            "\u{2022} {verb} {}{INVOCATION_DOT}{}{INVOCATION_OPEN}{}{INVOCATION_CLOSE}",
-            call.server, call.tool, call.arguments
+            "\u{2022} {verb} {}{INVOCATION_DOT}{}{INVOCATION_OPEN}{}{INVOCATION_CLOSE}{}",
+            call.server,
+            call.tool,
+            call.arguments,
+            env.as_deref().unwrap_or_default()
         ));
         for (index, row) in detail_rows(call, strings).into_iter().enumerate() {
             out.push(format!(

@@ -17,7 +17,7 @@ use super::strings::{
     AUTH_LABEL, COMMAND, DETAIL_MARK, DOCS_AFTER, DOCS_BEFORE, DOCS_LINK, DOCS_URL, ENTRY_SEP,
     GAP, LOADING_DOTS, LOADING_MARK, LOADING_WORDS, NO_SERVERS, NO_TOOLS, NONE, RESOURCES_LABEL,
     SERVER_MARK, STATE_SEP, TEMPLATES_LABEL, TITLE, TITLE_MARK, TOOLS_LABEL, VERBOSE_HINT, auth,
-    connection, tool_count, uri,
+    connection, server_name, tool_count, uri,
 };
 use crate::app::theme::Tokens;
 
@@ -151,7 +151,10 @@ impl<'a> Rows<'a> {
         let dim = self.tokens.dim().attrs(Attrs::DIM);
         self.push(vec![
             Span::styled(SERVER_MARK, state.clone()),
-            Span::styled(server.name.clone(), self.tokens.bold()),
+            Span::styled(
+                server_name(&server.name, server.environment_id.as_deref()),
+                self.tokens.bold(),
+            ),
             Span::new(STATE_SEP),
             Span::styled(connection(server.connection), state),
             Span::styled(tool_count(server.tools.len()), dim),

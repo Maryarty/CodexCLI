@@ -341,6 +341,14 @@ pub struct GeneratedImage {
     pub saved_path: Option<String>,
 }
 
+impl GeneratedImage {
+    /// A completed generation with a saved artifact belongs to the turn's answer
+    /// (oracle `ImageGenerationHistoryCell::is_turn_output`).
+    pub fn is_turn_output(&self) -> bool {
+        !self.failed && self.saved_path.is_some()
+    }
+}
+
 /// The namespaces and tools whose output carries a delegated message
 /// (oracle `dynamic_tools::parse_delegated_tool_output`).
 const DELEGATING_NAMESPACES: [&str; 2] = ["codex_tui", "codex_app"];
@@ -496,6 +504,7 @@ pub(super) fn entry(payload: &ThreadItemPayload, completed: bool) -> Option<(Ite
                 saved_path: image
                     .saved_path
                     .as_ref()
+                    .filter(|_| image.status == "completed")
                     .map(|path| path.as_path().to_string_lossy().into_owned()),
             })),
         ),
