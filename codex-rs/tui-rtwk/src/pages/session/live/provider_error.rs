@@ -26,11 +26,12 @@ use crate::keymap::presses;
 use crate::pages::session::strings::Strings;
 
 /// What a key or a tap of the notice asks for: `c` continues in a new chat, `n` starts fresh,
-/// the third opens the chats to resume.
+/// `←` opens the command center, the fourth opens the chats to resume.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LockKey {
     Continue,
     New,
+    Center,
     Others,
 }
 
@@ -115,6 +116,7 @@ pub(in crate::pages::session) fn footer(
     strings: &'static Strings,
     tokens: &Tokens,
     can_continue: bool,
+    show_center: bool,
     tap: impl Fn(LockKey) -> Handler<PointerEvent>,
 ) -> AnyWidget {
     let (key_style, dim) = (tokens.bold(), tokens.dim());
@@ -127,6 +129,13 @@ pub(in crate::pages::session) fn footer(
         ));
     }
     entries.push((strings.provider_new_key, strings.provider_new, LockKey::New));
+    if show_center {
+        entries.push((
+            strings.provider_center_key,
+            strings.provider_center,
+            LockKey::Center,
+        ));
+    }
     entries.push((
         strings.provider_other_key,
         strings.provider_other,
@@ -154,10 +163,14 @@ pub(in crate::pages::session) fn footer(
 pub(in crate::pages::session) fn keys(
     keymap: &Keymap,
     can_continue: bool,
+    show_center: bool,
 ) -> Vec<(KeyPress, LockKey)> {
     let mut actions = vec![(fixed::PROVIDER_NEW, LockKey::New)];
     if can_continue {
         actions.push((fixed::PROVIDER_CONTINUE, LockKey::Continue));
+    }
+    if show_center {
+        actions.push((fixed::OPEN_AGENTS_FROM_LEFT, LockKey::Center));
     }
     actions
         .into_iter()

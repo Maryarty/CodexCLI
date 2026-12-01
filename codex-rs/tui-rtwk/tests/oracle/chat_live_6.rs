@@ -803,10 +803,23 @@ fn early_draw_rearms_thread_usage_settlement_after_immediate_redraw() {
 // ORACLE chatwidget/thread_usage_tests.rs:107 pending_status_card_uses_the_corrected_plan_for_its_usage_reply kind=snap owner=chat-live
 #[test]
 fn pending_status_card_uses_the_corrected_plan_for_its_usage_reply() {
-    kit::pending(
-        kit::Owner::ChatLive,
-        "oracle 0.172 (new test, the re-pin carries no feature work): the pending status card uses the corrected plan for its usage reply",
-    );
+    for original_plan in ["business", "plus"] {
+        let mut s = Screen::build(Owner::ChatLive).size(90, 24).live().open();
+        let rates_hold = s.hold_request("account/rateLimits/read");
+        let usage_hold = s.hold_request("account/usage/read");
+        s.feed(&format!(
+            r#"{{"step":"screen","dir":"status","ev":{{"kind":"account","account":{{"chat_gpt":{{"email":"user@example.com","plan":"{original_plan}"}}}}}}}}
+{{"step":"screen","dir":"chat","ev":{{"status":{{"model":"gpt-5.5","cwd":"/tmp/project","account_usage":true}}}}}}
+{{"step":"respond","method":"account/rateLimits/read","result":{{"rateLimits":{{"planType":"ent26"}}}}}}
+{{"step":"respond","method":"account/usage/read","result":{{"summary":{{"lifetimeTokens":null,"peakDailyTokens":null,"longestRunningTurnSec":null,"currentStreakDays":null,"longestStreakDays":null}},"dailyUsageBuckets":null,"threadUsage":{{"threadId":"thread-1","estimatedUsageCreditsMicros":50000000,"estimatedUsageUsdMicros":2000000,"nativeUsageUsdMicros":1800000,"groups":[]}}}}}}"#
+        ));
+        s.type_text("/status").keys("enter");
+        s.wait_for("refresh requested");
+        s.release(&rates_hold);
+        s.release(&usage_hold);
+        s.wait_for("Thread usage:        ~$1.80");
+        s.assert_absent("50 credits");
+    }
 }
 
 // ---- oracle: chatwidget/usage_notice_tests.rs (1 screen-level tests here; 11 state tests left to chat-live)

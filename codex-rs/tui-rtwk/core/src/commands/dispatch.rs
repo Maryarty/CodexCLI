@@ -162,6 +162,7 @@ pub enum UsageKey {
     Voice,
     Keymap,
     Mcp,
+    Rc,
 }
 
 /// What the session is asked for: the commands that act on the thread or the
@@ -352,6 +353,9 @@ pub fn dispatch_with_tiers(line: &str, cx: &DispatchCx, tiers: &[ServiceTierComm
     // `/usr/bin/env`: a path, not a command.
     if name.contains('/') {
         return Outcome::NotACommand;
+    }
+    if matches!(name, "rc" | "remote") && !rest.trim().is_empty() {
+        return Outcome::Notice(Notice::Usage(UsageKey::Rc));
     }
     match find_slash_command(name, cx.flags, tiers) {
         Some(SlashCommandItem::Builtin(command)) => dispatch_command(command, rest.trim_end(), cx),

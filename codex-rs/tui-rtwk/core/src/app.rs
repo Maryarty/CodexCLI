@@ -121,6 +121,9 @@ pub struct SessionSlice {
     /// refusal: the next one (or the wake it declares) takes it away, as the oracle's failure
     /// frame lasts until the error is on screen.
     pub cloud_switch: Option<CloudSwitch>,
+    /// A `/new` conversation is starting while running (`StartupDraftSessionAction::NewWhileRunning`):
+    /// the composer stays editable, Enter is drained, and a refusal keeps the draft on the old chat.
+    pub new_session: Option<NewSession>,
     /// How many times the thread of the chat was archived or deleted: the
     /// chat is empty again and the command center takes its place
     /// (`return_to_agents_after_removal`).
@@ -145,6 +148,15 @@ pub enum CloudSwitch {
     /// The start is asked of Cloud and not answered.
     Connecting,
     /// Cloud refused the start; the draft stays where it was.
+    Failed,
+}
+
+/// Where a `/new` session start while running stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NewSession {
+    /// `thread/start` is in flight: composer edits render and carry over; Enter is drained.
+    Pending,
+    /// `thread/start` failed: the draft stays on the previous chat with the failure hint.
     Failed,
 }
 
@@ -1025,6 +1037,7 @@ impl CodexApp {
                 switches: 0,
                 switched_from: None,
                 cloud_switch: None,
+                new_session: None,
                 removed: 0,
                 forking: BTreeSet::new(),
                 rate_limits: BTreeMap::new(),
@@ -1827,6 +1840,9 @@ fn apply_at(
     if app.session.cloud_switch == Some(CloudSwitch::Failed) {
         Rc::make_mut(&mut app.session).cloud_switch = None;
     }
+    if !clock && app.session.new_session == Some(NewSession::Failed) {
+        Rc::make_mut(&mut app.session).new_session = None;
+    }
     apply_event(app, origin, transport, ev, fx);
     finish_apply(app, lists, fx);
     let active_changed =
@@ -1895,6 +1911,7 @@ fn sync_picker_root(app: &mut CodexApp) {
 fn finish_apply(app: &mut CodexApp, lists: bool, fx: &mut AppFx) {
     consent::follow(app, fx);
     sync_cloud_switch(app);
+    sync_new_session(app);
     mentions::sync(app, fx);
     drain_popover_asks(app, fx);
     features::sync_rate_nudge(app);
@@ -1928,6 +1945,23 @@ fn sync_cloud_switch(app: &mut CodexApp) {
     };
     if app.session.cloud_switch != now {
         Rc::make_mut(&mut app.session).cloud_switch = now;
+    }
+}
+
+/// Marks a `/new` or `/clear` conversation start in flight so composer edits stay live until it
+/// resolves.
+fn begin_new_session(app: &mut CodexApp) {
+    Rc::make_mut(&mut app.session).new_session = Some(NewSession::Pending);
+}
+
+/// `SessionSlice::new_session` clears `Pending` once no `/new` conversation start is in flight.
+fn sync_new_session(app: &mut CodexApp) {
+    if app.session.new_session == Some(NewSession::Pending)
+        && !app
+            .outgoing
+            .any(|ctx| matches!(ctx, AppCtx::NewConversation { .. }))
+    {
+        Rc::make_mut(&mut app.session).new_session = None;
     }
 }
 
@@ -2195,7 +2229,7 @@ fn apply_event(
                     }
                     // The answers the cards waited for are gone: they end
                     // empty (oracle `update_account_state`).
-                    finish_status_cells(app, origin, None, fx);
+                    finish_status_cells(app, origin, None, None, fx);
                 }
                 // With no thread open there is no transcript to show a thread-less
                 // warning or deprecation notice in: the banner line keeps it. With a
@@ -2246,6 +2280,27 @@ fn apply_event(
                 ServerNotification::ThreadArchived(event) => Some(event.thread_id.as_str()),
                 _ => None,
             };
+            if let Some(archived_id) = archived {
+                let id = ThreadId::new(archived_id);
+                if app.threads.get(&id).is_some()
+                    && app
+                        .screens
+                        .agents
+                        .owners
+                        .get(archived_id)
+                        .is_none_or(|owner| *owner == origin)
+                {
+                    let restore = (app.session.active.as_ref() == Some(&id))
+                        .then(|| take_initial_prompt(app, fx))
+                        .flatten();
+                    apply_thread(
+                        app,
+                        &id,
+                        ThreadEv::Deferred(threads::Deferred::Archived { restore }),
+                        fx,
+                    );
+                }
+            }
             let attachment_change = archived.is_some()
                 || matches!(
                     notification.as_ref(),
@@ -2305,17 +2360,12 @@ fn apply_event(
             if let ServerNotification::TurnCompleted(note) = &*notification
                 && note.turn.status == codex_app_server_protocol::TurnStatus::Completed
                 && app.screens.chat.status.notification_policy.allows(chat::NoticeKind::TurnComplete.config_id())
-                && app.threads.get(&ThreadId::new(&note.thread_id)).is_some_and(|model| {
+                && let thread_id = ThreadId::new(&note.thread_id)
+                && app.threads.get(&thread_id).is_some_and(|model| {
                     matches!(model.turn(), TurnState::Running(running) if running.turn.as_str() == note.turn.id)
                 })
             {
-                let preview = note.turn.item_payloads().rev().find_map(|item| {
-                    if let codex_app_server_protocol::ThreadItemPayload::AgentMessage { text, .. } = item {
-                        text.lines().find(|line| !line.trim().is_empty()).map(str::to_owned)
-                    } else {
-                        None
-                    }
-                });
+                let preview = turn_complete_preview(app, &thread_id, note);
                 fx.desktop_notice = Some(chat::DesktopNotice { kind: chat::NoticeKind::TurnComplete, preview });
             }
             let listed = matches!(&*notification, ServerNotification::ReasoningSummaryTextDelta(delta)
@@ -3145,6 +3195,7 @@ fn apply_reply(app: &mut CodexApp, ticket: Ticket, reply: Reply, fx: &mut AppFx)
                     _ => Err(()),
                 };
                 reset::read_done(app, backend, origin, credits, fx);
+                let mut quota_plan = None;
                 if let Answer::RateLimits {
                     limits,
                     banner,
@@ -3168,6 +3219,18 @@ fn apply_reply(app: &mut CodexApp, ticket: Ticket, reply: Reply, fx: &mut AppFx)
                         active: active_backend(app) == backend,
                         ..(*read).clone()
                     };
+                    quota_plan = told
+                        .codex
+                        .as_ref()
+                        .and_then(|sample| sample.plan)
+                        .filter(|plan| *plan != codex_protocol::account::PlanType::Unknown);
+                    if told.active
+                        && let Some(plan) = quota_plan
+                        && let Some(status::Account::ChatGpt { plan: held, .. }) =
+                            Rc::make_mut(&mut app.screens).status.account.as_mut()
+                    {
+                        *held = Some(plan);
+                    }
                     if !overtaken {
                         install_rates(app, backend, limits);
                     }
@@ -3193,7 +3256,7 @@ fn apply_reply(app: &mut CodexApp, ticket: Ticket, reply: Reply, fx: &mut AppFx)
                 // The card that asked ends with what the app holds now: the new
                 // read, or the cache when the read failed.
                 if let status::RateLimitOrigin::Status(request) = origin {
-                    finish_status_cells(app, backend, Some(request), fx);
+                    finish_status_cells(app, backend, Some(request), quota_plan, fx);
                 }
             }
             AppCtx::Redemption { key, .. } => {
@@ -3293,11 +3356,24 @@ fn apply_reply(app: &mut CodexApp, ticket: Ticket, reply: Reply, fx: &mut AppFx)
                                 ..
                             })
                         );
+                        let handoff = app.session.new_session == Some(NewSession::Pending)
+                            && source.is_some()
+                            && draft.is_none()
+                            && plan.is_none()
+                            && spawned.is_none();
+                        if handoff {
+                            Rc::make_mut(&mut app.session).new_session = None;
+                        }
                         if let Some(lifecycle::Spawned::Plain { ctx, .. }) = spawned {
                             features::thread_opened(app, ctx, Ok(thread.clone()), fx);
                         }
                         if app.session.active == source {
                             show_held_thread(app, thread.clone(), fx);
+                            if handoff {
+                                let session = Rc::make_mut(&mut app.session);
+                                session.switched_from = source.clone();
+                                session.switches += 1;
+                            }
                         }
                         if !ephemeral {
                             fetch_history(app, &thread, fx);
@@ -3328,6 +3404,13 @@ fn apply_reply(app: &mut CodexApp, ticket: Ticket, reply: Reply, fx: &mut AppFx)
                             let refusal = crate::features::Refusal::Failed(error);
                             features::thread_opened(app, ctx, Err(refusal), fx);
                         } else if let Some(source) = source {
+                            if app.session.new_session == Some(NewSession::Pending)
+                                && draft.is_none()
+                                && plan.is_none()
+                            {
+                                Rc::make_mut(&mut app.session).new_session =
+                                    Some(NewSession::Failed);
+                            }
                             apply_thread(app, &source, ThreadEv::Failure(error.into()), fx);
                         }
                     }
@@ -3784,6 +3867,7 @@ fn finish_status_cells(
     app: &mut CodexApp,
     backend: BackendId,
     request: Option<u64>,
+    plan: Option<codex_protocol::account::PlanType>,
     fx: &mut AppFx,
 ) {
     let limits = status_limits(app, backend);
@@ -3805,7 +3889,11 @@ fn finish_status_cells(
         apply_thread(
             app,
             &thread,
-            ThreadEv::StatusRefreshed { request, limits },
+            ThreadEv::StatusRefreshed {
+                request,
+                limits,
+                plan,
+            },
             fx,
         );
     }
@@ -4620,6 +4708,68 @@ fn note_instruction_sources(
     apply_thread(app, thread, ThreadEv::Screen(ev), fx);
 }
 
+/// Takes any pending command-line initial prompt without submitting it, so a read-only/archived
+/// thread can restore it ahead of the user's draft (`show_read_only_thread`).
+fn take_initial_prompt(app: &mut CodexApp, fx: &mut AppFx) -> Option<UserMessage> {
+    let pos = app
+        .queued_submits
+        .iter()
+        .position(|ask| matches!(ask, BeforeThread::Initial(_)))?;
+    let BeforeThread::Initial(message) = app.queued_submits.remove(pos) else {
+        return None;
+    };
+    if app.queued_submits.is_empty() {
+        threads::apply(
+            app.threads.blank_mut(),
+            ThreadEv::Deferred(threads::Deferred::Sent),
+            &mut ThreadFx::new(&ThreadId::default(), fx, &mut app.mint),
+        );
+    }
+    Some(message)
+}
+
+/// The preview text of a turn-complete desktop notification: only visible Markdown (directives
+/// stripped) from committed assistant/plan items belonging to THIS turn, never an older turn.
+fn turn_complete_preview(
+    app: &CodexApp,
+    thread_id: &ThreadId,
+    note: &codex_app_server_protocol::TurnCompletedNotification,
+) -> Option<String> {
+    let cwd = app
+        .threads
+        .get(thread_id)
+        .and_then(|model| model.screen_slots().chat.cwd.clone())
+        .or_else(|| app.screens.chat.status.cwd.clone())
+        .unwrap_or_default();
+    let visible = |text: &str| {
+        let md = crate::features::copy_markdown(text, &cwd)?;
+        md.lines()
+            .find(|line| !line.trim().is_empty())
+            .map(str::to_owned)
+    };
+    if !note.turn.items.is_empty() {
+        return note.turn.item_payloads().rev().find_map(|item| match item {
+            codex_app_server_protocol::ThreadItemPayload::AgentMessage { text, .. }
+            | codex_app_server_protocol::ThreadItemPayload::Plan { text, .. } => visible(text),
+            _ => None,
+        });
+    }
+    let model = app.threads.get(thread_id)?;
+    model
+        .transcript()
+        .iter()
+        .filter(|(key, _)| key.turn.as_str() == note.turn.id)
+        .filter_map(|(_, item)| match item {
+            threads::Item::Agent { text, .. } | threads::Item::Plan { text } => visible(text),
+            _ => None,
+        })
+        .last()
+}
+
+fn is_archived_session(error: &RpcError) -> bool {
+    matches!(error, RpcError::Remote(message) if message.contains(" is archived."))
+}
+
 /// What was asked before the first thread existed goes out on it.
 fn send_queued(app: &mut CodexApp, thread: &ThreadId, fx: &mut AppFx) {
     let asks = std::mem::take(&mut app.queued_submits);
@@ -4692,6 +4842,20 @@ fn session_opened(
             app.threads.open(&requested, Origin::ForeignWriter);
             provider_refusal(app, &requested, &error, fx);
             show_held_thread(app, requested.clone(), fx);
+            fetch_history(app, &requested, fx);
+        }
+        Answer::Failed(error) if action == Action::Resume && is_archived_session(&error) => {
+            app.threads.open(&requested, Origin::Archived);
+            let restore = take_initial_prompt(app, fx);
+            show_held_thread(app, requested.clone(), fx);
+            if restore.is_some() {
+                apply_thread(
+                    app,
+                    &requested,
+                    ThreadEv::Deferred(threads::Deferred::Archived { restore }),
+                    fx,
+                );
+            }
             fetch_history(app, &requested, fx);
         }
         Answer::Failed(error) => set_status(app, Session::Failed(Failure::from(error))),
@@ -5027,6 +5191,9 @@ fn model_in_use(app: &CodexApp, thread: &ThreadId) -> Option<String> {
 
 /// Oracle `dismiss_backend_banner_for_new_turn`, at the submit.
 fn dismiss_banner_for_new_turn(app: &mut CodexApp, thread: &ThreadId) {
+    if app.threads.get(thread).is_some_and(|model| model.busy()) {
+        return;
+    }
     let backend = app.screens.agents.owner_of(thread.as_str());
     let model = model_in_use(app, thread);
     if app.session.backend_banners.contains_key(&backend)

@@ -1039,8 +1039,136 @@ fn completed_replay_preserves_messages_and_draft_across_reconstruction() {
 // ORACLE chatwidget/tests/replay_render_tests.rs:47 hidden_cloud_reply_preserves_only_this_turns_committed_notification kind=snap owner=chat-live
 #[test]
 fn hidden_cloud_reply_preserves_only_this_turns_committed_notification() {
-    kit::pending(
-        kit::Owner::ChatLive,
-        "oracle 0.172 (new test, the re-pin carries no feature work): replay: a hidden cloud reply keeps only this turn's committed notification",
-    );
+    let notify_on = r#"{"step":"screen","dir":"chat","ev":{"status":{"notification_policy":{"enabled":true}}}}"#;
+    let turn_started = |turn: &str| {
+        serde_json::json!({"step":"notify","message":{"method":"turn/started","params":{
+            "threadId":"thread-1",
+            "turn":{"id":turn,"rootTurnId":null,"items":[],"itemsView":"full","status":"inProgress","error":null,"startedAt":null,"completedAt":null,"durationMs":null}
+        }}})
+        .to_string()
+    };
+    let turn_done = |turn: &str| {
+        serde_json::json!({"step":"notify","message":{"method":"turn/completed","params":{
+            "threadId":"thread-1",
+            "turn":{"id":turn,"rootTurnId":null,"items":[],"itemsView":"full","status":"completed","error":null,"startedAt":null,"completedAt":null,"durationMs":null}
+        }}})
+        .to_string()
+    };
+    let agent_done = |turn: &str, id: &str, text: &str| {
+        serde_json::json!({"step":"notify","message":{"method":"item/completed","params":{
+            "threadId":"thread-1","turnId":turn,"completedAtMs":0,
+            "item":{"type":"agentMessage","id":id,"text":text,"phase":null,"memoryCitation":null,"delivery":null,"questions":null}
+        }}})
+        .to_string()
+    };
+    let plan_done = |turn: &str, id: &str, text: &str| {
+        serde_json::json!({"step":"notify","message":{"method":"item/completed","params":{
+            "threadId":"thread-1","turnId":turn,"completedAtMs":0,
+            "item":{"type":"plan","id":id,"text":text}
+        }}})
+        .to_string()
+    };
+
+    // 1. In-progress turn carrying a completed agent message keeps it for the turn notification.
+    {
+        let mut s = Screen::build(Owner::ChatLive)
+            .size(80, 24)
+            .live()
+            .notifications()
+            .open();
+        s.focus_out();
+        s.feed(&format!(
+            "{notify_on}\n{}\n{}\n{}\n",
+            turn_started("current"),
+            agent_done("current", "legacy", "Legacy answer"),
+            turn_done("current"),
+        ));
+        kit::assert_rows_are(&s.notifications(), &["Agent turn complete: Legacy answer"]);
+    }
+
+    // 2. Late completion of an older turn does not clobber the active turn's Working status.
+    {
+        let mut s = Screen::build(Owner::ChatLive).size(80, 24).live().open();
+        s.feed(&format!(
+            "{}\n{}\n{}\n",
+            agent_done("old", "reply", "Partial"),
+            turn_started("new"),
+            agent_done("old", "reply", "Final"),
+        ));
+        s.assert_contains("Working");
+    }
+
+    // 3. A hidden directive-only cloud reply preserves only THIS turn's committed notification,
+    // never leaking an older turn's reply, while /copy still falls back to the earlier reply.
+    for same_turn in [false, true] {
+        let mut s = Screen::build(Owner::ChatLive)
+            .size(80, 24)
+            .live()
+            .notifications()
+            .open();
+        s.focus_out();
+        let earlier_turn = if same_turn { "current" } else { "older" };
+        if !same_turn {
+            s.feed(&format!(
+                "{}\n{}\n{}\n",
+                turn_started("older"),
+                agent_done("older", "earlier", "Earlier reply"),
+                turn_done("older"),
+            ));
+        }
+        s.feed(&format!(
+            "{notify_on}\n{}\n",
+            turn_started("current"),
+        ));
+        if same_turn {
+            s.feed(&format!("{}\n", agent_done(earlier_turn, "earlier", "Earlier reply")));
+        }
+        let directive = r#"::git-stage{cwd="/repo"}"#;
+        s.feed(&format!(
+            "{}\n{}\n{}\n",
+            agent_done("current", "hidden", "::git-st"),
+            agent_done("current", "hidden", directive),
+            turn_done("current"),
+        ));
+        let expected = if same_turn {
+            "Agent turn complete: Earlier reply"
+        } else {
+            "Agent turn complete"
+        };
+        kit::assert_rows_are(&s.notifications(), &[expected]);
+    }
+
+    // 4. Plan vs AgentMessage ordering: in-place completion keeps whichever came later.
+    for plan_first in [false, true] {
+        let mut s = Screen::build(Owner::ChatLive)
+            .size(80, 24)
+            .live()
+            .notifications()
+            .open();
+        s.focus_out();
+        s.feed(&format!("{notify_on}\n{}\n", turn_started("current")));
+        s.feed(&format!(
+            "{}\n{}\n",
+            agent_done("current", "blank", ""),
+            agent_done("current", "blank", "Visible"),
+        ));
+        if plan_first {
+            s.feed(&format!("{}\n", plan_done("current", "plan-1", "Plan")));
+        }
+        s.feed(&format!("{}\n", agent_done("current", "agent", "Part")));
+        if !plan_first {
+            s.feed(&format!("{}\n", plan_done("current", "plan-1", "Plan")));
+        }
+        s.feed(&format!(
+            "{}\n{}\n",
+            agent_done("current", "agent", "Final"),
+            turn_done("current"),
+        ));
+        let expected = if plan_first {
+            "Agent turn complete: Final"
+        } else {
+            "Agent turn complete: Plan"
+        };
+        kit::assert_rows_are(&s.notifications(), &[expected]);
+    }
 }

@@ -947,8 +947,57 @@ fn image_preparation_keeps_input_responsive_and_preserves_pending_input() {
 // ORACLE chatwidget/tests/composer_submission.rs:3309 archived_view_preserves_initial_prompt_and_dismisses_search kind=ui owner=chat-nav-pane
 #[test]
 fn archived_view_preserves_initial_prompt_and_dismisses_search() {
-    kit::pending(
-        kit::Owner::ChatNavPane,
-        "oracle 0.172 (new test, the re-pin carries no feature work): an archived (read-only) thread view keeps the initial prompt and dismisses the search",
-    );
+    for vim in [false, true] {
+        let mut build = Screen::build(Owner::ChatNavPane)
+            .size(80, 24)
+            .live()
+            .held_start()
+            .first_login()
+            .resume("saved")
+            .initial_prompt("CLI prompt", &[]);
+        if vim {
+            build = build.keymap(&[("global.toggle_vim_mode", "f9")]);
+        }
+        let mut s = build.open();
+        s.server_answers(
+            "thread/read",
+            serde_json::json!({
+                "thread": {
+                    "id": "saved", "environments": null, "extra": null, "sessionId": "saved",
+                    "forkedFromId": null, "attachedToThreadId": null, "parentThreadId": null,
+                    "preview": "", "ephemeral": false, "section": null, "sectionEnteredAt": null,
+                    "projectId": null, "historyMode": "legacy", "modelProvider": "openai",
+                    "model": null, "reasoningEffort": null, "createdAt": 1700000000,
+                    "updatedAt": 1700000000, "recencyAt": 1700000000, "status": {"type": "idle"},
+                    "path": null, "cwd": "", "cliVersion": "0.0.0", "originator": null,
+                    "source": "cli", "canAcceptDirectInput": true, "threadSource": null,
+                    "agentNickname": null, "agentRole": null, "gitInfo": null, "name": null,
+                    "daybreakEnabled": null, "turns": []
+                }
+            }),
+        );
+        s.server_refuses(
+            "thread/resume",
+            None,
+            "session saved is archived. Run `codex unarchive saved` first.",
+        );
+        let hold = s.hold_request("thread/resume");
+        s.reconnecting();
+        s.feed(r#"{"step":"screen","dir":"agents","ev":{"reconnected":null}}"#);
+        s.finish_onboarding();
+        s.assert_requests_of("thread/resume", 1);
+        s.type_text("typed draft");
+        if vim {
+            s.keys("f9 /");
+            s.assert_has_row_trimmed("/");
+        } else {
+            s.keys("ctrl+r");
+            s.assert_contains("search");
+        }
+        s.release(&hold);
+        s.wait_for("This thread was archived");
+        s.assert_absent("search");
+        s.assert_saved_draft("CLI prompt\ntyped draft");
+        s.assert_no_turn();
+    }
 }

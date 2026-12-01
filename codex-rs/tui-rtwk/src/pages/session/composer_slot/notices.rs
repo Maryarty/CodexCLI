@@ -70,8 +70,9 @@ impl State for ReadOnlyNoticeState {
 
     fn build(&self, w: &ReadOnlyNotice, cx: &mut Cx<'_, Self>) -> AnyWidget {
         let (strings, tokens) = (chat_strings::of(cx), Tokens::of(cx));
+        let archived = select::<ThreadModel, bool, _>(cx, ThreadModel::archived);
         if w.footer {
-            return external_writer::footer(cx, strings, &tokens);
+            return external_writer::footer(cx, strings, &tokens, archived);
         }
         let key = |cx: &Cx<'_, Self>, key: ReadOnlyKey| {
             let ui = w.ui.clone();
@@ -87,7 +88,7 @@ impl State for ReadOnlyNoticeState {
             send::read_only(ReadOnlyKey::Retry, &ui, cx, &hs);
             Rebuild::No
         });
-        let notice = external_writer::notice(cx, strings, &tokens, retry);
+        let notice = external_writer::notice(cx, strings, &tokens, archived, retry);
         let keymap = crate::keymap::keymap(cx);
         // the notice stands where the composer stands: it holds the composer's node, so the
         // keys that go back to the composer (a walk of the disclosures ending, a mode leaving)
@@ -191,6 +192,9 @@ impl State for ProviderLockState {
 
     fn build(&self, w: &ProviderLock, cx: &mut Cx<'_, Self>) -> AnyWidget {
         let (strings, tokens) = (chat_strings::of(cx), Tokens::of(cx));
+        let keymap = crate::keymap::keymap(cx);
+        let show_center =
+            crate::pages::session::composer::edit_keys::agents_key_available(&w.ui.composer, &keymap);
         let ui = w.ui.clone();
         let sends = move |cx: &Cx<'_, Self>, key: LockKey| {
             let ui = ui.clone();
@@ -201,7 +205,7 @@ impl State for ProviderLockState {
             })
         };
         if w.footer {
-            return provider_error::footer(strings, &tokens, w.can_continue, |key| {
+            return provider_error::footer(strings, &tokens, w.can_continue, show_center, |key| {
                 let tap = sends(cx, key);
                 cx.callback_with(move |_, _: PointerEvent, cx| {
                     cx.emit(&tap, ());
@@ -218,7 +222,6 @@ impl State for ProviderLockState {
             w.location.as_deref(),
             &w.names,
         );
-        let keymap = crate::keymap::keymap(cx);
         // the notice stands where the composer stands: it holds the composer's node, so the
         // keys that go back to the composer (a walk of the disclosures ending, a mode leaving)
         // come to it
@@ -226,7 +229,7 @@ impl State for ProviderLockState {
             .focus_node(w.ui.composer.node.clone())
             .can_request_focus(true)
             .autofocus();
-        for (press, key) in provider_error::keys(&keymap, w.can_continue) {
+        for (press, key) in provider_error::keys(&keymap, w.can_continue, show_center) {
             focus = focus.bind(press, sends(cx, key));
         }
         for press in crate::keymap::presses(&keymap, fixed::ESCAPE) {
@@ -234,4 +237,35 @@ impl State for ProviderLockState {
         }
         focus.into()
     }
+}
+
+/// Footer hint overrides when the composer is standing: presets overlay, failed `/new` draft
+/// return, or confirmed startup draft waiting for the first session.
+pub(super) fn composer_hint_override(
+    strings: &chat_strings::Strings,
+    presets: bool,
+    new_failed: bool,
+    startup_waiting: bool,
+) -> Option<Vec<(String, String)>> {
+    presets
+        .then(Vec::new)
+        .or_else(|| {
+            new_failed.then(|| {
+                vec![(
+                    strings.new_session_failed.to_owned(),
+                    strings.cloud_failed_action.to_owned(),
+                )]
+            })
+        })
+        .or_else(|| {
+            startup_waiting.then(|| {
+                vec![
+                    (strings.startup_waiting.to_owned(), String::new()),
+                    (
+                        strings.startup_cancel_key.to_owned(),
+                        strings.startup_cancel.to_owned(),
+                    ),
+                ]
+            })
+        })
 }

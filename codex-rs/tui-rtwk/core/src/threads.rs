@@ -1098,6 +1098,9 @@ pub enum Deferred {
     Sent,
     /// The launch's prompt went out: the composer's recall keeps it (`record_local_submission`).
     Recorded(UserMessage),
+    /// The thread was archived (`show_read_only_thread(ReadOnlyThread::Archived)`): frozen
+    /// read-only, with any pending initial prompt restored ahead of the composer draft.
+    Archived { restore: Option<UserMessage> },
 }
 
 /// The submission ID echoed by a live user item, or the content key of a legacy completion.
@@ -1252,10 +1255,12 @@ pub enum ThreadEv {
     /// The app server's event stream lagged (`BackendEv::Lagged`).
     McpLagged,
     /// A read of the rate limits ended: the `/status` card that waits for `request` takes
-    /// `limits` and stops refreshing (oracle `finish_status_rate_limit_refresh`).
+    /// `limits` (and any corrected billing plan) and stops refreshing (oracle
+    /// `finish_status_rate_limit_refresh`).
     StatusRefreshed {
         request: u64,
         limits: screens::status::Limits,
+        plan: Option<codex_protocol::account::PlanType>,
     },
 }
 
@@ -1475,6 +1480,7 @@ enum Writer {
     Attached,
     Detached,
     Foreign,
+    Archived,
     Unavailable,
 }
 
@@ -1490,6 +1496,8 @@ pub enum Origin {
     Resumed,
     /// A thread another process writes (`is_active_writer`): shown read-only.
     ForeignWriter,
+    /// An archived thread: shown read-only (`ReadOnlyThread::Archived`).
+    Archived,
     /// A retained thread whose stream could not be attached again.
     Unavailable,
 }
@@ -1541,6 +1549,7 @@ impl ThreadSet {
         );
         model.writer = match origin {
             Origin::ForeignWriter => Writer::Foreign,
+            Origin::Archived => Writer::Archived,
             Origin::Unavailable => {
                 model.core.history_may_be_incomplete = true;
                 Writer::Unavailable
@@ -1804,7 +1813,11 @@ impl ThreadModel {
     }
 
     pub fn read_only(&self) -> bool {
-        self.writer == Writer::Foreign
+        matches!(self.writer, Writer::Foreign | Writer::Archived)
+    }
+
+    pub fn archived(&self) -> bool {
+        self.writer == Writer::Archived
     }
 
     /// This process writes the thread and the server has not refused it for its
@@ -2776,8 +2789,12 @@ fn apply_ev(model: &mut ThreadModel, ev: ThreadEv, fx: &mut ThreadFx<'_>) {
             let warnings = model.slots.chat.mcp.finish_after_lag();
             add_startup_warnings(model, warnings, fx);
         }
-        ThreadEv::StatusRefreshed { request, limits } => {
-            model.transcript.finish_status(request, limits);
+        ThreadEv::StatusRefreshed {
+            request,
+            limits,
+            plan,
+        } => {
+            model.transcript.finish_status(request, limits, plan);
         }
         ThreadEv::Deferred(Deferred::Submit(queued)) => {
             model.queue.push(queued);
@@ -2787,6 +2804,12 @@ fn apply_ev(model: &mut ThreadModel, ev: ThreadEv, fx: &mut ThreadFx<'_>) {
         ThreadEv::Deferred(Deferred::Recorded(message)) => {
             let seq = model.recorded.as_ref().map_or(1, |(seq, _)| seq + 1);
             model.recorded = Some((seq, message));
+        }
+        ThreadEv::Deferred(Deferred::Archived { restore }) => {
+            model.writer = Writer::Archived;
+            if let Some(message) = restore {
+                give_back_as(model, vec![message], RestoreKind::RejectedStart);
+            }
         }
         ThreadEv::ConnectionLost if model.has_writer() => {
             hold_unconfirmed(model);

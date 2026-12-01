@@ -591,6 +591,9 @@ pub(super) fn begin_conversation(
         None
     };
     // `/new <name>`: the new thread is named once it has started (`name_started`).
+    if fork.is_none() && source.is_some() {
+        super::begin_new_session(app);
+    }
     fx.ask(
         app,
         AppCtx::NewConversation {

@@ -621,7 +621,7 @@ fn banner_block(
                     .child(SizedBox::new(None, Some(1), None))
                     .child(banner_hint(hint, &tokens, hint_rows));
             }
-            return host(keys, block.child(SizedBox::new(None, Some(1), None)).into());
+            return host(keys, block.into());
         }
         let rows = Rc::new(
             labels

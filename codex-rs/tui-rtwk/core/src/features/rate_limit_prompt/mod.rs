@@ -231,6 +231,9 @@ pub struct State {
     credits: Option<bool>,
     /// The model is offered and the offer still stands (the prompt closes when it does not).
     offered: Option<OfferId>,
+    /// The offer displaced programmatically by an applicable backend banner (`yield_to_banner`),
+    /// restored once the banner clears unless usage recovered or the user navigated away.
+    displaced: Option<(ThreadId, TurnId, Address)>,
     /// The failure for which the member can still authorize a request.
     nudge: Option<(NudgeId, Nudge)>,
     /// The seconds the recovery prompt says.
@@ -274,6 +277,7 @@ impl State {
 
     fn dismiss(&mut self) {
         self.offered = None;
+        self.displaced = None;
         if matches!(self.stage, Stage::Recovering { .. }) {
             self.stage = Stage::Shown;
         }
@@ -368,11 +372,21 @@ impl State {
     /// A backend banner is on the screen (`show_backend_banner`): it replaces the switch prompt,
     /// which is asked again once the banner is gone, "not the user's decision to dismiss".
     fn yield_to_banner(&mut self) {
-        if matches!(self.stage, Stage::Asking(_))
-            || (self.offered.is_some() && self.stage == Stage::Shown)
-        {
-            self.stage = Stage::Pending;
-            self.offered = None;
+        match std::mem::take(&mut self.stage) {
+            Stage::Asking(offer) => {
+                self.displaced = Some((offer.thread, offer.turn, offer.address));
+                self.stage = Stage::Pending;
+                self.offered = None;
+            }
+            Stage::Shown if self.offered.is_some() => {
+                if let Some(offer) = self.offered.take() {
+                    self.displaced = Some((offer.thread, offer.turn, offer.address));
+                }
+                self.stage = Stage::Pending;
+            }
+            other => {
+                self.stage = other;
+            }
         }
     }
 
@@ -681,16 +695,36 @@ feature! {
                 if banner_shows(cx.view()) {
                     state.yield_to_banner();
                 }
-                let Some(sample) = sample else {
-                    return;
-                };
-                let hidden = cx.view().facts().tui().hide_rate_limit_model_nudge;
-                let model = model_in_use(cx.view());
-                let at = Read {
-                    stale: read.overtaken,
-                    now: cx.view().facts().now().millis(),
-                };
-                state.take(&sample, Some(at), hidden, model.as_deref());
+                if let Some(sample) = sample {
+                    let hidden = cx.view().facts().tui().hide_rate_limit_model_nudge;
+                    let model = model_in_use(cx.view());
+                    let at = Read {
+                        stale: read.overtaken,
+                        now: cx.view().facts().now().millis(),
+                    };
+                    state.take(&sample, Some(at), hidden, model.as_deref());
+                }
+                if !banner_shows(cx.view())
+                    && state.stage == Stage::Pending
+                    && can_offer(cx.view())
+                    && let Some((thread, turn, address)) = state.displaced.take()
+                    && cx.view().active() == Some(&thread)
+                    && !cx.view().navigation_pending()
+                    && cx
+                        .view()
+                        .active_thread()
+                        .is_some_and(|active| origin_available(active, &turn))
+                {
+                    state.generation = state.generation.wrapping_add(1);
+                    let offer = OfferId {
+                        thread: thread.clone(),
+                        turn,
+                        address,
+                        generation: state.generation,
+                    };
+                    state.stage = Stage::Asking(offer.clone());
+                    cx.ask(Some(&thread), Ask::Models, Ctx::Models(offer));
+                }
             }
 
             fn fault_words(

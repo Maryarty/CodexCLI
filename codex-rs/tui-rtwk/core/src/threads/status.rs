@@ -29,10 +29,15 @@ impl Transcript {
             .collect()
     }
 
-    /// The refresh `request` ended: its cell takes `limits` and stops waiting. A request nobody
-    /// waits for (an earlier account's, a cell already finished) changes nothing (oracle
-    /// `finish_status_rate_limit_refresh`).
-    pub(super) fn finish_status(&mut self, request: u64, limits: Limits) {
+    /// The refresh `request` ended: its cell takes `limits` (and any corrected billing plan) and
+    /// stops waiting. A request nobody waits for (an earlier account's, a cell already finished)
+    /// changes nothing (oracle `finish_status_rate_limit_refresh`).
+    pub(super) fn finish_status(
+        &mut self,
+        request: u64,
+        limits: Limits,
+        plan: Option<codex_protocol::account::PlanType>,
+    ) {
         let Some((key, snapshot)) = self.order.iter().find_map(|key| {
             let (snapshot, waiting) = self.status_at(key)?;
             (waiting == Some(request)).then(|| (key.clone(), snapshot.clone()))
@@ -40,7 +45,13 @@ impl Transcript {
             return;
         };
         let mut snapshot = snapshot;
-        Rc::make_mut(&mut snapshot).limits = limits;
+        let snap = Rc::make_mut(&mut snapshot);
+        snap.limits = limits;
+        if let (Some(plan), Some(crate::screens::status::Account::ChatGpt { plan: held, .. })) =
+            (plan, snap.account.as_mut())
+        {
+            *held = Some(plan);
+        }
         self.upsert(
             key,
             Item::Status {

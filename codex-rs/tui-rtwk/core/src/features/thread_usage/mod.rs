@@ -88,6 +88,9 @@ pub struct State {
     /// the settled one (a card is not patched after, `status_history_handles`). A card whose
     /// account has no thread usage has none.
     cards: BTreeMap<u64, Option<ThreadUsage>>,
+    /// `/status` cards that opened while the plan had no thread usage yet (e.g. `Plus` before a
+    /// rate-limit refresh corrects the plan to `Ent26`): promoted into `cards` once available.
+    pending_cards: Vec<u64>,
 }
 
 impl State {
@@ -133,6 +136,9 @@ fn open_card(state: &mut State, request: u64, cx: &mut AppCx<'_>) {
     };
     let machine_ctx = ctx(state, cx.view());
     if !state.machine.is_available(active.as_str(), &machine_ctx) {
+        if !state.pending_cards.contains(&request) {
+            state.pending_cards.push(request);
+        }
         return;
     }
     let held = state.estimate_of(&active).cloned();
@@ -295,6 +301,29 @@ impl Feature for ThreadUsageCost {
         let machine_ctx = ctx(state, cx.view());
         if let Some(request) = state.machine.ensure_requested(&thread, &machine_ctx) {
             ask(cx, request);
+        }
+    }
+
+    /// A quota read can correct the billing plan (e.g. `Plus` -> `Ent26`) while a `/status` card
+    /// is still refreshing: promote any waiting cards now that thread usage is available.
+    fn on_rate_limits_read(
+        state: &mut State,
+        _backend: crate::ids::BackendId,
+        read: &crate::screens::status::RateRead,
+        cx: &mut AppCx<'_>,
+    ) {
+        if !read.active || state.pending_cards.is_empty() {
+            return;
+        }
+        let Some(active) = cx.view().active().cloned() else {
+            return;
+        };
+        let machine_ctx = ctx(state, cx.view());
+        if !state.machine.is_available(active.as_str(), &machine_ctx) {
+            return;
+        }
+        for request in std::mem::take(&mut state.pending_cards) {
+            open_card(state, request, cx);
         }
     }
 

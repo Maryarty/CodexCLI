@@ -1130,6 +1130,10 @@ pub(crate) fn has_visible_copy_response(text: &str, cwd: &str) -> bool {
     copy::copy_markdown(text, cwd).is_some()
 }
 
+pub(crate) fn copy_markdown(text: &str, cwd: &str) -> Option<String> {
+    copy::copy_markdown(text, cwd)
+}
+
 /// A later command in this thread takes precedence over its previous Status card.
 pub fn supersede_copy_status(thread: crate::ids::ThreadId) -> FeatureIntent {
     copy::Intent::StatusSuperseded { thread }.into()

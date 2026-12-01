@@ -1265,8 +1265,8 @@ fn slash_copy_picker_escape_dismisses_without_copying() {
 // ORACLE chatwidget/tests/slash_commands.rs:2562 slash_rc_arguments_direct_user_to_menu kind=snap owner=chat-nav-pane
 #[test]
 fn slash_rc_arguments_direct_user_to_menu() {
-    kit::pending(
-        kit::Owner::ChatNavPane,
-        "oracle 0.172 (new test, the re-pin carries no feature work): `/rc` with arguments directs the user to the menu",
-    );
+    let mut s = Screen::build(Owner::ChatNavPane).size(80, 24).live().open();
+    s.type_text("/rc stop").keys("enter");
+    s.assert_has_row("■ Open /rc and choose Disable to turn off remote control.");
+    s.assert_no_turn();
 }

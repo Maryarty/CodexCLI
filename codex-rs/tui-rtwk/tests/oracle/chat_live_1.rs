@@ -420,10 +420,6 @@ const SAVED_CHAT: &str = include_str!("fixtures/chat_commands_3/rollout.jsonl");
 // ORACLE chatwidget/rendering_tests.rs:557 provider_error_preserves_draft_and_survives_thread_navigation kind=snap owner=chat-live snap=provider_errors
 #[test]
 fn provider_error_preserves_draft_and_survives_thread_navigation() {
-    kit::pending(
-        kit::Owner::ChatLive,
-        "oracle 0.172 changed the snapshot provider_errors; the port fails: provider_errors / provider_error_local_80: ours (right) differs from the oracle (left)",
-    );
     let not_configured = r#"{"type":"modelProviderNotConfigured","modelProvider":"old-provider"}"#;
     let mismatch = r#"{"type":"modelProviderMismatch","modelProvider":"custom-gateway","currentModelProvider":"amazon-bedrock-runtime"}"#;
     let policy_provider = r#"{"type":"modelProviderPolicyConflict","modelProvider":"openai","requiredModelProvider":"amazon-bedrock"}"#;

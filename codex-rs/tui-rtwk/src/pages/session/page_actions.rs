@@ -298,9 +298,13 @@ pub(super) fn edit_queued<S: 'static>(ui: &ThreadUi, cx: &mut Cx<'_, S>) {
     composer_slot::edit_queued(ui, cx, &hs);
 }
 
-/// `←` on an empty composer: the agents page.
+/// `←` on an empty composer (or a read-only / provider-locked thread): the agents page.
 pub(super) fn agents<S: 'static>(ui: &ThreadUi, cx: &mut Cx<'_, S>) {
-    if ui.composer.text.text().is_empty() || read::<ThreadModel, _>(cx).read_only() {
+    let thread = read::<ThreadModel, _>(cx);
+    if ui.composer.text.text().is_empty()
+        || thread.read_only()
+        || composer_slot::lock_of(&thread).is_some()
+    {
         open(cx, Target::Agents);
     }
 }

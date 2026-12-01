@@ -102,6 +102,7 @@ pub struct Strings {
     pub usage_voice: &'static str,
     pub usage_keymap: &'static str,
     pub usage_mcp: &'static str,
+    pub usage_rc: &'static str,
     pub mcp_login_needs_session: &'static str,
     /// The part of a command that needs the session (session-core) is not
     /// built yet: the slice's own text, not the oracle's.
@@ -167,6 +168,7 @@ pub struct Strings {
     /// Oracle: `chatwidget/rendering.rs` (the external writer view): the
     /// session is open in another process and shown read-only.
     pub read_only_title: &'static str,
+    pub archived_title: &'static str,
     pub header_prompt: &'static str,
     pub header_title: &'static str,
     pub header_version: Msg<1>,
@@ -175,9 +177,13 @@ pub struct Strings {
     pub header_permissions: &'static str,
     pub header_yolo: &'static str,
     pub read_only_hint: &'static str,
+    pub archived_hint: &'static str,
     pub writer_retry_key: &'static str,
     pub writer_retry_detail: &'static str,
     pub writer_retry: &'static str,
+    pub archived_unarchive_key: &'static str,
+    pub archived_unarchive_detail: &'static str,
+    pub archived_unarchive: &'static str,
     pub writer_fork: &'static str,
     pub writer_center: &'static str,
     pub writer_exit: &'static str,
@@ -194,6 +200,7 @@ pub struct Strings {
     pub cloud_connecting: &'static str,
     pub cloud_failed: &'static str,
     pub cloud_failed_action: &'static str,
+    pub new_session_failed: &'static str,
     /// `PendingChord::guide`, `ShortcutHud::render_overlay`: the block a held editor chord
     /// draws. The key that cancels, between a key and what it does, between the keys of one
     /// action, the rule's head and the cell before its tail, between the title and the cancel
@@ -221,6 +228,8 @@ pub struct Strings {
     pub provider_continue: &'static str,
     pub provider_new_key: &'static str,
     pub provider_new: &'static str,
+    pub provider_center_key: &'static str,
+    pub provider_center: &'static str,
     pub provider_other_key: &'static str,
     pub provider_other: &'static str,
     pub provider_separator: &'static str,
@@ -362,6 +371,7 @@ pub const EN: Strings = Strings {
     usage_voice: "Usage: /voice [settings|mute|stop]",
     usage_keymap: "Usage: /keymap [debug]",
     usage_mcp: "Usage: /mcp [verbose | login <name>]",
+    usage_rc: "Open /rc and choose Disable to turn off remote control.",
     mcp_login_needs_session: "MCP sign-in requires an active session.",
     not_available: msg!("'/{0}' is not available yet."),
     working_directory: msg!("Current working directory: {0}"),
@@ -410,6 +420,7 @@ pub const EN: Strings = Strings {
     backend_connection: msg!("Connection {0}"),
     backend_key: "\u{2303}x b",
     read_only_title: "This conversation is open in another app",
+    archived_title: "This thread was archived",
     header_prompt: ">_ ",
     header_title: "OpenAI Codex",
     header_version: msg!(" (v{0})"),
@@ -418,9 +429,13 @@ pub const EN: Strings = Strings {
     header_permissions: "permissions: ",
     header_yolo: "YOLO mode",
     read_only_hint: "Close it there and press R to continue here.",
+    archived_hint: "Press U to unarchive this thread and continue here.",
     writer_retry_key: "r",
     writer_retry_detail: " to retry",
     writer_retry: "retry",
+    archived_unarchive_key: "u",
+    archived_unarchive_detail: " to unarchive",
+    archived_unarchive: "unarchive",
     writer_fork: "fork",
     writer_center: "command center",
     writer_exit: "exit",
@@ -433,6 +448,7 @@ pub const EN: Strings = Strings {
     cloud_connecting: "Connecting to Cloud…",
     cloud_failed: "Cloud conversation did not open",
     cloud_failed_action: "draft kept",
+    new_session_failed: "New conversation did not open",
     chord_cancel: "Esc cancel",
     hud_separator: " \u{b7} ",
     hud_key_separator: " / ",
@@ -460,6 +476,8 @@ pub const EN: Strings = Strings {
     provider_continue: " continue in new chat",
     provider_new_key: "n",
     provider_new: " start fresh",
+    provider_center_key: "\u{2190}",
+    provider_center: " command center",
     provider_other_key: "esc",
     provider_other: " other chats",
     provider_separator: "\u{b7} ",
@@ -1110,6 +1128,7 @@ impl Strings {
                 UsageKey::Voice => self.usage_voice,
                 UsageKey::Keymap => self.usage_keymap,
                 UsageKey::Mcp => self.usage_mcp,
+                UsageKey::Rc => self.usage_rc,
             }
             .to_string(),
         }

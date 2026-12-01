@@ -1458,17 +1458,54 @@ fn startup_draft_waits_for_onboarding_before_accepting_input() {
 // ORACLE startup_draft_tests.rs:69 new_session_composer_renders_edits_before_thread_start_finishes kind=snap owner=chat-nav-pane
 #[test]
 fn new_session_composer_renders_edits_before_thread_start_finishes() {
-    kit::pending(
-        kit::Owner::ChatNavPane,
-        "oracle 0.172 (new test, the re-pin carries no feature work): a failed new session drains the queued Enter before the draft returns; the new-session composer renders edits before the thread start finishes",
+    let mut s = Screen::build(Owner::ChatNavPane).size(80, 24).live().open();
+    s.server_answers(
+        "thread/start",
+        serde_json::json!({
+            "thread": {
+                "id": "thread-2", "environments": null, "extra": null, "sessionId": "thread-2",
+                "forkedFromId": null, "attachedToThreadId": null, "parentThreadId": null,
+                "preview": "", "ephemeral": false, "section": null, "sectionEnteredAt": null,
+                "projectId": null, "historyMode": "legacy", "modelProvider": "openai",
+                "model": null, "reasoningEffort": null, "createdAt": 0, "updatedAt": 0,
+                "recencyAt": 0, "status": {"type": "idle"}, "path": null, "cwd": "/work",
+                "cliVersion": "0.0.0", "originator": null, "source": "cli",
+                "canAcceptDirectInput": true, "threadSource": null, "agentNickname": null,
+                "agentRole": null, "gitInfo": null, "name": null, "daybreakEnabled": null,
+                "turns": []
+            },
+            "model": "gpt-5", "modelProvider": "openai", "serviceTier": null, "cwd": "/work",
+            "instructionSources": [], "approvalPolicy": "never", "approvalsReviewer": "user",
+            "sandbox": {"type": "readOnly"}, "reasoningEffort": null
+        }),
     );
+    let hold = s.hold_request("thread/start");
+    s.type_text("/new").keys("enter");
+    s.assert_requests_of("thread/start", 1);
+    s.paste("draft while opening");
+    s.assert_has_row_trimmed("› draft while opening");
+    // Enter while the new session start is in flight must not submit on the old thread or arm
+    // submission on the new one.
+    s.keys("enter");
+    s.assert_no_turn();
+    s.release(&hold);
+    s.assert_composer("draft while opening");
+    s.assert_no_turn();
 }
 
 // ORACLE startup_draft_tests.rs:110 failed_new_session_drains_queued_enter_before_returning_the_draft kind=snap owner=chat-nav-pane
 #[test]
 fn failed_new_session_drains_queued_enter_before_returning_the_draft() {
-    kit::pending(
-        kit::Owner::ChatNavPane,
-        "oracle 0.172 (new test, the re-pin carries no feature work): a failed new session drains the queued Enter before the draft returns; the new-session composer renders edits before the thread start finishes",
-    );
+    let mut s = Screen::build(Owner::ChatNavPane).size(80, 24).live().open();
+    s.server_refuses("thread/start", None, "failed to start thread");
+    let hold = s.hold_request("thread/start");
+    s.type_text("/new").keys("enter");
+    s.assert_requests_of("thread/start", 1);
+    s.paste("draft for the new thread");
+    s.keys("enter");
+    s.assert_no_turn();
+    s.release(&hold);
+    s.assert_has_row_trimmed("New conversation did not open draft kept");
+    s.assert_composer("draft for the new thread");
+    s.assert_no_turn();
 }

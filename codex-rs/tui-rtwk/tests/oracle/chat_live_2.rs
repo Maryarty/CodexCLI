@@ -370,64 +370,225 @@ fn backend_banner_changed_remedy_keeps_fallback_until_applicable_replacement() {
 // ORACLE chatwidget/tests/backend_banners_tests.rs:105 backend_banner_zero_actions_preserve_guidance_and_composer_input kind=snap owner=chat-live
 #[test]
 fn backend_banner_zero_actions_preserve_guidance_and_composer_input() {
-    kit::pending(
-        kit::Owner::ChatLive,
-        "oracle test of 0.170 that banner-fallback (41472b5ac) dropped from this shard with its manifest line; restored by the 0.172 re-pin as a stub, not ported: backend banners: zero actions keep the guidance and the composer input, dismissal follows the occurrence, the source model of an occurrence, a turn on another model keeps the hidden occurrence, the displaced switch prompt, an owner notification completing across an account change, a new turn dismisses only the shown dismissible content",
-    );
+    for presentation in [None, Some("inline"), Some("dismissible")] {
+        for ctas in [
+            serde_json::json!([]),
+            serde_json::json!([{"action": "future_action", "label": "Unsupported"}]),
+        ] {
+            let response = banner_response(presentation, ctas, |_| {});
+            let mut s = Screen::build(Owner::ChatLive).size(70, 24).live().open();
+            s.feed(r#"{"step":"screen","dir":"chat","ev":{"facts":{"agents_navigation":false}}}"#);
+            s.feed(&(answer(&response) + &reserve_status("test-model-a")));
+            s.wait_for("Selected model usage exhausted");
+            s.assert_contains("Selected model usage exhausted");
+            s.assert_contains("switch to another model");
+            s.assert_absent("no matches");
+            s.assert_absent("No matches");
+            s.assert_absent("Press a number");
+            let dismissible = presentation == Some("dismissible");
+            s.assert_present("esc to dismiss", dismissible);
+            let snap = if dismissible {
+                "backend_banner_information_dismissible"
+            } else {
+                "backend_banner_information_only"
+            };
+            s.snap(snap)
+                .at(row_with(&s, "Selected model usage exhausted"), 0)
+                .assert();
+            s.keys("1 left");
+            s.assert_composer("1");
+        }
+    }
 }
 
 // ORACLE chatwidget/tests/backend_banners_tests.rs:142 backend_banner_dismissal_tracks_occurrence_not_copy_or_model kind=ui owner=chat-live
 #[test]
 fn backend_banner_dismissal_tracks_occurrence_not_copy_or_model() {
-    kit::pending(
-        kit::Owner::ChatLive,
-        "oracle test of 0.170 that banner-fallback (41472b5ac) dropped from this shard with its manifest line; restored by the 0.172 re-pin as a stub, not ported: backend banners: zero actions keep the guidance and the composer input, dismissal follows the occurrence, the source model of an occurrence, a turn on another model keeps the hidden occurrence, the displaced switch prompt, an owner notification completing across an account change, a new turn dismisses only the shown dismissible content",
-    );
+    let mut response = banner_response(Some("dismissible"), serde_json::json!([]), |_| {});
+    let mut s = banner_chat(70, "test-model-a", &response);
+    s.keys("esc");
+    s.assert_absent("Selected model usage exhausted");
+    s.feed(&model_step("test-model-b", false));
+    response["rateLimitUpsell"]["description"] = serde_json::json!("Updated backend copy");
+    s.feed(&(answer(&response) + &model_step("test-model-b", true)));
+    s.feed(&model_step("test-model-a", false));
+    s.assert_absent("Updated backend copy");
+    response["rateLimitUpsell"]["reset_at"] = serde_json::json!(2_000_000_000_i64);
+    s.feed(&(answer(&response) + &model_step("test-model-a", true)));
+    s.wait_for("Updated backend copy");
+    s.keys("esc");
+    s.assert_absent("Updated backend copy");
+    let absent = serde_json::json!({"accountId": "workspace-a", "rateLimits": {}});
+    s.feed(&(answer(&absent) + &model_step("test-model-a", true)));
+    s.feed(&(answer(&response) + &model_step("test-model-a", true)));
+    s.wait_for("Updated backend copy");
 }
 
 // ORACLE chatwidget/tests/backend_banners_tests.rs:165 backend_banner_occurrence_uses_explicit_or_legacy_source_model kind=ui owner=chat-live
 #[test]
 fn backend_banner_occurrence_uses_explicit_or_legacy_source_model() {
-    kit::pending(
-        kit::Owner::ChatLive,
-        "oracle test of 0.170 that banner-fallback (41472b5ac) dropped from this shard with its manifest line; restored by the 0.172 re-pin as a stub, not ported: backend banners: zero actions keep the guidance and the composer input, dismissal follows the occurrence, the source model of an occurrence, a turn on another model keeps the hidden occurrence, the displaced switch prompt, an owner notification completing across an account change, a new turn dismisses only the shown dismissible content",
-    );
+    for explicit_source in [false, true] {
+        let mut response = banner_response(Some("dismissible"), serde_json::json!([]), |banner| {
+            if explicit_source {
+                banner["blocked_model_slug"] = serde_json::json!("test-model-a");
+            }
+        });
+        let mut s = banner_chat(70, "test-model-a", &response);
+        s.keys("esc");
+        s.assert_absent("Selected model usage exhausted");
+        response["rateLimitUpsell"]["model_slug"] = serde_json::json!("test-model-b");
+        s.feed(&(answer(&response) + &model_step("test-model-b", true)));
+        s.assert_present("Selected model usage exhausted", !explicit_source);
+    }
 }
 
 // ORACLE chatwidget/tests/backend_banners_tests.rs:189 backend_banner_turn_on_another_model_preserves_hidden_occurrence kind=ui owner=chat-live
 #[test]
 fn backend_banner_turn_on_another_model_preserves_hidden_occurrence() {
-    kit::pending(
-        kit::Owner::ChatLive,
-        "oracle test of 0.170 that banner-fallback (41472b5ac) dropped from this shard with its manifest line; restored by the 0.172 re-pin as a stub, not ported: backend banners: zero actions keep the guidance and the composer input, dismissal follows the occurrence, the source model of an occurrence, a turn on another model keeps the hidden occurrence, the displaced switch prompt, an owner notification completing across an account change, a new turn dismisses only the shown dismissible content",
-    );
+    let response = banner_response(Some("dismissible"), serde_json::json!([]), |_| {});
+    let mut s = banner_chat(70, "test-model-a", &response);
+    s.feed(&model_step("test-model-b", false));
+    s.assert_absent("Selected model usage exhausted");
+    s.type_text("hello").keys("enter");
+    s.assert_turn_texts(&["hello"]);
+    s.feed(TURN_STARTED);
+    s.feed(r#"{"step":"notify","message":{"method":"turn/completed","params":{"threadId":"thread-1","turn":{"id":"turn-1","rootTurnId":null,"items":[],"itemsView":"full","status":"completed","error":null,"startedAt":null,"completedAt":null,"durationMs":null}}}}"#);
+    s.feed(&model_step("test-model-a", false));
+    s.assert_contains("Selected model usage exhausted");
 }
 
 // ORACLE chatwidget/tests/backend_banners_tests.rs:208 backend_banner_restores_only_programmatically_displaced_switch_prompt kind=ui owner=chat-live
 #[test]
 fn backend_banner_restores_only_programmatically_displaced_switch_prompt() {
-    kit::pending(
-        kit::Owner::ChatLive,
-        "oracle test of 0.170 that banner-fallback (41472b5ac) dropped from this shard with its manifest line; restored by the 0.172 re-pin as a stub, not ported: backend banners: zero actions keep the guidance and the composer input, dismissal follows the occurrence, the source model of an occurrence, a turn on another model keeps the hidden occurrence, the displaced switch prompt, an owner notification completing across an account change, a new turn dismisses only the shown dismissible content",
-    );
+    for user_dismissed in [false, true] {
+        let mut s = Screen::build(Owner::ChatLive).size(90, 24).live().open();
+        let luna_catalog = serde_json::json!({"step": "respond", "method": "model/list", "result": {"data": [{
+            "id": "gpt-6-luna", "model": "gpt-6-luna", "upgrade": null, "upgradeInfo": null,
+            "availabilityNux": null, "displayName": "GPT-6 Luna", "description": "Lower-cost model",
+            "hidden": false, "supportedReasoningEfforts": [{"reasoningEffort": "medium", "description": "Medium"}],
+            "defaultReasoningEffort": "medium", "inputModalities": ["text"],
+            "supportsPersonality": false, "isDefault": false,
+        }]}});
+        let limit_95 = serde_json::json!({
+            "limitId": "codex",
+            "primary": {"usedPercent": 95, "windowDurationMins": 300, "resetsAt": null},
+        });
+        let rolling = serde_json::json!({"step": "notify", "message": {
+            "method": "account/rateLimits/updated",
+            "params": {"rateLimits": limit_95},
+        }});
+        let turn_done = r#"{"step":"notify","message":{"method":"turn/completed","params":{"threadId":"thread-1","turn":{"id":"turn-1","rootTurnId":null,"items":[],"itemsView":"full","status":"completed","error":null,"startedAt":null,"completedAt":null,"durationMs":null}}}}"#;
+        s.feed(&format!(
+            "{luna_catalog}\n{}\n{rolling}\n{TURN_STARTED}\n{turn_done}\n",
+            model_step("gpt-5", false).trim(),
+        ));
+        s.wait_for("Approaching rate limits");
+        if user_dismissed {
+            s.keys("esc");
+            s.assert_absent("Approaching rate limits");
+        }
+        let mut response = banner_response(Some("inline"), serde_json::json!([]), |banner| {
+            banner["model_slug"] = serde_json::json!("gpt-5");
+        });
+        response["rateLimits"] = limit_95.clone();
+        s.feed(&(answer(&response) + &model_step("gpt-5", true)));
+        s.wait_for("Selected model usage exhausted");
+        s.assert_absent("Approaching rate limits");
+        let cleared = serde_json::json!({"accountId": "workspace-a", "rateLimits": limit_95});
+        s.feed(&(answer(&cleared) + &model_step("gpt-5", true)));
+        s.assert_absent("Selected model usage exhausted");
+        s.assert_present("Approaching rate limits", !user_dismissed);
+    }
 }
 
 // ORACLE chatwidget/tests/backend_banners_tests.rs:234 owner_notification_completion_cannot_cross_account_change kind=snap owner=chat-live
 #[test]
 fn owner_notification_completion_cannot_cross_account_change() {
-    kit::pending(
-        kit::Owner::ChatLive,
-        "oracle test of 0.170 that banner-fallback (41472b5ac) dropped from this shard with its manifest line; restored by the 0.172 re-pin as a stub, not ported: backend banners: zero actions keep the guidance and the composer input, dismissal follows the occurrence, the source model of an occurrence, a turn on another model keeps the hidden occurrence, the displaced switch prompt, an owner notification completing across an account change, a new turn dismisses only the shown dismissible content",
+    let credits = banner_response(
+        Some("inline"),
+        serde_json::json!([{"action": "notify_owner", "label": "Notify owner"}]),
+        |_| {},
     );
+    let mut s = banner_chat(80, "test-model-a", &credits);
+    s.feed(r#"{"step":"respond","method":"account/sendAddCreditsNudgeEmail","result":{"status":"sent"}}"#);
+    let previous = s.hold_request(OWNER_NUDGE);
+    s.keys("1");
+    s.assert_requests_of(OWNER_NUDGE, 1);
+    s.assert_last_request_has(OWNER_NUDGE, r#""creditType":"credits""#);
+    // Account changes: the previous account's in-flight notification is invalidated and cannot
+    // block or publish onto the new account.
+    s.feed(r#"{"step":"notify","message":{"method":"account/updated","params":{"authMode":"chatgpt","planType":null}}}"#);
+    let usage_limit = banner_response(
+        Some("inline"),
+        serde_json::json!([{"action": "request_increase", "label": "Request increase"}]),
+        |_| {},
+    );
+    s.feed(&(answer(&usage_limit) + &model_step("test-model-a", true)));
+    s.wait_for("Request increase");
+    let current = s.hold_request(OWNER_NUDGE);
+    s.keys("1");
+    s.assert_requests_of(OWNER_NUDGE, 2);
+    s.assert_last_request_has(OWNER_NUDGE, r#""creditType":"usage_limit""#);
+    // Completing the previous account's request must not insert a notice or clear the new one.
+    s.release(&previous);
+    s.assert_absent("Workspace owner notified.");
+    s.assert_absent("Limit increase requested.");
+    s.keys("1");
+    s.assert_requests_of(OWNER_NUDGE, 2);
+    // Completing the new account's request inserts its notice.
+    s.release(&current);
+    s.wait_for("Limit increase requested.");
+    s.assert_has_row("• Limit increase requested.");
 }
 
 // ORACLE chatwidget/tests/backend_banners_tests.rs:262 backend_banner_new_turn_dismisses_only_shown_dismissible_content kind=ui owner=chat-live
 #[test]
 fn backend_banner_new_turn_dismisses_only_shown_dismissible_content() {
-    kit::pending(
-        kit::Owner::ChatLive,
-        "oracle test of 0.170 that banner-fallback (41472b5ac) dropped from this shard with its manifest line; restored by the 0.172 re-pin as a stub, not ported: backend banners: zero actions keep the guidance and the composer input, dismissal follows the occurrence, the source model of an occurrence, a turn on another model keeps the hidden occurrence, the displaced switch prompt, an owner notification completing across an account change, a new turn dismisses only the shown dismissible content",
-    );
+    let turn_done = |id: &str| {
+        format!(
+            "{}\n",
+            serde_json::json!({"step":"notify","message":{"method":"turn/completed","params":{"threadId":"thread-1","turn":{"id":id,"rootTurnId":null,"items":[],"itemsView":"full","status":"completed","error":null,"startedAt":null,"completedAt":null,"durationMs":null}}}})
+        )
+    };
+    let turn_start = |id: &str| {
+        format!(
+            "{}\n",
+            serde_json::json!({"step":"notify","message":{"method":"turn/started","params":{"threadId":"thread-1","turn":{"id":id,"rootTurnId":null,"items":[],"itemsView":"full","status":"inProgress","error":null,"startedAt":null,"completedAt":null,"durationMs":null}}}})
+        )
+    };
+    for (presentation, show_before_submit) in [
+        (None, true),
+        (Some("inline"), true),
+        (Some("dismissible"), true),
+        (Some("dismissible"), false),
+    ] {
+        let response = banner_response(presentation, serde_json::json!([]), |_| {});
+        let mut s = Screen::build(Owner::ChatLive).size(70, 24).live().open();
+        if show_before_submit {
+            s.feed(&(answer(&response) + &model_step("test-model-a", true)));
+            s.wait_for("Selected model usage exhausted");
+            s.type_text("hello").keys("enter");
+            s.assert_turn_texts(&["hello"]);
+            s.feed(&turn_start("turn-1"));
+            s.feed(&turn_done("turn-1"));
+        } else {
+            // While an earlier turn is running the banner is hidden; the queued follow-up starts
+            // its turn before the banner has ever been shown, so it must stay visible afterwards.
+            s.feed(&model_step("test-model-a", false));
+            s.feed(&turn_start("turn-0"));
+            s.type_text("hello").keys("tab");
+            s.feed(&(answer(&response) + &model_step("test-model-a", true)));
+            s.assert_absent("Selected model usage exhausted");
+            s.feed(&turn_done("turn-0"));
+            s.assert_turn_texts(&["hello"]);
+            s.feed(&turn_start("turn-1"));
+            s.feed(&turn_done("turn-1"));
+        }
+        s.assert_present(
+            "Selected model usage exhausted",
+            !(presentation == Some("dismissible") && show_before_submit),
+        );
+    }
 }
 
 // ---- oracle: chatwidget/tests/compaction_tests.rs (4 screen-level tests here; 2 state tests left to chat-live)

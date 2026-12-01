@@ -13,8 +13,7 @@ use rtwk::layout::{EdgeInsets, Padding, SizedBox};
 use rtwk::provider::{read, select};
 use rtwk::{AnyWidget, Cx, Handler, Rebuild, State, StatefulWidget, StatelessWidget, impl_widget};
 
-use codex_tui_core::app::CloudSwitch;
-use codex_tui_core::app::{ConnectionState, Session, SessionSlice};
+use codex_tui_core::app::{CloudSwitch, ConnectionState, NewSession, Session, SessionSlice};
 use codex_tui_core::features::FeatureStates;
 use codex_tui_core::ids::{BackendId, ThreadId};
 use codex_tui_core::keymap::actions::COMPOSER_HISTORY_SEARCH_PREVIOUS;
@@ -151,7 +150,7 @@ pub(super) struct ComposerSlotState {
     text: Option<Listening>,
     /// The connection was lost as of the last dependency change.
     offline: bool,
-    /// The thread was read-only as of the last dependency change.
+    /// The thread was read-only (external writer or archived) as of the last dependency change.
     read_only: bool,
 }
 
@@ -214,9 +213,11 @@ impl State for ComposerSlotState {
         // oracle's app sends the composer a Null key for it); entering a read-only view collapses
         // active questions while keeping their drafts
         let (id, read_only) =
-            select::<ThreadModel, _, _>(cx, |thread| (thread.id().clone(), thread.read_only()));
+            select::<ThreadModel, (ThreadId, bool), _>(cx, |t| (t.id().clone(), t.read_only()));
         if read_only && !self.read_only {
             w.ui.questions.set_open(false);
+            w.ui.composer.history.cancel();
+            w.ui.composer.vim.abort_search();
         }
         self.read_only = read_only;
         let lost = offline(cx, &id);
@@ -371,8 +372,10 @@ fn composer(
     if offline(cx, &id) {
         restricted = Some(Restricted::Disconnected);
     }
+    let session = read::<SessionSlice, _>(cx);
     if held.state == ComposerState::Open
-        && read::<SessionSlice, _>(cx).cloud_switch == Some(CloudSwitch::Connecting)
+        && (session.cloud_switch == Some(CloudSwitch::Connecting)
+            || session.new_session == Some(NewSession::Pending))
     {
         restricted = Some(Restricted::DraftHandoff);
     }
@@ -526,20 +529,19 @@ fn footer(cx: &mut Cx<'_>, ui: &Rc<ThreadUi>, presentation: Presentation) -> Any
             }
             let overlay = OverlayController::of(cx).value();
             let strings = chat_strings::of(cx);
-            let starting = select::<SessionSlice, bool, _>(cx, |s| s.status == Session::Starting);
-            // Enter on the startup draft confirmed it: it goes when the session is ready
-            let startup_waiting = ui.composer.draft.is_confirmed() && starting;
-            let hint_override = (overlay == Overlay::Presets).then(Vec::new).or_else(|| {
-                startup_waiting.then(|| {
-                    vec![
-                        (strings.startup_waiting.to_owned(), String::new()),
-                        (
-                            strings.startup_cancel_key.to_owned(),
-                            strings.startup_cancel.to_owned(),
-                        ),
-                    ]
-                })
+            let (starting, new_failed) = select::<SessionSlice, (bool, bool), _>(cx, |s| {
+                (
+                    s.status == Session::Starting,
+                    s.new_session == Some(NewSession::Failed),
+                )
             });
+            // Enter on the startup draft confirmed it: it goes when the session is ready
+            let hint_override = notices::composer_hint_override(
+                strings,
+                overlay == Overlay::Presets,
+                new_failed,
+                ui.composer.draft.is_confirmed() && starting,
+            );
             let slot = FooterSlot::new(ui.clone())
                 .shortcuts(overlay.is_shortcuts())
                 .hint_override(hint_override);

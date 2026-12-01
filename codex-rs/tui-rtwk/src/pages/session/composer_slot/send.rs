@@ -7,7 +7,7 @@ use rtwk::navigation::Route;
 use rtwk::provider::{Provider, read};
 use rtwk::{Cx, State};
 
-use codex_tui_core::app::{Session, SessionSlice};
+use codex_tui_core::app::{NewSession, Session, SessionSlice};
 use codex_tui_core::commands::{SessionIntent, SlashCommand, Target};
 use codex_tui_core::screens::{ScreenIntent, ScreenStates, chat};
 use codex_tui_core::threads::{Ran, ThreadModel, startup};
@@ -44,8 +44,13 @@ pub(super) fn changed<S: 'static>(cx: &mut Cx<'_, S>, ui: &ThreadUi) {
 pub(super) fn submit<S: State>(ui: &Rc<ThreadUi>, cx: &mut Cx<'_, S>, hs: &Hs) {
     // the composer sends: an answer the editor sent before is no longer pending
     ui.questions.mark_answered(false);
+    // Enter while a `/new` session start is in flight is drained without submitting.
+    let session = read::<SessionSlice, _>(cx);
+    if session.new_session == Some(NewSession::Pending) {
+        return;
+    }
     // Enter on the startup draft confirms it: it is sent when the session is ready
-    let starting = read::<SessionSlice, _>(cx).status == Session::Starting;
+    let starting = session.status == Session::Starting;
     if ui.composer.draft.confirm_startup(starting, provisional(cx)) {
         return;
     }
@@ -161,6 +166,11 @@ pub(super) fn lock<S: 'static>(key: LockKey, ui: &ThreadUi, cx: &mut Cx<'_, S>, 
             None => return,
         },
         LockKey::New => SessionIntent::New { name: None },
+        LockKey::Center => {
+            ui.modes.close();
+            open(cx, Target::Agents);
+            return;
+        }
         LockKey::Others => {
             ui.modes.close();
             open(cx, Target::Resume);
