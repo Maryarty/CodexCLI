@@ -247,6 +247,10 @@ impl SetupState {
             // Enter saves the order and the checks; on the skills it flips
             // the row under the cursor like Space (each flip is saved).
             Act::Save if setup.kind == SetupKind::Skills => self.toggle(offered, id, cx),
+            Act::Save
+                if at.is_some_and(|row| {
+                    matches!(rows[row], Entry::Item(index) if setup.items[index].action)
+                }) => {}
             Act::Save | Act::Close => {
                 let edit = if act == Act::Save {
                     self.draft.save(offered)

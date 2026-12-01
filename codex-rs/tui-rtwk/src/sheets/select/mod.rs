@@ -92,6 +92,35 @@ macro_rules! link_entry {
     };
 }
 
+/// The sheet of one `choice_wrapped_urls` combination (`selection_row_links_tests.rs`).
+fn url_fixture_sheet(json: &str, indent: bool, single_line: bool) -> AnyWidget {
+    let mut list: List = serde_json::from_str(json).unwrap_or_default();
+    list.single_line = single_line;
+    if !indent {
+        for item in &mut list.items {
+            item.wrap_indent = None;
+        }
+    }
+    generic::ListSheet {
+        list: Rc::new(list),
+        purpose: Purpose::Fixture,
+    }
+    .into()
+}
+
+macro_rules! url_fixture_entry {
+    ($name:literal, $description:literal, $file:literal, $indent:literal, $single:literal) => {
+        DebugEntry {
+            name: $name,
+            description: $description,
+            script: include_str!("fixtures/wrapped_urls.jsonl"),
+            open: EntryOpen::Dialog(|_| {
+                url_fixture_sheet(include_str!(concat!($file, ".list.json")), $indent, $single)
+            }),
+        }
+    };
+}
+
 /// The sheet of a fixture's list.
 fn fixture_sheet(json: &str) -> AnyWidget {
     // The fixtures are ours and read by a test that opens every entry.
@@ -577,10 +606,61 @@ fn fixture_entries() -> Vec<DebugEntry> {
             "a two-column wrapped row with hard line breaks in name and description",
             "fixtures/hard_breaks_two_col"
         ),
-        list_entry!(
+        url_fixture_entry!(
             "wrapped_urls",
-            "a two-column wrapped row with complete URL links in label and description",
-            "fixtures/wrapped_urls"
+            "two-column wrapped row with complete URL links in label and description",
+            "fixtures/wrapped_urls",
+            true,
+            false
+        ),
+        url_fixture_entry!(
+            "wrapped_urls_single",
+            "single-line wrapped_urls row with unlinked truncation ellipses",
+            "fixtures/wrapped_urls",
+            true,
+            true
+        ),
+        url_fixture_entry!(
+            "wrapped_urls_unwrapped",
+            "described row with truncated linked label and wrapped linked description",
+            "fixtures/wrapped_urls",
+            false,
+            false
+        ),
+        url_fixture_entry!(
+            "wrapped_urls_unwrapped_single",
+            "single-line described row with unlinked truncation ellipses",
+            "fixtures/wrapped_urls",
+            false,
+            true
+        ),
+        url_fixture_entry!(
+            "wrapped_urls_prefix",
+            "prefix-span URL label wrapped across rows with wrap_indent",
+            "fixtures/wrapped_urls_prefix",
+            true,
+            false
+        ),
+        url_fixture_entry!(
+            "wrapped_urls_prefix_single",
+            "single-line prefix-span URL label with unlinked ellipsis",
+            "fixtures/wrapped_urls_prefix",
+            true,
+            true
+        ),
+        url_fixture_entry!(
+            "wrapped_urls_prefix_unwrapped",
+            "prefix-span URL label wrapped across rows without wrap_indent",
+            "fixtures/wrapped_urls_prefix",
+            false,
+            false
+        ),
+        url_fixture_entry!(
+            "wrapped_urls_prefix_unwrapped_single",
+            "single-line prefix-span URL label without wrap_indent",
+            "fixtures/wrapped_urls_prefix",
+            false,
+            true
         ),
     ]
 }

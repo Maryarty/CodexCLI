@@ -4,8 +4,9 @@
 //! a text takes; no widget tells it. The breaking is rtwk-render's own
 //! `break_lines` (the engine `Text` uses).
 
+use rtwk_core::style::PenId;
 use rtwk_core::unicode::TextSegmenter;
-use rtwk_render::objects::text::{TextWrap, break_lines};
+use rtwk_render::objects::text::{LineBreaks, TextPainter, TextWrap, break_lines, break_lines_by};
 
 /// The segmenter the tree lays text out with (`segmenter_of`), carried to the
 /// measuring helpers of this directory (the gap files); the views name only
@@ -42,7 +43,27 @@ pub fn grapheme_rows(seg: TextSegmenter, text: &str, width: usize) -> usize {
         .sum()
 }
 
-/// `count` ASCII space cells as a string.
-pub fn spaces(count: usize) -> String {
-    " ".repeat(count)
+/// How many rows `text` takes at `width` cells when `Text` wraps it by word with `breaks` and
+/// optional `continuation_indent`.
+pub fn wrapped_lines(
+    seg: TextSegmenter,
+    text: &str,
+    width: usize,
+    breaks: LineBreaks,
+    continuation_indent: usize,
+) -> usize {
+    let width = i32::try_from(width.max(1)).unwrap_or(i32::MAX);
+    if continuation_indent == 0 {
+        return break_lines_by(&seg, text, width, TextWrap::Word, breaks)
+            .len()
+            .max(1);
+    }
+    let indent = u16::try_from(continuation_indent).unwrap_or(u16::MAX);
+    let mut painter = TextPainter::new([(text, PenId(0))])
+        .with_wrap(TextWrap::Word)
+        .with_line_breaks(breaks)
+        .with_continuation_indent(indent);
+    usize::try_from(painter.intrinsic_height(width, &seg))
+        .unwrap_or(1)
+        .max(1)
 }

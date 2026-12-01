@@ -776,8 +776,9 @@ fn wrapped_two_column_rows_count_halfwidth_sound_marks() {
     let s = Screen::build(Owner::UiPane)
         .size(9, 2)
         .entry("select", "wrap_halfwidth")
+        .legacy_text()
         .open();
-    s.assert_row(0, "abｶﾞ   ab");
+    s.assert_row(0, "abｶﾞ  ab");
     s.assert_row(1, "c     ﾊﾟc");
     s.assert_text_at(6, 1, "ﾊﾟc");
 }
@@ -833,26 +834,66 @@ fn choice_labels_and_descriptions_keep_complete_url_destinations() {
     ];
     let label_url = "https://github.com/openai/codex/pull/12345?diff=split";
     let desc_url = "https://example.com/releases/review/complete-destination";
-    let s = Screen::build(Owner::UiPane)
-        .size(48, 12)
-        .entry("select", "wrapped_urls")
-        .open();
-    let top = s
-        .rows()
-        .iter()
-        .position(|row| row.contains("日本語"))
-        .unwrap_or(0);
-    s.snap("choice_wrapped_urls")
-        .labelled(&LABELS)
-        .frame("prefix label: false, wrapped label: true, single line: false")
-        .at(top, 0)
-        .assert();
-    s.assert_link("https://github.com/", label_url);
-    s.assert_link("openai/codex/pull/12345?", label_url);
-    s.assert_link("diff=split", label_url);
-    s.assert_link("example.com/", desc_url);
-    s.assert_link("complete-", desc_url);
-    s.assert_link("destination", desc_url);
+    let cases = [
+        ("wrapped_urls", false, true, false),
+        ("wrapped_urls_single", false, true, true),
+        ("wrapped_urls_unwrapped", false, false, false),
+        ("wrapped_urls_unwrapped_single", false, false, true),
+        ("wrapped_urls_prefix", true, true, false),
+        ("wrapped_urls_prefix_single", true, true, true),
+        ("wrapped_urls_prefix_unwrapped", true, false, false),
+        ("wrapped_urls_prefix_unwrapped_single", true, false, true),
+    ];
+    for (idx, (entry, prefix_label, wrapped_label, single_line)) in cases.into_iter().enumerate() {
+        let height = if single_line { 1 } else { 12 };
+        let s = Screen::build(Owner::UiPane)
+            .size(48, height)
+            .entry("select", entry)
+            .open();
+        let top = s
+            .rows()
+            .iter()
+            .position(|row| row.contains("日本語"))
+            .unwrap_or(0);
+        s.snap("choice_wrapped_urls")
+            .labelled(&LABELS)
+            .frame(LABELS[idx])
+            .at(top, 0)
+            .assert();
+        if prefix_label {
+            s.assert_link_targets(&[label_url]);
+            if single_line {
+                s.assert_link("https://github.com/openai/codex/pull/", label_url);
+                s.assert_span_linked("pull/…", 5, 1, label_url, false);
+            } else {
+                s.assert_link("https://github.com/openai/codex/", label_url);
+                s.assert_link("pull/12345?diff=split", label_url);
+            }
+        } else {
+            s.assert_link_targets(&[desc_url, label_url]);
+            if single_line {
+                s.assert_link("https://github.com/opena", label_url);
+                s.assert_span_linked("opena…", 5, 1, label_url, false);
+                s.assert_span_linked("opena…", 5, 1, desc_url, false);
+                s.assert_link("https://exampl", desc_url);
+                s.assert_span_linked("exampl…", 6, 1, desc_url, false);
+                s.assert_span_linked("exampl…", 6, 1, label_url, false);
+            } else {
+                if wrapped_label {
+                    s.assert_link("https://github.com/", label_url);
+                    s.assert_link("openai/codex/pull/12345?", label_url);
+                    s.assert_link("diff=split", label_url);
+                } else {
+                    s.assert_link("https://github.com/opena", label_url);
+                    s.assert_span_linked("opena…", 5, 1, label_url, false);
+                    s.assert_span_linked("opena…", 5, 1, desc_url, false);
+                }
+                s.assert_link("example.com/", desc_url);
+                s.assert_link("complete-", desc_url);
+                s.assert_link("destination", desc_url);
+            }
+        }
+    }
 }
 
 // ---- oracle: bottom_pane/selection_tabs_tests.rs (3 screen-level tests here; 0 state tests left to ui-pane)

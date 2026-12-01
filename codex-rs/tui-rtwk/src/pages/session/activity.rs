@@ -10,6 +10,7 @@ use rtwk::layout::{Column, CrossAxisAlignment, Expanded, MainAxisSize, Row, Size
 use rtwk::provider::{select, watch};
 use rtwk::style::{Attrs, Span};
 use rtwk::text::{Text, TextOverflow, TextWrap, segmenter_of};
+use rtwk_core::unicode::{BidiClass, bidi_class_of};
 use rtwk::{
     AnyWidget, Cx, Key, LayoutBuilder, Rebuild, State, StatefulWidget, StatelessWidget, impl_widget,
 };
@@ -567,21 +568,8 @@ pub(super) struct ActivityState {
 fn contains_rtl_or_arabic_number(text: &str) -> bool {
     text.chars().any(|ch| {
         matches!(
-            ch as u32,
-            0x0590..=0x05FF
-                | 0x0600..=0x06FF
-                | 0x0700..=0x074F
-                | 0x0750..=0x077F
-                | 0x0780..=0x07BF
-                | 0x07C0..=0x085F
-                | 0x08A0..=0x08FF
-                | 0x200F
-                | 0xFB1D..=0xFB4F
-                | 0xFB50..=0xFDFF
-                | 0xFE70..=0xFEFF
-                | 0x10800..=0x10FFF
-                | 0x1E800..=0x1E95F
-                | 0x1EE00..=0x1EEFF
+            bidi_class_of(ch as u32),
+            BidiClass::R | BidiClass::Al | BidiClass::An
         )
     })
 }

@@ -12,6 +12,7 @@
 //! (`AutoVisible`); rtwk has no hook for a list's window at layout time, so
 //! that is gap G39b (`parity/select-dialog.md`), not a window of ours.
 
+use std::borrow::Cow;
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -22,7 +23,7 @@ use rtwk::gestures::{GestureDetector, PointerEvent};
 use rtwk::layout::{CrossAxisAlignment, Expanded, Flexible, Row as Line, SizedBox};
 use rtwk::scroll::{ListController, ListView};
 use rtwk::style::{Attrs, Span, Style};
-use rtwk::text::{Text, TextOverflow, TextWrap, segmenter_of};
+use rtwk::text::{LineBreaks, Text, TextOverflow, TextWrap, segmenter_of};
 use rtwk::{AnyWidget, Handler};
 use rtwk_core::unicode::grapheme_boundaries;
 
@@ -30,23 +31,12 @@ use super::list::{Role, Row, Span as Run};
 
 use crate::widgets::measure::{self, Measure};
 
-/// Extra width for halfwidth katakana voiced/semi-voiced sound marks (`\u{FF9E}`, `\u{FF9F}`),
-/// which terminals and Ratatui count as a second cell beside the base kana (`tui/src/width.rs`).
-fn sound_mark_extra(text: &str) -> usize {
-    text.chars()
-        .filter(|ch| matches!(ch, '\u{FF9E}' | '\u{FF9F}'))
-        .count()
-}
-
-/// Terminal cell width matching the oracle's `display_width`.
-fn cell_width(seg: Measure, text: &str) -> usize {
-    seg.width(text) + sound_mark_extra(text)
-}
+const ELLIPSIS: &str = "\u{2026}";
 
 /// Maximum line width of a possibly multi-line string.
 fn max_line_width(seg: Measure, text: &str) -> usize {
     text.split('\n')
-        .map(|line| cell_width(seg, line))
+        .map(|line| seg.width(line))
         .max()
         .unwrap_or(0)
 }
@@ -70,279 +60,158 @@ fn web_url_ranges(text: &str) -> Vec<(Range<usize>, String)> {
         .collect()
 }
 
-/// Annotates `text[slice]` with complete URL destinations from `urls` (whose offsets are into `text`).
-fn linked_slice_spans(
+/// Inserts zero-width break opportunities (`U+200B`, dropped when painted by rtwk) where URLs
+/// break beyond `LineBreaks::all()`: after `://` and after `?`.
+fn breakable_url(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len() + 4);
+    let bytes = raw.as_bytes();
+    let mut i = 0;
+    while i < raw.len() {
+        if raw[i..].starts_with("://") {
+            out.push_str("://");
+            i += 3;
+            if i < bytes.len() && bytes[i] != b'/' {
+                out.push('\u{200B}');
+            }
+            continue;
+        }
+        let Some(ch) = raw[i..].chars().next() else {
+            break;
+        };
+        out.push(ch);
+        i += ch.len_utf8();
+        if ch == '?'
+            && raw[i..]
+                .chars()
+                .next()
+                .is_some_and(|next| !next.is_whitespace())
+        {
+            out.push('\u{200B}');
+        }
+    }
+    out
+}
+
+/// Returns `text` with `breakable_url` applied to any web URLs inside it, for height measurement.
+fn breakable_urls_text(text: &str) -> Cow<'_, str> {
+    let urls = web_url_ranges(text);
+    if urls.is_empty() {
+        return Cow::Borrowed(text);
+    }
+    let mut out = String::with_capacity(text.len() + urls.len() * 4);
+    let mut at = 0;
+    for (range, _) in urls {
+        out.push_str(&text[at..range.start]);
+        out.push_str(&breakable_url(&text[range.clone()]));
+        at = range.end;
+    }
+    out.push_str(&text[at..]);
+    Cow::Owned(out)
+}
+
+/// Splits `text` into plain and linked `Span`s for `urls`; when `breakable` is true, inserts
+/// zero-width break opportunities into URL display text while keeping link destinations complete.
+fn linked_spans_from(
     text: &str,
-    slice: Range<usize>,
     urls: &[(Range<usize>, String)],
     style: &Style,
+    breakable: bool,
 ) -> Vec<Span> {
-    if slice.is_empty() {
+    if text.is_empty() {
         return Vec::new();
     }
     if urls.is_empty() {
-        return vec![Span::styled(text[slice].to_owned(), style.clone())];
+        return vec![Span::styled(text.to_owned(), style.clone())];
     }
     let mut out = Vec::new();
-    let mut at = slice.start;
+    let mut at = 0;
     for (range, dest) in urls {
-        if range.end <= at {
-            continue;
+        if range.start > at {
+            out.push(Span::styled(text[at..range.start].to_owned(), style.clone()));
         }
-        if range.start >= slice.end {
-            break;
-        }
-        let link_start = range.start.max(at);
-        let link_end = range.end.min(slice.end);
-        if link_start > at {
-            out.push(Span::styled(text[at..link_start].to_owned(), style.clone()));
-        }
-        if link_end > link_start {
-            out.push(Span::styled(
-                text[link_start..link_end].to_owned(),
-                style.clone().link(dest.as_str()),
-            ));
-        }
-        at = link_end;
+        let raw = &text[range.clone()];
+        let display = if breakable {
+            breakable_url(raw)
+        } else {
+            raw.to_owned()
+        };
+        out.push(Span::styled(display, style.clone().link(dest.as_str())));
+        at = range.end;
     }
-    if at < slice.end {
-        out.push(Span::styled(text[at..slice.end].to_owned(), style.clone()));
+    if at < text.len() {
+        out.push(Span::styled(text[at..].to_owned(), style.clone()));
     }
     out
 }
 
-/// Whether `ch` is a CJK ideograph/kana/hangul that allows line breaks between adjacent characters.
-fn is_cjk_char(ch: char) -> bool {
-    matches!(
-        ch as u32,
-        0x3040..=0x30FF | 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xAC00..=0xD7AF | 0xF900..=0xFAFF
-    )
-}
-
-/// Breaks one paragraph `part` (no `'\n'`) into byte ranges fitting `width` cells, honoring
-/// URL break opportunities (whitespace, `/`, `?`, `-`, CJK) and halfwidth sound-mark widths.
-fn break_paragraph_ranges(
-    seg: Measure,
-    part: &str,
-    width: usize,
-    subsequent_indent: usize,
-) -> Vec<Range<usize>> {
-    let width = width.max(1);
-    if part.is_empty() {
-        return std::iter::once(0..0).collect();
-    }
-    let graphemes: Vec<(usize, usize, usize)> = grapheme_boundaries(part)
-        .map(|(a, b)| (a, b, cell_width(seg, &part[a..b])))
-        .collect();
-    if graphemes.is_empty() {
-        return std::iter::once(0..0).collect();
-    }
-
-    // Split into breakable atoms (each atom keeps trailing non-space punctuation like `/`, `?`, `-`).
-    let mut atoms: Vec<Range<usize>> = Vec::new();
-    let mut i = 0;
-    while i < graphemes.len() {
-        let start = graphemes[i].0;
-        let g = &part[graphemes[i].0..graphemes[i].1];
-        if g.chars().all(char::is_whitespace) {
-            while i < graphemes.len()
-                && part[graphemes[i].0..graphemes[i].1]
-                    .chars()
-                    .all(char::is_whitespace)
-            {
-                i += 1;
-            }
-            atoms.push(start..graphemes[i - 1].1);
-            continue;
-        }
-        let mut end = graphemes[i].1;
-        i += 1;
-        while i < graphemes.len() {
-            let prev = &part[graphemes[i - 1].0..graphemes[i - 1].1];
-            let curr = &part[graphemes[i].0..graphemes[i].1];
-            if curr.chars().all(char::is_whitespace) {
-                break;
-            }
-            let prev_ch = prev.chars().next();
-            let curr_ch = curr.chars().next();
-            // Break after `/` (unless next is also `/`, keeping `://` together), `?`, or `-`.
-            let after_punct = matches!(prev_ch, Some('/' | '?' | '-'))
-                && !(prev_ch == Some('/') && curr_ch == Some('/'))
-                && !(prev_ch == Some('-') && curr_ch == Some('-'));
-            let cjk_pair = prev_ch.is_some_and(is_cjk_char) && curr_ch.is_some_and(is_cjk_char);
-            if after_punct || cjk_pair {
-                break;
-            }
-            end = graphemes[i].1;
-            i += 1;
-        }
-        atoms.push(start..end);
-    }
-
-    let mut lines: Vec<Range<usize>> = Vec::new();
-    let mut line_start: Option<usize> = None;
-    let mut line_end = 0usize;
-    let mut line_w = 0usize;
-    let mut pending_ws_w = 0usize;
-
-    let limit_for = |line_count: usize| -> usize {
-        if line_count == 0 {
-            width
-        } else {
-            width.saturating_sub(subsequent_indent).max(1)
-        }
-    };
-
-    for atom in atoms {
-        let text = &part[atom.clone()];
-        let w = cell_width(seg, text);
-        if text.chars().all(char::is_whitespace) {
-            if line_start.is_some() {
-                pending_ws_w = w;
-            } else {
-                line_start = Some(atom.start);
-                line_end = atom.end;
-                line_w = w;
-            }
-            continue;
-        }
-
-        let lim = limit_for(lines.len());
-        if line_start.is_some() && line_w + pending_ws_w + w <= lim {
-            line_end = atom.end;
-            line_w += pending_ws_w + w;
-            pending_ws_w = 0;
-            continue;
-        }
-
-        if let Some(start) = line_start.take() {
-            lines.push(start..line_end);
-            pending_ws_w = 0;
-        }
-
-        let lim = limit_for(lines.len());
-        if w <= lim {
-            line_start = Some(atom.start);
-            line_end = atom.end;
-            line_w = w;
-        } else {
-            // Hard-break oversized atom on grapheme boundaries.
-            let mut cur_start = atom.start;
-            let mut cur_end = atom.start;
-            let mut cur_w = 0usize;
-            for (sub_a, sub_b) in grapheme_boundaries(text) {
-                let g_start = atom.start + sub_a;
-                let g_end = atom.start + sub_b;
-                let gw = cell_width(seg, &part[g_start..g_end]);
-                let lim = limit_for(lines.len());
-                if cur_w > 0 && cur_w + gw > lim {
-                    lines.push(cur_start..cur_end);
-                    cur_start = g_start;
-                    cur_end = g_end;
-                    cur_w = gw;
-                } else {
-                    cur_end = g_end;
-                    cur_w += gw;
-                }
-            }
-            line_start = Some(cur_start);
-            line_end = cur_end;
-            line_w = cur_w;
-        }
-    }
-
-    if let Some(start) = line_start {
-        lines.push(start..line_end);
-    } else if lines.is_empty() {
-        lines.push(0..0);
-    }
-    lines
-}
-
-const NEWLINE: &str = "\n";
-const ELLIPSIS: &str = "\u{2026}";
-
-/// Breaks `text` (preserving hard `'\n'` breaks) into byte ranges into `text`.
-fn split_line_ranges(
-    seg: Measure,
-    text: &str,
-    width: usize,
-    subsequent_indent: usize,
-) -> Vec<Range<usize>> {
-    let mut out = Vec::new();
-    let mut offset = 0usize;
-    for part in text.split('\n') {
-        if part.is_empty() {
-            out.push(offset..offset);
-        } else {
-            for r in break_paragraph_ranges(seg, part, width, subsequent_indent) {
-                out.push((offset + r.start)..(offset + r.end));
-            }
-        }
-        offset += part.len() + 1;
-    }
-    if out.is_empty() {
-        out.push(0..0);
-    }
-    out
-}
-
-/// Builds a multi-line `Text::rich` widget preserving URL links and optional hanging indent.
-fn rich_text_lines(
-    seg: Measure,
-    text: &str,
-    width: usize,
-    subsequent_indent: usize,
-    style: &Style,
-) -> AnyWidget {
+/// Renders wrapped text via rtwk's `Text` layout with `LineBreaks::all()` and optional hanging
+/// indent, preserving complete URL destinations across wrapped lines.
+fn rich_block(text: &str, style: Style, indent: usize) -> AnyWidget {
+    let indent = u16::try_from(indent).unwrap_or(u16::MAX);
     let urls = web_url_ranges(text);
-    let ranges = split_line_ranges(seg, text, width, subsequent_indent);
-    let indent_str = measure::spaces(subsequent_indent);
-    let mut spans = Vec::new();
-    for (idx, range) in ranges.into_iter().enumerate() {
-        if idx > 0 {
-            spans.push(Span::styled(NEWLINE, style.clone()));
-            if subsequent_indent > 0 {
-                spans.push(Span::styled(indent_str.clone(), style.clone()));
-            }
-        }
-        spans.extend(linked_slice_spans(text, range, &urls, style));
+    if urls.is_empty() {
+        Text::new(text.to_owned())
+            .style(style)
+            .wrap(TextWrap::Word)
+            .line_breaks(LineBreaks::all())
+            .continuation_indent(indent)
+            .into()
+    } else {
+        let spans = linked_spans_from(text, &urls, &style, true);
+        Text::rich(spans)
+            .style(style)
+            .wrap(TextWrap::Word)
+            .line_breaks(LineBreaks::all())
+            .continuation_indent(indent)
+            .into()
     }
-    Text::rich(spans)
-        .style(style.clone())
-        .wrap(TextWrap::None)
-        .into()
 }
 
-/// Builds a single-line truncated `Vec<Span>` for `text` at `max_width` cells, preserving full URL
-/// destinations on visible URL characters while keeping the trailing `…` unlinked.
+/// Truncates `spans` to `max_width` cells on one line, preserving full URL destinations on
+/// visible characters while stripping the hyperlink from the trailing `…`.
 fn single_line_linked_spans(
     seg: Measure,
-    text: &str,
+    spans: Vec<Span>,
     max_width: usize,
-    style: &Style,
+    fallback_style: &Style,
 ) -> Vec<Span> {
-    let urls = web_url_ranges(text);
-    if cell_width(seg, text) <= max_width {
-        return linked_slice_spans(text, 0..text.len(), &urls, style);
+    let total: usize = spans.iter().map(|s| seg.width(&s.text)).sum();
+    if total <= max_width {
+        return spans;
     }
     if max_width == 0 {
         return Vec::new();
     }
     let keep_width = max_width.saturating_sub(1);
     let mut used = 0usize;
-    let mut cut = 0usize;
-    for (a, b) in grapheme_boundaries(text) {
-        let gw = cell_width(seg, &text[a..b]);
-        if used + gw > keep_width {
-            break;
+    let mut out = Vec::new();
+    let mut ellipsis_style = fallback_style.clone();
+    ellipsis_style.link = None;
+    for span in spans {
+        let w = seg.width(&span.text);
+        if used + w <= keep_width {
+            used += w;
+            out.push(span);
+            continue;
         }
-        used += gw;
-        cut = b;
+        let mut cut = 0usize;
+        for (a, b) in grapheme_boundaries(&span.text) {
+            let gw = seg.width(&span.text[a..b]);
+            if used + gw > keep_width {
+                break;
+            }
+            used += gw;
+            cut = b;
+        }
+        ellipsis_style = span.style.clone();
+        ellipsis_style.link = None;
+        if cut > 0 {
+            out.push(Span::styled(span.text[..cut].to_owned(), span.style));
+        }
+        break;
     }
-    let mut spans = linked_slice_spans(text, 0..cut, &urls, style);
-    spans.push(Span::styled(ELLIPSIS, style.clone()));
-    spans
+    out.push(Span::styled(ELLIPSIS, ellipsis_style));
+    out
 }
 
 /// Builds grapheme-preserving spans for `name` with `match_indices` (char offsets) bolded.
@@ -546,13 +415,18 @@ impl Rows {
         self.layout(
             &|text| max_line_width(seg, text),
             &|text, width| {
-                if !web_url_ranges(text).is_empty() || sound_mark_extra(text) > 0 {
-                    split_line_ranges(seg, text, width.max(1), 0).len().max(1)
+                let breaks = if web_url_ranges(text).is_empty() {
+                    LineBreaks::TWK
                 } else {
-                    measure::rows(seg, text, width.max(1)).len().max(1)
-                }
+                    LineBreaks::all()
+                };
+                let measured = breakable_urls_text(text);
+                measure::wrapped_lines(seg, &measured, width.max(1), breaks, 0)
             },
-            &|text, width, indent| split_line_ranges(seg, text, width.max(1), indent).len().max(1),
+            &|text, width, indent| {
+                let measured = breakable_urls_text(text);
+                measure::wrapped_lines(seg, &measured, width.max(1), LineBreaks::all(), indent)
+            },
             room,
         )
     }
@@ -684,6 +558,19 @@ impl Rows {
     ) -> i32 {
         let hung = self.hang(row, width);
         let name = self.words.name(row);
+        let whole_lines = || {
+            if name.is_empty() && !row.prefix_spans.is_empty() {
+                let text: String = row
+                    .prefix_spans
+                    .iter()
+                    .map(|span| span.text.as_str())
+                    .collect();
+                let gutter_w = width(self.words.mark_off) + width(&row.prefix);
+                two_col_lines(&text, room.saturating_sub(gutter_w), 0)
+            } else {
+                lines(&name, room.saturating_sub(hung))
+            }
+        };
         let taken = match label {
             Some(label) => {
                 let text = |selected| self.words.description(row, selected);
@@ -694,7 +581,7 @@ impl Rows {
                     .map(|text| lines(text, beside))
                     .max()
                     .unwrap_or(1);
-                let whole = lines(&name, room.saturating_sub(hung));
+                let whole = whole_lines();
                 let name_lines = [false, true]
                     .into_iter()
                     .map(|selected| {
@@ -712,7 +599,7 @@ impl Rows {
                     .unwrap_or(1);
                 name_lines.max(described)
             }
-            None => lines(&name, room.saturating_sub(hung)),
+            None => whole_lines(),
         };
         i32::try_from(taken).unwrap_or(1)
     }
@@ -726,12 +613,34 @@ impl Rows {
             .unwrap_or(0)
     }
 
+    /// Builds `Span`s for `row.prefix_spans`, linking any raw web URLs.
+    fn prefix_spans_for(&self, row: &Row, breakable: bool) -> Vec<Span> {
+        let mut out = Vec::new();
+        for span in &row.prefix_spans {
+            let role_style = self.styles.of_span(span);
+            if span.link.is_none() {
+                let urls = web_url_ranges(&span.text);
+                if !urls.is_empty() {
+                    out.extend(linked_spans_from(&span.text, &urls, &role_style, breakable));
+                    continue;
+                }
+            }
+            out.push(Span::styled(span.text.clone(), role_style));
+        }
+        out
+    }
+
     /// A cell's text: wrapped by word, or one line cut with an ellipsis.
     fn text(&self, seg: Measure, data: String, width: usize, style: Style) -> AnyWidget {
-        let has_url = !web_url_ranges(&data).is_empty();
+        let urls = web_url_ranges(&data);
         if self.single_line {
-            if has_url {
-                let spans = single_line_linked_spans(seg, &data, width, &style);
+            if !urls.is_empty() {
+                let spans = single_line_linked_spans(
+                    seg,
+                    linked_spans_from(&data, &urls, &style, false),
+                    width,
+                    &style,
+                );
                 Text::rich_line(spans).style(style).into()
             } else {
                 Text::line(data)
@@ -739,8 +648,8 @@ impl Rows {
                     .overflow(TextOverflow::Ellipsis)
                     .into()
             }
-        } else if has_url || sound_mark_extra(&data) > 0 {
-            rich_text_lines(seg, &data, width, 0, &style)
+        } else if !urls.is_empty() {
+            rich_block(&data, style, 0)
         } else {
             Text::new(data).style(style).wrap(TextWrap::Word).into()
         }
@@ -796,10 +705,9 @@ impl Rows {
             && self.splits_two_columns(row, true)
         {
             let left_w = usize::try_from(width).unwrap_or(1).max(1);
-            let right_w = room.saturating_sub(left_w + 2).max(1);
             let indent = row.wrap_indent.unwrap_or(0).min(left_w.saturating_sub(1));
-            let left = rich_text_lines(seg, &name, left_w, indent, &label_style);
-            let right = rich_text_lines(seg, text, right_w, 0, &description_style);
+            let left = rich_block(&name, label_style, indent);
+            let right = rich_block(text, description_style, 0);
             return Line::new()
                 .cross_axis_alignment(CrossAxisAlignment::Start)
                 .child(SizedBox::new(Some(width), None, Some(left)))
@@ -808,51 +716,19 @@ impl Rows {
                 .into();
         }
 
-        // Fuzzy-matched plain described row: render as one rich line so SGR resets cleanly
-        // between a bold emoji grapheme and the padding spaces before the description column.
-        if let (Some(text), Some(width), Some(indices)) =
-            (desc.as_deref(), label_width, row.match_indices.as_deref())
-            && !self.single_line
-            && gutter.is_empty()
-            && row.prefix_spans.is_empty()
-            && self.words.suffix(row).is_empty()
-        {
-            let stem = self.words.stem(row);
-            let mut spans = matched_name_spans(&stem, indices, &label_style);
-            let used = cell_width(seg, &stem);
-            let desc_col = usize::try_from(width).unwrap_or(0) + 2;
-            let gap = desc_col.saturating_sub(used).max(2);
-            spans.push(Span::styled(measure::spaces(gap), Style::new()));
-            spans.push(Span::styled(text.to_owned(), description_style));
-            return Text::rich_line(spans).into();
-        }
-
         // The gutter (with the runs of the row) stays put; a name that wraps
         // hangs after it.
         let mut head = Vec::new();
         if !gutter.is_empty() {
-            head.push(Span::new(gutter));
+            head.push(Span::new(gutter.clone()));
         }
-        for span in &row.prefix_spans {
-            let role_style = styles.of_span(span);
-            if span.link.is_none() && !web_url_ranges(&span.text).is_empty() {
-                let urls = web_url_ranges(&span.text);
-                head.extend(linked_slice_spans(
-                    &span.text,
-                    0..span.text.len(),
-                    &urls,
-                    &role_style,
-                ));
-            } else {
-                head.push(Span::styled(span.text.clone(), role_style));
-            }
-        }
-        let head_width: usize = cell_width(seg, mark)
-            + cell_width(seg, &row.prefix)
+        head.extend(self.prefix_spans_for(row, false));
+        let head_width: usize = seg.width(mark)
+            + seg.width(&row.prefix)
             + row
                 .prefix_spans
                 .iter()
-                .map(|span| cell_width(seg, &span.text))
+                .map(|span| seg.width(&span.text))
                 .sum::<usize>();
         let col_limit = label_width
             .and_then(|w| usize::try_from(w).ok())
@@ -860,22 +736,21 @@ impl Rows {
             .unwrap_or(room);
 
         let label: AnyWidget = if self.single_line {
-            let max_name = if described {
-                col_limit.saturating_sub(head_width)
-            } else {
-                room.saturating_sub(head_width)
-            };
+            let limit = if described { col_limit } else { room };
             if let Some(indices) = &row.match_indices {
                 head.extend(matched_name_spans(&name, indices, &label_style));
-                Text::rich_line(head)
-                    .style(label_style)
-                    .overflow(TextOverflow::Ellipsis)
-                    .into()
-            } else if !web_url_ranges(&name).is_empty() {
-                head.extend(single_line_linked_spans(seg, &name, max_name, &label_style));
-                Text::rich_line(head).style(label_style).into()
             } else {
-                head.push(Span::new(name));
+                let urls = web_url_ranges(&name);
+                if !urls.is_empty() {
+                    head.extend(linked_spans_from(&name, &urls, &label_style, false));
+                } else if !name.is_empty() {
+                    head.push(Span::new(name));
+                }
+            }
+            if head.iter().any(|span| span.style.link.is_some()) {
+                let spans = single_line_linked_spans(seg, head, limit, &label_style);
+                Text::rich_line(spans).style(label_style).into()
+            } else {
                 Text::rich_line(head)
                     .style(label_style)
                     .overflow(TextOverflow::Ellipsis)
@@ -888,15 +763,21 @@ impl Rows {
             let suffix = self.words.suffix(row);
             let max_stem = col_limit
                 .saturating_sub(head_width)
-                .saturating_sub(cell_width(seg, suffix));
+                .saturating_sub(seg.width(suffix));
+            let stem_urls = web_url_ranges(&stem);
             let stem_widget: AnyWidget = if let Some(indices) = &row.match_indices {
                 let spans = matched_name_spans(&stem, indices, &label_style);
                 Text::rich_line(spans)
                     .style(label_style.clone())
                     .overflow(TextOverflow::Ellipsis)
                     .into()
-            } else if !web_url_ranges(&stem).is_empty() {
-                let spans = single_line_linked_spans(seg, &stem, max_stem, &label_style);
+            } else if !stem_urls.is_empty() {
+                let spans = single_line_linked_spans(
+                    seg,
+                    linked_spans_from(&stem, &stem_urls, &label_style, false),
+                    max_stem,
+                    &label_style,
+                );
                 Text::rich_line(spans).style(label_style.clone()).into()
             } else {
                 Text::line(stem)
@@ -913,6 +794,21 @@ impl Rows {
                 line = line.child(Text::line(suffix.to_string()).style(label_style));
             }
             line.into()
+        } else if name.is_empty() && !row.prefix_spans.is_empty() {
+            let wrapped: AnyWidget = Text::rich(self.prefix_spans_for(row, true))
+                .style(label_style.clone())
+                .wrap(TextWrap::Word)
+                .line_breaks(LineBreaks::all())
+                .into();
+            if gutter.is_empty() {
+                wrapped
+            } else {
+                Line::new()
+                    .cross_axis_alignment(CrossAxisAlignment::Start)
+                    .child(Text::line(gutter).style(label_style))
+                    .child(Expanded::new(1, wrapped))
+                    .into()
+            }
         } else {
             let avail = room.saturating_sub(head_width).max(1);
             let mut line = Line::new().cross_axis_alignment(CrossAxisAlignment::Start);
