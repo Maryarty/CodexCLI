@@ -1481,6 +1481,13 @@ impl StatefulWidget for ConfirmClose {
 impl_widget!(stateful eq ConfirmClose);
 
 impl ConfirmCloseState {
+    fn decide(&mut self, close: bool, cx: &mut Cx<'_, Self>) {
+        if let Some(on_decision) = self.on_decision.take() {
+            cx.emit(&on_decision, close);
+            close_dialog(cx, None::<()>);
+        }
+    }
+
     fn button(
         cx: &mut Cx<'_, Self>,
         label: &'static str,
@@ -1515,10 +1522,7 @@ impl State for ConfirmCloseState {
     type Msg = bool;
 
     fn update(&mut self, close: bool, _: &ConfirmClose, cx: &mut Cx<'_, Self>) -> Rebuild {
-        if let Some(on_decision) = self.on_decision.take() {
-            cx.emit(&on_decision, close);
-            close_dialog(cx, None::<()>);
-        }
+        self.decide(close, cx);
         Rebuild::No
     }
 
@@ -1553,14 +1557,14 @@ impl State for ConfirmCloseState {
         let close_accept = self.close.clone();
         let actions = Actions::new(
             Shortcuts::new(
-                [
-                    ("enter", AnyIntent::new(ConfirmAcceptIntent)),
-                    ("escape", AnyIntent::new(ConfirmCancelIntent)),
-                ],
+                [("enter", AnyIntent::new(ConfirmAcceptIntent))],
                 Shortcuts::new(
                     [
                         ("left", AnyIntent::new(ConfirmSwitchFocusIntent)),
                         ("right", AnyIntent::new(ConfirmSwitchFocusIntent)),
+                        // Keep Escape on the repeat-consuming layer so repeats do not bubble to
+                        // DialogLayer's layer_escape and bypass ConfirmCancelIntent.
+                        ("escape", AnyIntent::new(ConfirmCancelIntent)),
                     ],
                     actions,
                 )
@@ -1583,10 +1587,16 @@ impl State for ConfirmCloseState {
             arm_accept.arm(PaneActivationKey::Enter);
             close_accept.has_primary_focus()
         })))
-        .action(CallbackAction::new(cx.map(move |_: ConfirmCancelIntent| {
-            arm_cancel.arm(PaneActivationKey::Escape);
-            false
-        })));
+        .action(CallbackAction::new(cx.callback_with(
+            move |this: &mut Self, _: ConfirmCancelIntent, cx| {
+                if cx.key_repeat().is_repeat() {
+                    return Rebuild::No;
+                }
+                arm_cancel.arm(PaneActivationKey::Escape);
+                this.decide(false, cx);
+                Rebuild::No
+            },
+        )));
         let mut body = Column::new()
             .main_axis_size(MainAxisSize::Min)
             .cross_axis_alignment(CrossAxisAlignment::Start);
