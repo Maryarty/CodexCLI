@@ -1,7 +1,6 @@
 //! The two retained chats share the workspace. The model's active thread
 //! owns input while the other pane keeps its transcript and draft mounted.
 
-use std::fmt;
 use std::rc::Rc;
 
 use codex_tui_core::features::FeatureStates;
@@ -33,14 +32,13 @@ use rtwk::semantics::{Semantics, SemanticsRole};
 use rtwk::style::Theme;
 use rtwk::widgets::Text;
 use rtwk::{
-    AnyWidget, Cx, GlobalKey, Handler, Key, LayoutBuilder, Rebuild, State, StatefulWidget, Str,
-    impl_widget,
+    AnyWidget, Cx, GlobalKey, Handler, Key, LayoutBuilder, Rebuild, Sender, State, StatefulWidget,
+    Str, impl_widget,
 };
 use rtwk_core::input::InputEvent;
 
 use crate::app::{UiApp, view::Hs};
 use crate::features;
-use crate::keymap::press::{PaneActivationGuard, PaneActivationKey};
 use crate::pages::session::thread_ui::ThreadUi;
 use crate::widgets::thread_scope::thread_scope;
 
@@ -53,16 +51,6 @@ pub(crate) use features::DocumentOpen as Open;
 const SPLIT_AT: i32 = 100;
 const PARENT_MIN: i32 = 63;
 const CHILD_MIN: i32 = 36;
-
-/// Wrapper for [`PaneActivationKey`] so intents carrying an activation key satisfy `Intent: Debug`.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) struct Activation(pub(super) PaneActivationKey);
-
-impl fmt::Debug for Activation {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("Activation")
-    }
-}
 
 macro_rules! dock_intents {
     ($($vis:vis struct $name:ident $(($($fvis:vis $field:ty),*))?;)*) => {
@@ -87,27 +75,15 @@ dock_intents! {
     struct SharePaneIntent(u8);
     struct StartResizeIntent;
     struct ResizeStepIntent(i32);
-    struct FinishResizeIntent(Activation);
+    struct FinishResizeIntent;
     pub(super) struct StepTabIntent(pub(super) i32);
     pub(super) struct ActivateTabIntent;
-    pub(super) struct DismissChooserIntent(pub(super) Option<Activation>);
-    pub(super) struct HideFromChooserIntent(pub(super) Activation);
+    pub(super) struct DismissChooserIntent;
+    pub(super) struct HideFromChooserIntent;
     pub(super) struct ConsumeChooserKeyIntent;
     struct ConfirmSwitchFocusIntent;
     struct ConfirmAcceptIntent;
     struct ConfirmCancelIntent;
-}
-
-impl DismissChooserIntent {
-    pub(super) fn with_key(key: PaneActivationKey) -> Self {
-        Self(Some(Activation(key)))
-    }
-}
-
-impl HideFromChooserIntent {
-    pub(super) fn with_key(key: PaneActivationKey) -> Self {
-        Self(Activation(key))
-    }
 }
 
 #[derive(Clone)]
@@ -248,12 +224,12 @@ pub(super) struct DockState {
     docs_rev: u64,
     viewed_doc: Option<u64>,
     doc_next: u64,
+    resized: Option<Sender<i32>>,
 }
 
 #[derive(Clone, PartialEq, Debug)]
 pub(super) enum DockCmd {
     At(i32, Msg),
-    Resized(i32),
 }
 
 #[derive(Clone, Copy)]
@@ -579,6 +555,7 @@ impl StatefulWidget for Dock {
             docs_rev: 0,
             viewed_doc: None,
             doc_next: 0,
+            resized: None,
         }
     }
 }
@@ -675,6 +652,19 @@ impl DockState {
             let percent = u8::try_from(percent).unwrap_or(99);
             features::save_sidebar_width(cx, percent);
         }
+    }
+
+    fn on_resized(&mut self, width: i32, w: &Dock, cx: &mut Cx<'_, Self>) -> Rebuild {
+        let mut changed = false;
+        if let Some(Resize::Keyboard(_)) = self.resize.take() {
+            Self::focus(cx, w.active_pane(), &w.active);
+            changed = true;
+        }
+        if width < SPLIT_AT && self.chooser.take().is_some() {
+            Self::focus(cx, w.active_pane(), &w.active);
+            changed = true;
+        }
+        if changed { Rebuild::Yes } else { Rebuild::No }
     }
 }
 
@@ -797,11 +787,6 @@ impl DockBodyState {
         let chooser_open = w.chooser.is_some();
         let tabs_focus = w.tabs_focus.clone();
         let tabs_focus_activate = w.tabs_focus.clone();
-        let activation = read::<PaneActivationGuard, _>(cx);
-        let arm_tab = activation.clone();
-        let arm_dismiss = activation.clone();
-        let arm_hide = activation.clone();
-        let arm_finish = activation;
         Actions::new(child)
             .action(CallbackAction::new(cx.map(|_: FocusParentIntent| Msg::FocusParent)))
             .action(CallbackAction::new(cx.map(|_: FocusChildIntent| Msg::FocusChild)))
@@ -828,38 +813,24 @@ impl DockBodyState {
                 CallbackAction::new(cx.map(|i: ResizeStepIntent| Msg::Step(i.0))).enabled(resize),
             )
             .action(
-                CallbackAction::new(cx.map(move |i: FinishResizeIntent| {
-                    arm_finish.arm(i.0.0);
-                    Msg::FinishResize
-                }))
-                .enabled(resize),
+                CallbackAction::new(cx.map(|_: FinishResizeIntent| Msg::FinishResize))
+                    .enabled(resize),
             )
             .action(when(
                 CallbackAction::new(cx.map(|i: StepTabIntent| Msg::StepTab(i.0))),
                 move || tabs_focus.has_primary_focus(),
             ))
             .action(when(
-                CallbackAction::new(cx.map(move |_: ActivateTabIntent| {
-                    arm_tab.arm(PaneActivationKey::Enter);
-                    Msg::FocusChild
-                })),
+                CallbackAction::new(cx.map(|_: ActivateTabIntent| Msg::FocusChild)),
                 move || tabs_focus_activate.has_primary_focus(),
             ))
             .action(
-                CallbackAction::new(cx.map(move |i: DismissChooserIntent| {
-                    if let Some(key) = i.0 {
-                        arm_dismiss.arm(key.0);
-                    }
-                    Msg::DismissChooser
-                }))
-                .enabled(chooser_open),
+                CallbackAction::new(cx.map(|_: DismissChooserIntent| Msg::DismissChooser))
+                    .enabled(chooser_open),
             )
             .action(
-                CallbackAction::new(cx.map(move |i: HideFromChooserIntent| {
-                    arm_hide.arm(i.0.0);
-                    Msg::Hide
-                }))
-                .enabled(chooser_open),
+                CallbackAction::new(cx.map(|_: HideFromChooserIntent| Msg::Hide))
+                    .enabled(chooser_open),
             )
             .action(
                 CallbackAction::new(cx.map(|_: ConsumeChooserKeyIntent| Msg::Ignore))
@@ -1012,14 +983,8 @@ impl State for DockBodyState {
         };
         let resize_finish_bindings: Vec<(&'static str, AnyIntent)> = if resize {
             vec![
-                (
-                    "enter",
-                    AnyIntent::new(FinishResizeIntent(Activation(PaneActivationKey::Enter))),
-                ),
-                (
-                    "escape",
-                    AnyIntent::new(FinishResizeIntent(Activation(PaneActivationKey::Escape))),
-                ),
+                ("enter", AnyIntent::new(FinishResizeIntent)),
+                ("escape", AnyIntent::new(FinishResizeIntent)),
             ]
         } else {
             Vec::new()
@@ -1060,8 +1025,11 @@ impl State for DockState {
     type Widget = Dock;
     type Msg = DockCmd;
 
-    fn init_state(&mut self, w: &Dock, _: &mut Cx<'_, Self>) {
+    fn init_state(&mut self, w: &Dock, cx: &mut Cx<'_, Self>) {
         Self::sync_first_prompts(w);
+        self.resized = Some(cx.channel_with(|this: &mut Self, w: &Dock, width: i32, cx| {
+            this.on_resized(width, w, cx)
+        }));
     }
 
     fn did_update_widget(&mut self, old: &Dock, w: &Dock, cx: &mut Cx<'_, Self>) {
@@ -1116,21 +1084,7 @@ impl State for DockState {
     }
 
     fn update(&mut self, cmd: DockCmd, w: &Dock, cx: &mut Cx<'_, Self>) -> Rebuild {
-        let (width, msg) = match cmd {
-            DockCmd::Resized(width) => {
-                let mut changed = false;
-                if let Some(Resize::Keyboard(_)) = self.resize.take() {
-                    Self::focus(cx, w.active_pane(), &w.active);
-                    changed = true;
-                }
-                if width < SPLIT_AT && self.chooser.take().is_some() {
-                    Self::focus(cx, w.active_pane(), &w.active);
-                    changed = true;
-                }
-                return if changed { Rebuild::Yes } else { Rebuild::No };
-            }
-            DockCmd::At(width, msg) => (width, msg),
-        };
+        let DockCmd::At(width, msg) = cmd;
         let msg = match msg {
             Msg::CloseSelected if w.on_child() => Msg::CloseTab(w.active.clone()),
             Msg::StepFocusedTab(step) if w.on_child() || self.tabs_focus.has_primary_focus() => {
@@ -1226,22 +1180,16 @@ impl State for DockState {
             }
             Msg::Choose(chooser::SideChoice::Files, _) => return Rebuild::No,
             Msg::Choose(_, true) if cx.key_repeat().is_repeat() => return Rebuild::No,
-            Msg::Choose(chooser::SideChoice::File(file), keyboard) if self.chooser.is_some() => {
-                if keyboard {
-                    read::<PaneActivationGuard, _>(cx).arm(PaneActivationKey::Enter);
-                }
+            Msg::Choose(chooser::SideChoice::File(file), _) if self.chooser.is_some() => {
                 // The chooser opens the file itself: the coordinates a link carried stay with it.
                 let mut file = *file;
                 file.location = None;
                 let open = Open::new(w.parent.model.id().clone(), file);
                 return self.update(DockCmd::At(width, Msg::OpenDocument(Rc::new(open))), w, cx);
             }
-            Msg::Choose(choice, keyboard)
+            Msg::Choose(choice, _)
                 if self.chooser.is_some() && !w.on_child() && w.parent.model.has_turn_history() =>
             {
-                if keyboard {
-                    read::<PaneActivationGuard, _>(cx).arm(PaneActivationKey::Enter);
-                }
                 let parent = w.parent.model.id().clone();
                 match choice {
                     chooser::SideChoice::Create => features::create_side(cx, parent),
@@ -1435,16 +1383,13 @@ impl State for DockState {
             }
             .into()
         });
-        let tell = cx.local_sender();
-        let activation = read::<PaneActivationGuard, _>(cx);
+        let resized = self.resized.clone();
         InputListener::new(body, move |event| {
             if let InputEvent::Resize { width, .. } = event
                 && let Ok(width) = i32::try_from(*width)
+                && let Some(tx) = &resized
             {
-                tell(DockCmd::Resized(width));
-            }
-            if matches!(event, InputEvent::Focus(false)) {
-                activation.clear();
+                let _ = tx.send(width);
             }
             resize && matches!(event, InputEvent::Paste(_))
         })
@@ -1549,9 +1494,6 @@ impl State for ConfirmCloseState {
                 &self.close,
                 true,
             ));
-        let guard = read::<PaneActivationGuard, _>(cx);
-        let arm_accept = guard.clone();
-        let arm_cancel = guard;
         let cancel_switch = self.cancel.clone();
         let close_switch = self.close.clone();
         let close_accept = self.close.clone();
@@ -1584,7 +1526,6 @@ impl State for ConfirmCloseState {
             },
         )))
         .action(CallbackAction::new(cx.map(move |_: ConfirmAcceptIntent| {
-            arm_accept.arm(PaneActivationKey::Enter);
             close_accept.has_primary_focus()
         })))
         .action(CallbackAction::new(cx.callback_with(
@@ -1592,7 +1533,6 @@ impl State for ConfirmCloseState {
                 if cx.key_repeat().is_repeat() {
                     return Rebuild::No;
                 }
-                arm_cancel.arm(PaneActivationKey::Escape);
                 this.decide(false, cx);
                 Rebuild::No
             },

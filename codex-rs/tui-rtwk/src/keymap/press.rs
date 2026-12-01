@@ -2,13 +2,9 @@
 //! keypress inspector's raw event): where a `KeyCode` may be matched beside the parent module
 //! (ADR-006). The `/keymap` editor's capture view and inspector use it; their words are theirs.
 
-use std::cell::Cell;
-use std::rc::Rc;
-
 use rtwk::editing::{KeyCx, TextEditingController};
 use rtwk::focus::KeyPress;
 use rtwk::prelude::{KeyCode, Mods};
-use rtwk_core::input::{KeyEvent, KeyKind};
 
 use codex_tui_core::keymap::{Key, Mods as StrokeMods, Stroke};
 
@@ -101,91 +97,6 @@ pub fn spec_of(key: &KeyPress) -> Result<String, Refusal> {
 /// Esc with no modifier: the capture view's cancel.
 pub fn is_escape(key: &KeyPress) -> bool {
     key.code == KeyCode::Escape && key.mods == Mods::NONE
-}
-
-/// A physical key that completes a workspace interaction before the composer regains focus.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum PaneActivationKey {
-    Enter,
-    Escape,
-    Left,
-    Right,
-    CtrlC,
-}
-
-impl PaneActivationKey {
-    fn of(code: KeyCode, mods: Mods) -> Option<Self> {
-        match (code, mods) {
-            (KeyCode::Enter, Mods::NONE) => Some(Self::Enter),
-            (KeyCode::Escape, Mods::NONE) => Some(Self::Escape),
-            (KeyCode::Left, Mods::NONE) => Some(Self::Left),
-            (KeyCode::Right, Mods::NONE) => Some(Self::Right),
-            _ => None,
-        }
-    }
-
-    pub fn of_press(key: &KeyPress) -> Option<Self> {
-        if is_ctrl_c(key) {
-            return Some(Self::CtrlC);
-        }
-        Self::of(key.code, key.mods)
-    }
-
-    fn of_event(event: &KeyEvent<'_>) -> Option<Self> {
-        if event.code == KeyCode::Char
-            && event.modifiers == Mods::CTRL
-            && (event.text == "c" || event.base_char == Some('c'))
-        {
-            return Some(Self::CtrlC);
-        }
-        Self::of(event.code, event.modifiers)
-    }
-}
-
-/// Held transition keys never activate the next view. Fresh presses still reach it.
-///
-/// TEMPORARY (G-new-key-repeats): `Shortcuts::include_repeats(false)` handles same-layer repeats
-/// on dock layers, but rtwk does not yet suppress repeats of a key held across a focus transition
-/// into `TextArea` (which must keep repeating arrows during normal editing), and `EditingKeys` /
-/// `KeyCx` do not expose `KeyRepeat`. Remove once cross-focus repeat suppression lands.
-#[derive(Clone, Default)]
-pub(crate) struct PaneActivationGuard(Rc<Cell<Option<PaneActivationKey>>>);
-
-impl PartialEq for PaneActivationGuard {
-    fn eq(&self, other: &Self) -> bool {
-        Rc::ptr_eq(&self.0, &other.0)
-    }
-}
-
-impl PaneActivationGuard {
-    pub(crate) fn arm(&self, key: PaneActivationKey) {
-        self.0.set(Some(key));
-    }
-
-    pub(crate) fn fresh(&self, key: &KeyPress) {
-        if let Some(armed) = self.0.get()
-            && PaneActivationKey::of_press(key) == Some(armed)
-        {
-            self.0.set(None);
-        }
-    }
-
-    pub(crate) fn suppresses(&self, event: &KeyEvent<'_>) -> bool {
-        let Some(armed) = self.0.get() else {
-            return false;
-        };
-        if PaneActivationKey::of_event(event) != Some(armed) {
-            return false;
-        }
-        if event.kind == KeyKind::Release {
-            self.0.set(None);
-        }
-        event.kind == KeyKind::Repeat
-    }
-
-    pub(crate) fn clear(&self) {
-        self.0.set(None);
-    }
 }
 
 /// Ctrl+C: the key typed, or the key it is on a US layout (a Cyrillic layout's Ctrl+с is Ctrl+C,

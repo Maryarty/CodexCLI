@@ -9,7 +9,7 @@ use std::rc::Rc;
 use codex_tui_core::features::documents::{Destination, File, Location, is_markdown};
 use codex_tui_core::ids::ThreadId;
 use rtwk::binding::AppBinding;
-use rtwk::focus::{Focus, FocusNode, KeyEventResult};
+use rtwk::focus::{Focus, FocusNode, KeyBindings};
 use rtwk::foundation::{ListenableBuilder, ValueNotifier};
 use rtwk::gestures::SelectionArea;
 use rtwk::layout::{Column, CrossAxisAlignment, EdgeInsets, Expanded, Padding, Row, SizedBox};
@@ -23,7 +23,6 @@ use rtwk_rich::image::Image;
 use rtwk_rich::markdown::MarkdownLinkTap;
 
 use crate::app::theme::Tokens;
-use crate::keymap::press::{PaneActivationGuard, PaneActivationKey};
 use crate::widgets::markdown::{self, LinkTaps};
 
 use super::{self as documents, Fail, Load, Source, strings};
@@ -376,8 +375,6 @@ where
 {
     let theme = Theme::of(cx);
     let (content, hint) = body(cx, tab, cwd, link);
-    let tell = cx.local_sender();
-    let guard = rtwk::provider::read::<PaneActivationGuard, _>(cx);
     // One column of margin each side, the reader, a blank row and the hint (oracle `paint`).
     let mut page = Column::new()
         .cross_axis_alignment(CrossAxisAlignment::Start)
@@ -388,16 +385,11 @@ where
             Text::line(hint).style(theme.muted.clone()),
         ));
     }
-    Focus::new(page)
+    let focus = Focus::new(page)
         .focus_node(tab.focus.clone())
-        .skip_traversal(true)
-        .on_key_event(move |_, key| match PaneActivationKey::of_press(&key) {
-            Some(activation @ PaneActivationKey::Escape) => {
-                guard.arm(activation);
-                tell(close.clone());
-                KeyEventResult::Handled
-            }
-            _ => KeyEventResult::Ignored,
-        })
+        .skip_traversal(true);
+    KeyBindings::new([("escape", cx.map(move |()| close.clone()))], focus)
+        .include_repeats(false)
+        .debug_label("document-reader")
         .into()
 }

@@ -13,7 +13,6 @@ use rtwk::widgets::Text;
 use rtwk::{AnyWidget, Cx, Handler, State, Str};
 
 use crate::features::{self, SavedChats};
-use crate::keymap::press::PaneActivationKey;
 
 use super::{ConsumeChooserKeyIntent, DismissChooserIntent, Dock, HideFromChooserIntent, Msg};
 
@@ -85,14 +84,8 @@ impl ChooserControls {
                 .child(cancel);
             let shortcuts = Shortcuts::new(
                 [
-                    (
-                        "escape",
-                        AnyIntent::new(DismissChooserIntent::with_key(PaneActivationKey::Escape)),
-                    ),
-                    (
-                        "ctrl+c",
-                        AnyIntent::new(HideFromChooserIntent::with_key(PaneActivationKey::CtrlC)),
-                    ),
+                    ("escape", AnyIntent::new(DismissChooserIntent)),
+                    ("ctrl+c", AnyIntent::new(HideFromChooserIntent)),
                     ("enter", AnyIntent::new(ConsumeChooserKeyIntent)),
                 ],
                 Focus::new(notice).focus_node(self.focus.clone()).autofocus(),
@@ -187,24 +180,12 @@ impl ChooserControls {
         .on_submitted(cx.map(|choice| Msg::Choose(choice, true)));
         let content = title.child(Expanded::new(1, list));
         let mut keys = vec![
-            (
-                "escape",
-                AnyIntent::new(DismissChooserIntent::with_key(PaneActivationKey::Escape)),
-            ),
-            (
-                "ctrl+c",
-                AnyIntent::new(HideFromChooserIntent::with_key(PaneActivationKey::CtrlC)),
-            ),
+            ("escape", AnyIntent::new(DismissChooserIntent)),
+            ("ctrl+c", AnyIntent::new(HideFromChooserIntent)),
         ];
         if w.child.is_some() {
-            keys.push((
-                "left",
-                AnyIntent::new(DismissChooserIntent::with_key(PaneActivationKey::Left)),
-            ));
-            keys.push((
-                "right",
-                AnyIntent::new(DismissChooserIntent::with_key(PaneActivationKey::Right)),
-            ));
+            keys.push(("left", AnyIntent::new(DismissChooserIntent)));
+            keys.push(("right", AnyIntent::new(DismissChooserIntent)));
         }
         FocusScope::new(
             Shortcuts::new(keys, content)
