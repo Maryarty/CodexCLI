@@ -19,7 +19,6 @@
 //!   key does in Flutter, to the page's `Shortcuts` and `Actions` (`chat_keys.rs`,
 //!   `action_table.rs`), whose actions ask the draft themselves.
 
-use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::LazyLock;
 
@@ -40,6 +39,7 @@ use rtwk::focus::KeyPress;
 use rtwk::focus::KeyRepeat;
 use rtwk::foundation::Listenable;
 use rtwk::foundation::Listening;
+use rtwk::foundation::ValueNotifier;
 use rtwk::impl_widget;
 use rtwk::provider::Provider;
 
@@ -502,12 +502,37 @@ pub struct DraftKeys {
 
 impl_widget!(stateful eq DraftKeys);
 
+/// Tracks whether focus returned to the composer from another view so held-key repeats from
+/// dismissing that view are swallowed until the first fresh press arrives.
+#[derive(Clone)]
+struct FreshKeyGate(Rc<ValueNotifier<bool>>);
+
+impl FreshKeyGate {
+    fn new(awaiting: bool) -> Self {
+        Self(Rc::new(ValueNotifier::new(awaiting)))
+    }
+
+    fn set_awaiting(&self, awaiting: bool) {
+        self.0.set_value(awaiting);
+    }
+
+    fn suppress(&self, repeat: KeyRepeat) -> bool {
+        if repeat.is_repeat() {
+            self.0.value()
+        } else {
+            self.0.set_value(false);
+            false
+        }
+    }
+
+    fn dispose(&self) {
+        self.0.dispose();
+    }
+}
+
 pub struct DraftKeysState {
     focus: Option<Listening>,
-    /// True after focus leaves the composer until the first fresh press arrives back in it:
-    /// reported repeats of a held key that dismissed another view are swallowed before they can
-    /// move the caret or trigger composer actions.
-    awaiting_fresh: Rc<Cell<bool>>,
+    fresh: FreshKeyGate,
 }
 
 impl StatefulWidget for DraftKeys {
@@ -516,7 +541,7 @@ impl StatefulWidget for DraftKeys {
     fn create_state(&self) -> DraftKeysState {
         DraftKeysState {
             focus: None,
-            awaiting_fresh: Rc::new(Cell::new(!self.c.node.has_primary_focus())),
+            fresh: FreshKeyGate::new(!self.c.node.has_primary_focus()),
         }
     }
 }
@@ -536,7 +561,7 @@ impl State for DraftKeysState {
         {
             let node: Rc<dyn Listenable> = Rc::new(w.c.node.clone());
             listening.set(&node);
-            self.awaiting_fresh.set(!w.c.node.has_primary_focus());
+            self.fresh.set_awaiting(!w.c.node.has_primary_focus());
         }
     }
 
@@ -544,6 +569,7 @@ impl State for DraftKeysState {
         if let Some(listening) = self.focus.take() {
             listening.cancel();
         }
+        self.fresh.dispose();
     }
 
     fn update(&mut self, (): (), w: &DraftKeys, _: &mut Cx<'_, Self>) -> Rebuild {
@@ -551,7 +577,7 @@ impl State for DraftKeysState {
             listening.handled();
         }
         if !w.c.node.has_primary_focus() {
-            self.awaiting_fresh.set(true);
+            self.fresh.set_awaiting(true);
         }
         Rebuild::No
     }
@@ -562,7 +588,7 @@ impl State for DraftKeysState {
         let banner = Provider::<BannerController>::maybe_of(cx, false);
         let overlay = OverlayController::of(cx);
         let (c, gate) = (w.c.clone(), w.gate);
-        let awaiting_fresh = self.awaiting_fresh.clone();
+        let fresh = self.fresh.clone();
         EditingKeys::new(
             yielding(move |_, key, kcx| {
                 draft_key(
@@ -570,7 +596,7 @@ impl State for DraftKeysState {
                     gate,
                     &km,
                     &focus,
-                    &awaiting_fresh,
+                    &fresh,
                     banner.as_deref(),
                     &overlay,
                     key,
@@ -590,18 +616,14 @@ fn draft_key(
     gate: Gate,
     km: &Keymap,
     focus: &FocusManager,
-    awaiting_fresh: &Cell<bool>,
+    fresh: &FreshKeyGate,
     banner: Option<&BannerController>,
     overlay: &OverlayController,
     key: &KeyPress,
     kcx: KeyCx<'_>,
 ) -> bool {
-    let repeat = focus.key_repeat();
-    if repeat.is_repeat() && awaiting_fresh.get() {
+    if fresh.suppress(focus.key_repeat()) {
         return true;
-    }
-    if !repeat.is_repeat() {
-        awaiting_fresh.set(false);
     }
     page_key(c, gate, km, focus, banner, overlay, key, kcx)
 }

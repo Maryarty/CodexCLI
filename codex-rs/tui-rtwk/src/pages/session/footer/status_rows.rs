@@ -13,11 +13,15 @@
 use rtwk::binding::{AppBinding, ScreenMode};
 use rtwk::editing::{TextEditingController, TextRows};
 use rtwk::foundation::ListenableBuilder;
-use rtwk::layout::{Column, CrossAxisAlignment, Expanded, Flexible, MainAxisSize, Row, SizedBox};
+use rtwk::layout::{
+    Column, CrossAxisAlignment, EdgeInsets, Flexible, MainAxisSize, Padding, SizedBox,
+};
 use rtwk::provider::Provider;
 use rtwk::style::Span;
-use rtwk::text::segmenter_of;
+use rtwk::text::{TextWrap, segmenter_of};
 use rtwk::{AnyWidget, Cx, LayoutBuilder, StatelessWidget, impl_widget};
+use rtwk_core::style::PenId;
+use rtwk_render::objects::text::TextPainter;
 
 use super::effort::{self, StatusLine};
 
@@ -118,35 +122,31 @@ impl StatelessWidget for StatusRows {
                     let other = i32::from(footer.is_none());
                     layout = layout.child(Flexible::new(
                         1,
-                        Row::new()
-                            .child(SizedBox::new(Some(INDENT), None, None))
-                            .child(Expanded::new(
-                                1,
-                                LayoutBuilder::new(move |_, left| {
-                                    let taken = frame - left.max_height + other;
-                                    match usize::try_from(rows.line(taken)) {
-                                        Ok(rows) if rows > 0 => StatusLine {
-                                            spans: spans.clone(),
-                                            rows,
-                                            play: play.clone(),
-                                        }
-                                        .into(),
-                                        _ => SizedBox::shrink().into(),
+                        Padding::new(
+                            EdgeInsets::only(INDENT, 0, 0, 0),
+                            LayoutBuilder::new(move |_, left| {
+                                let taken = frame - left.max_height + other;
+                                match usize::try_from(rows.line(taken)) {
+                                    Ok(rows) if rows > 0 => StatusLine {
+                                        spans: spans.clone(),
+                                        rows,
+                                        play: play.clone(),
                                     }
-                                }),
-                            )),
+                                    .into(),
+                                    _ => SizedBox::shrink().into(),
+                                }
+                            }),
+                        ),
                     ));
                 }
                 if let Some(footer) = &footer {
-                    let status_width =
-                        usize::try_from(constraints.max_width.saturating_sub(INDENT).max(1))
-                            .unwrap_or(1);
+                    let status_width = constraints.max_width.saturating_sub(INDENT).max(1);
                     let wanted_status = if spans.is_empty() {
                         0
                     } else {
-                        let text: String = spans.iter().map(|span| span.text.as_str()).collect();
-                        i32::try_from(crate::widgets::measure::rows(seg, &text, status_width).len())
-                            .unwrap_or(i32::MAX)
+                        TextPainter::new(spans.iter().map(|span| (span.text.as_ref(), PenId(0))))
+                            .with_wrap(TextWrap::Word)
+                            .intrinsic_height(status_width, &seg)
                     };
                     let min = i32::from(
                         !spans.is_empty()

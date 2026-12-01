@@ -187,6 +187,17 @@ impl Run {
         }
     }
 
+    /// Whether two `Run` snapshots produce the same status-line / title inputs (ignoring
+    /// streamed reasoning text, pending previews and transcript-row details).
+    pub(super) fn surface_eq(&self, other: &Run) -> bool {
+        self.running() == other.running()
+            && self.compacting() == other.compacting()
+            && self.wait_only() == other.wait_only()
+            && self.wait.is_some() == other.wait.is_some()
+            && self.failure.is_some() == other.failure.is_some()
+            && self.chat.activity == other.chat.activity
+    }
+
     /// The word of the status line's run-state item.
     pub(super) fn word(&self, session: &SessionSlice, reconnecting: bool) -> &'static str {
         if self.compacting() {
@@ -621,18 +632,13 @@ impl ActivityState {
             return Text::line(w.header.clone()).style(status::dim()).into();
         };
         let seg = segmenter_of(cx);
-        // each letter with the column its middle is at
+        // each grapheme cluster with the column its middle is at
         let mut letters: Vec<(String, f64)> = Vec::new();
         let mut column = 0.0;
-        for letter in w.header.chars() {
-            let width = seg.width(&letter.to_string()) as f64;
-            if width == 0.0
-                && let Some((last, _)) = letters.last_mut()
-            {
-                last.push(letter);
-                continue;
-            }
-            letters.push((letter.to_string(), column + width / 2.0));
+        for (start, end) in rtwk::render::grapheme_boundaries(&w.header) {
+            let cluster = &w.header[start..end];
+            let width = seg.width(cluster) as f64;
+            letters.push((cluster.to_owned(), column + width / 2.0));
             column += width;
         }
         let extent = column;

@@ -4,7 +4,7 @@
 use std::rc::Rc;
 
 use rtwk::focus::{Action, ActionCx, Actions, CallbackAction, Intent};
-use rtwk::provider::{Provider, read, select};
+use rtwk::provider::{Provider, select};
 use rtwk::{AnyWidget, Cx, Rebuild};
 
 use codex_tui_core::app::{Session, SessionSlice};
@@ -162,8 +162,9 @@ fn on<T: Intent + Clone>(
 // ------------------------------------------------------------ what enables an action --
 
 /// `on` while `rule` holds, asked when the key comes (Flutter's `Action.isEnabled`): what it reads
-/// is a controller of the thread, which changes without the page rebuilding.
-pub(super) fn when<T: Intent + Clone>(
+/// is a controller of the thread, which changes without the page rebuilding. Shared helper for
+/// conditional `Action`s across `pages::session`.
+pub(crate) fn when<T: Intent + Clone>(
     on: CallbackAction<T>,
     rule: impl Fn() -> bool + 'static,
 ) -> impl Action<T> {
@@ -214,9 +215,13 @@ pub(super) fn composer_free<S: 'static>(
     modes: &TranscriptModes,
 ) -> impl Fn() -> bool + Clone + use<S> {
     let rest = at_rest(cx, ui, modes);
-    let (read_only, locked) =
-        select::<ThreadModel, _, _>(cx, |t| (t.read_only(), composer_slot::lock_of(t).is_some()));
-    let id = read::<ThreadModel, _>(cx).id().clone();
+    let (id, read_only, locked) = select::<ThreadModel, _, _>(cx, |t| {
+        (
+            t.id().clone(),
+            t.read_only(),
+            composer_slot::lock_of(t).is_some(),
+        )
+    });
     let asked = composer_slot::asking(cx, &id);
     let ui = ui.clone();
     move || rest() && !read_only && !locked && !composer_slot::editing(&ui, asked)
@@ -225,13 +230,15 @@ pub(super) fn composer_free<S: 'static>(
 /// The backend control is shown (`Local  ⌃x b to cycle`): the conversation is empty and idle, the
 /// session ready, and another backend on offer.
 pub(super) fn host_control<S: 'static>(cx: &mut Cx<'_, S>) -> bool {
-    let idle = select::<ThreadModel, _, _>(cx, |t| {
-        t.transcript().is_empty()
-            && !t.is_running()
-            && t.queue().is_empty()
-            && t.last_submit().is_none()
+    let (id, idle) = select::<ThreadModel, _, _>(cx, |t| {
+        (
+            t.id().clone(),
+            t.transcript().is_empty()
+                && !t.is_running()
+                && t.queue().is_empty()
+                && t.last_submit().is_none(),
+        )
     });
-    let id = read::<ThreadModel, _>(cx).id().clone();
     let ready = select::<SessionSlice, _, _>(cx, move |s| {
         s.status == Session::Ready && s.active.as_ref() == Some(&id)
     });

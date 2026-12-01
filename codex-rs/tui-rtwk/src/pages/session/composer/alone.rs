@@ -387,6 +387,8 @@ impl State for AloneState {
             StandaloneComposer { chat, slot, panel }.into()
         });
         let body = Actions::new(view).action(on_esc).action(on_shortcuts);
-        Shortcuts::new([("escape", AnyIntent::new(AloneEsc))], body).into()
+        Shortcuts::new([("escape", AnyIntent::new(AloneEsc))], body)
+            .include_repeats(false)
+            .into()
     }
 }

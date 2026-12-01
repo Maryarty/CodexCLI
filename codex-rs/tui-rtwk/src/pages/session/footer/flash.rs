@@ -10,7 +10,7 @@ use rtwk::binding::{AppBinding, Timer};
 use rtwk::provider::{Provider, select};
 use rtwk::style::Span;
 use rtwk::widgets::Text;
-use rtwk::{AnyWidget, Cx, Rebuild, State, StatefulWidget, impl_widget};
+use rtwk::{AnyWidget, Cx, Rebuild, State, StatefulWidget, StatelessWidget, impl_widget};
 
 use codex_tui_core::app::{CloudSwitch, SessionSlice};
 use codex_tui_core::screens::ScreenStates;
@@ -92,41 +92,11 @@ impl PartialEq for Lead {
     }
 }
 
-impl_widget!(stateful eq Lead);
+impl_widget!(stateless eq Lead);
 
-pub(super) struct LeadState {
-    flash: Option<Flash>,
-    cloud: Option<CloudSwitch>,
-    live_flash: Option<u64>,
-    spent_flash: Option<u64>,
-    cloud_spent: bool,
-    timer: Option<Timer>,
-}
-
-#[derive(Clone, PartialEq)]
-pub(super) enum Msg {
-    FlashExpired(u64),
-    CloudExpired,
-}
-
-impl StatefulWidget for Lead {
-    type State = LeadState;
-
-    fn create_state(&self) -> LeadState {
-        LeadState {
-            flash: None,
-            cloud: None,
-            live_flash: None,
-            spent_flash: None,
-            cloud_spent: false,
-            timer: None,
-        }
-    }
-}
-
-impl LeadState {
-    fn sync(&mut self, w: &Lead, cx: &mut Cx<'_, Self>) {
-        self.flash = w.static_flash.clone().or_else(|| {
+impl StatelessWidget for Lead {
+    fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
+        let flash = self.static_flash.clone().or_else(|| {
             Provider::<ScreenStates>::maybe_of(cx, false)
                 .is_some()
                 .then(|| {
@@ -136,11 +106,71 @@ impl LeadState {
                 })
                 .flatten()
         });
-        self.cloud = Provider::<SessionSlice>::maybe_of(cx, false)
+        let cloud = Provider::<SessionSlice>::maybe_of(cx, false)
             .is_some()
             .then(|| select::<SessionSlice, Option<CloudSwitch>, _>(cx, |s| s.cloud_switch))
             .flatten();
-        if let Some(flash) = &self.flash {
+        LeadView {
+            ui: self.ui.clone(),
+            hint_override: self.hint_override.clone(),
+            flash,
+            cloud,
+            show_agents: self.show_agents,
+        }
+        .into()
+    }
+}
+
+#[derive(Clone)]
+struct LeadView {
+    ui: Rc<ThreadUi>,
+    hint_override: Option<Vec<(String, String)>>,
+    flash: Option<Flash>,
+    cloud: Option<CloudSwitch>,
+    show_agents: bool,
+}
+
+impl PartialEq for LeadView {
+    fn eq(&self, other: &LeadView) -> bool {
+        Rc::ptr_eq(&self.ui, &other.ui)
+            && self.hint_override == other.hint_override
+            && self.flash == other.flash
+            && self.cloud == other.cloud
+            && self.show_agents == other.show_agents
+    }
+}
+
+impl_widget!(stateful eq LeadView);
+
+struct LeadState {
+    live_flash: Option<u64>,
+    spent_flash: Option<u64>,
+    cloud_spent: bool,
+    timer: Option<Timer>,
+}
+
+#[derive(Clone, PartialEq)]
+enum Msg {
+    FlashExpired(u64),
+    CloudExpired,
+}
+
+impl StatefulWidget for LeadView {
+    type State = LeadState;
+
+    fn create_state(&self) -> LeadState {
+        LeadState {
+            live_flash: None,
+            spent_flash: None,
+            cloud_spent: false,
+            timer: None,
+        }
+    }
+}
+
+impl LeadState {
+    fn sync_timer(&mut self, w: &LeadView, cx: &mut Cx<'_, Self>) {
+        if let Some(flash) = &w.flash {
             let epoch = flash.epoch;
             if self.live_flash != Some(epoch) && self.spent_flash != Some(epoch) {
                 if let Some(old) = self.timer.take() {
@@ -156,7 +186,7 @@ impl LeadState {
             }
             return;
         }
-        if self.cloud != Some(CloudSwitch::Failed) {
+        if w.cloud != Some(CloudSwitch::Failed) {
             self.cloud_spent = false;
             if self.live_flash.is_none()
                 && let Some(old) = self.timer.take()
@@ -176,15 +206,15 @@ impl LeadState {
 }
 
 impl State for LeadState {
-    type Widget = Lead;
+    type Widget = LeadView;
     type Msg = Msg;
 
-    fn did_change_dependencies(&mut self, w: &Lead, cx: &mut Cx<'_, Self>) {
-        self.sync(w, cx);
+    fn init_state(&mut self, w: &LeadView, cx: &mut Cx<'_, Self>) {
+        self.sync_timer(w, cx);
     }
 
-    fn did_update_widget(&mut self, _: &Lead, w: &Lead, cx: &mut Cx<'_, Self>) {
-        self.sync(w, cx);
+    fn did_update_widget(&mut self, _: &LeadView, w: &LeadView, cx: &mut Cx<'_, Self>) {
+        self.sync_timer(w, cx);
     }
 
     fn dispose(&mut self) {
@@ -193,7 +223,7 @@ impl State for LeadState {
         }
     }
 
-    fn update(&mut self, msg: Msg, _: &Lead, _: &mut Cx<'_, Self>) -> Rebuild {
+    fn update(&mut self, msg: Msg, _: &LeadView, _: &mut Cx<'_, Self>) -> Rebuild {
         match msg {
             Msg::FlashExpired(epoch) if self.live_flash == Some(epoch) => {
                 self.live_flash = None;
@@ -209,15 +239,15 @@ impl State for LeadState {
         Rebuild::Yes
     }
 
-    fn build(&self, w: &Lead, cx: &mut Cx<'_, Self>) -> AnyWidget {
+    fn build(&self, w: &LeadView, cx: &mut Cx<'_, Self>) -> AnyWidget {
         let tokens = Tokens::of(cx);
         let hint_override = w.hint_override.as_ref();
-        let active_flash = self
+        let active_flash = w
             .flash
             .as_ref()
             .filter(|f| Some(f.epoch) == self.live_flash);
         let cloud_items = (hint_override.is_none() && !self.cloud_spent)
-            .then_some(self.cloud)
+            .then_some(w.cloud)
             .flatten()
             .map(|switch| {
                 let s = chat_strings::of(cx);

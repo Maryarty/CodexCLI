@@ -1,11 +1,11 @@
 //! Session-owned menus for a live safety check and a stopped conversation.
 
 use std::borrow::Cow;
-use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
 use rtwk::focus::{Focus, FocusNode, FocusScope};
+use rtwk::foundation::{Listening, ValueNotifier};
 use rtwk::layout::{Column, CrossAxisAlignment, EdgeInsets, MainAxisSize, Padding, SizedBox};
 use rtwk::overlay::show_dialog;
 use rtwk::provider::{Provider, read, select};
@@ -170,8 +170,30 @@ impl StatefulWidget for RefusalScope {
     }
 }
 
-#[derive(Clone, Default)]
-struct RefusalDismissals(Rc<RefCell<HashMap<ThreadId, TurnId>>>);
+#[derive(Clone)]
+struct RefusalDismissals(Rc<ValueNotifier<HashMap<ThreadId, TurnId>>>);
+
+impl Default for RefusalDismissals {
+    fn default() -> Self {
+        Self(Rc::new(ValueNotifier::new(HashMap::new())))
+    }
+}
+
+impl RefusalDismissals {
+    fn get(&self, thread: &ThreadId) -> Option<TurnId> {
+        self.0.with(|map| map.get(thread).cloned())
+    }
+
+    fn dismiss(&self, thread: ThreadId, turn: TurnId) {
+        self.0.update(|map| {
+            map.insert(thread, turn);
+        });
+    }
+
+    fn dispose(&self) {
+        self.0.dispose();
+    }
+}
 
 impl PartialEq for RefusalDismissals {
     fn eq(&self, other: &Self) -> bool {
@@ -186,6 +208,10 @@ struct RefusalScopeState {
 impl State for RefusalScopeState {
     type Widget = RefusalScope;
     type Msg = ();
+
+    fn dispose(&mut self) {
+        self.dismissals.dispose();
+    }
 
     fn build(&self, w: &RefusalScope, _cx: &mut Cx<'_, Self>) -> AnyWidget {
         Provider::value(self.dismissals.clone())
@@ -218,11 +244,11 @@ struct Slot {
 #[derive(Default)]
 struct SlotState {
     dismissed: Option<Check>,
-    dismissed_refusal: Option<TurnId>,
+    local_dismissed_refusal: Option<TurnId>,
     confirming: Option<RetryOffer>,
     viewed: Option<ReviewId>,
     stopped: bool,
-    menu_open: bool,
+    dismissals: Option<Listening>,
 }
 
 impl StatefulWidget for Slot {
@@ -293,11 +319,19 @@ fn can_offer_in_chat(states: &ScreenStates, thread: &ThreadId) -> bool {
 }
 
 impl SlotState {
+    fn dismissed_refusal(&self, cx: &mut Cx<'_, Self>, thread: &ThreadId) -> Option<TurnId> {
+        match Provider::<RefusalDismissals>::maybe_of(cx, false) {
+            Some(scope) => scope.get(thread),
+            None => self.local_dismissed_refusal.clone(),
+        }
+    }
+
     fn surface(
         &self,
         facts: Facts,
         can_offer: bool,
         can_give_feedback: bool,
+        dismissed_refusal: Option<&TurnId>,
     ) -> Option<Surface> {
         if let Some(review) = facts.precaution {
             return Some(match review {
@@ -313,7 +347,7 @@ impl SlotState {
         }
         if can_offer {
             if let Some(offer) = facts.recourse
-                && self.dismissed_refusal.as_ref() != Some(&offer.turn)
+                && dismissed_refusal != Some(&offer.turn)
             {
                 let can_enable = facts.daybreak.as_ref() == Some(&offer.turn);
                 if can_enable || can_give_feedback || !offer.suggestions.is_empty() {
@@ -325,7 +359,7 @@ impl SlotState {
                 }
             }
             if let Some(turn) = facts.daybreak
-                && self.dismissed_refusal.as_ref() != Some(&turn)
+                && dismissed_refusal != Some(&turn)
             {
                 return Some(Surface::EnableDaybreak(turn));
             }
@@ -342,9 +376,11 @@ impl SlotState {
             retry => Some(Surface::Waiting { check, retry }),
         }
     }
+
     fn current_surface(&self, cx: &mut Cx<'_, Self>) -> (ThreadId, Option<Surface>) {
         let current = select::<ThreadModel, _, _>(cx, Facts::of);
         let owner = current.thread.clone();
+        let dismissed_refusal = self.dismissed_refusal(cx, &owner);
         let can_offer =
             (current.retry.is_some() || current.recourse.is_some() || current.daybreak.is_some())
                 && select::<ScreenStates, _, _>(cx, {
@@ -353,46 +389,56 @@ impl SlotState {
                 });
         let can_give_feedback = current.recourse.is_some()
             && select::<FeatureStates, _, _>(cx, |features| features.feedback.can_upload());
-        let surface = self.surface(current, can_offer, can_give_feedback);
+        let surface = self.surface(
+            current,
+            can_offer,
+            can_give_feedback,
+            dismissed_refusal.as_ref(),
+        );
         (owner, surface)
-    }
-
-    fn sync_menu_open(&mut self, cx: &mut Cx<'_, Self>) {
-        let thread = read::<ThreadModel, _>(cx);
-        let states = read::<ScreenStates, _>(cx);
-        let features = read::<FeatureStates, _>(cx);
-        let facts = Facts::of(&thread);
-        let can_offer = can_offer_in_chat(&states, &facts.thread);
-        let can_give_feedback = facts.recourse.is_some() && features.feedback.can_upload();
-        self.menu_open = self.surface(facts, can_offer, can_give_feedback).is_some();
     }
 }
 
-struct Decision {
-    owner: ThreadId,
-    surface: Surface,
-    action: Action,
+#[derive(Clone, PartialEq)]
+enum SlotMsg {
+    DismissalsChanged,
+    Decision {
+        owner: ThreadId,
+        surface: Surface,
+        action: Action,
+    },
 }
 
 impl State for SlotState {
     type Widget = Slot;
-    type Msg = Decision;
+    type Msg = SlotMsg;
 
-    fn update(
-        &mut self,
-        Decision {
-            owner,
-            surface,
-            action,
-        }: Self::Msg,
-        _: &Slot,
-        cx: &mut Cx<'_, Self>,
-    ) -> Rebuild {
+    fn dispose(&mut self) {
+        if let Some(listening) = self.dismissals.take() {
+            listening.cancel();
+        }
+    }
+
+    fn update(&mut self, msg: Self::Msg, _: &Slot, cx: &mut Cx<'_, Self>) -> Rebuild {
+        let (owner, surface, action) = match msg {
+            SlotMsg::DismissalsChanged => {
+                if let Some(listening) = &self.dismissals {
+                    listening.handled();
+                }
+                return Rebuild::Yes;
+            }
+            SlotMsg::Decision {
+                owner,
+                surface,
+                action,
+            } => (owner, surface, action),
+        };
         let thread = read::<ThreadModel, _>(cx);
         let session = read::<SessionSlice, _>(cx);
         let states = read::<ScreenStates, _>(cx);
         let can_give_feedback = matches!(surface, Surface::Recourse { .. })
             && read::<FeatureStates, _>(cx).feedback.can_upload();
+        let dismissed_refusal = self.dismissed_refusal(cx, &owner);
         if thread.id() != &owner
             || session.active.as_ref() != Some(&owner)
             || self
@@ -400,6 +446,7 @@ impl State for SlotState {
                     Facts::of(&thread),
                     can_offer_in_chat(&states, &owner),
                     can_give_feedback,
+                    dismissed_refusal.as_ref(),
                 )
                 .as_ref()
                 != Some(&surface)
@@ -416,9 +463,10 @@ impl State for SlotState {
                 },
                 Action::CloseRefusal,
             ) => {
-                self.dismissed_refusal = Some(turn.clone());
                 if let Some(scope) = Provider::<RefusalDismissals>::maybe_of(cx, false) {
-                    scope.0.borrow_mut().insert(owner, turn);
+                    scope.dismiss(owner, turn);
+                } else {
+                    self.local_dismissed_refusal = Some(turn);
                 }
             }
             (
@@ -430,9 +478,10 @@ impl State for SlotState {
                 },
                 Action::EnableDaybreak,
             ) => {
-                self.dismissed_refusal = Some(turn.clone());
                 if let Some(scope) = Provider::<RefusalDismissals>::maybe_of(cx, false) {
-                    scope.0.borrow_mut().insert(owner.clone(), turn.clone());
+                    scope.dismiss(owner.clone(), turn.clone());
+                } else {
+                    self.local_dismissed_refusal = Some(turn.clone());
                 }
                 crate::features::enable_daybreak_for_refusal(cx, owner, turn);
             }
@@ -506,23 +555,25 @@ impl State for SlotState {
             (Surface::Precaution(_), Action::Resume) => open(cx, Target::Resume),
             _ => return Rebuild::No,
         }
-        self.sync_menu_open(cx);
         Rebuild::Yes
     }
 
     /// A stop (the thread gains a violation): the draft is discarded and the questions' editor
     /// closes immediately as dependencies change.
     fn did_change_dependencies(&mut self, w: &Slot, cx: &mut Cx<'_, Self>) {
-        let (thread, stopped) = select::<ThreadModel, _, _>(cx, |t| {
-            (t.id().clone(), t.safety().violation().is_some())
-        });
-        if self.dismissed_refusal.is_none()
-            && let Some(scope) = Provider::<RefusalDismissals>::maybe_of(cx, false)
-        {
-            self.dismissed_refusal = scope.0.borrow().get(&thread).cloned();
+        if let Some(scope) = Provider::<RefusalDismissals>::maybe_of(cx, false) {
+            let listenable: Rc<dyn rtwk::foundation::Listenable> = scope.0.clone();
+            match &mut self.dismissals {
+                Some(listening) => listening.set(&listenable),
+                None => {
+                    self.dismissals =
+                        Some(Listening::new(cx, listenable, SlotMsg::DismissalsChanged));
+                }
+            }
+        } else if let Some(listening) = self.dismissals.take() {
+            listening.cancel();
         }
-        let (_, surface) = self.current_surface(cx);
-        self.menu_open = surface.is_some();
+        let stopped = select::<ThreadModel, bool, _>(cx, |t| t.safety().violation().is_some());
         if stopped && !std::mem::replace(&mut self.stopped, stopped) {
             crate::pages::session::composer::edges::discard(&w.ui);
             w.ui.questions.set_open(false);
@@ -532,13 +583,13 @@ impl State for SlotState {
 
     fn build(&self, w: &Slot, cx: &mut Cx<'_, Self>) -> AnyWidget {
         let (owner, surface) = self.current_surface(cx);
-        let Some(surface) = surface.filter(|_| self.menu_open) else {
+        let Some(surface) = surface else {
             return AnyWidget::from(FocusScope::new(w.child.clone()))
                 .with_key(Key::value("safety-child"));
         };
         let on_action = {
             let surface = surface.clone();
-            cx.map(move |action| Decision {
+            cx.map(move |action| SlotMsg::Decision {
                 owner: owner.clone(),
                 surface: surface.clone(),
                 action,

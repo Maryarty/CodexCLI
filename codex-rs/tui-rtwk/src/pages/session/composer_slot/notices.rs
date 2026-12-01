@@ -144,7 +144,9 @@ impl State for ReadOnlyNoticeState {
                 combos.push((combo, AnyIntent::new(ReadOnlyUnarchiveIntent)));
             }
         }
-        let shortcuts = Shortcuts::combos(combos, focus).debug_label("read-only-notice");
+        let shortcuts = Shortcuts::combos(combos, focus)
+            .include_repeats(false)
+            .debug_label("read-only-notice");
         let on_retry = {
             let ui = w.ui.clone();
             cx.callback_with(move |_, _: ReadOnlyRetryIntent, cx| {
@@ -337,7 +339,9 @@ impl State for ProviderLockState {
                 combos.push((KeyCombo::of(press), intent.clone()));
             }
         }
-        let shortcuts = Shortcuts::combos(combos, focus).debug_label("provider-lock");
+        let shortcuts = Shortcuts::combos(combos, focus)
+            .include_repeats(false)
+            .debug_label("provider-lock");
         let on_new = {
             let ui = w.ui.clone();
             cx.callback_with(move |_, _: ProviderNewIntent, cx| {

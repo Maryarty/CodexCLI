@@ -34,6 +34,7 @@ use crate::pages::session::intents::PickIntent;
 use super::controllers::ComposerControllers;
 use super::edit_keys::SubmitDraftIntent;
 use super::popups::PopupKey;
+use super::popups::PopupKeys;
 use super::popups::Slash;
 use super::popups::key_of;
 
@@ -54,7 +55,7 @@ impl StatelessWidget for RestrictedKeys {
         let km = keymap(cx);
         let focus = cx.focus_manager();
         let (c, mode, submits) = (self.c.clone(), self.mode, self.submits);
-        EditingKeys::new(
+        let layer = EditingKeys::new(
             yielding(move |text: &TextEditingController, key, kcx| {
                 // a lost connection leaves Ctrl+C to interrupt or quit
                 if mode == Restricted::Disconnected && pressed(&km, INTERRUPT_OR_QUIT, key) {
@@ -75,81 +76,74 @@ impl StatelessWidget for RestrictedKeys {
                 let plain = unmodified(key) && (pressed(&km, ENTER, key) || pressed(&km, TAB, key));
                 let vim_insert = c.vim.enabled() && c.vim.mode() == VimMode::Insert;
 
-                // Unavailable thread: argument completion popup (`reconnect.rs:150-171`)
-                if mode == Restricted::UnavailableThread
-                    && !expanded
-                    && c.slash.is_argument()
-                    && !sends
-                {
-                    match key_of(key) {
-                        Some(PopupKey::Previous) => {
-                            c.slash.step(false);
-                            return true;
+                // Unavailable thread: delegate popup navigation/dismissal to the mounted
+                // `PopupKeys` layer above while enforcing recovery-command filtering and Vim
+                // Insert Esc semantics (`reconnect.rs:150-224`).
+                if mode == Restricted::UnavailableThread && !expanded && c.slash.is_open() {
+                    if !sends && key_of(key) == Some(PopupKey::Dismiss) && vim_insert {
+                        let was_argument = c.slash.is_argument();
+                        c.slash.dismiss();
+                        if was_argument {
+                            c.slash.dismiss_command_token();
                         }
-                        Some(PopupKey::Next) => {
-                            c.slash.step(true);
-                            return true;
-                        }
-                        Some(PopupKey::Complete) => {
-                            return c.slash.accept_argument(None);
-                        }
-                        Some(PopupKey::Dismiss) => {
-                            c.slash.dismiss();
-                            if vim_insert {
-                                c.slash.dismiss_command_token();
-                                return false;
-                            }
-                            return true;
-                        }
-                        _ => {}
+                        return false;
                     }
-                }
-
-                // Unavailable thread: command recovery completion popup (`reconnect.rs:172-224`)
-                if mode == Restricted::UnavailableThread && !expanded && c.slash.is_command() {
-                    let tab = unmodified(key) && pressed(&km, TAB, key);
-                    if (sends || tab)
-                        && let Some(selected) = c.slash.selected()
-                    {
-                        let draft = text.text();
-                        let allowed = matches!(
-                            selected,
-                            CommandItem::Builtin(command)
-                                if allows_recovery_command(command, &draft)
-                        );
-                        if !allowed {
-                            return true;
+                    if c.slash.is_argument() && !sends {
+                        if matches!(
+                            key_of(key),
+                            Some(
+                                PopupKey::Previous
+                                    | PopupKey::Next
+                                    | PopupKey::Complete
+                                    | PopupKey::Dismiss
+                            )
+                        ) {
+                            return false;
                         }
-                        if sends {
-                            if submits && !focus.key_repeat().is_repeat()
-                                && let Slash::Run(line) = c.slash.accept(None)
+                    } else if c.slash.is_command() {
+                        let tab = unmodified(key) && pressed(&km, TAB, key);
+                        if (sends || tab)
+                            && let Some(selected) = c.slash.selected()
+                        {
+                            let draft = text.text();
+                            let allowed = matches!(
+                                selected,
+                                CommandItem::Builtin(command)
+                                    if allows_recovery_command(command, &draft)
+                            );
+                            if !allowed {
+                                return true;
+                            }
+                            if sends {
+                                if submits
+                                    && !focus.key_repeat().is_repeat()
+                                    && let Slash::Run(line) = c.slash.accept(None)
+                                {
+                                    kcx.invoke(PickIntent(line));
+                                }
+                                return true;
+                            }
+                            if let Slash::Run(line) = c.slash.complete()
+                                && submits
                             {
                                 kcx.invoke(PickIntent(line));
                             }
                             return true;
                         }
-                        if let Slash::Run(line) = c.slash.complete()
-                            && submits
-                        {
-                            kcx.invoke(PickIntent(line));
+                        if !sends && key_of(key) == Some(PopupKey::SlashComplete) {
+                            // In `UnavailableThread`, `/` is never slash-popup completion
+                            // (`reconnect.rs:142-224`): close the popup so `PopupKeys` above passes
+                            // `/` on to Vim search or normal text editing (which re-syncs the popup).
+                            c.slash.close();
+                            return false;
                         }
-                        return true;
-                    }
-                    if !sends {
-                        match key_of(key) {
-                            Some(PopupKey::Previous) => {
-                                c.slash.step(false);
-                                return true;
-                            }
-                            Some(PopupKey::Next) => {
-                                c.slash.step(true);
-                                return true;
-                            }
-                            Some(PopupKey::Dismiss) => {
-                                c.slash.dismiss();
-                                return !vim_insert;
-                            }
-                            _ => {}
+                        if !sends
+                            && matches!(
+                                key_of(key),
+                                Some(PopupKey::Previous | PopupKey::Next | PopupKey::Dismiss)
+                            )
+                        {
+                            return false;
                         }
                     }
                 }
@@ -170,8 +164,18 @@ impl StatelessWidget for RestrictedKeys {
             }),
             self.child.clone(),
         )
-        .controller(self.c.text.clone())
-        .into()
+        .controller(self.c.text.clone());
+        if self.mode == Restricted::UnavailableThread {
+            PopupKeys {
+                text: self.c.text.clone(),
+                slash: self.c.slash.clone(),
+                mentions: self.c.mentions.clone(),
+                running: false,
+            }
+            .over(layer)
+        } else {
+            layer.into()
+        }
     }
 }
 

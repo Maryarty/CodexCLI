@@ -5,23 +5,22 @@
 //! keys and Esc reach the page's `Actions` while the composer is empty
 //! (`handle_inline_banner_key`), told what is shown through a `BannerController`.
 
-use std::cell::RefCell;
 use std::rc::Rc;
 
 use linkify::{LinkFinder, LinkKind};
-use rtwk::foundation::ChangeNotifier;
+use rtwk::foundation::{ChangeNotifier, ValueNotifier};
 use rtwk::layout::{
-    Column, CrossAxisAlignment, EdgeInsets, Flexible, IntrinsicHeight, MainAxisSize, Padding,
-    SizedBox,
+    Column, CrossAxisAlignment, EdgeInsets, Flexible, MainAxisSize, Padding, SizedBox,
 };
 use rtwk::provider::{AsChangeNotifier, Provider, read, select};
-use rtwk::render::break_lines;
 use rtwk::style::{Attrs, Span, Style};
 use rtwk::text::{TextOverflow, TextWrap, segmenter_of};
 use rtwk::widgets::Text;
 use rtwk::{
     AnyWidget, Cx, Key, LayoutBuilder, Rebuild, State, StatefulWidget, StatelessWidget, impl_widget,
 };
+use rtwk_core::style::PenId;
+use rtwk_render::objects::text::TextPainter;
 
 use crate::widgets::picker::list::{Columns, Item, List};
 use codex_tui_core::app::SessionSlice;
@@ -154,23 +153,20 @@ impl ActiveChoice {
 }
 
 #[derive(Default)]
-struct BannerControllerState {
-    choice: Option<ActiveChoice>,
-    choice_owner: u64,
+struct KeysSlot {
     keys: BannerKeys,
-    keys_owner: u64,
+    owner: u64,
     next_owner: u64,
-    /// The newest occurrence of the security reminder the user dismissed (0: none): kept here, so
-    /// the dismissal survives the usage banner's replacement and the thread switches.
-    dismissed: u64,
 }
 
-/// What the page and the banner share: the active banner choice, the layout-clipped key bindings
-/// (`keys`), the options cursor (`options`), and the dismissed security reminder occurrence.
-/// Owned by `SessionPageScope` and provided via `ChangeNotifierProvider` so descendants read it
-/// through `Provider` / `select`.
+/// What the page and the banner share: the layout-clipped key bindings (`keys`, updated without
+/// notifying layout), the options cursor (`options`), and the dismissed security reminder
+/// occurrence (`dismissed`, notifying `BackendBanners` via `ChangeNotifierProvider`).
 pub(crate) struct BannerController {
-    state: RefCell<BannerControllerState>,
+    keys: ValueNotifier<KeysSlot>,
+    /// The newest occurrence of the security reminder the user dismissed (0: none): kept here, so
+    /// the dismissal survives the usage banner's replacement and the thread switches.
+    dismissed: ValueNotifier<u64>,
     pub(crate) options: Options,
     notifier: ChangeNotifier,
 }
@@ -184,14 +180,15 @@ impl AsChangeNotifier for BannerController {
 impl BannerController {
     pub(crate) fn new() -> Rc<Self> {
         Rc::new(Self {
-            state: RefCell::new(BannerControllerState::default()),
+            keys: ValueNotifier::new(KeysSlot::default()),
+            dismissed: ValueNotifier::new(0),
             options: Options::new(),
             notifier: ChangeNotifier::new(),
         })
     }
 
     pub(crate) fn keys(&self) -> BannerKeys {
-        self.state.borrow().keys
+        self.keys.with(|slot| slot.keys)
     }
 
     /// A banner stands that Esc dismisses: the draft is empty (no paste on its way) and no turn
@@ -207,112 +204,47 @@ impl BannerController {
     }
 
     pub(crate) fn dismissed(&self) -> u64 {
-        self.state.borrow().dismissed
-    }
-
-    fn choice(&self) -> Option<ActiveChoice> {
-        self.state.borrow().choice.clone()
+        self.dismissed.value()
     }
 
     fn claim_owner(&self) -> u64 {
-        let mut state = self.state.borrow_mut();
-        state.next_owner += 1;
-        state.next_owner
-    }
-
-    fn set_choice(&self, owner: u64, choice: Option<ActiveChoice>) {
-        let changed = {
-            let mut state = self.state.borrow_mut();
-            state.choice_owner = owner;
-            let choice_changed = state.choice != choice;
-            let keys_changed = choice.is_none() && state.keys != BannerKeys::default();
-            if choice_changed {
-                state.choice = choice;
-            }
-            if keys_changed {
-                state.keys = BannerKeys::default();
-                state.keys_owner = 0;
-            }
-            choice_changed || keys_changed
-        };
-        if changed {
-            self.notifier.notify_listeners();
-        }
+        let mut owner = 0;
+        self.keys.update(|slot| {
+            slot.next_owner += 1;
+            owner = slot.next_owner;
+        });
+        owner
     }
 
     fn set_keys(&self, owner: u64, keys: BannerKeys) {
-        let changed = {
-            let mut state = self.state.borrow_mut();
-            state.keys_owner = owner;
-            if state.keys != keys {
-                state.keys = keys;
-                true
-            } else {
-                false
-            }
-        };
-        if changed {
-            self.notifier.notify_listeners();
-        }
+        self.keys.update(|slot| {
+            slot.owner = owner;
+            slot.keys = keys;
+        });
     }
 
     fn clear_keys(&self, owner: u64) {
-        let changed = {
-            let mut state = self.state.borrow_mut();
-            if state.keys_owner == owner {
-                state.keys_owner = 0;
-                if state.keys != BannerKeys::default() {
-                    state.keys = BannerKeys::default();
-                    true
-                } else {
-                    false
-                }
-            } else {
-                false
+        self.keys.update(|slot| {
+            if slot.owner == owner {
+                slot.owner = 0;
+                slot.keys = BannerKeys::default();
             }
-        };
-        if changed {
-            self.notifier.notify_listeners();
-        }
-    }
-
-    fn clear_choice(&self, owner: u64) {
-        let changed = {
-            let mut state = self.state.borrow_mut();
-            if state.choice_owner == owner {
-                state.choice_owner = 0;
-                let was = state.choice.is_some() || state.keys != BannerKeys::default();
-                state.choice = None;
-                state.keys = BannerKeys::default();
-                state.keys_owner = 0;
-                was
-            } else {
-                false
-            }
-        };
-        if changed {
-            self.notifier.notify_listeners();
-        }
+        });
     }
 
     fn dismiss_security(&self, occurrence: u64) {
-        let changed = {
-            let mut state = self.state.borrow_mut();
-            let next = state.dismissed.max(occurrence);
-            if next != state.dismissed {
-                state.dismissed = next;
-                true
-            } else {
-                false
-            }
-        };
-        if changed {
+        let current = self.dismissed.value();
+        let next = current.max(occurrence);
+        if next != current {
+            self.dismissed.set_value(next);
             self.notifier.notify_listeners();
         }
     }
 
     pub(crate) fn dispose(&self) {
         self.options.dispose();
+        self.keys.dispose();
+        self.dismissed.dispose();
         self.notifier.dispose();
     }
 }
@@ -334,20 +266,14 @@ impl StatefulWidget for BackendBanners {
     type State = BackendBannersState;
 
     fn create_state(&self) -> BackendBannersState {
-        let controller = BannerController::new();
-        let owner = controller.claim_owner();
         BackendBannersState {
-            controller,
-            owner,
-            notice: None,
+            fallback: BannerController::new(),
         }
     }
 }
 
 pub(super) struct BackendBannersState {
-    controller: Rc<BannerController>,
-    owner: u64,
-    notice: Option<String>,
+    fallback: Rc<BannerController>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -360,18 +286,25 @@ impl State for BackendBannersState {
     type Widget = BackendBanners;
     type Msg = BannerMsg;
 
-    fn did_change_dependencies(&mut self, _: &BackendBanners, cx: &mut Cx<'_, Self>) {
-        let dismissed = if let Some(controller) = Provider::<BannerController>::maybe_of(cx, false)
-        {
-            if !Rc::ptr_eq(&self.controller, &controller) {
-                self.controller.clear_choice(self.owner);
-                self.owner = controller.claim_owner();
-                self.controller = controller;
-            }
-            select::<BannerController, u64, _>(cx, BannerController::dismissed)
-        } else {
-            self.controller.dismissed()
-        };
+    fn dispose(&mut self) {
+        self.fallback.dispose();
+    }
+
+    fn update(&mut self, msg: BannerMsg, _: &BackendBanners, cx: &mut Cx<'_, Self>) -> Rebuild {
+        let BannerMsg::Pick(banner, row) = msg;
+        let hs = read::<Hs, _>(cx);
+        banner.pick(row, &hs, cx);
+        Rebuild::No
+    }
+
+    fn build(&self, _: &BackendBanners, cx: &mut Cx<'_, Self>) -> AnyWidget {
+        let (controller, dismissed) =
+            if let Some(controller) = Provider::<BannerController>::maybe_of(cx, false) {
+                let dismissed = select::<BannerController, u64, _>(cx, BannerController::dismissed);
+                (controller, dismissed)
+            } else {
+                (self.fallback.clone(), self.fallback.dismissed())
+            };
         let strings = l10n::of(cx);
         let reset_words = status_strings::of(cx);
         let (id, model, running) = select::<ThreadModel, _, _>(cx, |thread| {
@@ -450,40 +383,23 @@ impl State for BackendBannersState {
                 .filter(|(_, occurrence)| *occurrence > dismissed)
                 .map(|(choice, _)| choice)
         };
-        self.notice = notice;
-        self.controller.set_choice(self.owner, choice);
-    }
-
-    fn dispose(&mut self) {
-        self.controller.clear_choice(self.owner);
-    }
-
-    fn update(&mut self, msg: BannerMsg, _: &BackendBanners, cx: &mut Cx<'_, Self>) -> Rebuild {
-        let BannerMsg::Pick(banner, row) = msg;
-        let hs = read::<Hs, _>(cx);
-        banner.pick(row, &hs, cx);
-        Rebuild::No
-    }
-
-    fn build(&self, _: &BackendBanners, cx: &mut Cx<'_, Self>) -> AnyWidget {
         let tokens = theme::Tokens::of(cx);
         let mut column = Column::new()
             .main_axis_size(MainAxisSize::Min)
             .cross_axis_alignment(CrossAxisAlignment::Start);
-        if let Some(choice) = self.controller.choice() {
-            let block = banner_block(cx, &self.controller, &tokens, &choice);
+        if let Some(choice) = choice {
+            let block = banner_block(cx, &controller, &tokens, &choice);
             column = column.child(Flexible::new(1, block.with_key(choice.widget_key())));
         }
-        if let Some(notice) = &self.notice {
-            column = column.child(Text::new(notice.clone()).style(tokens.dim()));
+        if let Some(notice) = notice {
+            column = column.child(Text::new(notice).style(tokens.dim()));
         }
         column.into()
     }
 }
 
 /// Carries the layout-clipped [`BannerKeys`] into [`BannerController`] from `State` lifecycle
-/// hooks (`init_state`, `did_update_widget`, `dispose`), never from `build` or the `LayoutBuilder`
-/// closure.
+/// hooks (`init_state`, `did_update_widget`, `dispose`), without notifying listeners during layout.
 #[derive(Clone)]
 struct BannerKeysHost {
     controller: Rc<BannerController>,
@@ -593,9 +509,10 @@ fn banner_block(
         let option_heights: Vec<_> = labels
             .iter()
             .map(|label| {
-                break_lines(&segmenter, &format!("› {label}"), columns, TextWrap::Word)
-                    .len()
-                    .max(1)
+                let rows = TextPainter::new([("› ", PenId(0)), (label.as_str(), PenId(0))])
+                    .with_wrap(TextWrap::Word)
+                    .intrinsic_height(columns, &segmenter);
+                usize::try_from(rows).unwrap_or(1).max(1)
             })
             .collect();
         let desired: usize = option_heights.iter().sum();
@@ -647,31 +564,21 @@ fn banner_block(
                 })
                 .collect::<Vec<_>>(),
         );
-        let list = Column::new()
-            .main_axis_size(MainAxisSize::Min)
-            .cross_axis_alignment(CrossAxisAlignment::Stretch)
-            .child(options.view(rows, styles.clone(), 0));
-        let actions: AnyWidget = if compact {
-            // A tight viewport gives Options its real room on the first layout.
-            SizedBox::new(
-                None,
-                Some(i32::try_from(action_rows.min(available)).unwrap_or(i32::MAX)),
-                Some(list.into()),
-            )
-            .into()
-        } else {
-            IntrinsicHeight::new(list).into()
-        };
+        let list = options.view(rows, styles.clone(), 0);
         if compact {
-            return host(keys, actions);
+            let block = Column::new()
+                .main_axis_size(MainAxisSize::Min)
+                .cross_axis_alignment(CrossAxisAlignment::Stretch)
+                .child(list);
+            return host(keys, block.into());
         }
         let mut block = Column::new()
             .main_axis_size(MainAxisSize::Min)
-            .cross_axis_alignment(CrossAxisAlignment::Start)
+            .cross_axis_alignment(CrossAxisAlignment::Stretch)
             .child(SizedBox::new(None, Some(1), None))
             .child(header)
             .child(SizedBox::new(None, Some(1), None))
-            .child(actions);
+            .child(list);
         if let Some(hint) = hint {
             block = block
                 .child(SizedBox::new(None, Some(1), None))
@@ -747,10 +654,22 @@ fn with_time(text: &str, when: Option<&str>) -> String {
     }
 }
 
+/// Whether the Luna Reserve selector should replace the bottom pane for `backend` and `active` model.
+pub(super) fn reserve_visible(
+    session: &SessionSlice,
+    backend: BackendId,
+    active: Option<&str>,
+) -> bool {
+    session
+        .backend_banners
+        .get(&backend)
+        .is_some_and(|occurrence| occurrence.banner.is_reserve() && occurrence.is_visible(active))
+}
+
 /// The Luna Reserve banner the selector shows now: the backend of the thread, and its occurrence
 /// (visible for the model in use). The oracle shows it as a focused list in place of the composer
 /// (`show_selection_view`), not as the inline banner.
-pub(super) fn reserve_of<'a>(
+fn reserve_of<'a>(
     session: &'a SessionSlice,
     backend: BackendId,
     status_model: Option<&str>,
@@ -916,7 +835,10 @@ fn header(
         if text.is_empty() {
             0
         } else {
-            break_lines(&seg, text, room, TextWrap::Word).len()
+            let lines = TextPainter::new([(text, PenId(0))])
+                .with_wrap(TextWrap::Word)
+                .intrinsic_height(room, &seg);
+            usize::try_from(lines).unwrap_or(1).max(1)
         }
     };
     let (title_rows, description_rows) = (rows(title), rows(description));

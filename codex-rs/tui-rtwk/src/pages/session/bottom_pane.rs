@@ -32,7 +32,9 @@ use crate::app::theme::Tokens;
 use crate::l10n::strings as l10n;
 use crate::pages::session::activity::Run;
 use crate::pages::session::backtrack::EditWatch;
-use crate::pages::session::banners::{BackendBanners, NoticeLine, ReserveSelector, reserve_of};
+use crate::pages::session::banners::{
+    BackendBanners, NoticeLine, ReserveSelector, reserve_visible,
+};
 use crate::pages::session::composer::edit_keys::agents_key_available;
 use crate::pages::session::footer::StatusRows;
 use crate::pages::session::hook_reveal::StatusRow;
@@ -109,17 +111,16 @@ leaf!(Content, presentation: Presentation);
 impl StatelessWidget for Content {
     fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
         // a Luna Reserve selector owns the pane: no composer, no footer, the draft waits
-        let thread = read::<ThreadModel, _>(cx);
-        let id = thread.id().clone();
-        let model =
-            select::<ThreadModel, Option<String>, _>(cx, |t| t.screen_slots().chat.model.clone());
+        let (id, model) = select::<ThreadModel, (ThreadId, Option<String>), _>(cx, |t| {
+            (t.id().clone(), t.screen_slots().chat.model.clone())
+        });
         let (owner, status_model) =
             select::<ScreenStates, (BackendId, Option<String>), _>(cx, move |s| {
                 (s.agents.owner_of(id.as_str()), s.chat.status.model.clone())
             });
         let reserve = select::<SessionSlice, bool, _>(cx, move |session| {
             let active = model.as_deref().or(status_model.as_deref());
-            reserve_of(session, owner, active, &thread).is_some()
+            reserve_visible(session, owner, active)
         });
         let ui = &self.ui;
         let column = || {
@@ -297,7 +298,7 @@ impl StatelessWidget for QuestionNotice {
         let ui = self.ui.clone();
         ListenableBuilder::new(Rc::new(ui.questions.listenable()), move |cx, _| {
             // the first thread takes the blank controllers over, and the page with them
-            let id = watch::<ThreadModel, _>(cx).id().clone();
+            let id = select::<ThreadModel, ThreadId, _>(cx, |t| t.id().clone());
             let count = composer_slot::asking(cx, &id);
             if count == 0 || Stand::of(cx, &ui, true) == Stand::Questions {
                 return SizedBox::shrink().into();
@@ -321,11 +322,21 @@ impl StatelessWidget for BackendControl {
         let ui = self.ui.clone();
         let listen = merged([OverlayController::listen(cx), ui.draft_flags()]);
         ListenableBuilder::new(listen, move |cx, _| {
-            let thread = watch::<ThreadModel, _>(cx);
+            let (id, idle) = select::<ThreadModel, (ThreadId, bool), _>(cx, |t| {
+                (
+                    t.id().clone(),
+                    t.transcript().is_empty()
+                        && !t.is_running()
+                        && t.queue().is_empty()
+                        && t.last_submit().is_none(),
+                )
+            });
             let offer =
                 select::<ScreenStates, Option<BackendLabel>, _>(cx, |s| s.agents.cycle_offer());
             let label = select::<SessionSlice, Option<BackendLabel>, _>(cx, move |s| {
-                s.cycle_label(&thread, offer)
+                (idle && s.status == Session::Ready && s.active.as_ref() == Some(&id))
+                    .then_some(offer)
+                    .flatten()
             });
             let covered = OverlayController::of(cx).value() != Overlay::None
                 || ui.composer.history.searching();
@@ -435,45 +446,76 @@ impl StatelessWidget for BottomLine {
     }
 }
 
+/// Narrow `ThreadModel` projection for [`surfaces`]: ignores streamed transcript/reasoning deltas.
+#[derive(Clone)]
+struct SurfaceThread {
+    id: ThreadId,
+    name: Option<String>,
+    daybreak: bool,
+    run: Run,
+    usage_pending: bool,
+    usage: codex_tui_core::screens::status::ThreadPart,
+    chat: chat::ThreadPart,
+}
+
+impl PartialEq for SurfaceThread {
+    fn eq(&self, o: &Self) -> bool {
+        let (a, b) = (&self.chat, &o.chat);
+        self.id == o.id && self.name == o.name && self.daybreak == o.daybreak
+            && self.run.surface_eq(&o.run) && self.usage_pending == o.usage_pending
+            && self.usage == o.usage && a.model == b.model && a.effort == b.effort
+            && a.thread_reasoning() == b.thread_reasoning() && a.service_tier == b.service_tier
+            && a.provider == b.provider && a.cwd == b.cwd && a.progress == b.progress
+    }
+}
+
 /// What the status line and the title draw from: the thread, the session and the slices of the
 /// screens, each taken here; `f` gets them as the status surfaces read them.
 fn surfaces<S: 'static, R>(
     cx: &mut Cx<'_, S>,
     f: impl FnOnce(&StatusContext<'_>, &Drawn, &Run) -> R,
 ) -> R {
-    let thread = watch::<ThreadModel, _>(cx);
+    let thread = select::<ThreadModel, SurfaceThread, _>(cx, |thread| {
+        let slots = thread.screen_slots();
+        SurfaceThread {
+            id: thread.id().clone(),
+            name: thread.name().map(str::to_owned),
+            daybreak: codex_tui_core::features::daybreak_of(thread.view()).unwrap_or(false),
+            run: Run::of(thread),
+            usage_pending: chat::facts::usage_pending(slots),
+            usage: slots.status.clone(),
+            chat: slots.chat.clone(),
+        }
+    });
     let session = watch::<SessionSlice, _>(cx);
-    let drawn = slice::drawn(cx, thread.id());
-    let id = thread.id().clone();
+    let drawn = slice::drawn(cx, &thread.id);
+    let id = thread.id.clone();
     let cost =
         select::<FeatureStates, Option<Figure>, _>(cx, move |f| f.thread_usage.figure_of(&id));
     let plan = select::<ScreenStates, Option<PlanType>, _>(cx, |s| match s.status.account {
         Some(Account::ChatGpt { plan, .. }) => plan,
         Some(Account::ApiKey) | None => None,
     });
-    let run = Run::of(&thread);
     let reconnecting =
         session.connections.get(&drawn.owner) == Some(&ConnectionState::Reconnecting);
     let strings = l10n::of(cx);
-    let slots = thread.screen_slots();
     let context = StatusContext {
-        thread_id: (!thread.id().as_str().is_empty()).then(|| thread.id()),
-        thread: Some(&slots.chat),
-        name: thread.name(),
-        daybreak_enabled: !drawn.flags.side_conversation_active
-            && codex_tui_core::features::daybreak_of(thread.view()).unwrap_or(false),
-        usage: Some(&slots.status),
+        thread_id: (!thread.id.as_str().is_empty()).then_some(&thread.id),
+        thread: Some(&thread.chat),
+        name: thread.name.as_deref(),
+        daybreak_enabled: !drawn.flags.side_conversation_active && thread.daybreak,
+        usage: Some(&thread.usage),
         rate_limits: session.rate_limits.get(&drawn.owner),
-        run_state: Some(run.word(&session, reconnecting)),
+        run_state: Some(thread.run.word(&session, reconnecting)),
         strings,
         catalog: &drawn.catalog,
         chat: &drawn.facts,
         raw_output: drawn.raw_output,
-        usage_pending: chat::facts::usage_pending(slots),
+        usage_pending: thread.usage_pending,
         cost: cost.as_ref(),
         plan,
     };
-    f(&context, &drawn, &run)
+    f(&context, &drawn, &thread.run)
 }
 
 /// The spans of the status line, with the viewed agent's name at its end.

@@ -8,6 +8,7 @@ use rtwk::LayoutBuilder;
 use rtwk::layout::Column;
 use rtwk::layout::CrossAxisAlignment;
 use rtwk::layout::Expanded;
+use rtwk::layout::Flexible;
 use rtwk::layout::MainAxisSize;
 use rtwk::layout::Row;
 use rtwk::layout::SizedBox;
@@ -22,7 +23,6 @@ use codex_tui_core::data::mention::MentionKind;
 
 use super::DollarRow;
 use super::Look;
-use super::MAX_ROWS;
 use super::Part;
 use super::Strings;
 use super::matched;
@@ -48,46 +48,43 @@ pub(super) fn dollar(rows: Rc<[DollarRow]>, part: Part) -> AnyWidget {
     LayoutBuilder::new(move |cx, constraints| {
         let seg = segmenter_of(cx);
         let width = usize::try_from(constraints.max_width).unwrap_or(0);
-        let wanted = i32::try_from(rows.len())
-            .unwrap_or(i32::MAX)
-            .clamp(1, MAX_ROWS)
-            + 3;
-        let height = constraints.max_height.min(wanted);
-        if width == 0 || height <= 0 {
+        let room = constraints.max_height;
+        if width == 0 || room <= 0 {
             return AnyWidget::default();
         }
         let table = part.table;
-        let view = Rc::new(DollarRows::new(
-            &rows,
-            &part,
-            &|text| seg.width(text),
-            width,
-        ));
-        let body = |height: i32| -> AnyWidget {
-            if rows.is_empty() {
-                let spans = vec![Span::styled(
-                    table.no_matches,
-                    part.look.dim.clone().attrs(Attrs::ITALIC),
-                )];
-                return part.none(spans, height);
-            }
-            let view = view.clone();
-            part.rows(rows.len(), height, move |index, selected| {
+        let body: AnyWidget = if rows.is_empty() {
+            let spans = vec![Span::styled(
+                table.no_matches,
+                part.look.dim.clone().attrs(Attrs::ITALIC),
+            )];
+            Text::rich_line(spans)
+                .overflow(TextOverflow::Ellipsis)
+                .into()
+        } else {
+            let view = Rc::new(DollarRows::new(
+                &rows,
+                &part,
+                &|text| seg.width(text),
+                width,
+            ));
+            part.shrunk(rows.len(), move |index, selected| {
                 view.cells(index, selected)
             })
         };
         let mut column = Column::new()
             .main_axis_size(MainAxisSize::Min)
             .cross_axis_alignment(CrossAxisAlignment::Start);
-        // the hint takes the last row; a list of three rows or more holds its
-        // `↑` and `↓` rows (`picker_rows::render_rows_single_line`)
-        if height > 1 {
-            if height > 3 {
-                column = column.child(part.arrow(true));
-                column = column.child(body(height - 3));
-                column = column.child(part.arrow(false));
+        // the hint takes the last row; a viewport of four rows or more holds its
+        // `↑` and `↓` rows around the shrink-wrapped list (`picker_rows::render_rows_single_line`)
+        if room > 1 {
+            if room > 3 {
+                column = column
+                    .child(part.arrow(true))
+                    .child(Flexible::new(1, body))
+                    .child(part.arrow(false));
             } else {
-                column = column.child(body(height - 1));
+                column = column.child(Flexible::new(1, body));
             }
             let keys = [
                 (table.skill_hint_insert_key, table.hint_insert),
@@ -95,7 +92,7 @@ pub(super) fn dollar(rows: Rc<[DollarRow]>, part: Part) -> AnyWidget {
             ];
             column = column.child(part.hint(&keys, 2, 0, false));
         } else {
-            column = column.child(body(height));
+            column = column.child(Flexible::new(1, body));
         }
         column.into()
     })

@@ -42,11 +42,16 @@ pub(super) fn questions_editor<S: 'static>(
     ui: &Rc<ThreadUi>,
     on_outcome: &Handler<Outcome>,
 ) -> AnyWidget {
-    let thread = read::<ThreadModel, _>(cx);
+    let (thread_id, queued) = select::<ThreadModel, _, _>(cx, |thread| {
+        (
+            thread.id().clone(),
+            !thread.queue().is_empty() || !thread.rejected_steers().is_empty(),
+        )
+    });
     AnyWidget::from(AsyncQuestions {
-        questions: waiting(cx, thread.id()),
+        questions: waiting(cx, &thread_id),
         seed: Seed::default(),
-        queued: !thread.queue().is_empty() || !thread.rejected_steers().is_empty(),
+        queued,
         options_only: false,
         fit: true,
         saved: Some(ui.questions.0.saved.clone()),

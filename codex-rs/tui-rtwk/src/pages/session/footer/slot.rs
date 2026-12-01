@@ -8,7 +8,6 @@
 use std::rc::Rc;
 
 use rtwk::foundation::{Listenable, ListenableBuilder};
-use rtwk::gestures::SelectionAreaController;
 use rtwk::provider::{Provider, select};
 use rtwk::{AnyWidget, Cx, StatelessWidget, impl_widget};
 
@@ -178,8 +177,8 @@ impl StatelessWidget for FooterSlot {
             } else {
                 Back::Esc
             };
-            let area = Provider::<TranscriptModes>::maybe_of(cx, false)
-                .map_or_else(SelectionAreaController::new, |modes| modes.area.clone());
+            let area = Provider::<TranscriptModes>::maybe_of(cx, true)
+                .map_or_else(|| ui.reader.area.clone(), |modes| modes.area.clone());
             let follow = transcript::follow::footer(
                 cx,
                 ui.follow.clone(),

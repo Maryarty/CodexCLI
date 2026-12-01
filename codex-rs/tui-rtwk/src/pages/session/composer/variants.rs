@@ -51,8 +51,11 @@ use super::strings;
 
 /// The composer's prompt, as wide as its text: a trailing blank is a cell.
 pub fn prompt(text: &'static str, style: Style) -> AnyWidget {
-    let label = text.trim_end_matches(' ');
-    Padding::new(EdgeInsets::only(0, 0, 1, 0), Text::line(label).style(style)).into()
+    if text.ends_with(' ') {
+        Text::line(text).style(style).into()
+    } else {
+        Text::line(format!("{text} ")).style(style).into()
+    }
 }
 
 /// What the owner of a plain-text composer sets: the words of the empty draft (the chat's when
