@@ -1,7 +1,7 @@
 //! The pieces of a shortcut block (oracle `bottom_pane/shortcut_hud.rs`, `ShortcutHud`): a row
 //! of a key, a separator and a label, and the rows down one or two columns. The block of
 //! `/presets` (`sheets/select/quick/hud.rs`) and the guide of a held chord
-//! (`pages/session/session/chord_guide.rs`) are built of them. In Flutter this is a `Row` of a
+//! (`pages/session/composer/chord_guide.rs`) are built of them. In Flutter this is a `Row` of a
 //! `Text.rich` and an `Expanded` label, and a `Row` of `Expanded` columns.
 
 use rtwk::AnyWidget;

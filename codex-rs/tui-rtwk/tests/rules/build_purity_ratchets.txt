@@ -33,7 +33,5 @@ ratchet build_purity src/pages/startup/onboarding/signin/provider/bedrock.rs 1
 ratchet build_purity src/sheets/pets/mod.rs 2
 # memo: the binding and navigator cells the delay and the place read
 ratchet build_purity src/sheets/presenter.rs 2
-# memo: the keys, the hot keys and the flags the picker's handler reads
-ratchet build_purity src/widgets/picker/mod.rs 3
 # handler: the scroll notification of the session list
 ratchet build_purity src/widgets/session_list.rs 1

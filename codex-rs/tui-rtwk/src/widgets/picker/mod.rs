@@ -12,15 +12,20 @@
 //! The controllers are the only holders: the sheet has no window of its own
 //! (no first row, no `top`), no index shadowing the tab controller's, and
 //! reads the arrows and the page size from the list's position and viewport.
+//! Keys route declaratively through `Shortcuts` + `Actions`
+//! (`CallbackAction::enabled`) and, while searching, an `EditingKeys` layer
+//! that raises intents via `KeyCx::invoke`; controller changes arrive via
+//! `Listening::new`.
 //! Oracle: `bottom_pane/list_selection_view.rs`.
 
-use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use rtwk::controls::{SelectionController, TabController};
-use rtwk::editing::{TextEditingController, TextField};
-use rtwk::focus::{Focus, FocusNode, KeyCombo, KeyEventResult, KeyPress};
-use rtwk::foundation::{Listenable, ListenableBuilder};
+use rtwk::editing::{EditingKeys, TextEditingController, TextField};
+use rtwk::focus::{
+    Actions, AnyIntent, CallbackAction, Focus, FocusNode, Intent, KeyCombo, Shortcuts,
+};
+use rtwk::foundation::{ListenableBuilder, Listening};
 use rtwk::gestures::PointerEvent;
 use rtwk::layout::{BoxWidget, Expanded, Row, SizedBox};
 use rtwk::overlay::Dialog;
@@ -130,40 +135,16 @@ impl Picker {
     }
 }
 
-/// What the key callback must know to tell a key for the list from one for the
-/// search field (it runs before the field sees the key).
-#[derive(Clone, Copy, Default)]
-struct Flags {
-    searchable: bool,
-    tabs: bool,
-    query_empty: bool,
-    toggle: bool,
-    /// The row has a mark in front of its name but no toggle (a plugin that cannot be switched):
-    /// Space on it, before a query is typed, is not the start of one (`toggle_placeholder`).
-    marked: bool,
-    ordering: bool,
-    secondary: Option<char>,
-}
-
-/// The keys the opener reads before the list does, as of the last build (the key callback
-/// runs between builds): the toggle key, and the hot keys of the tab the picker is on.
-#[derive(Default)]
-struct Hots {
-    toggle: Option<Stroke>,
-    keys: Vec<(Stroke, &'static str)>,
-}
-
 pub struct PickerState {
+    /// Focus node shared between the dialog (`!searchable`) and the search `TextField`
+    /// (`searchable`) so focus stays attached when a list switches between them.
     node: FocusNode,
-    hots: Rc<RefCell<Hots>>,
     /// The id of the row that keeps the cursor when the list is next
     /// replaced (a reordered row).
     follow: Option<String>,
     query: TextEditingController,
-    flags: Rc<Cell<Flags>>,
-    /// The user's list keys (`tui.keymap.list.*`), read from the keymap the
-    /// app provides each build; the key callback runs between builds.
-    keys: Rc<RefCell<Rc<Keymap>>>,
+    /// Last query text settled for, so caret moves without text edits do not re-settle.
+    last_query: Rc<str>,
     /// The tabs' selection (`TabController`): the tab strip's taps and the
     /// arrow keys both set it, and the dialog follows through its own
     /// message. The only holder of the tab.
@@ -178,6 +159,9 @@ pub struct PickerState {
     scroll: ListController,
     /// The rows the list showed when last heard from (a resize moves it).
     viewport: usize,
+    tab_listening: Option<Listening>,
+    scroll_listening: Option<Listening>,
+    query_listening: Option<Listening>,
 }
 
 /// A key the list answers.
@@ -204,8 +188,8 @@ pub enum Act {
 pub enum Msg {
     Act(Act),
     Query,
-    /// The tab controller moved to this tab.
-    Tab(usize),
+    /// The tab controller moved.
+    Tab,
     /// A tap on this tab of the strip.
     TapTab(usize),
     Row(usize),
@@ -215,22 +199,53 @@ pub enum Msg {
     Hot(&'static str),
 }
 
+// ---- Declarative intents for `Shortcuts` + `Actions` + `EditingKeys` ----
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct HotIntent(&'static str);
+impl Intent for HotIntent {}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ListIntent(Act);
+impl Intent for ListIntent {}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct SideIntent(Act);
+impl Intent for SideIntent {}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ToggleIntent;
+impl Intent for ToggleIntent {}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct SecondaryIntent;
+impl Intent for SecondaryIntent {}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ShortcutIntent(char);
+impl Intent for ShortcutIntent {}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct SwallowIntent;
+impl Intent for SwallowIntent {}
+
 impl StatefulWidget for Picker {
     type State = PickerState;
 
     fn create_state(&self) -> PickerState {
         PickerState {
             node: FocusNode::new(),
-            hots: Rc::new(RefCell::new(Hots::default())),
             follow: None,
             query: TextEditingController::new(""),
-            flags: Rc::new(Cell::new(Flags::default())),
-            keys: Rc::new(RefCell::new(Rc::new(Keymap::defaults()))),
+            last_query: Rc::from(""),
             tabs: None,
             shown_tab: 0,
             cursor: SelectionController::new(),
             scroll: ListController::new(),
             viewport: 0,
+            tab_listening: None,
+            scroll_listening: None,
+            query_listening: None,
         }
     }
 }
@@ -270,10 +285,6 @@ pub fn list_key_free(keys: &Keymap, stroke: &Stroke) -> bool {
         .any(|id| keys.singles(*id).contains(stroke))
 }
 
-/// The act a key means under the user's list keymap
-/// (`ListSelectionView::handle_key_event`); none: the key is not the list's.
-/// A search line keeps the printable keys for its query, except those the
-/// keymap binds to accept or cancel.
 /// The paragraphs under the title: the oracle's header `Paragraph` (runs in
 /// their roles) or else the subtitle, dim (cyan for a note that points).
 fn paragraphs(
@@ -335,89 +346,42 @@ fn note_runs(list: &List, tokens: &theme::Tokens) -> Vec<(String, Style)> {
         .collect()
 }
 
-fn act_of(key: &KeyPress, flags: Flags, keys: &Keymap) -> Option<Act> {
-    // A terminal sends ctrl+h as Backspace (the C0 character): it is the
-    // keymap's `ctrl-h`, as the oracle reads control characters.
-    let c0;
-    let key = if key.code == KeyCode::Backspace && key.mods == Mods::CTRL {
-        c0 = KeyCombo::parse("ctrl+h").map_or_else(|_| key.clone(), KeyCombo::press);
-        &c0
-    } else {
-        key
-    };
-    let ctrl = key.mods.contains(Mods::CTRL);
-    let alt = key.mods.contains(Mods::ALT);
-    let letter = key.text().and_then(|text| {
-        let mut chars = text.chars();
-        let first = chars.next()?;
-        chars.next().is_none().then_some(first)
-    });
-    let plain_text = key.code == KeyCode::Char && !ctrl && !alt;
-    // An active search reserves printable keys for the query.
-    let navigates = !flags.searchable || !plain_text;
-    if navigates {
-        if let Some((_, act)) = MOVES.iter().find(|(id, _)| pressed(keys, *id, key)) {
-            return Some(*act);
-        }
-        if flags.tabs || flags.ordering {
-            if pressed(keys, LIST_MOVE_LEFT, key) {
-                return Some(Act::Left);
-            }
-            if pressed(keys, LIST_MOVE_RIGHT, key) {
-                return Some(Act::Right);
-            }
-        }
-    }
-    if key.code == KeyCode::Backspace {
-        return None;
-    }
-    if key.code == KeyCode::Char
-        && letter == Some(' ')
-        && key.mods.is_empty()
-        && flags.marked
-        && !flags.toggle
-        && flags.searchable
-        && flags.query_empty
-        && !LIST_ACTIONS.iter().any(|id| pressed(keys, *id, key))
-    {
-        return Some(Act::Nothing);
-    }
-    if key.code == KeyCode::Char
-        && letter == Some(' ')
-        && key.mods.is_empty()
-        && flags.toggle
-        && !LIST_ACTIONS.iter().any(|id| pressed(keys, *id, key))
-        && (!flags.searchable || flags.query_empty)
-    {
-        return Some(Act::Toggle);
-    }
-    if pressed(keys, LIST_CANCEL, key) {
-        return Some(Act::Cancel);
-    }
-    if pressed(keys, LIST_ACCEPT, key) {
-        return Some(Act::Accept);
-    }
-    if navigates && plain_text && letter.is_some() && letter == flags.secondary {
-        return Some(Act::Secondary);
-    }
-    // The oracle's query takes plain characters and Backspace only: the text
-    // field's own chords (Ctrl+U to the start, Ctrl+K, Ctrl+W, Ctrl+A, Alt+B ...)
-    // leave the search line as it is.
-    if flags.searchable
-        && (ctrl || alt)
-        && letter.is_some_and(|c| FIELD_CHORDS.contains(c.to_ascii_lowercase()))
-    {
-        return Some(Act::Nothing);
-    }
-    if flags.searchable || !plain_text {
-        return None;
-    }
-    letter.map(Act::Shortcut)
-}
-
 /// The letters a text field edits or moves its caret with under Ctrl or Alt
 /// (`TextField`: Ctrl+A, E, K, U, W, D, Y, Z; Alt+B, D, F).
 const FIELD_CHORDS: &str = "aekuwdyzbf";
+
+fn is_plain_text_combo(combo: &KeyCombo) -> bool {
+    combo.code == KeyCode::Char
+        && !combo.modifiers.contains(Mods::CTRL)
+        && !combo.modifiers.contains(Mods::ALT)
+}
+
+fn ctrl_h_combo() -> KeyCombo {
+    KeyCombo::char('h').modifiers(Mods::CTRL)
+}
+
+fn ctrl_backspace_combo() -> KeyCombo {
+    KeyCombo::new(KeyCode::Backspace).modifiers(Mods::CTRL)
+}
+
+/// Appends `(combo, intent)` if `combo` is not already bound; a `ctrl+h` binding also binds
+/// `ctrl+backspace` (the C0 control character terminals send for Ctrl-H).
+fn push_combo(
+    combos: &mut Vec<(KeyCombo, AnyIntent)>,
+    combo: KeyCombo,
+    intent: impl Into<AnyIntent>,
+) {
+    let intent = intent.into();
+    if !combos.iter().any(|(existing, _)| *existing == combo) {
+        combos.push((combo, intent.clone()));
+    }
+    if combo == ctrl_h_combo() {
+        let c0 = ctrl_backspace_combo();
+        if !combos.iter().any(|(existing, _)| *existing == c0) {
+            combos.push((c0, intent));
+        }
+    }
+}
 
 /// The footer of a list that says what its keys are (`enter select · esc
 /// back`): the first binding of accept and of cancel, as the keymap labels it;
@@ -449,63 +413,51 @@ fn secondary_hint(keys: &Keymap, action: &Secondary, s: &strings::Strings) -> St
     .join(s.hint_join)
 }
 
+/// Context needed by the search field's `EditingKeys` layer to intercept list/hot/toggle keys
+/// before `TextField` sees them and raise intents via `KeyCx::invoke`.
+struct SearchKeyRules {
+    keys: Rc<Keymap>,
+    hots: Vec<(Stroke, &'static str)>,
+    extra_toggle: Option<Stroke>,
+    has_side: bool,
+    has_toggle: bool,
+    marked: bool,
+}
+
 impl State for PickerState {
     type Widget = Picker;
     type Msg = Msg;
 
     fn init_state(&mut self, w: &Picker, cx: &mut Cx<'_, Self>) {
-        let send = cx.local_sender();
-        let flags = self.flags.clone();
-        let keys = self.keys.clone();
-        let hots = self.hots.clone();
-        self.node.set_on_key_event(Some(Rc::new(move |_, key| {
-            let keys = keys.borrow().clone();
-            let matches = |stroke: &Stroke| combo_of(stroke).is_some_and(|c| c.accepts_press(&key));
-            // The opener's keys come first, ahead of the search line.
-            let hot = hots
-                .borrow()
-                .keys
-                .iter()
-                .find(|(stroke, _)| matches(stroke))
-                .map(|(_, name)| *name);
-            if let Some(name) = hot {
-                send(Msg::Hot(name));
-                return KeyEventResult::Handled;
-            }
-            let toggle = hots.borrow().toggle.as_ref().is_some_and(matches);
-            if toggle && !LIST_ACTIONS.iter().any(|id| pressed(&keys, *id, &key)) {
-                // The key is the toggle's: a row without one leaves it unanswered.
-                if flags.get().toggle {
-                    send(Msg::Act(Act::Toggle));
-                }
-                return KeyEventResult::Handled;
-            }
-            match act_of(&key, flags.get(), &keys) {
-                Some(act) => {
-                    send(Msg::Act(act));
-                    KeyEventResult::Handled
-                }
-                None => KeyEventResult::Ignored,
-            }
-        })));
         if let Some(first) = w.list.first_tab() {
             let tabs = TabController::with_initial_index(w.list.tabs.len(), first);
-            let send = cx.local_sender();
-            let seen = tabs.clone();
-            tabs.add_listener(Rc::new(move || send(Msg::Tab(seen.index()))));
+            self.tab_listening = Some(Listening::new(cx, Rc::new(tabs.clone()), Msg::Tab));
             self.tabs = Some(tabs);
             self.shown_tab = first;
         }
         // A shorter window (a smaller terminal) keeps the cursor row in view:
         // Flutter's `Scrollable.ensureVisible` after a change of size.
-        let send = cx.local_sender();
-        self.scroll
-            .add_listener(Rc::new(move || send(Msg::Viewport)));
+        self.scroll_listening = Some(Listening::new(
+            cx,
+            Rc::new((*self.scroll).clone()),
+            Msg::Viewport,
+        ));
+        self.query_listening = Some(Listening::new(cx, Rc::new(self.query.clone()), Msg::Query));
         self.settle(&w.list, None);
     }
 
     fn dispose(&mut self) {
-        self.node.set_on_key_event(None);
+        for listening in [
+            self.tab_listening.take(),
+            self.scroll_listening.take(),
+            self.query_listening.take(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            listening.cancel();
+        }
+        self.node.dispose();
         self.query.dispose();
         self.cursor.dispose();
     }
@@ -558,15 +510,29 @@ impl State for PickerState {
         let list = &*list;
         match msg {
             Msg::Query => {
+                if let Some(l) = &self.query_listening {
+                    l.handled();
+                }
+                let now = self.query.text();
+                if now == self.last_query {
+                    return Rebuild::No;
+                }
+                self.last_query = now;
                 let before = self.cursor.cursor();
                 self.settle(list, before);
             }
             // The controller's index as it is now: a message sent before the list changed again
             // names a tab the list no longer has there.
-            Msg::Tab(sent) => {
-                let tab = self.tab().unwrap_or(sent);
+            Msg::Tab => {
+                if let Some(l) = &self.tab_listening {
+                    l.handled();
+                }
+                let Some(tab) = self.tab() else {
+                    return Rebuild::No;
+                };
                 if std::mem::replace(&mut self.shown_tab, tab) != tab {
                     // Another tab has its own rows and an empty search.
+                    self.last_query = Rc::from("");
                     self.query.set_text("");
                     self.settle(list, None);
                     if let Some(tab) = list.tabs.get(tab) {
@@ -589,6 +555,9 @@ impl State for PickerState {
             }
             Msg::Act(act) => self.act(act, list, w, cx),
             Msg::Viewport => {
+                if let Some(l) = &self.scroll_listening {
+                    l.handled();
+                }
                 let rows = page_rows(&self.scroll);
                 if rows < std::mem::replace(&mut self.viewport, rows) {
                     self.show_cursor(list);
@@ -604,21 +573,17 @@ impl State for PickerState {
         let tokens = theme::Tokens::of(cx);
         let s = strings::of(cx);
         let keys = keymap(cx);
-        *self.keys.borrow_mut() = keys.clone();
         let tab_id = self
             .tab()
             .and_then(|tab| list.tabs.get(tab))
             .map(|tab| &tab.id);
-        *self.hots.borrow_mut() = Hots {
-            toggle: w.extras.toggle,
-            keys: w
-                .extras
-                .hot
-                .iter()
-                .filter(|hot| Some(&hot.tab) == tab_id)
-                .map(|hot| (hot.stroke, hot.name))
-                .collect(),
-        };
+        let active_hots: Vec<(Stroke, &'static str)> = w
+            .extras
+            .hot
+            .iter()
+            .filter(|hot| Some(&hot.tab) == tab_id)
+            .map(|hot| (hot.stroke, hot.name))
+            .collect();
         let query = self.query.text();
         let browse = self.browse(&list, &query);
         let visible = browse.visible();
@@ -626,19 +591,30 @@ impl State for PickerState {
             .cursor
             .cursor()
             .and_then(|item| browse.items().get(item));
-        self.flags.set(Flags {
-            searchable: list.searchable,
-            tabs: !list.tabs.is_empty(),
-            query_empty: query.is_empty(),
-            toggle: selected.is_some_and(|item| item.toggle.is_some()),
-            marked: selected
-                .is_some_and(|item| item.toggle.is_none() && !item.prefix_spans.is_empty()),
-            ordering: list.ordering && list.tabs.is_empty() && query.is_empty(),
-            secondary: selected.and_then(|item| item.secondary.as_ref().map(|a| a.key)),
-        });
 
-        let search = list.searchable.then(|| self.search_line(&list, cx));
-        let tabs = (!list.tabs.is_empty()).then(|| self.tab_strip(&list, &tokens, s, cx));
+        let has_tabs = !list.tabs.is_empty();
+        let query_empty = query.is_empty();
+        let has_toggle = selected.is_some_and(|item| item.toggle.is_some());
+        let marked =
+            selected.is_some_and(|item| item.toggle.is_none() && !item.prefix_spans.is_empty());
+        let ordering = list.ordering && !has_tabs && query_empty;
+        let has_side = has_tabs || ordering;
+        let secondary = selected.and_then(|item| item.secondary.as_ref().map(|a| a.key));
+
+        let search = list.searchable.then(|| {
+            self.search_line(
+                &list,
+                SearchKeyRules {
+                    keys: keys.clone(),
+                    hots: active_hots.clone(),
+                    extra_toggle: w.extras.toggle,
+                    has_side,
+                    has_toggle,
+                    marked,
+                },
+            )
+        });
+        let tabs = has_tabs.then(|| self.tab_strip(&list, &tokens, s, cx));
         // Nothing listed (a search without a match): no list under the controller, no arrows.
         let listed = !visible.is_empty();
         let rows = listed.then(|| {
@@ -736,15 +712,146 @@ impl State for PickerState {
             }),
         };
         let dialog = Dialog::bare(BoxWidget::new().style(Style::new()).child(pane.view()));
-        if list.searchable {
+        let focused: AnyWidget = if list.searchable {
             Focus::new(dialog).can_request_focus(false).into()
         } else {
             Focus::new(dialog)
                 .focus_node(self.node.clone())
                 .autofocus()
                 .into()
+        };
+
+        let combos = build_shortcuts(
+            &list,
+            &browse,
+            &keys,
+            &active_hots,
+            w.extras.toggle,
+            query_empty,
+            has_toggle,
+            marked,
+            secondary,
+        );
+        let shortcuts = Shortcuts::combos(combos, focused);
+        Actions::new(shortcuts)
+            .action(CallbackAction::new(cx.map(|HotIntent(name)| Msg::Hot(name))))
+            .action(CallbackAction::new(cx.map(|ListIntent(act)| Msg::Act(act))))
+            .action(
+                CallbackAction::new(cx.map(|SideIntent(act)| Msg::Act(act))).enabled(has_side),
+            )
+            .action(
+                CallbackAction::new(cx.map(|_: ToggleIntent| Msg::Act(Act::Toggle)))
+                    .enabled(has_toggle),
+            )
+            .action(
+                CallbackAction::new(cx.map(|_: SecondaryIntent| Msg::Act(Act::Secondary)))
+                    .enabled(secondary.is_some()),
+            )
+            .action(
+                CallbackAction::new(cx.map(|ShortcutIntent(ch)| Msg::Act(Act::Shortcut(ch))))
+                    .enabled(!list.searchable),
+            )
+            .action(CallbackAction::new(
+                cx.map(|_: SwallowIntent| Msg::Act(Act::Nothing)),
+            ))
+            .into()
+    }
+}
+
+/// Builds the declarative `Shortcuts` table in precedence order.
+#[allow(clippy::too_many_arguments)]
+fn build_shortcuts(
+    list: &List,
+    browse: &Browse<'_>,
+    keys: &Keymap,
+    active_hots: &[(Stroke, &'static str)],
+    extra_toggle: Option<Stroke>,
+    query_empty: bool,
+    has_toggle: bool,
+    marked: bool,
+    secondary: Option<char>,
+) -> Vec<(KeyCombo, AnyIntent)> {
+    let mut combos = Vec::new();
+    // 1. Opener hot keys for the active tab come first.
+    for &(stroke, name) in active_hots {
+        if let Some(combo) = combo_of(&stroke) {
+            push_combo(&mut combos, combo, HotIntent(name));
         }
     }
+    // 2. Custom toggle key when no list action binds it.
+    if let Some(stroke) = extra_toggle
+        && list_key_free(keys, &stroke)
+        && let Some(combo) = combo_of(&stroke)
+    {
+        if has_toggle {
+            push_combo(&mut combos, combo, ToggleIntent);
+        } else {
+            push_combo(&mut combos, combo, SwallowIntent);
+        }
+    }
+    // 3. Cursor moves and tab/reorder side moves (plain chars stay for search when searchable).
+    for (id, act) in MOVES {
+        for stroke in keys.singles(id) {
+            if let Some(combo) = combo_of(&stroke)
+                && (!list.searchable || !is_plain_text_combo(&combo))
+            {
+                push_combo(&mut combos, combo, ListIntent(act));
+            }
+        }
+    }
+    for (id, act) in [(LIST_MOVE_LEFT, Act::Left), (LIST_MOVE_RIGHT, Act::Right)] {
+        for stroke in keys.singles(id) {
+            if let Some(combo) = combo_of(&stroke)
+                && (!list.searchable || !is_plain_text_combo(&combo))
+            {
+                push_combo(&mut combos, combo, SideIntent(act));
+            }
+        }
+    }
+    // 4. Space toggles (or is swallowed on a marked non-toggle row when query is empty), unless
+    // bound to a list action.
+    let space = KeyCombo::char(' ');
+    let space_in_list = LIST_ACTIONS
+        .iter()
+        .any(|id| pressed(keys, *id, &space.press()));
+    if !space_in_list {
+        if has_toggle && (!list.searchable || query_empty) {
+            push_combo(&mut combos, space, ToggleIntent);
+        } else if marked && !has_toggle && list.searchable && query_empty {
+            push_combo(&mut combos, space, SwallowIntent);
+        }
+    }
+    // 5. Cancel and accept.
+    for (id, act) in [(LIST_CANCEL, Act::Cancel), (LIST_ACCEPT, Act::Accept)] {
+        for stroke in keys.singles(id) {
+            if let Some(combo) = combo_of(&stroke) {
+                push_combo(&mut combos, combo, ListIntent(act));
+            }
+        }
+    }
+    // 6. Non-searchable secondary action and row shortcuts.
+    if !list.searchable {
+        if let Some(ch) = secondary {
+            push_combo(&mut combos, KeyCombo::char(ch), SecondaryIntent);
+        }
+        for item in browse.items() {
+            if item.is_disabled() {
+                continue;
+            }
+            if let Some(ch) = item.shortcut {
+                push_combo(&mut combos, KeyCombo::char(ch), ShortcutIntent(ch));
+            }
+            if let Some(ch) = item.child_label {
+                push_combo(&mut combos, KeyCombo::char(ch), ShortcutIntent(ch));
+            }
+        }
+        if list.numbered {
+            for ch in '1'..='9' {
+                push_combo(&mut combos, KeyCombo::char(ch), ShortcutIntent(ch));
+            }
+        }
+    }
+    combos
 }
 
 impl PickerState {
@@ -957,32 +1064,117 @@ impl PickerState {
     }
 
     /// The search line: a `TextField` over the query controller, two cells in
-    /// on both sides.
-    fn search_line(&self, list: &List, cx: &mut Cx<'_, Self>) -> AnyWidget {
+    /// on both sides, wrapped in an `EditingKeys` layer that intercepts keys the
+    /// picker owns before `TextField` edits with them.
+    fn search_line(&self, list: &List, rules: SearchKeyRules) -> AnyWidget {
         let placeholder = list.search_placeholder.clone().unwrap_or_default();
+        let query = self.query.clone();
+        let field = TextField::new()
+            .controller(self.query.clone())
+            .placeholder(placeholder)
+            .focus_node(self.node.clone())
+            .autofocus(true)
+            .on_paste(move |text| {
+                // Whitespace folds to one blank; nothing left: ignored.
+                if let Some(text) = normalize_paste(text) {
+                    query.insert(&text);
+                }
+                true
+            });
+        let guarded = EditingKeys::new(
+            move |controller, key, kcx| {
+                // A terminal sends ctrl+h as Backspace (the C0 character).
+                let c0;
+                let effective = if key.code == KeyCode::Backspace && key.mods == Mods::CTRL {
+                    c0 = ctrl_h_combo().press();
+                    &c0
+                } else {
+                    key
+                };
+                let matches =
+                    |stroke: &Stroke| combo_of(stroke).is_some_and(|c| c.accepts_press(effective));
+                if let Some((_, name)) = rules.hots.iter().find(|(stroke, _)| matches(stroke)) {
+                    kcx.invoke(HotIntent(name));
+                    return true;
+                }
+                if rules.extra_toggle.as_ref().is_some_and(matches)
+                    && !LIST_ACTIONS
+                        .iter()
+                        .any(|id| pressed(&rules.keys, *id, effective))
+                {
+                    if rules.has_toggle {
+                        kcx.invoke(ToggleIntent);
+                    }
+                    return true;
+                }
+                let ctrl = effective.mods.contains(Mods::CTRL);
+                let alt = effective.mods.contains(Mods::ALT);
+                let letter = effective.text().and_then(|text| {
+                    let mut chars = text.chars();
+                    let first = chars.next()?;
+                    chars.next().is_none().then_some(first)
+                });
+                let plain_text = effective.code == KeyCode::Char && !ctrl && !alt;
+                if !plain_text {
+                    if let Some((_, act)) = MOVES
+                        .iter()
+                        .find(|(id, _)| pressed(&rules.keys, *id, effective))
+                    {
+                        kcx.invoke(ListIntent(*act));
+                        return true;
+                    }
+                    if rules.has_side {
+                        if pressed(&rules.keys, LIST_MOVE_LEFT, effective) {
+                            kcx.invoke(SideIntent(Act::Left));
+                            return true;
+                        }
+                        if pressed(&rules.keys, LIST_MOVE_RIGHT, effective) {
+                            kcx.invoke(SideIntent(Act::Right));
+                            return true;
+                        }
+                    }
+                }
+                if effective.code == KeyCode::Backspace {
+                    return false;
+                }
+                if effective.code == KeyCode::Char
+                    && letter == Some(' ')
+                    && effective.mods.is_empty()
+                    && controller.text().is_empty()
+                    && !LIST_ACTIONS
+                        .iter()
+                        .any(|id| pressed(&rules.keys, *id, effective))
+                {
+                    if rules.has_toggle {
+                        kcx.invoke(ToggleIntent);
+                        return true;
+                    }
+                    if rules.marked {
+                        return true;
+                    }
+                }
+                if pressed(&rules.keys, LIST_CANCEL, effective) {
+                    kcx.invoke(ListIntent(Act::Cancel));
+                    return true;
+                }
+                if pressed(&rules.keys, LIST_ACCEPT, effective) {
+                    kcx.invoke(ListIntent(Act::Accept));
+                    return true;
+                }
+                // The oracle's query takes plain characters and Backspace only: the text
+                // field's own chords leave the search line as it is.
+                if (ctrl || alt)
+                    && letter.is_some_and(|c| FIELD_CHORDS.contains(c.to_ascii_lowercase()))
+                {
+                    return true;
+                }
+                false
+            },
+            field,
+        );
         Row::new()
             .child(SizedBox::new(Some(2), None, None))
-            .child(Expanded::new(
-                1,
-                TextField::new()
-                    .controller(self.query.clone())
-                    .placeholder(placeholder)
-                    .focus_node(self.node.clone())
-                    .autofocus(true)
-                    .on_changed(cx.map(|_: Rc<str>| Msg::Query))
-                    .on_paste({
-                        // Whitespace folds to one blank; nothing left: ignored.
-                        let query = self.query.clone();
-                        let send = cx.local_sender();
-                        move |text| {
-                            if let Some(text) = normalize_paste(text) {
-                                query.insert(&text);
-                                send(Msg::Query);
-                            }
-                            true
-                        }
-                    }),
-            ))
+            .child(Expanded::new(1, guarded))
             .child(SizedBox::new(Some(2), None, None))
             .into()
     }

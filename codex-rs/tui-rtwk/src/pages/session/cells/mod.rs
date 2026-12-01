@@ -1,8 +1,8 @@
-//! `cells`: the view half of the slot of S11 (streaming and history cells), the `mock-chat` task's to fill. It
-//! holds the empty form the skeleton registers: a screen widget, its opener
-//! and the debug-menu entries. Its model part, events, intents and RPCs are
-//! core's `codex_tui_core::screens::cells`. Nothing outside these two
-//! directories (bar their test files) needs an edit when it grows.
+//! `cells`: transcript cells of the session page (agent, user, exec, tool
+//! calls, patch, exploration, reasoning, citations, notices, disclosures),
+//! dispatched by [`dispatch::cell`]. Their model types live in
+//! `codex_tui_core::threads` and `codex_tui_core::screens::cells`; the empty
+//! slot screen stays registered for the debug menu.
 
 use rtwk::widgets::Text;
 use rtwk::{AnyWidget, Cx, State, StatefulWidget, impl_widget};

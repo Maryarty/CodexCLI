@@ -1,23 +1,28 @@
 //! The disclosure of an activity cell (oracle transcript_view/layout.rs
 //! `activity_layout`, text.rs `with_control`): the cell's rows, then a
 //! control (`+ Show details`, `− Hide details`) a quarter of the width in, at
-//! most four columns. Flutter: the content and its `TextButton` (a `Pressable`: tap, Enter and
-//! Space), the cell's `State` holding `expanded` as an `ExpansionTile` does.
+//! most four columns. Built on `ExpansionTile` + `ExpansionController`: tap,
+//! Enter, Space, `←` and `→` are the tile's own, and the open state drives
+//! the controller one-way (`did_update_widget`), while the tile reports user
+//! changes back only through `on_expansion_changed`.
 //!
 //! The door to F4: a row of the transcript puts its cell in a `tile_with`, which says which cell it
 //! is, whether it is open and in focus, and gives its control the node F4 walks to; a cell reads
 //! `expanded` and `focused`, and its control calls the owner's toggle, so a key reaches it as a tap
 //! does. The cell's own flag stays for a cell outside a tile (the sheets, the tests).
 
-use rtwk::controls::Pressable;
-use rtwk::focus::{Focus, FocusNode, KeyBindings};
-use rtwk::gestures::{ExcludeSelection, GestureDetector, PointerEvent};
-use rtwk::layout::{Column, CrossAxisAlignment, EdgeInsets, MainAxisSize, Padding};
+use std::time::Duration;
+
+use rtwk::focus::FocusNode;
+use rtwk::gestures::{AbsorbPointer, ExcludeSelection, GestureDetector, PointerEvent};
+use rtwk::layout::{
+    Column, CrossAxisAlignment, EdgeInsets, ExpansionController, ExpansionTile, MainAxisSize,
+    Padding, SizedBox,
+};
 use rtwk::provider::Provider;
-use rtwk::style::Attrs;
-use rtwk::style::Style;
+use rtwk::style::{Attrs, Style, Theme};
 use rtwk::widgets::Text;
-use rtwk::{AnyWidget, Cx, Handler, LayoutBuilder, Rebuild, State};
+use rtwk::{AnyWidget, Cx, Handler, LayoutBuilder, Rebuild, State, StatefulWidget, Str, impl_widget};
 
 use codex_tui_core::threads::ItemKey;
 
@@ -81,10 +86,10 @@ pub fn focused<S>(cx: &mut Cx<'_, S>) -> bool {
     Provider::<Tile>::maybe_of(cx, true).is_some_and(|tile| tile.focused)
 }
 
-/// `content` with the control beneath it; a tap on the control flips `expanded` through the
-/// cell state's `update` (its message is the new value). Only the control takes the tap (the
-/// oracle's `toggle_disclosure_at`: the control's row): the rows above it are the selection's, a
-/// click on a line of the output selects it.
+/// `content` with the control beneath it; a tap or key on the control flips `expanded` through
+/// `ExpansionTile` (`on_expansion_changed`). Only the control takes the tap (the oracle's
+/// `toggle_disclosure_at`: the control's row): the rows above it are the selection's, a click on a
+/// line of the output selects it.
 pub fn disclosing<S: State<Msg = bool>>(
     cx: &mut Cx<'_, S>,
     content: AnyWidget,
@@ -101,47 +106,28 @@ pub fn disclosing<S: State<Msg = bool>>(
         } else {
             style
         };
-        let row = control(cx, label.into(), style);
-        let (open, toggle, node) = (tile.open, tile.toggle.clone(), tile.node.clone());
-        // the focus comes with the tap, not with the press (`Pressable`'s): the hint row it
-        // brings can take a row from the transcript and move the control from under the pointer
-        // before the button is released
-        let tapped = {
-            let (toggle, node) = (toggle.clone(), node.clone());
-            cx.callback_with(move |_, _: PointerEvent, cx| {
-                cx.emit(&toggle, ());
-                node.request_focus();
-                Rebuild::No
-            })
-        };
-        let press = GestureDetector::new().on_tap(tapped).child(row);
-        // F4's stop: the keys of an `ExpansionTile`'s header
-        let flip = |on: bool| {
-            let toggle = toggle.clone();
-            cx.callback_with(move |_, _: (), cx| {
-                if open != on {
-                    cx.emit(&toggle, ());
-                }
-                Rebuild::No
-            })
-        };
-        let keys = KeyBindings::new(
-            [
-                ("enter", Some(toggle.clone())),
-                ("space", Some(toggle.clone())),
-                ("right", Some(flip(true))),
-                ("left", Some(flip(false))),
-            ],
-            press,
-        );
-        Focus::new(keys).focus_node(node).into()
+        let toggle = tile.toggle.clone();
+        let on_change = cx.callback_with(move |_, _: bool, cx| {
+            cx.emit(&toggle, ());
+            Rebuild::No
+        });
+        ControlTile {
+            label: label.into(),
+            style,
+            expanded: tile.open,
+            node: Some(tile.node.clone()),
+            on_change,
+        }
+        .into()
     } else {
-        let row = control(cx, label.into(), style);
-        let toggle = cx.send(!expanded);
-        Pressable::new(move |_, _| row.clone())
-            .bindings([("enter", Some(toggle.clone())), ("space", Some(toggle))])
-            .on_tap(cx.map(move |_| !expanded))
-            .into()
+        ControlTile {
+            label: label.into(),
+            style,
+            expanded,
+            node: None,
+            on_change: cx.map(|on: bool| on),
+        }
+        .into()
     };
     Column::new()
         .main_axis_size(MainAxisSize::Min)
@@ -151,17 +137,135 @@ pub fn disclosing<S: State<Msg = bool>>(
         .into()
 }
 
-/// The control's row: indented a quarter of the width, at most four columns.
-fn control<S>(cx: &mut Cx<'_, S>, label: String, style: Style) -> AnyWidget {
-    let row = move |width: i32| {
-        Padding::new(
-            EdgeInsets::only((width / 4).min(4), 0, 0, 0),
-            ExcludeSelection::new(Text::new(label.clone()).style(style.clone())),
+/// The disclosure control row built on `ExpansionTile` + `ExpansionController`.
+///
+/// The owner's `expanded` drives `controller.set_expanded` one-way in `did_update_widget`; user
+/// taps and keys flip the tile's controller and reach the owner only through
+/// `on_expansion_changed` when the new value differs from `expanded`.
+#[derive(Clone)]
+struct ControlTile {
+    label: String,
+    style: Style,
+    expanded: bool,
+    node: Option<FocusNode>,
+    on_change: Handler<bool>,
+}
+
+impl PartialEq for ControlTile {
+    fn eq(&self, other: &Self) -> bool {
+        self.label == other.label
+            && self.style == other.style
+            && self.expanded == other.expanded
+            && self.node.is_some() == other.node.is_some()
+            && self.on_change == other.on_change
+    }
+}
+
+struct ControlTileState {
+    controller: ExpansionController,
+}
+
+impl StatefulWidget for ControlTile {
+    type State = ControlTileState;
+
+    fn create_state(&self) -> ControlTileState {
+        ControlTileState {
+            controller: ExpansionController::new(self.expanded),
+        }
+    }
+}
+
+impl_widget!(stateful eq ControlTile);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ControlMsg {
+    Changed(bool),
+    Tap,
+}
+
+impl State for ControlTileState {
+    type Widget = ControlTile;
+    type Msg = ControlMsg;
+
+    fn did_update_widget(&mut self, _: &ControlTile, w: &ControlTile, _: &mut Cx<'_, Self>) {
+        if self.controller.expanded() != w.expanded {
+            self.controller.set_expanded(w.expanded);
+        }
+    }
+
+    fn dispose(&mut self) {
+        self.controller.dispose();
+    }
+
+    fn update(&mut self, msg: ControlMsg, w: &ControlTile, cx: &mut Cx<'_, Self>) -> Rebuild {
+        match msg {
+            ControlMsg::Changed(on) => {
+                if on != w.expanded {
+                    cx.emit(&w.on_change, on);
+                }
+            }
+            ControlMsg::Tap => {
+                self.controller.toggle();
+                if let Some(node) = &w.node {
+                    node.request_focus();
+                }
+            }
+        }
+        Rebuild::No
+    }
+
+    fn build(&self, w: &ControlTile, cx: &mut Cx<'_, Self>) -> AnyWidget {
+        let (mark, rest, pad_adjust) = split_mark(&w.label);
+        let mut data = (*Theme::of(cx)).clone();
+        data.glyphs.collapsed = Str::Static(mark);
+        data.glyphs.expanded = Str::Static(mark);
+        data.muted = w.style.clone();
+        data.primary = w.style.clone();
+
+        let mut tile = ExpansionTile::new(
+            Text::new(rest).style(w.style.clone()),
+            SizedBox::new(Some(0), Some(0), None),
         )
-        .into()
-    };
-    match Room::told(cx) {
-        Some(width) => row(width),
-        None => LayoutBuilder::new(move |_, room| row(room.max_width)).into(),
+        .controller(self.controller.clone())
+        .duration(Duration::ZERO)
+        .indent(0)
+        .header_style(w.style.clone())
+        .hover_style(Style::new())
+        .on_expansion_changed(cx.map(ControlMsg::Changed));
+        if let Some(node) = &w.node {
+            tile = tile.focus_node(node.clone());
+        }
+        let body: AnyWidget = if w.node.is_some() {
+            // Focus on release, not press (`Pressable`'s): the activity hint bar takes a row from
+            // a standalone transcript and shifts the control out from under the pointer before up.
+            GestureDetector::new()
+                .on_tap(cx.map(|_: PointerEvent| ControlMsg::Tap))
+                .child(AbsorbPointer::new().child(tile))
+                .into()
+        } else {
+            tile.into()
+        };
+        let themed: AnyWidget = Theme::new(data, ExcludeSelection::new(body)).into();
+        let row = move |width: i32| {
+            let left = ((width / 4).min(4) - pad_adjust).max(0);
+            Padding::new(EdgeInsets::only(left, 0, 0, 0), themed.clone()).into()
+        };
+        match Room::told(cx) {
+            Some(width) => row(width),
+            None => LayoutBuilder::new(move |_, room| row(room.max_width)).into(),
+        }
+    }
+}
+
+/// Splits a leading `+ ` or `− ` mark from `label` so `ExpansionTile` paints it as its glyph.
+/// Labels without a leading mark keep an empty glyph (one leading space from the tile, taken off
+/// the row's left padding).
+fn split_mark(label: &str) -> (&'static str, String, i32) {
+    if let Some(rest) = label.strip_prefix("+ ") {
+        ("+", rest.to_owned(), 0)
+    } else if let Some(rest) = label.strip_prefix("\u{2212} ") {
+        ("\u{2212}", rest.to_owned(), 0)
+    } else {
+        ("", label.to_owned(), 1)
     }
 }

@@ -3,24 +3,20 @@
 //! of calls that did not fail merged into one, the title in the accent colour, the exit code of a
 //! failed call behind its last line.
 //!
-//! The oracle wraps a line at the cell's whole width (the title counted as its indent) and only then
-//! puts the `  └ ` gutter in front, then clips each row at the width with `…`: a line wider than the
-//! room loses its tail behind the cut and goes on in the next row. `LayoutBuilder` + `segmenter_of(cx)`
-//! (`widgets/measure.rs`' break engine) say the width; the rows are built from it.
+//! Each step renders as a `Text::rich(..).wrap(TextWrap::Word).continuation_indent(..)` under its
+//! branch gutter, capped to `PREVIEW_ROWS`.
 
 use rtwk::AnyWidget;
-use rtwk::LayoutBuilder;
-use rtwk::layout::{Column, CrossAxisAlignment, Expanded, MainAxisSize, Row, SizedBox};
+use rtwk::layout::{Column, CrossAxisAlignment, MainAxisSize};
 use rtwk::style::{Span, Style};
-use rtwk::text::segmenter_of;
-use rtwk_render::objects::text::{TextWrap, break_lines};
+use rtwk::text::{TextOverflow, TextWrap};
+use rtwk::widgets::Text;
 
 use codex_tui_core::threads::{ExplorationAction, ToolActivity, ToolKind, ToolStatus};
 
 use super::strings::{BLANK, Strings};
 use super::text::{Part, Room};
-use super::tool_rows::{BRANCH, BULLET_COLUMNS, branch_row};
-use crate::widgets::dots::dots_spans;
+use super::tool_rows::{BRANCH, branch_row};
 
 /// The rows the compact cell keeps under its header (oracle `DETAIL_PREVIEW_LINES`).
 pub const PREVIEW_ROWS: usize = 3;
@@ -38,6 +34,26 @@ enum Paint {
 pub struct Step {
     title: &'static str,
     pieces: Vec<(String, Paint)>,
+}
+
+impl Step {
+    fn plain(&self) -> String {
+        let mut out = String::from(self.title);
+        out.push_str(BLANK);
+        for (piece, _) in &self.pieces {
+            out.push_str(piece);
+        }
+        out
+    }
+
+    fn spans(&self, accent: &Style, paint: impl Fn(Paint) -> Style) -> Vec<Span> {
+        let mut spans = Vec::with_capacity(self.pieces.len() + 1);
+        spans.push(Span::styled(self.title.to_owned() + BLANK, accent.clone()));
+        for (piece, style) in &self.pieces {
+            spans.push(Span::styled(piece.clone(), paint(*style)));
+        }
+        spans
+    }
 }
 
 /// What a call of the cell contributes.
@@ -188,121 +204,41 @@ fn step_of(action: &ExplorationAction, strings: &Strings) -> Step {
     }
 }
 
-/// The body of the compact cell: the lines wrapped at the cell's width, the first `PREVIEW_ROWS` rows
-/// behind their gutter.
-pub fn body(steps: Vec<Step>, accent: Style, dim: Style, red: Style) -> AnyWidget {
-    LayoutBuilder::new(move |cx, constraints| {
-        let seg = segmenter_of(cx);
-        // The cell's width: the room of the body and the bullet's column before it.
-        let width = constraints.max_width.saturating_add(BULLET_COLUMNS).max(1);
-        let paint = |paint: Paint| match paint {
-            Paint::Plain => Style::default(),
-            Paint::Dim => dim.clone(),
-            Paint::Red => red.clone(),
-        };
-        let rows = preview(
-            &steps,
-            Room {
-                width,
-                segmenter: seg,
-            },
-            &accent,
-            paint,
-        );
-        let mut column = Column::new()
-            .main_axis_size(MainAxisSize::Min)
-            .cross_axis_alignment(CrossAxisAlignment::Stretch);
-        for (index, (lead, spans)) in rows.into_iter().enumerate() {
-            let row: AnyWidget = if lead == 0 {
-                dots_spans(spans)
-            } else {
-                Row::new()
-                    .child(SizedBox::new(Some(lead), Some(1), None))
-                    .child(Expanded::new(1, dots_spans(spans)))
-                    .into()
-            };
-            column = column.child(branch_row(index, row, dim.clone()));
-        }
-        column.into()
-    })
-    .into()
-}
-
-fn preview(
-    steps: &[Step],
-    room: Room,
-    accent: &Style,
-    paint: impl Fn(Paint) -> Style,
-) -> Vec<(i32, Vec<Span>)> {
-    // The rows: the blank cells before the text (a continuation sits under the title) and the spans.
-    let mut rows: Vec<(i32, Vec<Span>)> = Vec::new();
-    for step in steps {
-        let indent = i32::try_from(room.segmenter.width(step.title))
-            .unwrap_or(i32::MAX)
-            .saturating_add(1);
-        let text: String = step
-            .pieces
-            .iter()
-            .map(|(piece, _)| piece.as_str())
-            .collect();
-        let available = room.width.saturating_sub(indent).max(1);
-        let chunks = if text.is_empty() {
-            vec![(0, 0)]
-        } else {
-            break_lines(&room.segmenter, &text, available, TextWrap::Word)
-        };
-        for (index, (from, to)) in chunks.into_iter().enumerate() {
-            if rows.len() == PREVIEW_ROWS {
-                return rows;
-            }
-            let mut spans = Vec::new();
-            if index == 0 {
-                spans.push(Span::styled(step.title.to_owned() + BLANK, accent.clone()));
-            }
-            // The chunk's slice of each piece.
-            let mut start = 0;
-            for (piece, style) in &step.pieces {
-                let end = start + piece.len();
-                let (a, b) = (from.max(start), to.min(end));
-                if a < b {
-                    let shown = if end >= to {
-                        piece[a - start..b - start].trim_end()
-                    } else {
-                        &piece[a - start..b - start]
-                    };
-                    spans.push(Span::styled(shown.to_owned(), paint(*style)));
-                }
-                start = end;
-            }
-            rows.push((if index == 0 { 0 } else { indent }, spans));
-        }
-    }
-    rows
-}
-
-pub(super) fn texts(calls: &[&ToolActivity], strings: &Strings, body: Room) -> Vec<Part> {
-    let room = Room {
-        width: body.width.saturating_add(BULLET_COLUMNS).max(1),
-        ..body
+/// The body of the compact cell: the first `PREVIEW_ROWS` steps behind their branch gutter,
+/// each wrapped by `Text::rich(..).wrap(TextWrap::Word)` with a hanging indent under its title.
+pub fn body(steps: Vec<Step>, room: Room, accent: Style, dim: Style, red: Style) -> AnyWidget {
+    let paint = |paint: Paint| match paint {
+        Paint::Plain => Style::default(),
+        Paint::Dim => dim.clone(),
+        Paint::Red => red.clone(),
     };
+    let mut column = Column::new()
+        .main_axis_size(MainAxisSize::Min)
+        .cross_axis_alignment(CrossAxisAlignment::Stretch);
+    for (index, step) in steps.iter().take(PREVIEW_ROWS).enumerate() {
+        let indent =
+            u16::try_from(room.segmenter.width(step.title).saturating_add(1)).unwrap_or(u16::MAX);
+        let row: AnyWidget = Text::rich(step.spans(&accent, paint))
+            .wrap(TextWrap::Word)
+            .continuation_indent(indent)
+            .max_lines(Some(PREVIEW_ROWS - index))
+            .overflow(TextOverflow::Ellipsis)
+            .into();
+        column = column.child(branch_row(index, row, dim.clone()));
+    }
+    column.into()
+}
+
+pub(super) fn texts(calls: &[&ToolActivity], strings: &Strings) -> Vec<Part> {
     let mut parts = Vec::new();
-    let rows = preview(&steps(calls, strings), room, &Style::default(), |_| {
-        Style::default()
-    });
-    for (index, (lead, spans)) in rows.into_iter().enumerate() {
+    for (index, step) in steps(calls, strings)
+        .into_iter()
+        .take(PREVIEW_ROWS)
+        .enumerate()
+    {
         let marker = if index == 0 { BRANCH } else { "  " };
-        let text: String = spans.iter().map(|span| span.text.as_ref()).collect();
-        let shown = body.after(marker);
-        let cuts = Room {
-            width: shown.width.saturating_sub(lead),
-            ..shown
-        }
-        .cuts(&text);
         parts.push(Part::gutter(marker));
-        parts.push(Part::text(text));
-        if cuts {
-            parts.push(Part::gutter("…"));
-        }
+        parts.push(Part::text(step.plain()));
     }
     parts
 }

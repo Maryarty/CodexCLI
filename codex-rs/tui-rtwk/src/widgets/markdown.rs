@@ -24,7 +24,6 @@
 mod inlines;
 pub(crate) mod math;
 
-use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
@@ -169,21 +168,34 @@ struct TextParse {
 #[doc(hidden)]
 #[derive(Default)]
 pub struct MarkdownState {
-    parsed: RefCell<Option<TextParse>>,
+    math: bool,
+    parsed: Option<TextParse>,
 }
 
 impl MarkdownState {
+    /// Parses `text` under the math preference `math` when either changed.
+    fn sync(&mut self, widget: &Markdown, math: bool) {
+        self.math = math;
+        match &widget.content {
+            Content::View(_) => {
+                self.parsed = None;
+            }
+            Content::Source(text) => {
+                let _ = self.view_of(text, math);
+            }
+        }
+    }
+
     /// The view of `text` under the math preference `math`, parsed once for as long as both stay.
-    fn view_of(&self, text: &str, math: bool) -> MarkdownView {
-        let mut parsed = self.parsed.borrow_mut();
-        if let Some(last) = parsed.as_ref()
+    fn view_of(&mut self, text: &str, math: bool) -> MarkdownView {
+        if let Some(last) = &self.parsed
             && last.math == math
             && last.text == text
         {
             return last.view.clone();
         }
         let view = view(text, math);
-        *parsed = Some(TextParse {
+        self.parsed = Some(TextParse {
             text: text.to_string(),
             math,
             view: view.clone(),
@@ -206,6 +218,17 @@ impl State for MarkdownState {
     type Widget = Markdown;
     type Msg = ();
 
+    fn did_change_dependencies(&mut self, widget: &Markdown, cx: &mut Cx<'_, Self>) {
+        let math = math_preference(cx);
+        if self.parsed.is_none() || self.math != math {
+            self.sync(widget, math);
+        }
+    }
+
+    fn did_update_widget(&mut self, _old: &Markdown, widget: &Markdown, _cx: &mut Cx<'_, Self>) {
+        self.sync(widget, self.math);
+    }
+
     fn build(&self, widget: &Markdown, cx: &mut Cx<'_, Self>) -> AnyWidget {
         // Read as the oracle reads it, once for the run (a `LazyLock`): the host's fact comes at
         // startup, and a message drawn before it is drawn again as its parent rebuilds. A tree
@@ -219,7 +242,10 @@ impl State for MarkdownState {
         let schemes = BTreeSet::from(["http".to_string(), "https".to_string()]);
         let parsed = match &widget.content {
             Content::View(parsed) => parsed.clone(),
-            Content::Source(text) => self.view_of(text, math_preference(cx)),
+            Content::Source(_) => match &self.parsed {
+                Some(cached) => cached.view.clone(),
+                None => return AnyWidget::default(),
+            },
         };
         let markdown = parsed
             .theme(widget.theme.clone())
@@ -336,7 +362,7 @@ mod tests {
     fn a_rebuild_takes_the_parse_of_the_same_text_and_a_change_parses_again() {
         use std::rc::Rc;
 
-        let state = MarkdownState::default();
+        let mut state = MarkdownState::default();
         let blocks = |view: rtwk_rich::markdown::MarkdownView| view.blocks.expect("parsed blocks");
         let first = blocks(state.view_of("see $\\alpha$", true));
         let again = blocks(state.view_of("see $\\alpha$", true));

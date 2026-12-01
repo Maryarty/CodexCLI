@@ -109,6 +109,7 @@ pub fn parts(
     } else {
         body.push(exploration::body(
             exploration::steps(calls, strings),
+            room,
             tokens.accent(),
             tokens.dim().attrs(Attrs::DIM),
             tokens.error(),
@@ -440,7 +441,7 @@ pub(super) fn texts_at(
     ];
     if !env.expanded {
         if head.exploring {
-            parts.extend(exploration::texts(calls, strings, text_room(room)));
+            parts.extend(exploration::texts(calls, strings));
             if !inline {
                 parts.push(Part::gutter(strings.show_details));
             }

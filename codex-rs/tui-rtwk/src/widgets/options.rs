@@ -1,33 +1,29 @@
 //! The option rows of a dialog (the oracle's `list_selection_view`: a number
 //! and a label, a description column that wraps, the cursor row marked `›`),
 //! one for the confirmation of the agents, the generic selection dialog and
-//! the request dialog of approvals. In Flutter it is a
-//! `Column(min)[Flexible(SingleChildScrollView(Grid[content, fr]))]` with a
-//! cursor in a notifier and the cursor kept in view by `ScrollController`
-//! (G39: not a gap; `Scrollable.ensureVisible` has no public counterpart from
-//! a handler, so the rows are measured with `TextPainter`'s counterpart,
-//! `measure::rows`, and the controller jumps).
+//! the request dialog of approvals. Built on `ListView::builder` +
+//! `ListController::ensure_index_visible` (`shrink_wrap(true)` inside a
+//! `Flexible` so short dialogs hug their options and tall ones scroll), with
+//! the cursor in a `SelectionController`.
 //!
 //! The mouse (ADR-011) is the widget's own, the controller stays the only
-//! holder of the cursor: each row's cells are a `GestureDetector` whose tap
-//! moves the cursor there (told to `on_move`), and a tap on the row the
-//! cursor is already on, or a double tap (its two taps), accepts it
-//! (`on_accept(row)`: the caller turns it into what Enter does at that row).
-//! The wheel is the `SingleChildScrollView`'s own.
+//! holder of the cursor: each row is a `GestureDetector` whose tap moves the
+//! cursor there (told to `on_move`), and a tap on the row the cursor is
+//! already on, or a double tap (its two taps), accepts it (`on_accept(row)`:
+//! the caller turns it into what Enter does at that row). The wheel is the
+//! `ListView`'s own.
 
-use std::cell::RefCell;
 use std::rc::Rc;
 
 use rtwk::controls::SelectionController;
-use rtwk::foundation::ListenableBuilder;
+use rtwk::foundation::{ListenableBuilder, Listening};
 use rtwk::gestures::{GestureDetector, PointerEvent};
-use rtwk::layout::{BoxWidget, SizedBox};
 use rtwk::layout::{
-    Column, CrossAxisAlignment, EdgeInsets, Flexible, Grid, GridPlacement, GridTrack, MainAxisSize,
-    Padding,
+    BoxWidget, Column, CrossAxisAlignment, EdgeInsets, Expanded, Flexible, MainAxisSize, Row,
+    SizedBox,
 };
 use rtwk::prelude::HitTestBehavior;
-use rtwk::scroll::{ScrollController, SingleChildScrollView};
+use rtwk::scroll::{ListController, ListView, ScrollController};
 use rtwk::style::{Span, Style};
 use rtwk::text::{Text, segmenter_of};
 use rtwk::{AnyWidget, Cx, Handler, LayoutBuilder, Rebuild, State, StatefulWidget, impl_widget};
@@ -77,7 +73,7 @@ pub struct Stacked {
     pub description: Style,
 }
 
-/// What the grid draws: a row of either kind.
+/// What the list draws: a row of either kind.
 struct Item {
     /// `Some`: a hanging label (the mark and the prefix in a column of their
     /// own); `None`: the mark and the label in one text.
@@ -101,13 +97,11 @@ pub struct OptionStyles {
     pub description: Style,
 }
 
-/// The cursor and the scroll of the rows, and the rows as the last layout
-/// measured them (what a key needs to keep the cursor in view).
+/// The cursor and the scroll of the rows.
 #[derive(Clone)]
 pub struct Options {
     selection: SelectionController<usize>,
-    scroll: ScrollController,
-    heights: Rc<RefCell<Vec<i64>>>,
+    scroll: ListController,
     /// Told the row a tap moved the cursor to.
     moved: Option<Handler<usize>>,
     /// Told the row a tap accepted (the cursor was on it) or a double tap.
@@ -118,9 +112,7 @@ pub struct Options {
 /// same handlers (what a row's tap widget compares).
 impl PartialEq for Options {
     fn eq(&self, other: &Options) -> bool {
-        Rc::ptr_eq(&self.heights, &other.heights)
-            && self.moved == other.moved
-            && self.accept == other.accept
+        self.scroll == other.scroll && self.moved == other.moved && self.accept == other.accept
     }
 }
 
@@ -136,8 +128,7 @@ impl Options {
         selection.set_cursor(Some(0));
         Self {
             selection,
-            scroll: ScrollController::default(),
-            heights: Rc::new(RefCell::new(Vec::new())),
+            scroll: ListController::new(),
             moved: None,
             accept: None,
         }
@@ -176,36 +167,10 @@ impl Options {
         self.selection.set_cursor(None);
     }
 
-    /// The cursor goes to `row` and the rows scroll to show it. The window
-    /// moves by whole rows, as the oracle's list does: the first row shown
-    /// goes on one by one until the cursor row fits whole, so a short last
-    /// window leaves blank lines under it (the content is padded for it).
+    /// The cursor goes to `row` and the list scrolls to show it.
     pub fn set(&self, row: usize) {
         self.selection.set_cursor(Some(row));
-        let heights = self.heights.borrow();
-        if row >= heights.len() || !self.scroll.has_clients() {
-            return;
-        }
-        let position = self.scroll.position();
-        let (pixels, view) = (position.pixels(), position.viewport_dimension());
-        let mut tops = Vec::with_capacity(heights.len());
-        let mut top = 0;
-        for height in heights.iter() {
-            tops.push(top);
-            top += height;
-        }
-        // The row at the top of the window now.
-        let mut first = tops.iter().position(|top| *top >= pixels).unwrap_or(row);
-        if row < first {
-            first = row;
-        } else {
-            while first < row && !fits(&heights[first..], row - first, view) {
-                first += 1;
-            }
-        }
-        if tops[first] != pixels {
-            self.scroll.jump_to(tops[first]);
-        }
+        self.scroll.ensure_index_visible(row);
     }
 
     /// The cursor one row on (`delta` 1) or back, round the ends.
@@ -221,7 +186,7 @@ impl Options {
     /// The scroll of the rows, for what shows whether rows are hidden above
     /// or below (the oracle's picker arrows).
     pub fn scroll(&self) -> ScrollController {
-        self.scroll.clone()
+        self.scroll.as_scroll_controller().clone()
     }
 
     pub fn dispose(&self) {
@@ -276,26 +241,21 @@ impl Options {
                 let lines = |text: &str| -> i64 {
                     i64::try_from(measure::rows(seg, text, width).len().max(1)).unwrap_or(1)
                 };
-                let heads: Vec<i64> = rows
+                let full: i64 = rows
                     .iter()
-                    .map(|row| lines(&[row.lead_off.as_str(), row.label.as_str()].concat()))
-                    .collect();
-                let bodies: Vec<i64> = rows
-                    .iter()
-                    .map(|row| lines(&[look.indent, row.description.as_str()].concat()))
-                    .collect();
-                let full: i64 = heads.iter().zip(&bodies).map(|(a, b)| a + b + 1).sum();
+                    .map(|row| {
+                        let head = lines(&[row.lead_off.as_str(), row.label.as_str()].concat());
+                        let body = lines(&[look.indent, row.description.as_str()].concat());
+                        head + body + 1
+                    })
+                    .sum();
                 let compact = full > i64::from(constraints.max_height);
-                *me.heights.borrow_mut() = if compact {
-                    heads
-                } else {
-                    heads.iter().zip(&bodies).map(|(a, b)| a + b + 1).collect()
-                };
-                let mut column = Column::new()
-                    .main_axis_size(MainAxisSize::Min)
-                    .cross_axis_alignment(CrossAxisAlignment::Stretch);
-                for (index, row) in rows.iter().enumerate() {
-                    let (row, look, watch) = (row.clone(), look.clone(), me.selection.clone());
+                let (rows, look, me) = (rows.clone(), look.clone(), me.clone());
+                let scroll = me.scroll.clone();
+                ListView::builder(rows.len(), move |index| {
+                    let row = rows[index].clone();
+                    let enabled = row.enabled;
+                    let (look, watch) = (look.clone(), me.selection.clone());
                     let lines = ListenableBuilder::new(watch.clone().listenable(), move |_, _| {
                         let on = watch.cursor() == Some(index) && row.enabled;
                         let (head, body) = if on {
@@ -327,23 +287,26 @@ impl Options {
                         }
                         lines.into()
                     });
-                    column = column.child(if rows[index].enabled {
+                    let item: AnyWidget = if enabled {
                         me.tap(index, lines)
                     } else {
                         lines.into()
-                    });
-                    if !compact {
-                        column = column.child(SizedBox::new(None, Some(1), None));
+                    };
+                    if compact {
+                        item
+                    } else {
+                        Column::new()
+                            .main_axis_size(MainAxisSize::Min)
+                            .cross_axis_alignment(CrossAxisAlignment::Stretch)
+                            .child(item)
+                            .child(SizedBox::new(None, Some(1), None))
+                            .into()
                     }
-                }
-                Column::new()
-                    .main_axis_size(MainAxisSize::Min)
-                    .cross_axis_alignment(CrossAxisAlignment::Stretch)
-                    .child(Flexible::new(
-                        1,
-                        SingleChildScrollView::new(column).controller(me.scroll.clone()),
-                    ))
-                    .into()
+                })
+                .shrink_wrap(true)
+                .controller(scroll)
+                .can_request_focus(false)
+                .into()
             }),
         )
         .into()
@@ -353,13 +316,20 @@ impl Options {
     /// below), in `style`: the oracle's `↑` and `↓` of a picker. It follows
     /// the scroll of the rows.
     pub fn arrow(&self, above: bool, mark: &'static str, style: Style) -> AnyWidget {
-        let (scroll, heights) = (self.scroll.clone(), self.heights.clone());
+        let scroll = self.scroll.clone();
+        let watched = Rc::new((*self.scroll).clone());
         SizedBox::new(
             None,
             Some(1),
             Some(
-                ListenableBuilder::new(Rc::new(scroll.clone()), move |_, _| {
-                    let shown = hidden(&scroll, &heights.borrow(), above);
+                ListenableBuilder::new(watched, move |_, _| {
+                    let shown = scroll.try_position().is_ok_and(|at| {
+                        if above {
+                            at.pixels() > 0
+                        } else {
+                            at.pixels() < at.max_scroll_extent()
+                        }
+                    });
                     Text::new(if shown { mark } else { "" })
                         .style(style.clone())
                         .into()
@@ -383,11 +353,7 @@ impl Options {
 
     fn items_view(&self, items: Rc<Vec<Item>>, styles: OptionStyles, indent: i32) -> AnyWidget {
         let me = self.clone();
-        let (selection, scroll, heights) = (
-            self.selection.clone(),
-            self.scroll.clone(),
-            self.heights.clone(),
-        );
+        let (selection, scroll) = (self.selection.clone(), self.scroll.clone());
         Flexible::new(
             1,
             LayoutBuilder::new(move |cx, constraints| {
@@ -412,11 +378,10 @@ impl Options {
                         seg.width(&format!("\u{203a} {}", item.text()))
                     }
                 };
-                let room = usize::try_from(constraints.max_width - 2 * indent).unwrap_or(0);
+                let room = usize::try_from((constraints.max_width - 2 * indent).max(0)).unwrap_or(0);
                 // The label column is the widest label, at most 70% of the
                 // room less the gap (the oracle's `compute_desc_col`) when
-                // there are descriptions: a longer label wraps inside it
-                // (`GridTrack::content().within(0, cap)`, G39b).
+                // there are descriptions: a longer label wraps inside it.
                 let described = items.iter().any(|item| {
                     item.description
                         .as_deref()
@@ -429,12 +394,14 @@ impl Options {
                 }
                 .saturating_sub(lead_width)
                 .max(1);
-                let label_width = items.iter().map(wide).max().unwrap_or(0).min(cap);
-                let description_width = room.saturating_sub(lead_width + label_width + 2).max(1);
-                *heights.borrow_mut() = items
+                let label_cols = items.iter().map(wide).max().unwrap_or(0).min(cap).max(1);
+                let label_width = i32::try_from(label_cols).unwrap_or(1);
+                let lead_cols = i32::try_from(lead_width).unwrap_or(0);
+                let description_width = room.saturating_sub(lead_width + label_cols + 2).max(1);
+                let heights: Vec<i64> = items
                     .iter()
                     .map(|item| {
-                        let lines = item
+                        let desc_lines = item
                             .description
                             .as_deref()
                             .map_or(1, |text| measure::rows(seg, text, description_width).len());
@@ -443,138 +410,223 @@ impl Options {
                         } else {
                             ["\u{203a} ", item.text().as_str()].concat()
                         };
-                        let label = measure::rows(seg, &text, label_width.max(1)).len();
-                        i64::try_from(lines.max(label).max(1)).unwrap_or(1)
+                        let label_lines = measure::rows(seg, &text, label_cols).len();
+                        i64::try_from(desc_lines.max(label_lines).max(1)).unwrap_or(1)
                     })
                     .collect();
-                // Windows go by whole rows, so the last row may stand at the
-                // top: room for it under the content, where it scrolls.
-                let total: i64 = heights.borrow().iter().sum();
-                let last = heights.borrow().last().copied().unwrap_or(0);
+                let total: i64 = heights.iter().sum();
                 let max_height = i64::from(constraints.max_height);
                 let tail = if total > max_height {
-                    i32::try_from((max_height - last).max(0)).unwrap_or(0)
+                    let mut last_window = 0i64;
+                    for &h in heights.iter().rev() {
+                        if last_window > 0 && last_window + h > max_height {
+                            break;
+                        }
+                        last_window += h;
+                    }
+                    i32::try_from((max_height - last_window).max(0)).unwrap_or(0)
                 } else {
                     0
                 };
-                let cap = i32::try_from(cap).unwrap_or(1);
-                let mut grid = if hang {
-                    Grid::new()
-                        .columns([
-                            // Fixed: a text's own width drops the blank the
-                            // prefix ends with.
-                            GridTrack::fixed(i32::try_from(lead_width).unwrap_or(0)),
-                            GridTrack::content().within(0, cap),
-                            GridTrack::fr(1),
-                        ])
-                        .column_gap(0)
-                } else {
-                    // Rows without descriptions give the labels the whole
-                    // room: no gap before an empty column.
-                    Grid::new()
-                        .columns([GridTrack::content().within(0, cap), GridTrack::fr(1)])
-                        .column_gap(if described { 2 } else { 0 })
-                };
-                for (index, item) in items.iter().enumerate() {
-                    let at = i32::try_from(index).unwrap_or(0);
-                    let (lead_text, label, text) = (
+
+                let sel_for_scroll = selection.clone();
+                let (items, styles, selection, me) = (
+                    items.clone(),
+                    styles.clone(),
+                    selection.clone(),
+                    me.clone(),
+                );
+                let list = ListView::builder(items.len(), move |index| {
+                    let item = &items[index];
+                    let (lead_text, label, desc) = (
                         item.prefix.clone().unwrap_or_default(),
                         item.label.clone(),
                         item.description.clone().unwrap_or_default(),
                     );
                     let (watch, st) = (selection.clone(), styles.clone());
-                    let mark = move |on: bool| if on { "\u{203a} " } else { "  " };
-                    let hung = hang;
-                    // The mark (and the prefix of a hanging label) or the
-                    // whole label of a plain row.
-                    let first = {
-                        let (watch, st, label, lead_text) =
-                            (watch.clone(), st.clone(), label.clone(), lead_text.clone());
-                        ListenableBuilder::new(watch.clone().listenable(), move |_, _| {
-                            let on = watch.cursor() == Some(index);
-                            let style = if on {
-                                st.cursor.clone()
+                    let row = ListenableBuilder::new(watch.clone().listenable(), move |_, _| {
+                        let on = watch.cursor() == Some(index);
+                        let mark = if on { "\u{203a} " } else { "  " };
+                        let label_style = if on {
+                            st.cursor.clone()
+                        } else {
+                            st.label.clone()
+                        };
+                        let desc_style = if on {
+                            st.cursor.clone()
+                        } else {
+                            st.description.clone()
+                        };
+                        let mut line = Row::new().cross_axis_alignment(CrossAxisAlignment::Start);
+                        if hang {
+                            line = line.child(SizedBox::new(
+                                Some(lead_cols),
+                                None,
+                                Some(
+                                    Text::line([mark, lead_text.as_str()].concat())
+                                        .style(label_style.clone())
+                                        .into(),
+                                ),
+                            ));
+                            let label_widget = Text::rich(label.clone()).style(label_style.clone());
+                            if described {
+                                line = line
+                                    .child(SizedBox::new(
+                                        Some(label_width),
+                                        None,
+                                        Some(label_widget.into()),
+                                    ))
+                                    .child(SizedBox::new(Some(2), None, None))
+                                    .child(Expanded::new(
+                                        1,
+                                        Text::new(desc.clone()).style(desc_style),
+                                    ));
                             } else {
-                                st.label.clone()
-                            };
-                            let mut spans =
-                                vec![Span::new([mark(on), lead_text.as_str()].concat())];
-                            if !hung {
-                                spans.extend(label.iter().cloned());
+                                line = line.child(Expanded::new(1, label_widget));
                             }
-                            cursor_fill(on, &style, Text::rich(spans).style(style.clone()).into())
-                        })
-                    };
-                    let column = if hang { 1 } else { 0 };
-                    grid = grid.child(GridPlacement::new(me.tap(index, first)).at(at, 0));
-                    if hang {
-                        let (watch, st, label) = (watch.clone(), st.clone(), label.clone());
-                        let label =
-                            ListenableBuilder::new(watch.clone().listenable(), move |_, _| {
-                                let on = watch.cursor() == Some(index);
-                                let style = if on {
-                                    st.cursor.clone()
-                                } else {
-                                    st.label.clone()
-                                };
-                                cursor_fill(
-                                    on,
-                                    &style,
-                                    Text::rich(label.clone()).style(style.clone()).into(),
-                                )
-                            });
-                        grid = grid.child(GridPlacement::new(me.tap(index, label)).at(at, 1));
-                    }
-                    let (watch, st) = (watch, st);
-                    let description: AnyWidget =
-                        ListenableBuilder::new(watch.clone().listenable(), move |_, _| {
-                            let on = watch.cursor() == Some(index);
-                            let style = if on {
-                                st.cursor.clone()
+                        } else {
+                            let mut spans = Vec::with_capacity(label.len() + 1);
+                            spans.push(Span::new(mark));
+                            spans.extend(label.iter().cloned());
+                            let label_widget = Text::rich(spans).style(label_style.clone());
+                            if described {
+                                line = line
+                                    .child(SizedBox::new(
+                                        Some(label_width),
+                                        None,
+                                        Some(label_widget.into()),
+                                    ))
+                                    .child(SizedBox::new(Some(2), None, None))
+                                    .child(Expanded::new(
+                                        1,
+                                        Text::new(desc.clone()).style(desc_style),
+                                    ));
                             } else {
-                                st.description.clone()
-                            };
-                            cursor_fill(
-                                on,
-                                &style,
-                                Text::new(text.clone()).style(style.clone()).into(),
-                            )
-                        })
-                        .into();
-                    // After the label column, `2` cells off it.
-                    let description = if hang && described {
-                        Padding::new(EdgeInsets::only(2, 0, 0, 0), description).into()
-                    } else {
-                        description
-                    };
-                    let description = me.tap(index, description);
-                    grid = grid.child(GridPlacement::new(description).at(at, column + 1));
+                                line = line.child(Expanded::new(1, label_widget));
+                            }
+                        }
+                        cursor_fill(on, &label_style, line.into())
+                    });
+                    me.tap(index, row)
+                })
+                .shrink_wrap(true)
+                .padding(EdgeInsets::only(indent, 0, indent, tail))
+                .controller(scroll.clone())
+                .can_request_focus(false);
+                OptionsScroll {
+                    scroll: scroll.clone(),
+                    selection: sel_for_scroll,
+                    heights,
+                    max_height,
+                    child: list.into(),
                 }
-                Column::new()
-                    .main_axis_size(MainAxisSize::Min)
-                    .cross_axis_alignment(CrossAxisAlignment::Stretch)
-                    .child(Flexible::new(
-                        1,
-                        SingleChildScrollView::new(Padding::new(
-                            EdgeInsets::only(indent, 0, indent, tail),
-                            grid,
-                        ))
-                        .controller(scroll.clone()),
-                    ))
-                    .into()
+                .into()
             }),
         )
         .into()
     }
 }
 
-/// The cursor row's cell filled edge to edge in the cursor style (the oracle
-/// reverses the whole row, blanks included).
-fn cursor_fill(on: bool, style: &Style, cell: AnyWidget) -> AnyWidget {
-    if on {
-        BoxWidget::new().style(style.clone()).child(cell).into()
-    } else {
-        cell
+/// Keeps the `ListView` aligned to whole-item windows when the cursor moves (oracle
+/// `is_selected_visible_in_wrapped_viewport`), without mutating any state during layout.
+#[derive(Clone)]
+struct OptionsScroll {
+    scroll: ListController,
+    selection: SelectionController<usize>,
+    heights: Vec<i64>,
+    max_height: i64,
+    child: AnyWidget,
+}
+
+impl PartialEq for OptionsScroll {
+    fn eq(&self, other: &Self) -> bool {
+        self.scroll == other.scroll
+            && self.heights == other.heights
+            && self.max_height == other.max_height
+            && self.child == other.child
+    }
+}
+
+#[derive(Default)]
+struct OptionsScrollState {
+    listening: Option<Listening>,
+}
+
+impl OptionsScrollState {
+    fn sync(&self, w: &OptionsScroll) {
+        let Some(row) = w.selection.cursor() else {
+            return;
+        };
+        if row >= w.heights.len() || !w.scroll.has_clients() {
+            return;
+        }
+        let position = w.scroll.position();
+        let (pixels, view) = (position.pixels(), position.viewport_dimension());
+        let mut tops = Vec::with_capacity(w.heights.len());
+        let mut top = 0;
+        for height in &w.heights {
+            tops.push(top);
+            top += height;
+        }
+        let mut first = tops.iter().position(|top| *top >= pixels).unwrap_or(row);
+        if row < first {
+            first = row;
+        } else {
+            while first < row && !fits(&w.heights[first..], row - first, view) {
+                first += 1;
+            }
+        }
+        if tops[first] != pixels {
+            w.scroll.jump_to_index(first);
+        }
+    }
+}
+
+impl StatefulWidget for OptionsScroll {
+    type State = OptionsScrollState;
+
+    fn create_state(&self) -> OptionsScrollState {
+        OptionsScrollState::default()
+    }
+}
+
+impl_widget!(stateful eq OptionsScroll);
+
+impl State for OptionsScrollState {
+    type Widget = OptionsScroll;
+    type Msg = ();
+
+    fn init_state(&mut self, w: &OptionsScroll, cx: &mut Cx<'_, Self>) {
+        self.listening = Some(Listening::new(cx, w.selection.listenable(), ()));
+    }
+
+    fn did_update_widget(
+        &mut self,
+        old: &OptionsScroll,
+        w: &OptionsScroll,
+        _: &mut Cx<'_, Self>,
+    ) {
+        if old.heights != w.heights || old.max_height != w.max_height {
+            self.sync(w);
+        }
+    }
+
+    fn dispose(&mut self) {
+        if let Some(listening) = self.listening.take() {
+            listening.cancel();
+        }
+    }
+
+    fn update(&mut self, (): (), w: &OptionsScroll, _: &mut Cx<'_, Self>) -> Rebuild {
+        if let Some(listening) = &self.listening {
+            listening.handled();
+        }
+        self.sync(w);
+        Rebuild::No
+    }
+
+    fn build(&self, w: &OptionsScroll, _: &mut Cx<'_, Self>) -> AnyWidget {
+        w.child.clone()
     }
 }
 
@@ -598,15 +650,13 @@ fn fits(heights: &[i64], at: usize, view: i64) -> bool {
     false
 }
 
-/// Whether rows are scrolled out of view above (or below).
-fn hidden(scroll: &ScrollController, heights: &[i64], above: bool) -> bool {
-    let Ok(position) = scroll.try_position() else {
-        return false;
-    };
-    if above {
-        position.pixels() > 0
+/// The cursor row's cell filled edge to edge in the cursor style (the oracle
+/// reverses the whole row, blanks included).
+fn cursor_fill(on: bool, style: &Style, cell: AnyWidget) -> AnyWidget {
+    if on {
+        BoxWidget::new().style(style.clone()).child(cell).into()
     } else {
-        position.pixels() + position.viewport_dimension() < heights.iter().sum::<i64>()
+        cell
     }
 }
 
