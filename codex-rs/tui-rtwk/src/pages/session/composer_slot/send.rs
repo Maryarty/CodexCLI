@@ -9,7 +9,8 @@ use rtwk::{Cx, State};
 
 use codex_tui_core::app::{NewSession, Session, SessionSlice};
 use codex_tui_core::commands::{SessionIntent, SlashCommand, Target};
-use codex_tui_core::screens::{ScreenIntent, ScreenStates, chat};
+use codex_tui_core::keymap::Keymap;
+use codex_tui_core::screens::{ScreenIntent, ScreenStates, ScreenThreadIntent, chat};
 use codex_tui_core::threads::{Ran, ThreadModel, startup};
 
 use crate::app::start_page::ProvisionalDraft;
@@ -129,6 +130,33 @@ pub(in crate::pages::session) fn startup_ready<S: State>(
     }
     if let Some(text) = ui.composer.draft.take_confirmed() {
         run_line(&text, ui, cx, hs, Delivery::Submit);
+    }
+}
+
+/// The page is in front again (a sheet over it closed): the queue reconsiders what waits (a
+/// command that ran a sheet held it), and a startup draft Enter confirmed goes on.
+pub(in crate::pages::session) fn front<S: State>(ui: &ThreadUi, cx: &mut Cx<'_, S>) {
+    let (hs, thread) = (read::<Hs, _>(cx), read::<ThreadModel, _>(cx));
+    if !thread.queue().is_empty() {
+        let resume = ScreenThreadIntent::Chat(chat::ThreadIntent::QueueResume);
+        cx.emit(&hs.thread_screen, (thread.id().clone(), resume));
+    }
+    startup_ready(ui, cx, &hs);
+}
+
+/// `←` on an empty composer (or a read-only / provider-locked thread): the agents page.
+pub(in crate::pages::session) fn agents<S: 'static>(ui: &ThreadUi, cx: &mut Cx<'_, S>) {
+    let keymap = read::<Keymap, _>(cx);
+    if !crate::pages::session::composer::edit_keys::agents_key_available(&ui.composer, &keymap) {
+        return;
+    }
+    let thread = read::<ThreadModel, _>(cx);
+    let blocked = thread.read_only() || super::lock_of(&thread).is_some();
+    if ui.composer.text.text().is_empty() || blocked {
+        if blocked {
+            ui.modes.close();
+        }
+        open(cx, Target::Agents);
     }
 }
 

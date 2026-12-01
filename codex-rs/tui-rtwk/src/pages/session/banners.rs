@@ -39,6 +39,7 @@ use crate::keymap::{keymap, label};
 use crate::l10n::strings as l10n;
 use crate::pages::session::cells::status::strings as status_strings;
 use crate::pages::session::strings as chat_strings;
+use crate::pages::session::thread_ui::ThreadUi;
 use crate::widgets::options::{OptionRow, OptionStyles, Options};
 use crate::widgets::picker::{Event, Picker};
 
@@ -191,6 +192,18 @@ impl BannerController {
 
     pub(crate) fn keys(&self) -> BannerKeys {
         self.state.borrow().keys
+    }
+
+    /// A banner stands that Esc dismisses: the draft is empty (no paste on its way) and no turn
+    /// runs (`dismissible` is the banner's own say).
+    pub(crate) fn can_dismiss<S: 'static>(&self, ui: &ThreadUi, cx: &mut Cx<'_, S>) -> bool {
+        let keys = self.keys();
+        let c = &ui.composer;
+        keys.backend.is_some()
+            && keys.dismissible
+            && c.text.text().is_empty()
+            && !c.burst.in_burst()
+            && !read::<ThreadModel, _>(cx).task_running()
     }
 
     pub(crate) fn dismissed(&self) -> u64 {

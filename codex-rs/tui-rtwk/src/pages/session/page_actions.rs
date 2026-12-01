@@ -11,7 +11,7 @@ use rtwk::provider::read;
 use rtwk::{Cx, State};
 
 use codex_tui_core::app::Intent as AppIntent;
-use codex_tui_core::commands::{SlashCommand, Target};
+use codex_tui_core::commands::SlashCommand;
 use codex_tui_core::keymap::actions::{CHAT_INTERRUPT_TURN, PAGER_CLOSE_TRANSCRIPT};
 use codex_tui_core::keymap::fixed;
 use codex_tui_core::screens::backtrack::{EscStep, Targets};
@@ -29,7 +29,6 @@ use crate::pages::session::composer::{clear_sent, submission};
 use crate::pages::session::composer_slot::{self, send};
 use crate::pages::session::intents::{Banner, Scroll};
 use crate::pages::session::live::browse::{self, Browse};
-use crate::pages::session::open::open;
 use crate::pages::session::session_page::St;
 use crate::pages::session::side_pane;
 use crate::pages::session::thread_ui::{Overlay, OverlayController, ThreadUi};
@@ -37,6 +36,7 @@ use crate::pages::session::transcript::TranscriptModes;
 use crate::sheets::select::hud::Step as PresetStep;
 
 mod presets;
+pub(super) use composer_slot::send::{agents, front};
 pub(super) use presets::presets;
 pub(in crate::pages::session) use super::reading::{copy, selection};
 
@@ -130,7 +130,7 @@ pub(super) fn escape<S: 'static>(s: &St, cx: &mut Cx<'_, S>) {
         overlay.set_value(Overlay::None);
         return;
     }
-    if dismissible(s, cx) {
+    if s.banner.can_dismiss(ui, cx) {
         banner(&s.banner, cx, Banner::Dismiss);
         return;
     }
@@ -207,18 +207,6 @@ pub(super) fn escape<S: 'static>(s: &St, cx: &mut Cx<'_, S>) {
     }
 }
 
-/// A banner stands that Esc dismisses: the draft is empty (no paste on its way) and no turn runs
-/// (`dismissible` is the banner's own say).
-fn dismissible<S: 'static>(s: &St, cx: &mut Cx<'_, S>) -> bool {
-    let keys = s.banner.keys();
-    let c = &s.ui.composer;
-    keys.backend.is_some()
-        && keys.dismissible
-        && c.text.text().is_empty()
-        && !c.burst.in_burst()
-        && !read::<ThreadModel, _>(cx).task_running()
-}
-
 /// The detailed transcript (Ctrl+T) is open with no other mode of the reader on it: its close
 /// key (and Esc) closes it.
 pub(super) fn may_close_transcript(ui: &ThreadUi, modes: &TranscriptModes) -> bool {
@@ -258,11 +246,15 @@ pub(super) fn debug_menu<S: 'static>(cx: &mut Cx<'_, S>) {
     drop(Navigator::of(cx).push::<()>(PageRoute::<()>::new(|_| DebugMenu.into())));
 }
 
-pub(super) fn scroll<S: 'static>(ui: &ThreadUi, cx: &mut Cx<'_, S>, to: Scroll) {
+fn release_find(ui: &ThreadUi) {
     if ui.reader.mode.value() == crate::pages::session::transcript::Mode::Find {
         ui.reader.clear_retained();
         ui.follow.release();
     }
+}
+
+pub(super) fn scroll<S: 'static>(ui: &ThreadUi, cx: &mut Cx<'_, S>, to: Scroll) {
+    release_find(ui);
     match to {
         Scroll::Page(pages) => ui.follow.page(i64::from(pages)),
         Scroll::Top => crate::pages::session::transcript::history::to_beginning(cx, &ui.follow),
@@ -300,22 +292,6 @@ pub(super) fn pick<S: State>(
 pub(super) fn edit_queued<S: 'static>(ui: &ThreadUi, cx: &mut Cx<'_, S>) {
     let hs = hs(cx);
     composer_slot::edit_queued(ui, cx, &hs);
-}
-
-/// `←` on an empty composer (or a read-only / provider-locked thread): the agents page.
-pub(super) fn agents<S: 'static>(ui: &ThreadUi, cx: &mut Cx<'_, S>) {
-    let keymap = read::<codex_tui_core::keymap::Keymap, _>(cx);
-    if !crate::pages::session::composer::edit_keys::agents_key_available(&ui.composer, &keymap) {
-        return;
-    }
-    let thread = read::<ThreadModel, _>(cx);
-    let blocked = thread.read_only() || composer_slot::lock_of(&thread).is_some();
-    if ui.composer.text.text().is_empty() || blocked {
-        if blocked {
-            ui.modes.close();
-        }
-        open(cx, Target::Agents);
-    }
 }
 
 /// The Vim toggle key was pressed: the chat says which way it went.
@@ -377,19 +353,14 @@ pub(super) fn pager<S: 'static>(
     msg: &crate::pages::session::transcript::pager::Msg,
 ) {
     use crate::pages::session::transcript::pager::Msg;
-    if ui.reader.mode.value() == crate::pages::session::transcript::Mode::Find
-        && matches!(
-            msg,
-            Msg::HalfPages(_) | Msg::Rows(_) | Msg::Top | Msg::Bottom
-        )
-    {
-        ui.reader.clear_retained();
-        ui.follow.release();
-    }
     match msg {
         // the ends are the chat's Ctrl+Home and Ctrl+End: older pages are waited for
         Msg::Top => scroll(ui, cx, Scroll::Top),
         Msg::Bottom => scroll(ui, cx, Scroll::Latest),
+        Msg::HalfPages(_) | Msg::Rows(_) => {
+            release_find(ui);
+            browse::pager(msg, &ui.modes, &ui.follow);
+        }
         _ => browse::pager(msg, &ui.modes, &ui.follow),
     }
 }
@@ -430,15 +401,4 @@ pub(super) fn due(s: &St, cx: &mut Cx<'_, St>, due: &DueCommand) {
             (due.operation().thread().clone(), intent),
         );
     }
-}
-
-/// The page is in front again (a sheet over it closed): the queue reconsiders what waits (a
-/// command that ran a sheet held it), and a startup draft Enter confirmed goes on.
-pub(super) fn front<S: State>(ui: &ThreadUi, cx: &mut Cx<'_, S>) {
-    let (hs, thread) = (hs(cx), read::<ThreadModel, _>(cx));
-    if !thread.queue().is_empty() {
-        let resume = ScreenThreadIntent::Chat(chat::ThreadIntent::QueueResume);
-        cx.emit(&hs.thread_screen, (thread.id().clone(), resume));
-    }
-    send::startup_ready(ui, cx, &hs);
 }
