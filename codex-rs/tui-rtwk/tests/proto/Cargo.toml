@@ -14,7 +14,7 @@ publish = false
 path = "src/lib.rs"
 
 [dependencies]
-rtwk = { path = "/Users/admin/.cache/codexcli/rtwk-pin-9877/crates/rtwk" }
+rtwk = { path = "/Users/admin/.cache/codexcli/rtwk-pin-2066/crates/rtwk" }
 
 [dev-dependencies]
-rtwk-test = { path = "/Users/admin/.cache/codexcli/rtwk-pin-9877/crates/rtwk-test" }
+rtwk-test = { path = "/Users/admin/.cache/codexcli/rtwk-pin-2066/crates/rtwk-test" }
