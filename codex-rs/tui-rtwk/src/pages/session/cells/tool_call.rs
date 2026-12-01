@@ -511,7 +511,7 @@ pub(super) fn mcp_texts(call: &McpCall, env: &TextEnv<'_>, room: Room, inline: b
     if expanded {
         parts.extend(transcript_parts(call, s, room));
         if !env.detailed {
-            parts.push(Part::gutter(s.hide_details));
+            parts.extend(super::disclosure::parts(s.hide_details));
         }
     } else {
         let preview = mcp_preview(call, s, inline.then_some(room));
@@ -523,7 +523,9 @@ pub(super) fn mcp_texts(call: &McpCall, env: &TextEnv<'_>, room: Room, inline: b
         for (index, row) in preview.rows.into_iter().enumerate() {
             result_parts(index, row, Some(room), &mut parts);
         }
-        parts.extend(preview.disclosure.map(Part::gutter));
+        if let Some(label) = preview.disclosure {
+            parts.extend(super::disclosure::parts(&label));
+        }
     }
     parts
 }
@@ -621,7 +623,7 @@ pub(super) fn dynamic_texts(call: &DynamicCall, env: &TextEnv<'_>, room: Room) -
         result_parts(index, row, room, &mut parts);
     }
     if !env.detailed {
-        parts.push(Part::gutter(if expanded {
+        parts.extend(super::disclosure::parts(if expanded {
             s.hide_details
         } else {
             s.show_details

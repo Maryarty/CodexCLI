@@ -26,7 +26,7 @@ use rtwk::{AnyWidget, Cx, Handler, LayoutBuilder, Rebuild, State, StatefulWidget
 
 use codex_tui_core::threads::ItemKey;
 
-use super::text::Room;
+use super::text::{Part, Room};
 use crate::app::theme::Tokens;
 
 /// What a row tells the disclosing cell in it: which item it is, whether it is open and in
@@ -46,6 +46,7 @@ impl PartialEq for Tile {
         self.key == other.key
             && self.open == other.open
             && self.focused == other.focused
+            && self.node == other.node
             && self.toggle == other.toggle
     }
 }
@@ -156,7 +157,7 @@ impl PartialEq for ControlTile {
         self.label == other.label
             && self.style == other.style
             && self.expanded == other.expanded
-            && self.node.is_some() == other.node.is_some()
+            && self.node == other.node
             && self.on_change == other.on_change
     }
 }
@@ -257,6 +258,13 @@ impl State for ControlTileState {
     }
 }
 
+/// The two gutter `Text` nodes `ExpansionTile` mounts for `label`: its mark (`"+ "`, `"− "` or
+/// `" "`) and the label text behind it (`text_contract`).
+pub(super) fn parts(label: &str) -> [Part; 2] {
+    let (mark, rest, _) = split_mark(label);
+    [Part::gutter(format!("{mark} ")), Part::gutter(rest)]
+}
+
 /// Splits a leading `+ ` or `− ` mark from `label` so `ExpansionTile` paints it as its glyph.
 /// Labels without a leading mark keep an empty glyph (one leading space from the tile, taken off
 /// the row's left padding).
@@ -267,5 +275,71 @@ fn split_mark(label: &str) -> (&'static str, String, i32) {
         ("\u{2212}", rest.to_owned(), 0)
     } else {
         ("", label.to_owned(), 1)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use rtwk::app::AppView;
+    use rtwk::focus::FocusNode;
+    use rtwk::style::Style;
+    use rtwk_test::{Options, Tester};
+
+    use super::{ControlTile, Part, parts};
+
+    #[test]
+    fn control_tile_rebinds_when_focus_node_changes() {
+        struct Host {
+            node: FocusNode,
+            expanded: bool,
+        }
+        let a = FocusNode::new();
+        let b = FocusNode::new();
+        let mut tester = Tester::with(Options::new().size(30, 4));
+        tester.pump_app(AppView::new(
+            Host {
+                node: a,
+                expanded: false,
+            },
+            |app, cx| {
+                ControlTile {
+                    label: if app.expanded {
+                        "\u{2212} Hide details"
+                    } else {
+                        "+ Show details"
+                    }
+                    .into(),
+                    style: Style::new(),
+                    expanded: app.expanded,
+                    node: Some(app.node.clone()),
+                    on_change: cx.on_with(|app, on: bool, _| app.expanded = on),
+                }
+                .into()
+            },
+        ));
+        let next = b.clone();
+        tester.update_app(move |app: &mut Host, _| app.node = next);
+        tester.pump();
+        b.request_focus();
+        tester.pump();
+        tester.press("enter");
+        tester.pump();
+        tester.read_app(|app: &Host| assert!(app.expanded));
+    }
+
+    #[test]
+    fn disclosure_parts_match_expansion_tile_nodes() {
+        assert_eq!(
+            parts("+ Show details"),
+            [Part::gutter("+ "), Part::gutter("Show details")]
+        );
+        assert_eq!(
+            parts("\u{2212} Hide details"),
+            [Part::gutter("\u{2212} "), Part::gutter("Hide details")]
+        );
+        assert_eq!(
+            parts("Details"),
+            [Part::gutter(" "), Part::gutter("Details")]
+        );
     }
 }

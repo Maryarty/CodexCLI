@@ -191,6 +191,7 @@ impl Options {
 
     pub fn dispose(&self) {
         self.selection.dispose();
+        self.scroll.dispose();
     }
 
     /// The rows: as tall as they are, scrolled by the room the dialog leaves
@@ -541,6 +542,7 @@ struct OptionsScroll {
 impl PartialEq for OptionsScroll {
     fn eq(&self, other: &Self) -> bool {
         self.scroll == other.scroll
+            && self.selection == other.selection
             && self.heights == other.heights
             && self.max_height == other.max_height
             && self.child == other.child
@@ -604,9 +606,18 @@ impl State for OptionsScrollState {
         &mut self,
         old: &OptionsScroll,
         w: &OptionsScroll,
-        _: &mut Cx<'_, Self>,
+        cx: &mut Cx<'_, Self>,
     ) {
-        if old.heights != w.heights || old.max_height != w.max_height {
+        if old.selection != w.selection {
+            if let Some(listening) = self.listening.take() {
+                listening.cancel();
+            }
+            self.listening = Some(Listening::new(cx, w.selection.listenable(), ()));
+            self.sync(w);
+        } else if old.scroll != w.scroll
+            || old.heights != w.heights
+            || old.max_height != w.max_height
+        {
             self.sync(w);
         }
     }

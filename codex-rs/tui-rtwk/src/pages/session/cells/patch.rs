@@ -553,7 +553,7 @@ pub(super) fn texts(
             });
         }
         if !env.detailed {
-            parts.push(Part::gutter(strings.hide_details));
+            parts.extend(super::disclosure::parts(strings.hide_details));
         }
     }
     if activity.status == ToolStatus::Failed {

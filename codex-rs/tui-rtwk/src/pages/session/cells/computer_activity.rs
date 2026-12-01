@@ -226,7 +226,7 @@ pub(super) fn texts(calls: &[&McpCall], env: &TextEnv<'_>, room: Room, inline: b
         }
     }
     if !env.detailed && (expanded || !inline) {
-        parts.push(Part::gutter(if expanded {
+        parts.extend(super::disclosure::parts(if expanded {
             strings.hide_details
         } else {
             strings.show_details

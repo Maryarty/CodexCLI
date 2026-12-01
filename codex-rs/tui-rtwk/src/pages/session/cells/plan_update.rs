@@ -203,9 +203,9 @@ pub fn texts(update: &PlanUpdate, detailed: bool, expanded: bool, strings: &Stri
     }
     if !detailed {
         if expanded {
-            parts.push(Part::gutter(strings.hide_details));
+            parts.extend(super::disclosure::parts(strings.hide_details));
         } else if update.note().is_some() || update.steps.len() > PREVIEW_STEPS {
-            parts.push(Part::gutter(strings.show_details));
+            parts.extend(super::disclosure::parts(strings.show_details));
         }
     }
     parts

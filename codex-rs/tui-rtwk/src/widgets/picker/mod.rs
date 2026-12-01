@@ -460,6 +460,10 @@ impl State for PickerState {
         self.node.dispose();
         self.query.dispose();
         self.cursor.dispose();
+        self.scroll.dispose();
+        if let Some(tabs) = self.tabs.take() {
+            tabs.dispose();
+        }
     }
 
     fn did_update_widget(&mut self, old: &Picker, w: &Picker, _: &mut Cx<'_, Self>) {

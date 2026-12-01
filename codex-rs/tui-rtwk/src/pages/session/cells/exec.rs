@@ -21,6 +21,7 @@ use crate::widgets::dots::dots_spans_kept;
 
 mod display;
 
+use super::disclosure;
 use super::exploration;
 use super::strings::Strings;
 use super::text::{self, Part, Room};
@@ -441,9 +442,9 @@ pub(super) fn texts_at(
     ];
     if !env.expanded {
         if head.exploring {
-            parts.extend(exploration::texts(calls, strings));
+            parts.extend(exploration::texts(calls, strings, room));
             if !inline {
-                parts.push(Part::gutter(strings.show_details));
+                parts.extend(disclosure::parts(strings.show_details));
             }
             return Some(parts);
         }
@@ -461,8 +462,8 @@ pub(super) fn texts_at(
             parts.push(Part::text(strings.tool_no_output));
         }
         let hidden = hidden_output_lines(tool, None, &tail, room);
-        if let Some(disclosure) = closed_disclosure(&head, hidden, strings, room) {
-            parts.push(Part::gutter(disclosure));
+        if let Some(label) = closed_disclosure(&head, hidden, strings, room) {
+            parts.extend(disclosure::parts(&label));
         }
         return Some(parts);
     }
@@ -477,7 +478,7 @@ pub(super) fn texts_at(
             parts.push(Part::text(plain_text(&output)));
         }
     }
-    parts.push(Part::gutter(strings.hide_details));
+    parts.extend(disclosure::parts(strings.hide_details));
     Some(parts)
 }
 

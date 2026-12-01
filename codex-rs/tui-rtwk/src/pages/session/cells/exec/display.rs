@@ -646,6 +646,8 @@ pub(super) fn texts(plan: &Plan, room: Room, disclosure: Option<String>) -> Vec<
             }
         }
     }
-    parts.extend(disclosure.map(Part::gutter));
+    if let Some(label) = disclosure {
+        parts.extend(super::disclosure::parts(&label));
+    }
     parts
 }

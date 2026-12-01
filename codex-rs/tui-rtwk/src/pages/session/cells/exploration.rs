@@ -14,8 +14,11 @@ use rtwk::widgets::Text;
 
 use codex_tui_core::threads::{ExplorationAction, ToolActivity, ToolKind, ToolStatus};
 
+use crate::widgets::measure;
+
 use super::strings::{BLANK, Strings};
 use super::text::{Part, Room};
+use super::tool_call::text_room;
 use super::tool_rows::{BRANCH, branch_row};
 
 /// The rows the compact cell keeps under its header (oracle `DETAIL_PREVIEW_LINES`).
@@ -204,7 +207,67 @@ fn step_of(action: &ExplorationAction, strings: &Strings) -> Step {
     }
 }
 
-/// The body of the compact cell: the first `PREVIEW_ROWS` steps behind their branch gutter,
+/// How many visual rows `step` takes in `text_width` columns when wrapped by word with a
+/// continuation indent under `step.title`.
+fn visual_rows(step: &Step, room: Room, text_width: usize) -> usize {
+    let indent = room.segmenter.width(step.title).saturating_add(1);
+    let pieces: String = step
+        .pieces
+        .iter()
+        .map(|(piece, _)| piece.as_str())
+        .collect();
+    if pieces.trim().is_empty() {
+        return measure::rows(room.segmenter, step.title, text_width)
+            .len()
+            .max(1);
+    }
+    let plain_rows = measure::rows(room.segmenter, &step.plain(), text_width);
+    if text_width <= indent {
+        // When `indent` reaches the right edge, `Text` clamps continuation indent to
+        // `text_width - 1`, leaving 1 column per continuation row.
+        return if plain_rows.len() <= 1 {
+            1
+        } else {
+            let rest = step
+                .plain()
+                .len()
+                .saturating_sub(plain_rows[0].len());
+            1 + rest.max(1)
+        };
+    }
+    let cont_width = text_width - indent;
+    let piece_rows = measure::rows(room.segmenter, &pieces, cont_width)
+        .len()
+        .max(1);
+    if plain_rows
+        .first()
+        .is_some_and(|first| first.trim_end() == step.title)
+    {
+        1 + piece_rows
+    } else {
+        piece_rows
+    }
+}
+
+/// The steps that fit within `PREVIEW_ROWS`, each paired with its remaining `max_lines` budget.
+fn budgeted_steps(steps: &[Step], room: Room) -> Vec<(&Step, usize)> {
+    let text_width = usize::try_from(text_room(room).after(BRANCH).width)
+        .unwrap_or(0)
+        .max(1);
+    let mut remaining = PREVIEW_ROWS;
+    let mut out = Vec::new();
+    for step in steps {
+        if remaining == 0 {
+            break;
+        }
+        let used = visual_rows(step, room, text_width).min(remaining);
+        out.push((step, remaining));
+        remaining -= used;
+    }
+    out
+}
+
+/// The body of the compact cell: the steps that fit in `PREVIEW_ROWS` behind their branch gutter,
 /// each wrapped by `Text::rich(..).wrap(TextWrap::Word)` with a hanging indent under its title.
 pub fn body(steps: Vec<Step>, room: Room, accent: Style, dim: Style, red: Style) -> AnyWidget {
     let paint = |paint: Paint| match paint {
@@ -215,13 +278,13 @@ pub fn body(steps: Vec<Step>, room: Room, accent: Style, dim: Style, red: Style)
     let mut column = Column::new()
         .main_axis_size(MainAxisSize::Min)
         .cross_axis_alignment(CrossAxisAlignment::Stretch);
-    for (index, step) in steps.iter().take(PREVIEW_ROWS).enumerate() {
+    for (index, (step, max_lines)) in budgeted_steps(&steps, room).into_iter().enumerate() {
         let indent =
             u16::try_from(room.segmenter.width(step.title).saturating_add(1)).unwrap_or(u16::MAX);
         let row: AnyWidget = Text::rich(step.spans(&accent, paint))
             .wrap(TextWrap::Word)
             .continuation_indent(indent)
-            .max_lines(Some(PREVIEW_ROWS - index))
+            .max_lines(Some(max_lines))
             .overflow(TextOverflow::Ellipsis)
             .into();
         column = column.child(branch_row(index, row, dim.clone()));
@@ -229,16 +292,118 @@ pub fn body(steps: Vec<Step>, room: Room, accent: Style, dim: Style, red: Style)
     column.into()
 }
 
-pub(super) fn texts(calls: &[&ToolActivity], strings: &Strings) -> Vec<Part> {
+pub(super) fn texts(calls: &[&ToolActivity], strings: &Strings, room: Room) -> Vec<Part> {
+    let steps = steps(calls, strings);
     let mut parts = Vec::new();
-    for (index, step) in steps(calls, strings)
-        .into_iter()
-        .take(PREVIEW_ROWS)
-        .enumerate()
-    {
+    for (index, (step, _)) in budgeted_steps(&steps, room).into_iter().enumerate() {
         let marker = if index == 0 { BRANCH } else { "  " };
         parts.push(Part::gutter(marker));
         parts.push(Part::text(step.plain()));
     }
     parts
+}
+
+#[cfg(test)]
+mod tests {
+    use rtwk::layout::{CrossAxisAlignment, Expanded, Row};
+    use rtwk::style::Style;
+    use rtwk::widgets::Text;
+    use rtwk_test::{Options, Tester};
+
+    use codex_tui_core::threads::{ExplorationAction, ToolActivity, ToolKind, ToolStatus};
+
+    use super::super::strings::EN;
+    use super::super::text::Room;
+    use super::super::tool_rows::BULLET;
+    use super::{PREVIEW_ROWS, body, steps, texts};
+
+    fn shell_call(actions: Vec<ExplorationAction>) -> ToolActivity {
+        ToolActivity::new(
+            ToolKind::Shell {
+                command: "cat".into(),
+                actions,
+                compound: false,
+                exit_code: Some(0),
+                duration_ms: None,
+                user_shell: false,
+                process_id: None,
+                unified_exec: false,
+            },
+            ToolStatus::Completed,
+            None,
+        )
+    }
+
+    #[test]
+    fn wrapped_preview_never_exceeds_preview_rows() {
+        let calls = [
+            shell_call(vec![ExplorationAction::Read(vec![
+                "alpha.rs".into(),
+                "beta.rs".into(),
+                "gamma.rs".into(),
+                "delta.rs".into(),
+            ])]),
+            shell_call(vec![ExplorationAction::List("src/widgets".into())]),
+            shell_call(vec![ExplorationAction::Search {
+                query: "needle".into(),
+                path: Some("src".into()),
+            }]),
+        ];
+        let refs: Vec<&ToolActivity> = calls.iter().collect();
+        let all_steps = steps(&refs, &EN);
+        assert_eq!(all_steps.len(), 3);
+
+        for width in [28u16, 20, 14] {
+            let room = Room {
+                width: i32::from(width),
+                ..Room::default()
+            };
+            let widget = Row::new()
+                .spacing(1)
+                .cross_axis_alignment(CrossAxisAlignment::Start)
+                .child(Text::line(BULLET))
+                .child(Expanded::new(
+                    1,
+                    body(
+                        all_steps.clone(),
+                        room,
+                        Style::new(),
+                        Style::new(),
+                        Style::new(),
+                    ),
+                ));
+            let mut tester = Tester::with(Options::new().size(width, 10));
+            tester.pump_widget(widget);
+            let non_empty = tester
+                .lines()
+                .into_iter()
+                .filter(|line| !line.trim().is_empty())
+                .count();
+            assert!(
+                non_empty <= PREVIEW_ROWS,
+                "width={width} rendered {non_empty} rows > {PREVIEW_ROWS}:\n{}",
+                tester.screen()
+            );
+            let text_parts: Vec<_> = texts(&refs, &EN, room)
+                .into_iter()
+                .filter(|part| !part.gutter)
+                .collect();
+            assert!(
+                text_parts.len() <= PREVIEW_ROWS,
+                "width={width}: {text_parts:?}"
+            );
+            if width == 20 {
+                // Step 0 wraps to >= 2 rows at width 20, so step 2 cannot fit.
+                assert!(
+                    !tester.screen().contains("Search"),
+                    "width={width} mounted overflow step:\n{}",
+                    tester.screen()
+                );
+                assert!(
+                    !text_parts.iter().any(|part| part.text.contains("Search")),
+                    "width={width} text projection kept unmounted step: {text_parts:?}"
+                );
+            }
+        }
+    }
 }

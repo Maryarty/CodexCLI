@@ -51,7 +51,7 @@ pub fn texts(
         )]
     };
     if !detailed {
-        parts.push(Part::gutter(if expanded {
+        parts.extend(super::disclosure::parts(if expanded {
             strings.hide_details
         } else {
             strings.show_details
