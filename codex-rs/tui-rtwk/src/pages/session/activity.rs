@@ -847,7 +847,11 @@ impl State for ActivityState {
 
 /// The lines under the header: `  └ ` before the first row, four columns of
 /// indent under it, at most `max_lines` rows, the last ending in `…` when
-/// more were cut (`wrapped_details_lines`).
+/// more were cut (`wrapped_details_lines`). `Text` with `max_lines` cuts the
+/// last row at the width through the rest of the text instead of at the word
+/// boundary (open G74), so when wrapping exceeds `max_lines` we split the first
+/// `max_lines` word-wrapped rows and let `Text::line(..).overflow(Ellipsis)`
+/// clip the last row with `…`.
 fn details_rows(
     strings: &status::strings::Strings,
     details: &chat::StatusDetails,
@@ -859,50 +863,33 @@ fn details_rows(
     let mark = Column::new()
         .main_axis_size(MainAxisSize::Min)
         .child(Text::line(strings.details_prefix.trim_end()).style(status::dim()));
+    let rows = measure::rows(seg, &details.text, room);
+    let body: AnyWidget = if rows.len() <= details.max_lines {
+        Text::new(details.text.clone())
+            .wrap(TextWrap::Word)
+            .style(status::dim())
+            .into()
+    } else {
+        let mut column = Column::new()
+            .main_axis_size(MainAxisSize::Min)
+            .cross_axis_alignment(CrossAxisAlignment::Stretch);
+        let kept = details.max_lines.min(rows.len());
+        for (idx, row) in rows.iter().take(kept).enumerate() {
+            let trimmed = row.trim_end();
+            let line = if idx + 1 == kept {
+                Text::line(format!("{trimmed}\u{2026}")).overflow(TextOverflow::Ellipsis)
+            } else {
+                Text::line(trimmed.to_owned()).overflow(TextOverflow::Clip)
+            };
+            column = column.child(line.style(status::dim()));
+        }
+        column.into()
+    };
     Row::new()
         .cross_axis_alignment(CrossAxisAlignment::Start)
         .child(SizedBox::new(Some(hang), None, Some(mark.into())))
-        .child(Expanded::new(
-            1,
-            Text::new(capped(seg, &details.text, details.max_lines, room))
-                .wrap(TextWrap::Word)
-                .max_lines(Some(details.max_lines))
-                .overflow(TextOverflow::Ellipsis)
-                .style(status::dim()),
-        ))
+        .child(Expanded::new(1, body))
         .into()
-}
-
-/// The details cut as the oracle cuts them (`wrapped_details_lines`): wrapped at the room first,
-/// the first `max_lines` rows kept, the last row ending in `…` where more were cut. `Text` with
-/// `max_lines` cuts the last row at the width through the rest of the text instead (G74), so the
-/// app does the cut and the `…` and hands the rows over whole.
-fn capped(seg: Measure, text: &str, max_lines: usize, room: usize) -> String {
-    let rows = measure::rows(seg, text, room);
-    if rows.len() <= max_lines {
-        return text.to_owned();
-    }
-    let mut shown: Vec<String> = rows
-        .iter()
-        .take(max_lines)
-        .map(|row| row.trim_end().to_owned())
-        .collect();
-    if let Some(last) = shown.last_mut() {
-        // one cell of the row is the ellipsis's
-        let mut kept = String::new();
-        let mut used = 0;
-        for grapheme in last.chars() {
-            let cells = seg.width(&grapheme.to_string());
-            if used + cells + 1 > room {
-                break;
-            }
-            used += cells;
-            kept.push(grapheme);
-        }
-        kept.push('\u{2026}');
-        *last = kept;
-    }
-    shown.join("\n")
 }
 
 impl_widget!(stateful eq Activity);

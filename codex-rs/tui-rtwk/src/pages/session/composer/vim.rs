@@ -1016,23 +1016,26 @@ impl StatelessWidget for VimKeys {
         ListenableBuilder::new(self.vim.listenable(), move |_, _| {
             let keys = vim.clone();
             let text = vim.0.text.clone();
-            let edit = |handler: Box<dyn Fn(&KeyPress) -> bool>| {
-                EditingKeys::new(move |_, key, _| handler(key), child.clone())
-                    .controller(text.clone())
-            };
             let km = km.clone();
             match (vim.enabled(), vim.mode()) {
                 (false, _) => child.clone(),
                 (true, VimMode::Insert) => {
-                    edit(Box::new(move |key| keys.insert(&km, key, submits))).into()
+                    EditingKeys::new(move |_, key, _| keys.insert(&km, key, submits), child.clone())
+                        .controller(text)
+                        .into()
                 }
-                (true, VimMode::Replace) => {
-                    edit(Box::new(move |key| keys.replace(&km, key, submits))).into()
-                }
+                (true, VimMode::Replace) => EditingKeys::new(
+                    move |_, key, _| keys.replace(&km, key, submits),
+                    child.clone(),
+                )
+                .controller(text)
+                .into(),
                 (true, VimMode::Normal) => {
                     let bindings = vim.bindings(&km);
                     let waited = vim.clone();
-                    let field = edit(Box::new(move |key| waited.waited_key(&km, key)));
+                    let field =
+                        EditingKeys::new(move |_, key, _| waited.waited_key(&km, key), child.clone())
+                            .controller(text);
                     let actions = Actions::new(field)
                         .action(Run(vim.clone()))
                         .action(Slash(vim.clone()))

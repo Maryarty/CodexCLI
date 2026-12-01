@@ -1,8 +1,6 @@
-//! `chat`: the view half of the slot of S10 (main chat screen), the `mock-chat` task's to fill. It
-//! holds the empty form the skeleton registers: a screen widget, its opener
-//! and the debug-menu entries. Its model part, events, intents and RPCs are
-//! core's `codex_tui_core::screens::chat`. Nothing outside these two
-//! directories (bar their test files) needs an edit when it grows.
+//! `session`: the main chat session page (S10) — transcript, composer, banners, footer,
+//! status surfaces, and side-pane workspace. Its model part, events, intents and RPCs are
+//! core's `codex_tui_core::screens::chat`.
 
 mod action_table;
 mod actions;

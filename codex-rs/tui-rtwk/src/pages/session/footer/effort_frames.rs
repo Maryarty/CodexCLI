@@ -1,9 +1,8 @@
 //! The frames of the status line's transition (oracle `effort_status_line.rs`
-//! `transition_line_at`, `tier_label_line`, `truncate_line_to_width`): pure
-//! functions of the elapsed time that return the spans of one row. The oracle
-//! computes the same row at each frame; rtwk's `Text` shows it. The width
-//! arithmetic is the oracle's own (offsets and gaps in cells), measured by the
-//! tree's segmenter.
+//! `transition_line_at`, `tier_label_line`): pure functions of the elapsed time
+//! that return the spans of one row. The oracle computes the same row at each
+//! frame; rtwk's `Text::rich_line(..).overflow(TextOverflow::Clip)` shows and
+//! clips it to the viewport width.
 
 use std::time::Duration;
 
@@ -25,14 +24,13 @@ pub(crate) const TRANSITION: Duration = Duration::from_millis(
         + FADE_IN.as_millis()) as u64,
 );
 
-/// What a frame is made with besides the lines: the tier, its letters, the
-/// terminal's colours and the tree's measure of text.
+/// What a frame is made with besides the lines: the tier, its letters, and the
+/// terminal's colours.
 #[derive(Clone, Copy)]
 pub(crate) struct Ink<'a> {
     pub grade: Grade,
     pub label: &'a str,
     pub colors: Colors,
-    pub measure: &'a dyn Fn(&str) -> usize,
 }
 
 fn ease_in_cubic(progress: f32) -> f32 {
@@ -52,31 +50,6 @@ fn fade_spans(spans: &mut [Span], ink: &Ink<'_>, opacity: f32, tint: f32) {
     for span in spans {
         fade(&mut span.style, ink.grade, opacity, tint, ink.colors);
     }
-}
-
-/// `truncate_line_to_width`: what fits `width` cells of `spans`.
-pub(crate) fn clip(spans: Vec<Span>, width: usize, measure: &dyn Fn(&str) -> usize) -> Vec<Span> {
-    let mut left = width;
-    let mut out = Vec::new();
-    for span in spans {
-        if left == 0 {
-            break;
-        }
-        let mut kept = String::new();
-        for ch in span.text.chars() {
-            let cells = measure(&ch.to_string());
-            if cells > left {
-                left = 0;
-                break;
-            }
-            left -= cells;
-            kept.push(ch);
-        }
-        if !kept.is_empty() {
-            out.push(Span::styled(kept, span.style));
-        }
-    }
-    out
 }
 
 /// `tier_label_line`: the tier's letters across `width`, the gaps wider toward
@@ -109,11 +82,12 @@ pub(crate) fn label_line(ink: &Ink<'_>, width: usize, assemble: f32, opacity: f3
             spans.push(blank(*gap));
         }
     }
-    clip(spans, width, ink.measure)
+    spans
 }
 
 /// `transition_line_at`: the status line `elapsed` into the run, `width` cells
 /// wide. `previous` is the line that was showing, `current` the new one.
+/// Clipping to `width` is performed by `Text::rich_line(..).overflow(TextOverflow::Clip)`.
 pub(crate) fn transition_spans(
     ink: &Ink<'_>,
     previous: &[Span],
@@ -135,7 +109,7 @@ pub(crate) fn transition_spans(
             0.12 + 0.88 * progress,
         );
         frame.insert(0, blank(offset));
-        return clip(frame, width, ink.measure);
+        return frame;
     }
     let after = elapsed.saturating_sub(SCROLL_OUT);
     let label_run = ASSEMBLE + HOLD + FADE_OUT;
@@ -154,14 +128,24 @@ pub(crate) fn transition_spans(
     let opacity = ((after - label_run).as_secs_f32() / FADE_IN.as_secs_f32()).clamp(0.0, 1.0);
     let mut frame = current.to_vec();
     fade_spans(&mut frame, ink, opacity, 0.0);
-    clip(frame, width, ink.measure)
+    frame
 }
 
 #[cfg(test)]
 mod tests {
+    use rtwk::text::TextOverflow;
+    use rtwk::widgets::Text;
+    use rtwk_test::{Options, Tester};
+
     use super::*;
     use crate::app::theme::effort::{palette_styles, sample_model_style};
     use crate::pages::session::footer::strings::sample;
+
+    fn rendered(spans: Vec<Span>, width: u16) -> String {
+        let mut t = Tester::with(Options::new().size(width, 1));
+        t.pump_widget(Text::rich_line(spans).overflow(TextOverflow::Clip));
+        t.screen().trim_end().to_owned()
+    }
 
     fn text(spans: &[Span]) -> String {
         spans.iter().map(|span| span.text.to_string()).collect()
@@ -172,10 +156,6 @@ mod tests {
             Span::styled(model.to_string(), sample_model_style()),
             Span::styled(sample::BRANCH, Style::new().attrs(Attrs::DIM)),
         ]
-    }
-
-    fn width_of(text: &str) -> usize {
-        text.chars().count()
     }
 
     // oracle effort_status_line_tests.rs `transition_frames_snapshot`
@@ -222,14 +202,13 @@ mod tests {
                         Grade::Ultra => "ULTRA",
                     },
                     colors: Colors::default(),
-                    measure: &width_of,
                 },
                 &previous,
                 &current,
                 Duration::from_millis(millis),
                 32,
             );
-            assert_eq!(text(&frame).trim_end(), text_at, "{tier:?} at {millis} ms");
+            assert_eq!(rendered(frame, 32), text_at, "{tier:?} at {millis} ms");
         }
     }
 
@@ -252,7 +231,6 @@ mod tests {
                 grade: Grade::Ultra,
                 label: "ULTRA",
                 colors: Colors::default(),
-                measure: &width_of,
             };
             text(&label_line(&ink, 40, assemble, 1.0))
         };

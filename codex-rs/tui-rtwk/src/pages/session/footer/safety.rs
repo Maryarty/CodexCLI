@@ -5,7 +5,6 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use rtwk::binding::AppBinding;
 use rtwk::focus::{Focus, FocusNode, FocusScope};
 use rtwk::layout::{Column, CrossAxisAlignment, EdgeInsets, MainAxisSize, Padding, SizedBox};
 use rtwk::overlay::show_dialog;
@@ -512,7 +511,7 @@ impl State for SlotState {
     }
 
     /// A stop (the thread gains a violation): the draft is discarded and the questions' editor
-    /// closes, from the frame after, once the old editor has left the tree.
+    /// closes immediately as dependencies change.
     fn did_change_dependencies(&mut self, w: &Slot, cx: &mut Cx<'_, Self>) {
         let (thread, stopped) = select::<ThreadModel, _, _>(cx, |t| {
             (t.id().clone(), t.safety().violation().is_some())
@@ -524,16 +523,9 @@ impl State for SlotState {
         }
         let (_, surface) = self.current_surface(cx);
         self.menu_open = surface.is_some();
-        if stopped
-            && !std::mem::replace(&mut self.stopped, stopped)
-            && let Some(binding) = AppBinding::maybe_of(cx)
-        {
-            let ui = w.ui.clone();
-            binding.add_post_frame_callback(cx.callback_with(move |_, _, _| {
-                crate::pages::session::composer::edges::discard(&ui);
-                ui.questions.set_open(false);
-                Rebuild::No
-            }));
+        if stopped && !std::mem::replace(&mut self.stopped, stopped) {
+            crate::pages::session::composer::edges::discard(&w.ui);
+            w.ui.questions.set_open(false);
         }
         self.stopped = stopped;
     }

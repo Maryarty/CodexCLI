@@ -1,8 +1,6 @@
-//! `popovers`: the view half of the slot of S12 (composer popovers), the `mock-chat` task's to fill. It
-//! holds the empty form the skeleton registers: a screen widget, its opener
-//! and the debug-menu entries. Its model part, events, intents and RPCs are
-//! core's `codex_tui_core::screens::popovers`. Nothing outside these two
-//! directories (bar their test files) needs an edit when it grows.
+//! `popovers`: composer popovers (S12) — debug fixtures and localized strings for slash-command,
+//! file-mention, and skill popups. Its model part, events, intents and RPCs are
+//! core's `codex_tui_core::screens::popovers`.
 
 use rtwk::widgets::Text;
 use rtwk::{AnyWidget, Cx, State, StatefulWidget, impl_widget};

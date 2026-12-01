@@ -20,9 +20,11 @@ use rtwk::editing::EditingKeys;
 use rtwk::editing::TextField;
 use rtwk::focus::Focus;
 use rtwk::focus::FocusScope;
-use rtwk::focus::KeyEventResult;
+use rtwk::focus::KeyHandler;
+use rtwk::focus::KeyPress;
 use rtwk::foundation::ListenableBuilder;
 use rtwk::gestures::IgnorePointer;
+use rtwk::hooks::HookBuilder;
 use rtwk::impl_widget;
 use rtwk::layout::BoxConstraints;
 use rtwk::layout::ConstrainedBox;
@@ -222,11 +224,14 @@ impl StatelessWidget for HistorySearchRow {
             };
             // the search owns every key while it is open: what neither its field nor its own keys
             // take goes no further, to no shortcut of the page
-            let field: AnyWidget = Focus::new(field)
-                .skip_traversal(true)
-                .can_request_focus(false)
-                .on_key_event(|_, _| KeyEventResult::Handled)
-                .into();
+            let field: AnyWidget = HookBuilder::new(move |h| {
+                Focus::new(field.clone())
+                    .skip_traversal(true)
+                    .can_request_focus(false)
+                    .on_key(KeyHandler::all(h.callback(|_: KeyPress, _| ())))
+                    .into()
+            })
+            .into();
             let field: AnyWidget = IgnorePointer::new().child(field).into();
             let status = status(table, history.status(), &tokens, &dim);
             let label = table.label;

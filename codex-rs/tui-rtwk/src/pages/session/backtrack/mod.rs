@@ -1,8 +1,6 @@
-//! `backtrack`: the view half of the slot of S17 (backtrack (Esc Esc)), the `mock-chat` task's to fill. It
-//! holds the empty form the skeleton registers: a screen widget, its opener
-//! and the debug-menu entries. Its model part, events, intents and RPCs are
-//! core's `codex_tui_core::screens::backtrack`. Nothing outside these two
-//! directories (bar their test files) needs an edit when it grows.
+//! `backtrack`: transcript prompt backtrack (S17, Esc Esc) — edit watcher, rollback confirmation,
+//! and debug fixtures. Its model part, events, intents and RPCs are
+//! core's `codex_tui_core::screens::backtrack`.
 
 use std::time::Duration;
 

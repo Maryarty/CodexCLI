@@ -19,23 +19,29 @@
 //!   key does in Flutter, to the page's `Shortcuts` and `Actions` (`chat_keys.rs`,
 //!   `action_table.rs`), whose actions ask the draft themselves.
 
+use std::cell::Cell;
+use std::rc::Rc;
 use std::sync::LazyLock;
 
 use rtwk::AnyWidget;
 use rtwk::Cx;
+use rtwk::Rebuild;
+use rtwk::State;
+use rtwk::StatefulWidget;
 use rtwk::StatelessWidget;
 use rtwk::binding::AppBinding;
-use rtwk::binding::InputListener;
 use rtwk::editing::EditingKeys;
 use rtwk::editing::KeyCx;
 use rtwk::editing::TextEditingController;
+use rtwk::focus::FocusManager;
 use rtwk::focus::Intent;
 use rtwk::focus::KeyCombo;
 use rtwk::focus::KeyPress;
+use rtwk::focus::KeyRepeat;
+use rtwk::foundation::Listenable;
+use rtwk::foundation::Listening;
 use rtwk::impl_widget;
 use rtwk::provider::Provider;
-use rtwk_core::input::InputEvent;
-use rtwk_core::input::KeyKind;
 
 use codex_tui_core::ids::ThreadId;
 use codex_tui_core::keymap::ActionId;
@@ -66,10 +72,8 @@ use codex_tui_core::kit::vim::VimPending;
 
 use crate::keymap::at_most_shift;
 use crate::keymap::c0_ctrl_h;
-use crate::keymap::event_is_fixed;
 use crate::keymap::holds_ctrl_or_alt;
 use crate::keymap::keymap;
-use crate::keymap::press::PaneActivationGuard;
 use crate::keymap::press::yielding;
 use crate::keymap::press_for;
 use crate::keymap::pressed;
@@ -88,8 +92,6 @@ use crate::pages::session::intents::ShortcutsIntent;
 use crate::pages::session::intents::VimToggledIntent;
 use crate::pages::session::thread_ui::Overlay;
 use crate::pages::session::thread_ui::OverlayController;
-use crate::pages::session::thread_ui::ThreadUi;
-use crate::pages::session::transcript::TranscriptModes;
 
 use super::chords::ChordHost;
 use super::controllers::ComposerControllers;
@@ -301,9 +303,10 @@ impl_widget!(stateless EditKeys);
 impl StatelessWidget for EditKeys {
     fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
         let km = keymap(cx);
+        let focus = cx.focus_manager();
         let (c, submits) = (self.c.clone(), self.submits);
         EditingKeys::new(
-            yielding(move |_, key, kcx| edit_key(&c, &km, key, submits, kcx)),
+            yielding(move |_, key, kcx| edit_key(&c, &km, &focus, key, submits, kcx)),
             self.child.clone(),
         )
         .controller(self.c.text.clone())
@@ -314,11 +317,12 @@ impl StatelessWidget for EditKeys {
 fn edit_key(
     c: &ComposerControllers,
     km: &Keymap,
+    focus: &FocusManager,
     key: &KeyPress,
     submits: bool,
     kcx: KeyCx<'_>,
 ) -> bool {
-    if let Some(took) = composer_key(c, km, key, submits, kcx) {
+    if let Some(took) = composer_key(c, km, focus, key, submits, kcx) {
         return took;
     }
     // the draft's own history: typing a word is one step; Vim has its own, and a plain draft none
@@ -434,6 +438,7 @@ fn rtwk_native_action(key: &KeyPress) -> Option<EditorAction> {
 fn composer_key(
     c: &ComposerControllers,
     km: &Keymap,
+    focus: &FocusManager,
     key: &KeyPress,
     submits: bool,
     kcx: KeyCx<'_>,
@@ -443,6 +448,10 @@ fn composer_key(
         // without a submit the key is the field's (Enter breaks the line)
         if !submits {
             return None;
+        }
+        // a held Enter repeat never submits a draft or jumps back from scrollback
+        if focus.key_repeat() == KeyRepeat::Reported {
+            return Some(true);
         }
         kcx.invoke(SubmitDraftIntent);
         return Some(true);
@@ -465,7 +474,7 @@ fn composer_key(
 // -------------------------------------------------------------------------- draft keys --
 
 /// What the page tells the draft's keys about the world around the composer.
-#[derive(Clone, Default)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub struct Gate {
     /// A turn is running: banner digits and the banner's Esc yield to it.
     pub running: bool,
@@ -475,101 +484,129 @@ pub struct Gate {
     /// Enter queues the draft: the session has not started (the oracle's `queue_submissions`), so
     /// a paste burst's window does not turn it into a newline.
     pub queues: bool,
-    /// The thread's controllers, read as an Enter repeats: when the reader is scrolled away from
-    /// the latest row, in plain input, with nothing selected, the repeat of an empty Enter is not
-    /// sent on.
-    pub ui: Option<std::rc::Rc<ThreadUi>>,
-}
-
-impl PartialEq for Gate {
-    fn eq(&self, other: &Gate) -> bool {
-        self.running == other.running
-            && self.edit_queued == other.edit_queued
-            && self.queues == other.queues
-            && match (&self.ui, &other.ui) {
-                (Some(a), Some(b)) => std::rc::Rc::ptr_eq(a, b),
-                (None, None) => true,
-                _ => false,
-            }
-    }
 }
 
 /// The page's keys of a draft (`DraftKeys`, mod.rs): intents are raised directly via
 /// [`KeyCx::invoke`] to the page's `Actions`.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct DraftKeys {
     pub c: ComposerControllers,
     pub gate: Gate,
     pub child: AnyWidget,
 }
 
-impl_widget!(stateless DraftKeys);
+impl_widget!(stateful eq DraftKeys);
 
-impl StatelessWidget for DraftKeys {
-    fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
+pub struct DraftKeysState {
+    focus: Option<Listening>,
+    /// True after focus leaves the composer until the first fresh press arrives back in it:
+    /// reported repeats of a held key that dismissed another view are swallowed before they can
+    /// move the caret or trigger composer actions.
+    awaiting_fresh: Rc<Cell<bool>>,
+}
+
+impl StatefulWidget for DraftKeys {
+    type State = DraftKeysState;
+
+    fn create_state(&self) -> DraftKeysState {
+        DraftKeysState {
+            focus: None,
+            awaiting_fresh: Rc::new(Cell::new(true)),
+        }
+    }
+}
+
+impl State for DraftKeysState {
+    type Widget = DraftKeys;
+    type Msg = ();
+
+    fn init_state(&mut self, w: &DraftKeys, cx: &mut Cx<'_, Self>) {
+        let node: Rc<dyn Listenable> = Rc::new(w.c.node.clone());
+        self.focus = Some(Listening::new(cx, node, ()));
+    }
+
+    fn did_update_widget(&mut self, old: &DraftKeys, w: &DraftKeys, _: &mut Cx<'_, Self>) {
+        if old.c.node != w.c.node
+            && let Some(listening) = &mut self.focus
+        {
+            let node: Rc<dyn Listenable> = Rc::new(w.c.node.clone());
+            listening.set(&node);
+            self.awaiting_fresh.set(true);
+        }
+    }
+
+    fn dispose(&mut self) {
+        if let Some(listening) = self.focus.take() {
+            listening.cancel();
+        }
+    }
+
+    fn update(&mut self, (): (), w: &DraftKeys, _: &mut Cx<'_, Self>) -> Rebuild {
+        if let Some(listening) = &self.focus {
+            listening.handled();
+        }
+        if !w.c.node.has_primary_focus() {
+            self.awaiting_fresh.set(true);
+        }
+        Rebuild::No
+    }
+
+    fn build(&self, w: &DraftKeys, cx: &mut Cx<'_, Self>) -> AnyWidget {
         let km = keymap(cx);
+        let focus = cx.focus_manager();
         let banner = Provider::<BannerController>::maybe_of(cx, false);
         let overlay = OverlayController::of(cx);
-        let activation = Provider::<PaneActivationGuard>::maybe_of(cx, false);
-        let modes = Provider::<TranscriptModes>::maybe_of(cx, false);
-        let (c, gate) = (self.c.clone(), self.gate.clone());
-        let keys = {
-            let (c, gate, km, overlay, activation) = (
-                c.clone(),
-                gate.clone(),
-                km.clone(),
-                overlay.clone(),
-                activation.clone(),
-            );
+        let (c, gate) = (w.c.clone(), w.gate);
+        let awaiting_fresh = self.awaiting_fresh.clone();
+        EditingKeys::new(
             yielding(move |_, key, kcx| {
-                if let Some(guard) = &activation {
-                    guard.fresh(key);
-                }
-                page_key(&c, &gate, &km, banner.as_deref(), &overlay, key, kcx)
-            })
-        };
-        let layer = EditingKeys::new(keys, self.child.clone()).controller(c.text.clone());
-        let submit_on_enter =
-            press_for(ENTER).is_some_and(|key| pressed(&km, COMPOSER_SUBMIT, &key));
-        let node = c.node.clone();
-        // rtwk's `KeyPress` erases the repeat of a key, so the repeats are filtered here, beside
-        // the layer, on the raw events
-        InputListener::with_raw_key_repeats(layer, move |event| {
-            let InputEvent::Key(key) = event else {
-                return false;
-            };
-            if activation
-                .as_ref()
-                .is_some_and(|guard| guard.suppresses(key))
-                && node.has_primary_focus()
-            {
-                return true;
-            }
-            key.kind == KeyKind::Repeat
-                && submit_on_enter
-                && event_is_fixed(ENTER, key)
-                && node.has_primary_focus()
-                && gate.ui.as_ref().is_some_and(|ui| {
-                    ui.follow.away()
-                        && !ui.modes.browsing()
-                        && modes.as_ref().is_none_or(|modes| {
-                            !modes.area.has_selection() && !modes.activity.is_active()
-                        })
-                })
-                && overlay.value() != Overlay::Presets
-                && c.text.text().is_empty()
-                && !c.draft.shell()
-                && c.remote.is_empty()
-                && !c.burst.in_burst()
-        })
+                draft_key(
+                    &c,
+                    gate,
+                    &km,
+                    &focus,
+                    &awaiting_fresh,
+                    banner.as_deref(),
+                    &overlay,
+                    key,
+                    kcx,
+                )
+            }),
+            w.child.clone(),
+        )
+        .controller(w.c.text.clone())
         .into()
     }
 }
 
+#[allow(clippy::too_many_arguments)]
+fn draft_key(
+    c: &ComposerControllers,
+    gate: Gate,
+    km: &Keymap,
+    focus: &FocusManager,
+    awaiting_fresh: &Cell<bool>,
+    banner: Option<&BannerController>,
+    overlay: &OverlayController,
+    key: &KeyPress,
+    kcx: KeyCx<'_>,
+) -> bool {
+    let repeat = focus.key_repeat();
+    if repeat == KeyRepeat::Reported && awaiting_fresh.get() {
+        return true;
+    }
+    if repeat == KeyRepeat::Press {
+        awaiting_fresh.set(false);
+    }
+    page_key(c, gate, km, focus, banner, overlay, key, kcx)
+}
+
+#[allow(clippy::too_many_arguments)]
 fn page_key(
     c: &ComposerControllers,
-    gate: &Gate,
+    gate: Gate,
     km: &Keymap,
+    focus: &FocusManager,
     banner: Option<&BannerController>,
     overlay: &OverlayController,
     key: &KeyPress,
@@ -616,6 +653,9 @@ fn page_key(
             .and_then(|digit| digit.parse::<usize>().ok())
             .filter(|n| (1..=keys.actions).contains(n))
         {
+            if focus.key_repeat() == KeyRepeat::Reported {
+                return true;
+            }
             banner.options.set(row - 1);
             kcx.invoke(BannerIntent(Banner::Pick(row - 1)));
             return true;
@@ -635,6 +675,9 @@ fn page_key(
         return false;
     }
     if pressed_fixed(OPEN_SHORTCUTS, key) {
+        if focus.key_repeat() == KeyRepeat::Reported {
+            return true;
+        }
         kcx.invoke(ShortcutsIntent);
         return true;
     }
@@ -644,6 +687,9 @@ fn page_key(
         && agents_key_available(c, km)
         && !pressed(km, CHAT_EDIT_QUEUED_MESSAGE, key)
     {
+        if focus.key_repeat() == KeyRepeat::Reported {
+            return true;
+        }
         kcx.invoke(AgentsIntent);
         return true;
     }

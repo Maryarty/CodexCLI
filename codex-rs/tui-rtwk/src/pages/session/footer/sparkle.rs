@@ -23,7 +23,7 @@ use std::time::Duration;
 
 use rtwk::binding::{AppBinding, Timer};
 use rtwk::focus::FocusNode;
-use rtwk::foundation::{Listenable, VoidCallback};
+use rtwk::foundation::{Listenable, Listening};
 use rtwk::layout::{CellPainter, CustomPaint};
 use rtwk::provider::Provider;
 use rtwk::text::segmenter_of;
@@ -173,9 +173,12 @@ pub struct Sparkle {
 
 impl_widget!(stateful eq Sparkle);
 
+#[derive(Clone, Copy)]
 pub enum Msg {
-    /// The draft, the focus or the phase moved: ask again.
+    /// The focus or the sparkle phase moved: ask again.
     Poke,
+    /// The composer's text changed: tell the sparkle controller and ask again.
+    Text,
     /// The next frame of the dots is due.
     Tick,
 }
@@ -183,7 +186,8 @@ pub enum Msg {
 #[derive(Default)]
 pub struct SparkleState {
     timer: Option<Timer>,
-    listening: Option<Listening>,
+    poke: Option<Listening>,
+    text: Option<Listening>,
     /// The terminal's foreground, the dots' colour (none: it told none and no dot shows).
     foreground: Option<Rgb>,
     /// How long the dots have run as the last `judge` found them, or none while they are not on show:
@@ -191,59 +195,29 @@ pub struct SparkleState {
     shown: Option<Duration>,
 }
 
-/// The controllers whose changes the widget asks again for.
-struct Listening {
-    ui: Rc<ThreadUi>,
-    focus: FocusNode,
-    poke: VoidCallback,
-    text: VoidCallback,
-}
-
 impl SparkleState {
     fn listen(&mut self, w: &Sparkle, cx: &mut Cx<'_, Self>) {
-        self.unlisten();
-        let tell = cx.local_sender();
-        let poke: VoidCallback = {
-            let tell = tell.clone();
-            Rc::new(move || tell(Msg::Poke))
-        };
-        // every change of the composer's text, whoever made it: a key, a
-        // paste, history, a clear (`note_sparkle_replaced_text`); the
-        // history search's own previews are not the draft
-        let text: VoidCallback = {
-            let (ui, tell) = (w.ui.clone(), tell);
-            Rc::new(move || {
-                let text = ui.composer.text.text();
-                ui.sparkle
-                    .text_changed(&text, ui.composer.history.searching());
-                tell(Msg::Poke);
-            })
-        };
-        w.ui.sparkle.listenable().add_listener(poke.clone());
-        w.ui.composer.text.listenable().add_listener(text.clone());
-        w.focus.add_listener(poke.clone());
-        self.listening = Some(Listening {
-            ui: w.ui.clone(),
-            focus: w.focus.clone(),
-            poke,
-            text,
-        });
+        let poke: Rc<dyn Listenable> = Rc::new(<dyn Listenable>::merge([
+            Some(w.ui.sparkle.listenable() as Rc<dyn Listenable>),
+            Some(Rc::new(w.focus.clone()) as Rc<dyn Listenable>),
+        ]));
+        match &mut self.poke {
+            Some(listening) => listening.set(&poke),
+            None => self.poke = Some(Listening::new(cx, poke, Msg::Poke)),
+        }
+        let text: Rc<dyn Listenable> = w.ui.composer.text.listenable();
+        match &mut self.text {
+            Some(listening) => listening.set(&text),
+            None => self.text = Some(Listening::new(cx, text, Msg::Text)),
+        }
     }
 
     fn unlisten(&mut self) {
-        if let Some(listening) = self.listening.take() {
-            listening
-                .ui
-                .sparkle
-                .listenable()
-                .remove_listener(&listening.poke);
-            listening
-                .ui
-                .composer
-                .text
-                .listenable()
-                .remove_listener(&listening.text);
-            listening.focus.remove_listener(&listening.poke);
+        if let Some(listening) = self.poke.take() {
+            listening.cancel();
+        }
+        if let Some(listening) = self.text.take() {
+            listening.cancel();
         }
     }
 
@@ -309,9 +283,27 @@ impl State for SparkleState {
     }
 
     fn update(&mut self, msg: Msg, w: &Sparkle, cx: &mut Cx<'_, Self>) -> Rebuild {
-        if matches!(msg, Msg::Tick) {
-            // the timer that brought it is spent
-            self.timer = None;
+        match msg {
+            Msg::Poke => {
+                if let Some(listening) = &self.poke {
+                    listening.handled();
+                }
+            }
+            Msg::Text => {
+                if let Some(listening) = &self.text {
+                    listening.handled();
+                }
+                // every change of the composer's text, whoever made it: a key, a
+                // paste, history, a clear (`note_sparkle_replaced_text`); the
+                // history search's own previews are not the draft
+                let text = w.ui.composer.text.text();
+                w.ui.sparkle
+                    .text_changed(&text, w.ui.composer.history.searching());
+            }
+            Msg::Tick => {
+                // the timer that brought it is spent
+                self.timer = None;
+            }
         }
         self.judge(w, cx);
         Rebuild::Yes
@@ -340,10 +332,12 @@ impl SparkleState {
     fn judge(&mut self, w: &Sparkle, cx: &mut Cx<'_, Self>) {
         let sparkle = &w.ui.sparkle;
         let draft = &w.ui.composer.draft;
-        sparkle.offer(w.eligible);
         let text = w.ui.composer.text.text();
+        let searching = w.ui.composer.history.searching();
+        sparkle.text_changed(&text, searching);
+        sparkle.offer(w.eligible);
         let empty = text.is_empty() && !draft.shell();
-        sparkle.settle(&text, empty, w.ui.composer.history.searching());
+        sparkle.settle(&text, empty, searching);
         self.shown = self.due(w, cx, empty);
     }
 

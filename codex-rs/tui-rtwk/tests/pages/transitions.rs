@@ -1,5 +1,5 @@
-//! The chat is the hub: every screen-opening command and key opens its screen
-//! from the chat, and Escape returns with the transcript and the composer's
+//! Session page navigation: every screen-opening command and key opens its screen
+//! from the session page, and Escape returns with the transcript and the composer's
 //! text intact. One test per command and per key action; the commands and
 //! chords are the oracle's (`slash_command.rs`, `keymap.rs:1908-1953`), the
 //! screen each opens is the trigger table of `parity/chat-nav.md`.

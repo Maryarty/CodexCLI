@@ -293,7 +293,10 @@ impl State for EffectsState {
                 }
                 allow_popups(w);
                 // the search is over: the answer that waited for it is the draft's
-                let answer = answered(&w.c.clipboard, &read::<ScreenStates, _>(cx));
+                let Some(states) = Provider::<ScreenStates>::maybe_of(cx, false) else {
+                    return Rebuild::No;
+                };
+                let answer = answered(&w.c.clipboard, &states);
                 self.apply(w, answer, cx);
             }
         }
@@ -371,7 +374,9 @@ impl EffectsState {
     fn tell_host(&mut self, w: &ComposerEffects, cx: &mut Cx<'_, Self>) {
         let now = w.c.clipboard.pending();
         if now != self.announced {
-            let page = hs(cx);
+            let Some(page) = Provider::<crate::app::view::Hs>::maybe_of(cx, false) else {
+                return;
+            };
             match (&self.announced, &now) {
                 (_, Some(read)) => {
                     let intent = popovers::Intent::PasteImage(read.clone());

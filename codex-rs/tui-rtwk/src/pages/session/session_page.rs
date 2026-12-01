@@ -3,13 +3,12 @@
 //! its keys (and the leader chords) to intents (`intents.rs`, the tables in `chat_keys.rs`); the
 //! composer's layers raise the keys they take before the field as intents too; one `Action` per
 //! intent does it (`page_actions.rs`, `chat_keys.rs`) while it is enabled. What the page owns is
-//! the banner gate and the overlay (`?`, `/presets`); the controllers of the reader's modes
+//! the banner controller and the overlay (`?`, `/presets`); the controllers of the reader's modes
 //! (`TranscriptModes`, the thread's) are given to the tree below by Providers, and the one-shots of the model it
 //! carries out (`Listener`). One `PlanScope` stands above the transcript and the composer's mode
 //! layers; the reader's verbs are `ModeActions` (`reading.rs`) below it.
 
 use std::rc::Rc;
-use std::time::Duration;
 
 use rtwk::binding::{AppBinding, ScreenMode};
 use rtwk::layout::{Stack, StackFit};
@@ -49,24 +48,23 @@ impl_widget!(stateful eq SessionPage);
 
 impl SessionPage {
     /// The page of these controllers: another thread's are other controllers, and another
-    /// element with its own overlay, banner gate and listener. The first thread takes over the
-    /// blank controllers (`ThreadUiMap::ensure`), and its page the blank's: a help open over the
-    /// start stays open.
+    /// element with its own overlay, banner controller and listener. The first thread takes over
+    /// the blank controllers (`ThreadUiMap::ensure`), and its page the blank's: a help open over
+    /// the start stays open.
     pub fn scoped(self) -> AnyWidget {
         let ui = Rc::as_ptr(&self.ui) as usize;
         AnyWidget::from(self).with_key(Key::value(ui))
     }
 }
 
-/// What the page keeps: the banner gate, the overlay and the thread's controllers (the reader's
-/// modes among them, Providers below it),
+/// What the page keeps: the banner controller, the overlay and the thread's controllers (the
+/// reader's modes among them, Providers below it),
 /// the controllers the actions' callbacks use (an rtwk callback sees its state, not its widget),
 /// and the handler of the model's one-shots, made once.
 pub struct SessionPageScope {
     pub(super) banner: Rc<BannerController>,
     pub(super) overlay: OverlayController,
     pub(super) ui: Rc<ThreadUi>,
-    presentation_focused: bool,
     edges: Option<Handler<Edge>>,
 }
 
@@ -80,7 +78,6 @@ impl StatefulWidget for SessionPage {
             banner: BannerController::new(),
             overlay: OverlayController::default(),
             ui: self.ui.clone(),
-            presentation_focused: self.presentation.focused(),
             edges: None,
         }
     }
@@ -88,20 +85,9 @@ impl StatefulWidget for SessionPage {
 
 impl State for SessionPageScope {
     type Widget = SessionPage;
-    /// The held selection's copy, asked of the plan prompt's keys (they have no context).
-    type Msg = SelectionIntent;
+    type Msg = ();
 
     fn init_state(&mut self, _: &SessionPage, cx: &mut Cx<'_, Self>) {
-        // the composer takes the focus where its scope holds none: asked once the first frame is
-        // built (a pet's cover mounts the page while it lays out)
-        if let Some(binding) = AppBinding::maybe_of(cx) {
-            binding.add_post_frame_callback(cx.callback_with(|s: &mut St, _: Duration, cx| {
-                if s.presentation_focused && !side_pane::tabs_focused(cx) {
-                    s.ui.composer.node.request_focus();
-                }
-                Rebuild::No
-            }));
-        }
         self.edges = Some(cx.callback_with(|s: &mut St, edge: Edge, cx| {
             match edge {
                 Edge::Due(due) => act::due(s, cx, &due),
@@ -133,11 +119,6 @@ impl State for SessionPageScope {
         // the page leaves: the reader's mode with it
         self.ui.modes.close();
         self.ui.reader.leave();
-    }
-
-    fn update(&mut self, copy: SelectionIntent, _: &SessionPage, cx: &mut Cx<'_, Self>) -> Rebuild {
-        act::selection(&self.ui.reader, cx, copy.0);
-        Rebuild::No
     }
 
     fn build(&self, w: &SessionPage, cx: &mut Cx<'_, Self>) -> AnyWidget {
@@ -193,12 +174,15 @@ impl State for SessionPageScope {
 impl SessionPageScope {
     /// The prompt "Implement this plan?": a selection the reader holds is copied by its keys.
     fn plan_prompt(&self, cx: &mut Cx<'_, Self>) {
-        let send = cx.local_sender();
+        let copy = cx.channel_with(|s: &mut St, _, (), cx| {
+            act::selection(&s.ui.reader, cx, Held::Copy);
+            Rebuild::No
+        });
         let area = self.ui.reader.area.clone();
         crate::pages::session::live::plan_mode::ask(cx, move || {
             let held = area.has_selection();
             if held {
-                send(SelectionIntent(Held::Copy));
+                let _ = copy.send(());
             }
             held
         });

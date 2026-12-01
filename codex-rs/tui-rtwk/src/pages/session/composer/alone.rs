@@ -372,7 +372,6 @@ impl State for AloneState {
                         running,
                         edit_queued: false,
                         queues: w.queue,
-                        ui: None,
                     }),
                     field: Field::default(),
                     layers: Layers::CHAT,

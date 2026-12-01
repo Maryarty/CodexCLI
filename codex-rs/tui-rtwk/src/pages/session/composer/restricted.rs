@@ -13,6 +13,7 @@ use rtwk::Cx;
 use rtwk::StatelessWidget;
 use rtwk::editing::EditingKeys;
 use rtwk::editing::TextEditingController;
+use rtwk::focus::KeyRepeat;
 use rtwk::impl_widget;
 
 use codex_tui_core::keymap::actions::COMPOSER_QUEUE;
@@ -45,6 +46,7 @@ impl_widget!(stateless RestrictedKeys);
 impl StatelessWidget for RestrictedKeys {
     fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
         let km = keymap(cx);
+        let focus = cx.focus_manager();
         let (c, mode, submits) = (self.c.clone(), self.mode, self.submits);
         EditingKeys::new(
             yielding(move |text: &TextEditingController, key, kcx| {
@@ -60,7 +62,12 @@ impl StatelessWidget for RestrictedKeys {
                     return false;
                 }
                 // the command must be on the screen before Enter runs it
-                if sends && !expanded && mode.dispatches(&text.text()) && submits {
+                if sends
+                    && !expanded
+                    && mode.dispatches(&text.text())
+                    && submits
+                    && focus.key_repeat() != KeyRepeat::Reported
+                {
                     kcx.invoke(SubmitDraftIntent);
                 }
                 true

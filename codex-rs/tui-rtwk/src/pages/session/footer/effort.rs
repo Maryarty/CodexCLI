@@ -23,7 +23,7 @@ use rtwk::layout::{CellPainter, CustomPaint, SizedBox};
 use rtwk::layout::{EdgeInsets, Padding};
 use rtwk::provider::{Provider, select};
 use rtwk::style::{Attrs, Span, Style};
-use rtwk::text::{TextOverflow, segmenter_of};
+use rtwk::text::TextOverflow;
 use rtwk::widgets::Text;
 use rtwk::{AnyWidget, Cx, LayoutBuilder, State, StatefulWidget, StatelessWidget, impl_widget};
 use rtwk_core::canvas::Canvas;
@@ -235,8 +235,7 @@ fn frame_row(
     current: Vec<Span>,
     elapsed: Duration,
 ) -> AnyWidget {
-    LayoutBuilder::new(move |cx, constraints| {
-        let seg = segmenter_of(cx);
+    LayoutBuilder::new(move |_cx, constraints| {
         let width = usize::try_from(constraints.max_width).unwrap_or(0);
         let spans = transition_spans(
             &Ink {
@@ -246,7 +245,6 @@ fn frame_row(
                     Grade::Ultra => own.effort_ultra,
                 },
                 colors,
-                measure: &|text: &str| seg.width(text),
             },
             &previous,
             &current,
@@ -256,10 +254,7 @@ fn frame_row(
         if spans.is_empty() {
             return SizedBox::shrink().into();
         }
-        Text::rich(spans)
-            .max_lines(Some(1))
-            .overflow(TextOverflow::Clip)
-            .into()
+        Text::rich_line(spans).overflow(TextOverflow::Clip).into()
     })
     .into()
 }

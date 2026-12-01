@@ -1,4 +1,4 @@
-//! Screen tests of the `chat` slot: the chat as the hub (`transitions`), the
+//! Screen tests of the session page: navigation from the session page (`transitions`), the
 //! slash commands typed into its composer (`commands`), and the helpers they
 //! share. Snapshots in `tests/snapshots/chat/`.
 

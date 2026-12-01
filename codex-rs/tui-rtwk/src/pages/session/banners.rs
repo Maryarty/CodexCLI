@@ -2,7 +2,7 @@
 //! and the backend's banner with its numbered actions and the plain notices
 //! under it (`BackendBanners`: the oracle's `bottom_pane/actionable_banner.rs`).
 //! Flutter: a `MaterialBanner` with actions and an `onDismissed`; the number
-//! keys and Esc are the page's `Focus.onKeyEvent` while the composer is empty
+//! keys and Esc reach the page's `Actions` while the composer is empty
 //! (`handle_inline_banner_key`), told what is shown through a `BannerController`.
 
 use std::cell::RefCell;

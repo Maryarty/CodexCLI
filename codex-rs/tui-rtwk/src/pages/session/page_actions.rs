@@ -5,6 +5,7 @@
 
 use std::rc::Rc;
 
+use rtwk::focus::KeyRepeat;
 use rtwk::navigation::{Navigator, PageRoute};
 use rtwk::provider::read;
 use rtwk::{Cx, State};
@@ -46,6 +47,9 @@ pub(super) fn hs<S: 'static>(cx: &mut Cx<'_, S>) -> Rc<Hs> {
 /// Ctrl+C: during the provisional chat it clears or quits; else the side conversation ends, a
 /// feature takes it, the turn stops, or the app quits (`on_ctrl_c`).
 pub(super) fn ctrl_c<S: 'static>(ui: &ThreadUi, cx: &mut Cx<'_, S>) {
+    if cx.key_repeat() == KeyRepeat::Reported {
+        return;
+    }
     let hs = hs(cx);
     if send::provisional(cx) {
         if ui.composer.text.text().is_empty() {
@@ -79,6 +83,9 @@ pub(super) fn ctrl_c<S: 'static>(ui: &ThreadUi, cx: &mut Cx<'_, S>) {
 
 /// Ctrl+D: a feature takes it, or the app quits on an empty draft while nothing runs.
 pub(super) fn ctrl_d<S: 'static>(ui: &ThreadUi, cx: &mut Cx<'_, S>) {
+    if cx.key_repeat() == KeyRepeat::Reported {
+        return;
+    }
     let hs = hs(cx);
     if send::provisional(cx) {
         if ui.composer.text.text().is_empty() {
@@ -111,6 +118,9 @@ fn feature_takes<S: 'static>(key: PageKey, ui: &ThreadUi, cx: &mut Cx<'_, S>, hs
 /// page over another, the backtrack's priming. The questions' editor and the locks take Esc
 /// themselves.
 pub(super) fn escape<S: 'static>(s: &St, cx: &mut Cx<'_, S>) {
+    if cx.key_repeat() == KeyRepeat::Reported {
+        return;
+    }
     let (ui, overlay) = (&s.ui, &s.overlay);
     let (modes, hs) = (&ui.modes, hs(cx));
     // Esc on an empty shell prompt leaves shell mode, before anything else of the ladder

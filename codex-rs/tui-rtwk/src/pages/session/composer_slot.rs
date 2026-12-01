@@ -9,7 +9,7 @@ use std::rc::Rc;
 
 use rtwk::editing::TakeKey;
 use rtwk::foundation::{ListenableBuilder, Listening};
-use rtwk::layout::{EdgeInsets, Padding, SizedBox};
+use rtwk::layout::{EdgeInsets, Padding, SizedBox, Stack, StackFit};
 use rtwk::provider::{read, select};
 use rtwk::{AnyWidget, Cx, Handler, Rebuild, State, StatefulWidget, StatelessWidget, impl_widget};
 
@@ -29,7 +29,7 @@ use crate::app::theme::Tokens;
 use crate::app::view::Hs;
 use crate::keymap::{holds_command_mod, holds_ctrl_or_alt, pressed, pressed_fixed};
 use crate::pages::session::composer::box_::{
-    ChatComposer, ComposerBox, Field, Keys, Layers, ModeWrap,
+    AutofocusComposer, ChatComposer, ComposerBox, Field, Keys, Layers, ModeWrap,
 };
 use crate::pages::session::composer::edit_keys::{GlobalKeys, wants_search_key};
 use crate::pages::session::composer::footer::ComposerFooter;
@@ -251,7 +251,16 @@ impl State for ComposerSlotState {
         };
         let (ui, presentation) = (w.ui.clone(), w.presentation);
         let listen = ui.stand_listenable(cx);
-        ListenableBuilder::new(listen, move |cx, _| standing(cx, &ui, presentation, &wired)).into()
+        let slot =
+            ListenableBuilder::new(listen, move |cx, _| standing(cx, &ui, presentation, &wired));
+        Stack::new()
+            .fit(StackFit::Passthrough)
+            .child(slot)
+            .child(AutofocusComposer {
+                node: w.ui.composer.node.clone(),
+                focus: w.presentation.focused() && !super::side_pane::tabs_focused(cx),
+            })
+            .into()
     }
 }
 
@@ -272,6 +281,7 @@ fn sparkle_owner(ui: Rc<ThreadUi>, keys: Rc<codex_tui_core::keymap::Keymap>) -> 
             && !holds_ctrl_or_alt(key)
             && !wants_search_key(c, &keys, key)
             && pressed_fixed(OPEN_SHORTCUTS, key);
+        ui.sparkle.text_changed(&typed, c.history.searching());
         ui.sparkle.before_key(&SparkleKey {
             plain_char,
             empty,
@@ -394,12 +404,11 @@ fn composer(
                 running,
                 edit_queued,
                 queues,
-                ui: Some(ui.clone()),
             }),
             field: Field {
                 placeholder,
                 max_lines: 6,
-                autofocus: focused,
+                autofocus: focused && !super::side_pane::tabs_focused(cx),
                 passive: !focused || searching,
             },
             layers,
