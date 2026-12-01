@@ -19,7 +19,7 @@ use crate::features;
 use crate::pages::session::composer::clear_sent;
 use crate::pages::session::composer::queue::{self, DeferredLine, Delivery};
 use crate::pages::session::intents::{PresetsIntent, raise};
-use crate::pages::session::open::{note_opened, open};
+use crate::pages::session::open::{open, open_warnings};
 use crate::pages::session::thread_ui::ThreadUi;
 use crate::sheets::select::hud::Step;
 
@@ -220,7 +220,6 @@ pub(super) fn run<S: rtwk::State>(
                 source.clone(),
             );
             features::open(cx, args);
-            note_opened(Target::Feature(feature));
         }
         Outcome::Open(opened) => {
             *ran = Some(queue::opened_by(opened.command));
@@ -253,7 +252,6 @@ pub(super) fn run<S: rtwk::State>(
                     },
                 );
                 // The select sheet shows the question once the model has asked for it (the presenter).
-                note_opened(Target::Select);
                 return;
             }
             // `/auto-review` lists the thread's denials in a sheet of its own, or says there is
@@ -274,7 +272,6 @@ pub(super) fn run<S: rtwk::State>(
                         denials,
                     ));
                 }
-                note_opened(Target::Select);
                 return;
             }
             // `/model`, `/permissions` and `/apps` fill the selection dialog
@@ -305,18 +302,17 @@ pub(super) fn run<S: rtwk::State>(
                     )),
                 );
             }
-            if opened.command == SlashCommand::Pets {
+            if opened.command == SlashCommand::Warnings {
+                open_warnings(cx);
+            } else if opened.command == SlashCommand::Pets {
                 crate::sheets::pets::command(cx, &opened.args);
-                note_opened(opened.target);
             } else if opened.command == SlashCommand::Presets {
                 // typed: the page above opens its menu; the queue's and a pick's caller does
                 // (`page_actions::due`, `pick`)
                 if !drained {
                     raise(cx, PresetsIntent(Step::Open));
                 }
-            } else if shown_by_presenter {
-                note_opened(opened.target);
-            } else {
+            } else if !shown_by_presenter {
                 open(cx, opened.target);
             }
         }

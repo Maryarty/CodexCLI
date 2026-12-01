@@ -2,16 +2,14 @@
 //! slash commands typed into its composer (`commands`), and the helpers they
 //! share. Snapshots in `tests/snapshots/chat/`.
 
-use codex_tui_core::commands::Target;
-use codex_tui_core::features::FeatureTarget;
 use codex_tui_core::fixtures::builders::{agent_completed, agent_delta, turn_completed};
 use codex_tui_rtwk::features::settings;
 use codex_tui_rtwk::pages::session::backtrack;
-use codex_tui_rtwk::pages::session::open;
 use codex_tui_rtwk::pages::startup::import;
 use codex_tui_rtwk::pages::{agents, resume, usage};
 use codex_tui_rtwk::services::backend::fake::FAKE_THREAD;
 use codex_tui_rtwk::sheets::{approvals, pets, voice};
+use rtwk::navigation::{Navigator, NavigatorStateHost};
 use rtwk_test::{Finder, find};
 
 use crate::common::{Harness, slot};
@@ -62,25 +60,11 @@ pub(crate) fn assert_transcript_kept(h: &Harness, draft: Option<&str>) {
     }
 }
 
-/// The target a screen directory is opened as from the chat.
-fn target_of(dir: &str) -> Target {
-    match dir {
-        "resume" => Target::Resume,
-        "agents" => Target::Agents,
-        "import" => Target::Import,
-        "usage" => Target::Usage,
-        "select" => Target::Select,
-        "settings" => Target::Settings,
-        "dialogs" => Target::Dialogs,
-        "pets" => Target::Pets,
-        "voice" => Target::Voice,
-        "approvals" => Target::Approvals,
-        "backtrack" => Target::Backtrack,
-        "feedback" => Target::Feature(FeatureTarget::Feedback(
-            codex_tui_core::features::feedback::Sheet,
-        )),
-        _ => panic!("`{dir}` is not a screen the chat opens"),
-    }
+/// The number of routes currently pushed onto the root `Navigator` (home is 1).
+pub(crate) fn nav_depth(h: &Harness) -> usize {
+    h.t.state::<NavigatorStateHost, _>(&find::by_type::<Navigator>().first(), |s| {
+        s.navigator().routes().len()
+    })
 }
 
 /// The widget the screen of directory `dir` puts up: its own type, so a
@@ -108,11 +92,11 @@ fn widget_of(dir: &str) -> Finder {
     }
 }
 
-/// Whether the chat opened the screen of directory `dir`: the target the
-/// opener recorded (after it ran) is `dir`'s, and the widget of `dir` is in
+/// Whether the chat opened the screen of directory `dir`: a route or dialog
+/// sits above the home route on the `Navigator`, and the widget of `dir` is in
 /// the tree. A no-op opener, or one that opens another directory, fails.
 pub(crate) fn shows(h: &Harness, dir: &str) -> bool {
-    open::last_opened() == Some(target_of(dir)) && widget_of(dir).count(&h.t) > 0
+    nav_depth(h) > 1 && widget_of(dir).count(&h.t) > 0
 }
 
 // ---- the status line (oracle: bottom_pane/status_line_style.rs tests) ----

@@ -4,16 +4,16 @@
 //! chords are the oracle's (`slash_command.rs`, `keymap.rs:1908-1953`), the
 //! screen each opens is the trigger table of `parity/chat-nav.md`.
 
-use codex_tui_rtwk::pages::session::open;
-
-use crate::chat::{assert_chat_back, assert_transcript_kept, chat_with_history, shows};
+use crate::chat::{
+    assert_chat_back, assert_transcript_kept, chat_with_history, nav_depth, shows,
+};
 use crate::common::{Harness, ms, start};
 use codex_tui_core::app::effects::Ask;
-use codex_tui_core::commands::Target;
 use codex_tui_core::screens::voice::{AudioAction, AudioCommand};
+use codex_tui_rtwk::pages::agents;
+use rtwk_test::find;
 
 fn chat() -> Harness {
-    open::reset_last_opened();
     let mut h = start();
     chat_with_history(&mut h);
     h
@@ -157,7 +157,13 @@ fn slash_subagents_opens_the_agent_picker_not_the_command_center() {
     run_command(&mut h, "/subagents");
     h.wait_for("the sheet", |s| s.contains("Main [default]"));
     h.t.pump_for(ms(800));
-    assert_eq!(open::last_opened(), Some(Target::AgentPicker));
+    assert!(nav_depth(&h) > 1, "{}", h.t.screen());
+    assert_eq!(
+        find::by_type::<agents::Screen>().count(&h.t),
+        0,
+        "command center opened instead of agent picker:\n{}",
+        h.t.screen()
+    );
     assert!(h.t.screen().contains("Subagents"), "{}", h.t.screen());
 }
 
@@ -448,12 +454,7 @@ fn esc_esc_opens_no_page() {
     h.press("escape");
     h.press("escape");
     h.t.pump_for(ms(400));
-    assert_ne!(
-        open::last_opened(),
-        Some(Target::Backtrack),
-        "{}",
-        h.t.screen()
-    );
+    assert_eq!(nav_depth(&h), 1, "{}", h.t.screen());
     assert!(!shows(&h, "backtrack"), "{}", h.t.screen());
 }
 
@@ -465,12 +466,7 @@ fn esc_with_a_draft_does_not_start_backtrack() {
     h.press("escape");
     h.press("escape");
     h.t.pump_for(ms(400));
-    assert_ne!(
-        open::last_opened(),
-        Some(Target::Backtrack),
-        "{}",
-        h.t.screen()
-    );
+    assert_eq!(nav_depth(&h), 1, "{}", h.t.screen());
     assert!(h.t.screen().contains("a draft"), "{}", h.t.screen());
 }
 

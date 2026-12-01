@@ -1,12 +1,12 @@
 //! Session-owned menus for a live safety check and a stopped conversation.
 
 use std::borrow::Cow;
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
 use rtwk::binding::AppBinding;
-use rtwk::focus::{Focus, FocusNode};
+use rtwk::focus::{Focus, FocusNode, FocusScope};
 use rtwk::layout::{Column, CrossAxisAlignment, EdgeInsets, MainAxisSize, Padding, SizedBox};
 use rtwk::overlay::show_dialog;
 use rtwk::provider::{Provider, read, select};
@@ -198,7 +198,7 @@ impl State for RefusalScopeState {
 
 pub(in crate::pages::session) fn slot(
     ui: &Rc<ThreadUi>,
-    composer_focus: FocusNode,
+    _composer_focus: FocusNode,
     child: AnyWidget,
 ) -> AnyWidget {
     // The first thread inherits the provisional composer's controllers.
@@ -206,7 +206,6 @@ pub(in crate::pages::session) fn slot(
     AnyWidget::from(Slot {
         child,
         ui: ui.clone(),
-        composer_focus,
     })
     .with_key(key)
 }
@@ -215,7 +214,6 @@ pub(in crate::pages::session) fn slot(
 struct Slot {
     child: AnyWidget,
     ui: Rc<ThreadUi>,
-    composer_focus: FocusNode,
 }
 
 #[derive(Default)]
@@ -225,7 +223,7 @@ struct SlotState {
     confirming: Option<RetryOffer>,
     viewed: Option<ReviewId>,
     stopped: bool,
-    showing_menu: Cell<bool>,
+    menu_open: bool,
 }
 
 impl StatefulWidget for Slot {
@@ -344,6 +342,30 @@ impl SlotState {
             }
             retry => Some(Surface::Waiting { check, retry }),
         }
+    }
+    fn current_surface(&self, cx: &mut Cx<'_, Self>) -> (ThreadId, Option<Surface>) {
+        let current = select::<ThreadModel, _, _>(cx, Facts::of);
+        let owner = current.thread.clone();
+        let can_offer =
+            (current.retry.is_some() || current.recourse.is_some() || current.daybreak.is_some())
+                && select::<ScreenStates, _, _>(cx, {
+                    let owner = owner.clone();
+                    move |states| can_offer_in_chat(states, &owner)
+                });
+        let can_give_feedback = current.recourse.is_some()
+            && select::<FeatureStates, _, _>(cx, |features| features.feedback.can_upload());
+        let surface = self.surface(current, can_offer, can_give_feedback);
+        (owner, surface)
+    }
+
+    fn sync_menu_open(&mut self, cx: &mut Cx<'_, Self>) {
+        let thread = read::<ThreadModel, _>(cx);
+        let states = read::<ScreenStates, _>(cx);
+        let features = read::<FeatureStates, _>(cx);
+        let facts = Facts::of(&thread);
+        let can_offer = can_offer_in_chat(&states, &facts.thread);
+        let can_give_feedback = facts.recourse.is_some() && features.feedback.can_upload();
+        self.menu_open = self.surface(facts, can_offer, can_give_feedback).is_some();
     }
 }
 
@@ -485,6 +507,7 @@ impl State for SlotState {
             (Surface::Precaution(_), Action::Resume) => open(cx, Target::Resume),
             _ => return Rebuild::No,
         }
+        self.sync_menu_open(cx);
         Rebuild::Yes
     }
 
@@ -499,6 +522,8 @@ impl State for SlotState {
         {
             self.dismissed_refusal = scope.0.borrow().get(&thread).cloned();
         }
+        let (_, surface) = self.current_surface(cx);
+        self.menu_open = surface.is_some();
         if stopped
             && !std::mem::replace(&mut self.stopped, stopped)
             && let Some(binding) = AppBinding::maybe_of(cx)
@@ -514,29 +539,10 @@ impl State for SlotState {
     }
 
     fn build(&self, w: &Slot, cx: &mut Cx<'_, Self>) -> AnyWidget {
-        let current = select::<ThreadModel, _, _>(cx, Facts::of);
-        let owner = current.thread.clone();
-        let can_offer =
-            (current.retry.is_some() || current.recourse.is_some() || current.daybreak.is_some())
-                && select::<ScreenStates, _, _>(cx, {
-                    let owner = owner.clone();
-                    move |states| can_offer_in_chat(states, &owner)
-                });
-        let can_give_feedback = current.recourse.is_some()
-            && select::<FeatureStates, _, _>(cx, |features| features.feedback.can_upload());
-        let surface = self.surface(current, can_offer, can_give_feedback);
-        if self.showing_menu.replace(surface.is_some())
-            && surface.is_none()
-            && let Some(binding) = AppBinding::maybe_of(cx)
-        {
-            let focus = w.composer_focus.clone();
-            binding.add_post_frame_callback(cx.callback_with(move |_, _, _| {
-                focus.request_focus();
-                Rebuild::No
-            }));
-        }
-        let Some(surface) = surface else {
-            return w.child.clone();
+        let (owner, surface) = self.current_surface(cx);
+        let Some(surface) = surface.filter(|_| self.menu_open) else {
+            return AnyWidget::from(FocusScope::new(w.child.clone()))
+                .with_key(Key::value("safety-child"));
         };
         let on_action = {
             let surface = surface.clone();
@@ -546,7 +552,8 @@ impl State for SlotState {
                 action,
             })
         };
-        Menu { surface, on_action }.into()
+        AnyWidget::from(FocusScope::new(Menu { surface, on_action }))
+            .with_key(Key::value("safety-menu"))
     }
 }
 
@@ -597,7 +604,6 @@ impl StatefulWidget for Menu {
     fn create_state(&self) -> Self::State {
         OptionsState {
             options: Options::new(),
-            node: FocusNode::new(),
         }
     }
 }
@@ -606,22 +612,11 @@ impl_widget!(stateful eq Menu);
 
 struct OptionsState {
     options: Options,
-    node: FocusNode,
 }
 
 impl State for OptionsState {
     type Widget = Menu;
     type Msg = KeyMsg;
-
-    fn init_state(&mut self, _: &Menu, cx: &mut Cx<'_, Self>) {
-        if let Some(binding) = AppBinding::maybe_of(cx) {
-            let node = self.node.clone();
-            binding.add_post_frame_callback(cx.callback_with(move |_, _, _| {
-                node.request_focus();
-                Rebuild::No
-            }));
-        }
-    }
 
     fn did_update_widget(&mut self, old: &Menu, new: &Menu, _: &mut Cx<'_, Self>) {
         if old.surface != new.surface {
@@ -745,7 +740,7 @@ impl State for OptionsState {
                 .child(SizedBox::new(None, Some(1), None))
                 .child(inset(strings::WAIT_FOOTER.to_owned(), tokens.dim()));
         }
-        let mut focus = Focus::new(pane).focus_node(self.node.clone()).autofocus();
+        let mut focus = Focus::new(pane).can_request_focus(true).autofocus();
         let keys = crate::keymap::keymap(cx);
         for (id, msg) in [
             (actions::LIST_MOVE_UP, KeyMsg::Move(-1)),

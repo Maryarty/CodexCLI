@@ -1,7 +1,7 @@
 //! The two retained chats share the workspace. The model's active thread
 //! owns input while the other pane keeps its transcript and draft mounted.
 
-use std::cell::Cell;
+use std::fmt;
 use std::rc::Rc;
 
 use codex_tui_core::features::FeatureStates;
@@ -15,9 +15,12 @@ use codex_tui_core::keymap::actions::{
 };
 use codex_tui_core::keymap::{ActionId, Keymap};
 use codex_tui_core::threads::{ThreadModel, UserMessage};
-use rtwk::binding::{AppBinding, InputListener};
+use rtwk::binding::InputListener;
 use rtwk::controls::Pressable;
-use rtwk::focus::{Focus, FocusNode, FocusScope, KeyBindings, KeyCombo, KeyEventResult, KeyPress};
+use rtwk::focus::{
+    Action, ActionCx, Actions, AnyIntent, CallbackAction, Focus, FocusNode, FocusScope, Intent,
+    KeyCombo, KeyEventResult, KeyPress, Shortcuts,
+};
 use rtwk::gestures::{AbsorbPointer, Listener, PointerEvent};
 use rtwk::layout::{
     BorderType, BoxWidget, Column, CrossAxisAlignment, EdgeInsets, Expanded, MainAxisSize,
@@ -37,13 +40,11 @@ use rtwk_core::input::InputEvent;
 
 use crate::app::{UiApp, view::Hs};
 use crate::features;
-use crate::keymap::press::{
-    PaneActivationGuard, PaneActivationKey, ResizeKey, horizontal_focus, resize_key,
-};
+use crate::keymap::press::{PaneActivationGuard, PaneActivationKey};
 use crate::pages::session::thread_ui::ThreadUi;
 use crate::widgets::thread_scope::thread_scope;
 
-use super::side_tabs::{self, tab_name};
+use super::side_tabs::{self, record_first_prompt, tab_name};
 
 mod chooser;
 use super::{Presentation, session_page::SessionPage};
@@ -53,10 +54,66 @@ const SPLIT_AT: i32 = 100;
 const PARENT_MIN: i32 = 63;
 const CHILD_MIN: i32 = 36;
 
+/// Wrapper for [`PaneActivationKey`] so intents carrying an activation key satisfy `Intent: Debug`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct Activation(pub(super) PaneActivationKey);
+
+impl fmt::Debug for Activation {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Activation")
+    }
+}
+
+macro_rules! dock_intents {
+    ($($vis:vis struct $name:ident $(($($fvis:vis $field:ty),*))?;)*) => {
+        $(
+            #[derive(Clone, Debug, PartialEq)]
+            $vis struct $name $(($($fvis $field),*))?;
+            impl Intent for $name {}
+        )*
+    };
+}
+
+dock_intents! {
+    struct FocusParentIntent;
+    struct FocusChildIntent;
+    struct FocusSidebarContentIntent;
+    struct FocusTabsIntent;
+    struct StepFocusedTabIntent(i32);
+    struct HidePaneIntent;
+    struct ToggleZoomIntent;
+    struct CloseSelectedTabIntent;
+    struct NudgeDividerIntent(i32);
+    struct SharePaneIntent(u8);
+    struct StartResizeIntent;
+    struct ResizeStepIntent(i32);
+    struct FinishResizeIntent(Activation);
+    pub(super) struct StepTabIntent(pub(super) i32);
+    pub(super) struct ActivateTabIntent;
+    pub(super) struct DismissChooserIntent(pub(super) Option<Activation>);
+    pub(super) struct HideFromChooserIntent(pub(super) Activation);
+    pub(super) struct ConsumeChooserKeyIntent;
+    struct ConfirmSwitchFocusIntent;
+    struct ConfirmAcceptIntent;
+    struct ConfirmCancelIntent;
+}
+
+impl DismissChooserIntent {
+    pub(super) fn with_key(key: PaneActivationKey) -> Self {
+        Self(Some(Activation(key)))
+    }
+}
+
+impl HideFromChooserIntent {
+    pub(super) fn with_key(key: PaneActivationKey) -> Self {
+        Self(Activation(key))
+    }
+}
+
 #[derive(Clone)]
-struct Pane {
-    model: Rc<ThreadModel>,
-    ui: Rc<ThreadUi>,
+pub(super) struct Pane {
+    pub(super) model: Rc<ThreadModel>,
+    pub(super) ui: Rc<ThreadUi>,
     temporary: bool,
 }
 
@@ -78,7 +135,6 @@ pub(super) struct Dock {
     child: Option<Pane>,
     open: Rc<[Pane]>,
     children: Rc<[ThreadId]>,
-    tab_names: Rc<[Option<Str>]>,
     active: ThreadId,
     preferred_width: Option<u8>,
     saved: Option<features::SavedChats>,
@@ -106,20 +162,11 @@ impl Dock {
             })
         };
         let children = side.children_of(parent);
-        let tab_names = children
-            .iter()
-            .map(|id| {
-                app.core
-                    .thread(id)
-                    .and_then(|thread| tab_name(thread, &app.ui.thread_ui.get(Some(id))))
-            })
-            .collect();
         Some(Self {
             parent: pane(parent)?,
             child: child.and_then(pane),
             open: children.iter().filter_map(pane).collect(),
             children: Rc::from(children),
-            tab_names,
             active: active.clone(),
             preferred_width: settings.sidebar_width_percent,
             saved: side.saved(parent).cloned(),
@@ -157,10 +204,8 @@ impl Dock {
     }
 
     fn name(&self, id: &ThreadId) -> Option<Str> {
-        self.children
-            .iter()
-            .position(|child| child == id)
-            .and_then(|index| self.tab_names[index].clone())
+        self.open_child(id)
+            .and_then(|pane| tab_name(&pane.model, &pane.ui))
             .or_else(|| match &self.saved {
                 Some(features::SavedChats::Ready(rows)) => rows
                     .iter()
@@ -178,6 +223,16 @@ impl Dock {
     }
 }
 
+fn initial_fractions(preferred_width: Option<u8>) -> [f64; 2] {
+    match preferred_width {
+        Some(percent) => {
+            let side = f64::from(percent.clamp(1, 99));
+            [100.0 - side, side]
+        }
+        None => [2.0, 1.0],
+    }
+}
+
 pub(super) struct DockState {
     width: i32,
     split: SplitController,
@@ -185,7 +240,6 @@ pub(super) struct DockState {
     chooser: Option<chooser::ChooserControls>,
     parent_key: GlobalKey,
     child_key: GlobalKey,
-    initial_width: Option<u8>,
     hidden: bool,
     zoom: Option<ThreadId>,
     resize: Option<Resize>,
@@ -193,8 +247,6 @@ pub(super) struct DockState {
     close_pending: Option<PendingClose>,
     docs: Vec<features::DocumentTab>,
     viewed_doc: Option<u64>,
-    /// The tab the last build showed.
-    shown_doc: Cell<Option<u64>>,
     doc_next: u64,
 }
 
@@ -327,7 +379,28 @@ const ACTIONS: &[(ActionId, Msg)] = &[
     (GLOBAL_RESIZE_PANES, Msg::Resize),
 ];
 
-/// Leave workspace prefixes to the native ancestor KeyBindings.
+fn workspace_intent(action: ActionId) -> Option<AnyIntent> {
+    Some(match action {
+        GLOBAL_FOCUS_MAIN_COMPOSER | GLOBAL_FOCUS_PANE_LEFT => AnyIntent::new(FocusParentIntent),
+        GLOBAL_FOCUS_SIDEBAR_CONTENT => AnyIntent::new(FocusSidebarContentIntent),
+        GLOBAL_FOCUS_SIDEBAR_TABS => AnyIntent::new(FocusTabsIntent),
+        GLOBAL_SIDEBAR_UP => AnyIntent::new(StepFocusedTabIntent(-1)),
+        GLOBAL_SIDEBAR_DOWN => AnyIntent::new(StepFocusedTabIntent(1)),
+        GLOBAL_FOCUS_PANE_RIGHT => AnyIntent::new(FocusChildIntent),
+        GLOBAL_HIDE_PANE => AnyIntent::new(HidePaneIntent),
+        GLOBAL_TOGGLE_PANE_ZOOM => AnyIntent::new(ToggleZoomIntent),
+        GLOBAL_CLOSE_SIDEBAR_TAB => AnyIntent::new(CloseSelectedTabIntent),
+        GLOBAL_MOVE_DIVIDER_LEFT => AnyIntent::new(NudgeDividerIntent(-1)),
+        GLOBAL_MOVE_DIVIDER_RIGHT => AnyIntent::new(NudgeDividerIntent(1)),
+        GLOBAL_MINIMIZE_PANE_WIDTH => AnyIntent::new(SharePaneIntent(0)),
+        GLOBAL_MAXIMIZE_PANE_WIDTH => AnyIntent::new(SharePaneIntent(100)),
+        GLOBAL_EQUALIZE_PANE_WIDTHS => AnyIntent::new(SharePaneIntent(50)),
+        GLOBAL_RESIZE_PANES => AnyIntent::new(StartResizeIntent),
+        _ => return None,
+    })
+}
+
+/// Leave workspace prefixes to the native ancestor Shortcuts.
 pub(super) fn claims_key(keymap: &Keymap, key: &KeyPress) -> bool {
     ACTIONS.iter().any(|&(action, _)| {
         crate::keymap::pressed(keymap, action, key)
@@ -355,11 +428,16 @@ pub(super) fn chords(keymap: &Keymap) -> Vec<(KeyCombo, KeyCombo, Msg)> {
 }
 
 #[derive(Clone, PartialEq)]
-struct Commands(Handler<Msg>, FocusNode, Option<FocusNode>, Option<ThreadId>);
+struct Commands {
+    send: Handler<Msg>,
+    tabs_focus: FocusNode,
+    side_surface_open: bool,
+    archivable_child: Option<ThreadId>,
+}
 
 pub(super) fn take<S>(cx: &mut Cx<'_, S>, message: Msg) {
     if let Some(commands) = Provider::<Commands>::maybe_of(cx, false) {
-        cx.emit(&commands.0, message);
+        cx.emit(&commands.send, message);
     }
 }
 
@@ -372,35 +450,98 @@ pub(crate) fn open_document<S>(cx: &mut Cx<'_, S>, thread: ThreadId, destination
     let Some(open) = Open::link(thread, destination) else {
         return false;
     };
-    cx.emit(&commands.0, Msg::OpenDocument(Rc::new(open)));
+    cx.emit(&commands.send, Msg::OpenDocument(Rc::new(open)));
     true
+}
+
+/// Focuses `node` as soon as the sibling document view has mounted it (or switched to another tab).
+#[derive(Clone, PartialEq)]
+struct DocumentFocus {
+    node: FocusNode,
+}
+
+struct DocumentFocusState;
+
+impl StatefulWidget for DocumentFocus {
+    type State = DocumentFocusState;
+
+    fn create_state(&self) -> Self::State {
+        DocumentFocusState
+    }
+}
+
+impl_widget!(stateful eq DocumentFocus);
+
+impl State for DocumentFocusState {
+    type Widget = DocumentFocus;
+    type Msg = ();
+
+    fn init_state(&mut self, w: &DocumentFocus, _: &mut Cx<'_, Self>) {
+        w.node.request_focus();
+    }
+
+    fn did_update_widget(&mut self, old: &DocumentFocus, w: &DocumentFocus, _: &mut Cx<'_, Self>) {
+        if old.node != w.node {
+            w.node.request_focus();
+        }
+    }
+
+    fn build(&self, _: &DocumentFocus, _: &mut Cx<'_, Self>) -> AnyWidget {
+        SizedBox::shrink().into()
+    }
 }
 
 /// A document tab as the dock's content: Esc closes it and a link of its Markdown opens as one of
 /// a transcript does.
 fn document(cx: &mut Cx<'_, DockState>, tab: &features::DocumentTab, cwd: &str) -> AnyWidget {
-    features::document_view(cx, tab, cwd, Msg::CloseDocument(tab.id), Msg::OpenLink)
+    let view = features::document_view(cx, tab, cwd, Msg::CloseDocument(tab.id), Msg::OpenLink);
+    FocusScope::new(
+        Stack::new()
+            .fit(StackFit::Expand)
+            .child(view)
+            .child(DocumentFocus {
+                node: tab.focus.clone(),
+            }),
+    )
+    .into()
 }
 
 pub(super) fn interrupt_side<S>(cx: &mut Cx<'_, S>) -> bool {
     let Some(commands) = Provider::<Commands>::maybe_of(cx, false) else {
         return false;
     };
-    let Some(child) = &commands.3 else {
+    let Some(child) = &commands.archivable_child else {
         return false;
     };
-    cx.emit(&commands.0, Msg::Archive(child.clone()));
+    cx.emit(&commands.send, Msg::Archive(child.clone()));
     true
 }
 
 pub(super) fn tabs_focused<S>(cx: &mut Cx<'_, S>) -> bool {
-    Provider::<Commands>::maybe_of(cx, false).is_some_and(|commands| {
-        commands.1.has_primary_focus()
-            || commands
-                .2
-                .as_ref()
-                .is_some_and(FocusNode::has_primary_focus)
-    })
+    Provider::<Commands>::maybe_of(cx, false)
+        .is_some_and(|commands| commands.tabs_focus.has_primary_focus() || commands.side_surface_open)
+}
+
+struct When<T, F> {
+    on: CallbackAction<T>,
+    rule: F,
+}
+
+fn when<T: Intent + Clone>(
+    on: CallbackAction<T>,
+    rule: impl Fn() -> bool + 'static,
+) -> impl Action<T> {
+    When { on, rule }
+}
+
+impl<T: Intent + Clone, F: Fn() -> bool + 'static> Action<T> for When<T, F> {
+    fn is_enabled(&self, intent: &T) -> bool {
+        self.on.is_enabled(intent) && (self.rule)()
+    }
+
+    fn invoke(&self, intent: &T, cx: &mut ActionCx<'_>) {
+        self.on.invoke(intent, cx);
+    }
 }
 
 impl StatefulWidget for Dock {
@@ -409,12 +550,11 @@ impl StatefulWidget for Dock {
     fn create_state(&self) -> DockState {
         DockState {
             width: 0,
-            split: SplitController::new().with_fractions([2.0, 1.0]),
+            split: SplitController::new().with_fractions(initial_fractions(self.preferred_width)),
             tabs_focus: FocusNode::new(),
             chooser: None,
             parent_key: GlobalKey::new(),
             child_key: GlobalKey::new(),
-            initial_width: self.preferred_width,
             hidden: false,
             zoom: None,
             resize: None,
@@ -422,7 +562,6 @@ impl StatefulWidget for Dock {
             close_pending: None,
             docs: Vec::new(),
             viewed_doc: None,
-            shown_doc: Cell::new(None),
             doc_next: 0,
         }
     }
@@ -431,6 +570,12 @@ impl StatefulWidget for Dock {
 impl_widget!(stateful eq Dock);
 
 impl DockState {
+    fn sync_first_prompts(w: &Dock) {
+        for pane in w.open.iter() {
+            record_first_prompt(&pane.model, &pane.ui);
+        }
+    }
+
     fn wide(&self) -> bool {
         self.width >= SPLIT_AT && self.zoom.is_none() && !self.hidden
     }
@@ -439,12 +584,14 @@ impl DockState {
         self.wide() && (w.child.is_some() || self.chooser.is_some() || self.viewed_doc.is_some())
     }
 
-    fn focus_after_frame(cx: &mut Cx<'_, Self>, focus: FocusNode) {
-        if let Some(binding) = AppBinding::maybe_of(cx) {
-            binding.add_post_frame_callback(cx.callback_with(move |_, _, _| {
-                focus.request_focus();
-                Rebuild::No
-            }));
+    fn set_viewed_doc(&mut self, next: Option<u64>) {
+        if self.viewed_doc != next {
+            if let Some(prev) = self.viewed_doc
+                && let Some(tab) = self.docs.iter().find(|tab| tab.id == prev)
+            {
+                tab.park();
+            }
+            self.viewed_doc = next;
         }
     }
 
@@ -465,14 +612,11 @@ impl DockState {
         }
         self.hidden = false;
         self.zoom = None;
-        self.viewed_doc = None;
+        self.set_viewed_doc(None);
         let chooser = chooser::ChooserControls::new(w.child.as_ref().map(|child| child.model.id()));
         if w.on_child() {
             Self::focus(cx, &w.parent, &w.active);
         }
-        // Native autofocus fills an empty scope. The outgoing composer can still
-        // own focus while the chooser and its parent are being mounted.
-        Self::focus_after_frame(cx, chooser.focus.clone());
         self.chooser = Some(chooser);
         if w.parent.model.has_turn_history() {
             features::refresh_saved_side(cx, w.parent.model.id().clone());
@@ -487,23 +631,27 @@ impl DockState {
         cells.clamp(CHILD_MIN, (self.width - 1 - PARENT_MIN).max(CHILD_MIN))
     }
 
-    fn set_child_width(&self, cells: i32) {
+    fn set_child_width(&self, cells: i32) -> i32 {
         let child = self.clamped_child_width(cells);
         self.split
             .set_fractions(&[f64::from(self.width - 1 - child), f64::from(child)]);
+        child
     }
 
     fn child_width(&self) -> i32 {
         // SplitView updates its fractions before its next layout publishes the measured sizes.
         let fractions = self.split.fractions();
-        let exact = f64::from(self.width - 1) * fractions[1];
-        #[allow(clippy::cast_possible_truncation)]
-        let cells = exact.round() as i32;
-        self.clamped_child_width(cells)
+        if fractions.len() == 2 && self.width > 1 {
+            let exact = f64::from(self.width - 1) * fractions[1];
+            #[allow(clippy::cast_possible_truncation)]
+            let cells = exact.round() as i32;
+            self.clamped_child_width(cells)
+        } else {
+            self.split.sizes().get(1).copied().unwrap_or(CHILD_MIN)
+        }
     }
 
-    fn save_width(&self, before: i32, cx: &mut Cx<'_, Self>) {
-        let cells = self.child_width();
+    fn save_width(&self, before: i32, cells: i32, cx: &mut Cx<'_, Self>) {
         if before != cells {
             let percent = ((cells * 100 + self.width / 2) / self.width).clamp(1, 99);
             let percent = u8::try_from(percent).unwrap_or(99);
@@ -529,12 +677,13 @@ impl DockState {
             },
         }
         .scoped();
-        let controls = Commands(
-            cx.map(|msg: Msg| msg),
-            self.tabs_focus.clone(),
-            self.chooser.as_ref().map(|chooser| chooser.focus.clone()),
-            (activate == Msg::FocusChild && !pane.temporary).then(|| pane.model.id().clone()),
-        );
+        let controls = Commands {
+            send: cx.map(|msg: Msg| msg),
+            tabs_focus: self.tabs_focus.clone(),
+            side_surface_open: self.chooser.is_some() || self.viewed_doc.is_some(),
+            archivable_child: (activate == Msg::FocusChild && !pane.temporary)
+                .then(|| pane.model.id().clone()),
+        };
         let chat =
             Provider::value_shared(pane.model.clone()).child(Provider::value(controls).child(chat));
         let hint: AnyWidget = if resizing {
@@ -565,13 +714,94 @@ impl DockState {
         )
         .with_key(key.key())
     }
+
+    fn workspace_actions(&self, cx: &mut Cx<'_, Self>, child: AnyWidget) -> AnyWidget {
+        let resize = self.keyboard_resize();
+        let chooser_open = self.chooser.is_some();
+        let tabs_focus = self.tabs_focus.clone();
+        let tabs_focus_activate = self.tabs_focus.clone();
+        let activation = read::<PaneActivationGuard, _>(cx);
+        let arm_tab = activation.clone();
+        let arm_dismiss = activation.clone();
+        let arm_hide = activation.clone();
+        let arm_finish = activation;
+        Actions::new(child)
+            .action(CallbackAction::new(cx.map(|_: FocusParentIntent| Msg::FocusParent)))
+            .action(CallbackAction::new(cx.map(|_: FocusChildIntent| Msg::FocusChild)))
+            .action(CallbackAction::new(
+                cx.map(|_: FocusSidebarContentIntent| Msg::FocusSidebarContent),
+            ))
+            .action(CallbackAction::new(cx.map(|_: FocusTabsIntent| Msg::FocusTabs)))
+            .action(CallbackAction::new(
+                cx.map(|i: StepFocusedTabIntent| Msg::StepFocusedTab(i.0)),
+            ))
+            .action(CallbackAction::new(cx.map(|_: HidePaneIntent| Msg::Hide)))
+            .action(CallbackAction::new(cx.map(|_: ToggleZoomIntent| Msg::Zoom)))
+            .action(CallbackAction::new(
+                cx.map(|_: CloseSelectedTabIntent| Msg::CloseSelected),
+            ))
+            .action(CallbackAction::new(
+                cx.map(|i: NudgeDividerIntent| Msg::Nudge(i.0)),
+            ))
+            .action(CallbackAction::new(
+                cx.map(|i: SharePaneIntent| Msg::Share(i.0)),
+            ))
+            .action(CallbackAction::new(cx.map(|_: StartResizeIntent| Msg::Resize)))
+            .action(
+                CallbackAction::new(cx.map(|i: ResizeStepIntent| Msg::Step(i.0))).enabled(resize),
+            )
+            .action(
+                CallbackAction::new(cx.map(move |i: FinishResizeIntent| {
+                    arm_finish.arm(i.0.0);
+                    Msg::FinishResize
+                }))
+                .enabled(resize),
+            )
+            .action(when(
+                CallbackAction::new(cx.map(|i: StepTabIntent| Msg::StepTab(i.0))),
+                move || tabs_focus.has_primary_focus(),
+            ))
+            .action(when(
+                CallbackAction::new(cx.map(move |_: ActivateTabIntent| {
+                    arm_tab.arm(PaneActivationKey::Enter);
+                    Msg::FocusChild
+                })),
+                move || tabs_focus_activate.has_primary_focus(),
+            ))
+            .action(
+                CallbackAction::new(cx.map(move |i: DismissChooserIntent| {
+                    if let Some(key) = i.0 {
+                        arm_dismiss.arm(key.0);
+                    }
+                    Msg::DismissChooser
+                }))
+                .enabled(chooser_open),
+            )
+            .action(
+                CallbackAction::new(cx.map(move |i: HideFromChooserIntent| {
+                    arm_hide.arm(i.0.0);
+                    Msg::Hide
+                }))
+                .enabled(chooser_open),
+            )
+            .action(
+                CallbackAction::new(cx.map(|_: ConsumeChooserKeyIntent| Msg::Ignore))
+                    .enabled(chooser_open),
+            )
+            .into()
+    }
 }
 
 impl State for DockState {
     type Widget = Dock;
     type Msg = Msg;
 
+    fn init_state(&mut self, w: &Dock, _: &mut Cx<'_, Self>) {
+        Self::sync_first_prompts(w);
+    }
+
     fn did_update_widget(&mut self, old: &Dock, w: &Dock, cx: &mut Cx<'_, Self>) {
+        Self::sync_first_prompts(w);
         if old.active != w.active && w.on_child() {
             self.hidden = false;
         }
@@ -582,7 +812,7 @@ impl State for DockState {
             };
         }
         if old.active != w.active && w.on_child() && self.chooser.take().is_some() {
-            Self::focus_after_frame(cx, composer_node(&w.active_pane().ui));
+            composer_node(&w.active_pane().ui).request_focus();
         }
         if self.chooser.is_some()
             && !old.parent.model.has_turn_history()
@@ -632,11 +862,6 @@ impl State for DockState {
         match msg {
             Msg::Width(width) if width != self.width => {
                 self.width = width;
-                if width >= SPLIT_AT
-                    && let Some(percent) = self.initial_width.take()
-                {
-                    self.set_child_width((width * i32::from(percent) + 50) / 100);
-                }
                 if let Some(Resize::Keyboard(_)) = self.resize.take() {
                     Self::focus(cx, w.active_pane(), &w.active);
                 }
@@ -667,16 +892,16 @@ impl State for DockState {
                     self.docs.push(tab.clone());
                     tab
                 };
-                self.viewed_doc = Some(tab.id);
-                Self::focus_after_frame(cx, tab.focus);
+                self.set_viewed_doc(Some(tab.id));
+                tab.focus.request_focus();
             }
             Msg::SelectDocument(id) if self.docs.iter().any(|tab| tab.id == id) => {
                 self.hidden = false;
                 self.chooser = None;
-                self.viewed_doc = Some(id);
+                self.set_viewed_doc(Some(id));
                 if let Some(tab) = self.docs.iter().find(|tab| tab.id == id) {
                     tab.settled.set(false);
-                    Self::focus_after_frame(cx, tab.focus.clone());
+                    tab.focus.request_focus();
                 }
             }
             Msg::OpenLink(thread, url) => {
@@ -698,13 +923,13 @@ impl State for DockState {
             }
             Msg::FocusParent => {
                 self.chooser = None;
-                self.viewed_doc = None;
+                self.set_viewed_doc(None);
                 Self::focus(cx, &w.parent, &w.active);
             }
             Msg::FocusChild => {
                 if let Some(child) = &w.child {
                     self.chooser = None;
-                    self.viewed_doc = None;
+                    self.set_viewed_doc(None);
                     self.hidden = false;
                     Self::focus(cx, child, &w.active);
                 }
@@ -712,10 +937,12 @@ impl State for DockState {
             Msg::FocusSidebarContent if w.on_child() || self.chooser.is_some() => {
                 self.hidden = true;
                 self.chooser = None;
+                self.set_viewed_doc(None);
                 Self::focus(cx, &w.parent, &w.active);
             }
             Msg::FocusSidebarContent if w.child.is_some() => {
                 self.hidden = false;
+                self.set_viewed_doc(None);
                 Self::focus(cx, w.child.as_ref().unwrap_or(&w.parent), &w.active);
             }
             Msg::FocusSidebarContent | Msg::FocusTabs if self.width >= SPLIT_AT => {
@@ -761,7 +988,7 @@ impl State for DockState {
             }
             Msg::SelectTab(child) if w.open_child(&child).is_some() => {
                 self.hidden = false;
-                self.viewed_doc = None;
+                self.set_viewed_doc(None);
                 if child != w.active {
                     features::select_side(cx, w.parent.model.id().clone(), child);
                 } else {
@@ -793,6 +1020,7 @@ impl State for DockState {
             Msg::Hide if w.on_child() || self.chooser.is_some() => {
                 self.hidden = true;
                 self.chooser = None;
+                self.set_viewed_doc(None);
                 Self::focus(cx, &w.parent, &w.active);
             }
             Msg::Zoom if !self.hidden && self.width >= SPLIT_AT => {
@@ -847,14 +1075,14 @@ impl State for DockState {
             Msg::Nudge(direction) if self.docked(w) && w.on_child() => {
                 let step = (self.width.saturating_mul(2).saturating_add(50) / 100).max(1);
                 let before = self.child_width();
-                self.set_child_width(before - direction * step);
-                self.save_width(before, cx);
+                let after = self.set_child_width(before - direction * step);
+                self.save_width(before, after, cx);
             }
             Msg::Share(percent) if self.docked(w) => {
                 let side = if w.on_child() { percent } else { 100 - percent };
                 let before = self.child_width();
-                self.set_child_width(((self.width - 1) * i32::from(side) + 99) / 100);
-                self.save_width(before, cx);
+                let after = self.set_child_width(((self.width - 1) * i32::from(side) + 99) / 100);
+                self.save_width(before, after, cx);
             }
             Msg::Resize if self.docked(w) && self.resize.is_none() => {
                 self.resize = Some(Resize::Keyboard(self.child_width()));
@@ -862,7 +1090,8 @@ impl State for DockState {
             }
             Msg::FinishResize if self.keyboard_resize() => {
                 if let Some(Resize::Keyboard(before)) = self.resize.take() {
-                    self.save_width(before, cx);
+                    let after = self.child_width();
+                    self.save_width(before, after, cx);
                 }
                 composer_node(&w.active_pane().ui).request_focus();
             }
@@ -879,7 +1108,13 @@ impl State for DockState {
                 if let Some(Resize::Pointer(before)) = self.resize.take()
                     && self.wide()
                 {
-                    self.save_width(before, cx);
+                    let after = self
+                        .split
+                        .sizes()
+                        .get(1)
+                        .copied()
+                        .unwrap_or_else(|| self.child_width());
+                    self.save_width(before, after, cx);
                 }
                 return Rebuild::No;
             }
@@ -904,14 +1139,6 @@ impl State for DockState {
             .viewed_doc
             .and_then(|id| self.docs.iter().find(|tab| tab.id == id))
             .cloned();
-        // The tab the dock stopped showing keeps where its reader stood (it is still mounted
-        // here: it goes with this build).
-        let before = self.shown_doc.replace(viewing.as_ref().map(|tab| tab.id));
-        if before != viewing.as_ref().map(|tab| tab.id)
-            && let Some(left) = before.and_then(|id| self.docs.iter().find(|tab| tab.id == id))
-        {
-            left.park();
-        }
         let child = w.child.as_ref().map(|child| {
             self.pane(
                 cx,
@@ -935,8 +1162,7 @@ impl State for DockState {
                     .as_ref()
                     .map(|child| child.model.id())
                     .filter(|_| viewing.is_none()),
-                &w.children,
-                &w.tab_names,
+                &w.open,
                 &docs,
                 viewing.as_ref().map(|tab| tab.id),
             );
@@ -1023,35 +1249,54 @@ impl State for DockState {
                 )
             },
         );
+        let resize_bindings: Vec<(&'static str, AnyIntent)> = if resize {
+            vec![
+                ("shift+left", AnyIntent::new(ResizeStepIntent(-10))),
+                ("shift+right", AnyIntent::new(ResizeStepIntent(10))),
+                ("left", AnyIntent::new(ResizeStepIntent(-1))),
+                ("h", AnyIntent::new(ResizeStepIntent(-1))),
+                ("right", AnyIntent::new(ResizeStepIntent(1))),
+                ("l", AnyIntent::new(ResizeStepIntent(1))),
+                (
+                    "enter",
+                    AnyIntent::new(FinishResizeIntent(Activation(PaneActivationKey::Enter))),
+                ),
+                (
+                    "escape",
+                    AnyIntent::new(FinishResizeIntent(Activation(PaneActivationKey::Escape))),
+                ),
+            ]
+        } else {
+            Vec::new()
+        };
+        let shown = Shortcuts::new(
+            resize_bindings,
+            AbsorbPointer::new().absorbing(resize).child(shown),
+        )
+        .debug_label("side-resize");
+        let shown = Focus::new(shown)
+            .focus_node(self.resize_focus.clone())
+            .skip_traversal(true)
+            .on_key_event(move |node, _| {
+                if resize && node.has_primary_focus() {
+                    KeyEventResult::Handled
+                } else {
+                    KeyEventResult::Ignored
+                }
+            });
         let keymap = crate::keymap::keymap(cx);
         let keys = ACTIONS
             .iter()
-            .flat_map(|(action, msg)| {
-                crate::keymap::bindings(&keymap, *action, &cx.send(msg.clone()))
+            .filter_map(|(action, _)| {
+                let intent = workspace_intent(*action)?;
+                Some(crate::keymap::bindings(&keymap, *action, &intent))
             })
+            .flatten()
             .collect();
-        let key = tell.clone();
+        let shown = Shortcuts::new(crate::keymap::first_of_each(keys), shown)
+            .debug_label("workspace-dock");
+        let shown = self.workspace_actions(cx, shown.into());
         let activation = read::<PaneActivationGuard, _>(cx);
-        let arm = activation.clone();
-        let shown = Focus::new(AbsorbPointer::new().absorbing(resize).child(shown))
-            .focus_node(self.resize_focus.clone())
-            .skip_traversal(true)
-            .on_key_event(move |node, press| {
-                if !resize || !node.has_primary_focus() {
-                    return KeyEventResult::Ignored;
-                }
-                if let Some(action) = resize_key(&press) {
-                    key(match action {
-                        ResizeKey::Finish(activation) => {
-                            arm.arm(activation);
-                            Msg::FinishResize
-                        }
-                        ResizeKey::Step(delta) => Msg::Step(delta),
-                    });
-                }
-                KeyEventResult::Handled
-            });
-        let shown = KeyBindings::new(crate::keymap::first_of_each(keys), shown);
         let resize_focus = self.resize_focus.clone();
         InputListener::with_raw_key_repeats(shown, move |event| {
             if let InputEvent::Resize { width, .. } = event
@@ -1104,12 +1349,8 @@ impl ConfirmCloseState {
         cx: &mut Cx<'_, Self>,
         label: &'static str,
         node: &FocusNode,
-        other: &FocusNode,
         close: bool,
     ) -> AnyWidget {
-        let guard = read::<PaneActivationGuard, _>(cx);
-        let decide = cx.local_sender();
-        let other = other.clone();
         let button = Pressable::new(move |cx, focused| {
             let theme = Theme::of(cx);
             let style = if focused {
@@ -1125,21 +1366,7 @@ impl ConfirmCloseState {
         .focus_node(Some(node.clone()))
         .autofocus(!close)
         .behavior(HitTestBehavior::Opaque)
-        .on_tap(cx.map(move |_| close))
-        .on_key_event(move |_, press| {
-            if horizontal_focus(&press).is_some() {
-                other.request_focus();
-                return KeyEventResult::Handled;
-            }
-            let Some(key @ (PaneActivationKey::Enter | PaneActivationKey::Escape)) =
-                PaneActivationKey::of_press(&press)
-            else {
-                return KeyEventResult::Ignored;
-            };
-            guard.arm(key);
-            decide(close && key == PaneActivationKey::Enter);
-            KeyEventResult::Handled
-        });
+        .on_tap(cx.map(move |_| close));
         Semantics::new(button)
             .role(SemanticsRole::Button)
             .label(label)
@@ -1171,13 +1398,7 @@ impl State for ConfirmCloseState {
         let words = super::strings::of(cx);
         let actions = Row::new()
             .main_axis_size(MainAxisSize::Min)
-            .child(Self::button(
-                cx,
-                words.side_close_cancel,
-                &self.cancel,
-                &self.close,
-                false,
-            ))
+            .child(Self::button(cx, words.side_close_cancel, &self.cancel, false))
             .child(Self::button(
                 cx,
                 if w.archive {
@@ -1186,9 +1407,44 @@ impl State for ConfirmCloseState {
                     words.side_close
                 },
                 &self.close,
-                &self.cancel,
                 true,
             ));
+        let guard = read::<PaneActivationGuard, _>(cx);
+        let arm_accept = guard.clone();
+        let arm_cancel = guard;
+        let cancel_switch = self.cancel.clone();
+        let close_switch = self.close.clone();
+        let close_accept = self.close.clone();
+        let actions = Actions::new(
+            Shortcuts::new(
+                [
+                    ("left", AnyIntent::new(ConfirmSwitchFocusIntent)),
+                    ("right", AnyIntent::new(ConfirmSwitchFocusIntent)),
+                    ("enter", AnyIntent::new(ConfirmAcceptIntent)),
+                    ("escape", AnyIntent::new(ConfirmCancelIntent)),
+                ],
+                actions,
+            )
+            .debug_label("side-confirm-close"),
+        )
+        .action(CallbackAction::new(cx.callback_with(
+            move |_, _: ConfirmSwitchFocusIntent, _| {
+                if cancel_switch.has_primary_focus() {
+                    close_switch.request_focus();
+                } else {
+                    cancel_switch.request_focus();
+                }
+                Rebuild::No
+            },
+        )))
+        .action(CallbackAction::new(cx.map(move |_: ConfirmAcceptIntent| {
+            arm_accept.arm(PaneActivationKey::Enter);
+            close_accept.has_primary_focus()
+        })))
+        .action(CallbackAction::new(cx.map(move |_: ConfirmCancelIntent| {
+            arm_cancel.arm(PaneActivationKey::Escape);
+            false
+        })));
         let mut body = Column::new()
             .main_axis_size(MainAxisSize::Min)
             .cross_axis_alignment(CrossAxisAlignment::Start);

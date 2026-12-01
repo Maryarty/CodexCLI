@@ -7,13 +7,19 @@
 
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::disallowed_methods)]
 
-use codex_tui_core::commands::Target;
-use codex_tui_rtwk::pages::session::open;
+use codex_tui_rtwk::features::settings;
+use rtwk::navigation::{Navigator, NavigatorStateHost};
+use rtwk_test::find;
 
-use crate::common::{Harness, ms, start_debug, start_driven, start_quittable};
+use crate::common::{Harness, ms, start, start_debug, start_driven, start_quittable};
+
+fn nav_depth(h: &Harness) -> usize {
+    h.t.state::<NavigatorStateHost, _>(&find::by_type::<Navigator>().first(), |s| {
+        s.navigator().routes().len()
+    })
+}
 
 fn open_chat() -> Harness {
-    open::reset_last_opened();
     let mut h = start_debug();
     h.settle();
     h.open_debug_row("popovers", Some("composer_popups"));
@@ -159,14 +165,21 @@ fn the_slash_popup_filters_as_typed_and_closes_after_the_name() {
 
 #[test]
 fn up_and_down_move_the_selection_and_enter_runs_the_selected_command() {
-    let mut h = open_chat();
+    let mut h = start();
+    h.wait_idle();
+    let depth = nav_depth(&h);
     type_in(&mut h, "/m");
     // model, memories, mention, mcp (presentation order): down once = memories.
     h.press("down");
     h.press("enter");
     h.t.pump_for(ms(800));
-    // /memories opens the settings: the target, not the stub's text.
-    assert_eq!(open::last_opened(), Some(Target::Settings));
+    // /memories opens the settings: the Navigator route and widget, not the stub's text.
+    assert!(nav_depth(&h) > depth, "{}", h.t.screen());
+    assert!(
+        find::by_type::<settings::Screen>().count(&h.t) > 0,
+        "{}",
+        h.t.screen()
+    );
 }
 
 #[test]
@@ -413,11 +426,11 @@ fn a_key_the_search_does_not_know_is_consumed() {
     let mut h = open_chat();
     h.press("ctrl+r");
     type_in(&mut h, "git");
-    open::reset_last_opened();
+    let depth = nav_depth(&h);
     h.press("ctrl+t");
     h.press("f2");
     h.t.pump_for(ms(400));
-    assert_eq!(open::last_opened(), None, "{}", h.t.screen());
+    assert_eq!(nav_depth(&h), depth, "{}", h.t.screen());
     assert!(
         h.t.screen().contains("reverse-i-search: git"),
         "{}",
