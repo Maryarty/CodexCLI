@@ -7,7 +7,7 @@
 //! its generic renderer: a `:codex-file-citation` directive stays literal here.
 
 use rtwk::gestures::ExcludeSelection;
-use rtwk::layout::{CrossAxisAlignment, Expanded, Row, SizedBox};
+use rtwk::layout::{CrossAxisAlignment, Expanded, Row};
 use rtwk::style::{Attrs, Style};
 use rtwk::text::DefaultTextStyle;
 use rtwk::widgets::Text;
@@ -16,9 +16,6 @@ use rtwk::{AnyWidget, Cx, StatelessWidget, impl_widget};
 use super::dispatch::{CellEnv, Place, below};
 use crate::app::theme::Tokens;
 use codex_tui_core::threads::Item;
-
-/// The bullet and its blank (oracle `prefix_lines(.., "• ", "  ")`).
-const BULLET_COLUMNS: i32 = 2;
 
 /// One reasoning summary: the Markdown body the core projected.
 #[derive(Clone, Debug, PartialEq)]
@@ -35,12 +32,9 @@ impl StatelessWidget for ReasoningCell {
         let theme = tokens.transcript_markdown(cx);
         Row::new()
             .cross_axis_alignment(CrossAxisAlignment::Start)
-            // Two columns: a text's trailing blank takes no room of its own.
-            .child(ExcludeSelection::new(SizedBox::new(
-                Some(BULLET_COLUMNS),
-                None,
-                Some(Text::new(strings.bullet).style(tokens.dim()).into()),
-            )))
+            .child(ExcludeSelection::new(
+                Text::line(strings.bullet).style(tokens.dim()),
+            ))
             .child(Expanded::new(
                 1,
                 DefaultTextStyle::new(

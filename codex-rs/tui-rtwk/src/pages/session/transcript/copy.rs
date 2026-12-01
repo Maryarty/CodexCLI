@@ -285,12 +285,14 @@ impl CopyController {
     }
 }
 
-/// Ensures item `row` is visible without disturbing a tall item that already spans the viewport.
+/// Ensures item `row` is visible, jumping to its top when the viewport is scrolled inside it.
 pub fn reveal_row(list: &ListController, row: usize) {
-    let tall_shown = list
+    let scrolled_into = list
         .visible_items()
-        .is_some_and(|seen| seen.first == row && seen.last == row);
-    if !tall_shown {
+        .is_some_and(|seen| seen.first == row && seen.first_rows_above > 0);
+    if scrolled_into {
+        list.jump_to_index(row);
+    } else {
         list.ensure_index_visible(row);
     }
 }
@@ -505,7 +507,13 @@ fn block_rows(seg: Measure, block: &MdBlock, width: usize) -> usize {
 fn measured_lines(seg: Measure, text: &str, width: usize) -> usize {
     let width = width.max(1);
     text.split('\n')
-        .map(|line| measure::rows(seg, line, width).len().max(1))
+        .map(|line| {
+            if line.trim().is_empty() {
+                1
+            } else {
+                measure::wrapped_lines(seg, line, width, rtwk::text::LineBreaks::default(), 0)
+            }
+        })
         .sum::<usize>()
         .max(1)
 }

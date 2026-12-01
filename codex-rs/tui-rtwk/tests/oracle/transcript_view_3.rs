@@ -481,16 +481,16 @@ fn prompt_header_tracks_reading_and_yields_to_visible_prompts_and_short_screens(
 // ORACLE transcript_view/prompt_header_tests.rs:92 header_sanitizes_controls_and_truncates_by_display_width kind=snap owner=chat-live snap=header_sanitizes_controls_and_truncates_by_display_width
 #[test]
 fn header_sanitizes_controls_and_truncates_by_display_width() {
-    kit::pending(
-        Owner::ChatLive,
-        "the owned chat draws the pinned header (`pages::transcript_prompt_header`), but this body is the oracle's bare view at 18x4, where the header is row 0 of a view that has every row: the chat keeps its composer and footer on those rows (the frame: `› Ask Codex to do`, `← for agents`), the pane has none, and the header needs four (`enough_room`). The kit has no bare view with the owned reader: `view_only` is the Ctrl+T sheet, which pins no header",
-    );
-    let s = Screen::build(Owner::ChatLive)
+    let mut s = Screen::build(Owner::ChatLive)
         .size(18, 4)
+        .owned_transcript()
+        .view_compact()
         .script(include_str!(
             "fixtures/transcript_view_3/sanitized_prompt.jsonl"
         ))
         .open();
+    // Scroll past the prompt so the pinned header takes row 0 (oracle `first = 1`).
+    s.live_tail("row 1\nrow 2\nrow 3\nrow 4");
     // the header line is sanitized (no control sequence) and truncated by display width at 18 columns
     s.assert_row(0, "› 界 café next q…");
 }
@@ -498,12 +498,10 @@ fn header_sanitizes_controls_and_truncates_by_display_width() {
 // ORACLE transcript_view/prompt_header_tests.rs:103 pinned_prompt_matches_the_original_prompt_style kind=ui owner=chat-live
 #[test]
 fn pinned_prompt_matches_the_original_prompt_style() {
-    kit::pending(
-        Owner::ChatLive,
-        "the owned chat draws the pinned header (`pages::transcript_prompt_header`), but this body is the oracle's bare view at 30x7: the chat's composer and footer take four of the seven rows, so the pane is three rows, below the four the header needs, and row 0 is `Worked for` (the frame). The style itself is the prompt surface the header paints (`Tokens::prompt_surface`); no page test reads the cells of the header yet",
-    );
     let mut s = Screen::build(Owner::ChatLive)
         .size(30, 7)
+        .owned_transcript()
+        .view_compact()
         .script(include_str!("fixtures/transcript_view_3/keep_going.jsonl"))
         .open();
     s.wheel_down(0, 1, 6);
@@ -515,31 +513,38 @@ fn pinned_prompt_matches_the_original_prompt_style() {
 // ORACLE transcript_view/prompt_header_tests.rs:133 mouse_selection_preserves_header_reservation_at_turn_boundaries kind=ui owner=chat-live
 #[test]
 fn mouse_selection_preserves_header_reservation_at_turn_boundaries() {
-    kit::pending(
-        Owner::ChatLive,
-        "the owned chat reserves the header row (`pages::transcript_prompt_header`, the header is out of the selection), but this body is the oracle's bare view at 40x6 to 15x8 and presses its bottom row `height - 1`: in the chat that row is the footer, whose `← for agents` hint opens the agents page (the frame: `Agent command center`), and the pane is under the four rows the header needs. The oracle's mouse selection of the transcript's last row has no screen row in the chat at these sizes",
-    );
     for (width, height) in [(40, 6), (40, 7), (40, 8), (15, 6), (15, 7), (15, 8)] {
         let mut s = Screen::build(Owner::ChatLive)
             .size(width, height)
+            .owned_transcript()
+            .view_compact()
             .script(include_str!(
                 "fixtures/transcript_view_3/header_pairs.jsonl"
             ))
             .open();
         let before = s.shot();
-        s.mouse_down(5, height - 1);
+        let (x, y) = s.find("10:16");
+        s.mouse_down(x, y);
         s.assert_same_rows(&before);
-        s.mouse_up(5, height - 1);
+        s.mouse_up(x, y);
         s.assert_same_rows(&before);
         let mut d = Screen::build(Owner::ChatLive)
             .size(width, height)
+            .owned_transcript()
+            .view_compact()
             .script(include_str!(
                 "fixtures/transcript_view_3/header_pairs.jsonl"
             ))
             .open();
-        d.drag(5, height - 1, 13, height - 1);
+        d.selection_copy_policy(false, false);
+        let (start_x, start_y) = d.find("10:16");
+        let (end_x, end_y) = d.find("AM");
+        d.drag(start_x, start_y, end_x + 1, end_y);
         d.assert_same_rows(&before);
-        d.assert_text_style("10:16 AM", "reversed");
+        d.assert_text_style("10:16", "reversed");
+        d.assert_text_style("AM", "reversed");
+        d.keys("ctrl+c");
+        d.assert_copy_asked("10:16 AM");
     }
 }
 

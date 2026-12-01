@@ -614,7 +614,6 @@ fn table_copy(
     // Rectangular table selection spanning the bounding box of the anchor and head cells.
     let table_id = first_meta.table_id;
     let alignments = &first_meta.alignments;
-    let col_count = alignments.len();
     let row_lo = first_meta.row.min(last_meta.row);
     let row_hi = first_meta.row.max(last_meta.row);
     let col_lo = first_meta.col.min(last_meta.col);
@@ -640,40 +639,199 @@ fn table_copy(
         }
     }
 
-    let format_grid = |cells: &BTreeMap<(usize, usize), String>| -> String {
-        let mut rows: BTreeMap<usize, Vec<&str>> = BTreeMap::new();
-        rows.insert(0, vec![""; col_count]);
-        for row in row_lo..=row_hi {
-            rows.entry(row).or_insert_with(|| vec![""; col_count]);
-        }
-        for ((row, col), text) in cells {
-            if *col < col_count {
-                rows.entry(*row).or_insert_with(|| vec![""; col_count])[*col] = text.as_str();
-            }
-        }
-        let mut out = String::new();
-        for (row, values) in rows {
-            if !out.is_empty() {
-                out.push('\n');
-            }
-            out.push_str(&format!("| {} |", values.join(" | ")));
-            if row == 0 {
-                out.push_str("\n|");
-                for alignment in alignments.iter() {
-                    out.push_str(alignment);
-                    out.push('|');
-                }
-            }
-        }
-        out
-    };
-
-    let plain = format_grid(&plain_cells);
-    let markdown = format_grid(&md_cells);
+    let plain = format_table_grid(&plain_cells, alignments, row_lo..=row_hi);
+    let markdown = format_table_grid(&md_cells, alignments, row_lo..=row_hi);
     Some(TableCopy {
         plain: Some(plain),
         markdown: Some(markdown),
     })
+}
+
+fn format_table_grid(
+    cells: &BTreeMap<(usize, usize), String>,
+    alignments: &[&'static str],
+    row_range: std::ops::RangeInclusive<usize>,
+) -> String {
+    let col_count = alignments.len();
+    let mut rows: BTreeMap<usize, Vec<&str>> = BTreeMap::new();
+    rows.insert(0, vec![""; col_count]);
+    for row in row_range {
+        rows.entry(row).or_insert_with(|| vec![""; col_count]);
+    }
+    for ((row, col), text) in cells {
+        if *col < col_count {
+            rows.entry(*row).or_insert_with(|| vec![""; col_count])[*col] = text.as_str();
+        }
+    }
+    let mut out = String::new();
+    for (row, values) in rows {
+        if !out.is_empty() {
+            out.push('\n');
+        }
+        out.push_str(&format!("| {} |", values.join(" | ")));
+        if row == 0 {
+            out.push_str("\n|");
+            for alignment in alignments {
+                out.push_str(alignment);
+                out.push('|');
+            }
+        }
+    }
+    out
+}
+
+/// Formats a selection that spans prose and one or more multi-cell Markdown tables, rendering
+/// each multi-cell table group as a GFM pipe table while keeping single-cell fragments plain.
+fn mixed_table_copy(nodes: &[Node], found: &[(usize, Range<usize>)]) -> Option<TableCopy> {
+    let has_table = found.iter().any(|(idx, _)| nodes[*idx].copy.table);
+    if !has_table {
+        return None;
+    }
+    let mut plain_out = String::new();
+    let mut md_out = String::new();
+    let mut changed = false;
+    let mut i = 0;
+    while i < found.len() {
+        let (idx, ref range) = found[i];
+        let node = &nodes[idx];
+        if i > 0 {
+            plain_out.push_str(node.before);
+            md_out.push_str(node.before);
+        }
+        if let Some(meta) = &node.copy.table_cell {
+            let table_id = meta.table_id;
+            let mut end = i + 1;
+            while end < found.len()
+                && nodes[found[end].0]
+                    .copy
+                    .table_cell
+                    .as_ref()
+                    .is_some_and(|next| next.table_id == table_id)
+            {
+                end += 1;
+            }
+            if end - i > 1 {
+                let mut row_lo = usize::MAX;
+                let mut row_hi = 0usize;
+                let mut plain_cells = BTreeMap::new();
+                let mut md_cells = BTreeMap::new();
+                for (g_idx, g_range) in &found[i..end] {
+                    let g_node = &nodes[*g_idx];
+                    let Some(cell) = &g_node.copy.table_cell else {
+                        continue;
+                    };
+                    row_lo = row_lo.min(cell.row);
+                    row_hi = row_hi.max(cell.row);
+                    let plain = g_node.text[g_range.clone()]
+                        .replace('\\', "\\\\")
+                        .replace('|', "\\|");
+                    let mut md =
+                        g_node
+                            .copy
+                            .render_in(&g_node.text, g_range.clone(), 0, "", true);
+                    md.retain(|ch| !ch.is_control() || matches!(ch, '\n' | '\t'));
+                    plain_cells.insert((cell.row, cell.col), plain);
+                    md_cells.insert((cell.row, cell.col), md);
+                }
+                plain_out.push_str(&format_table_grid(
+                    &plain_cells,
+                    &meta.alignments,
+                    row_lo..=row_hi,
+                ));
+                md_out.push_str(&format_table_grid(
+                    &md_cells,
+                    &meta.alignments,
+                    row_lo..=row_hi,
+                ));
+                changed = true;
+                i = end;
+                continue;
+            }
+        }
+        plain_out.push_str(&node.text[range.clone()]);
+        let piece = Selected {
+            node,
+            range: (range.start, range.end),
+        };
+        if let Some(rendered) = selection(&[piece]) {
+            md_out.push_str(&rendered);
+        } else {
+            md_out.push_str(&node.text[range.clone()]);
+        }
+        i += 1;
+    }
+    changed.then_some(TableCopy {
+        plain: Some(plain_out),
+        markdown: Some(md_out),
+    })
+}
+
+/// Normalizes a `SelectionArea` copy taken from a revealed `PlanUpdateCell`, removing the
+/// wrapping branch gutter (`  └`) and joining step checkboxes (`✔`, `□`) onto their step text.
+fn normalize_plan_update(
+    update: &codex_tui_core::threads::PlanUpdate,
+    cells: &crate::pages::session::cells::strings::Strings,
+    text: &str,
+) -> Option<String> {
+    use codex_tui_core::threads::StepStatus;
+
+    let mut raw = String::new();
+    let mut clean = String::new();
+    let mut spans: Vec<(Range<usize>, Range<usize>)> = Vec::new();
+    let push_mapped =
+        |raw: &mut String, clean: &mut String, spans: &mut Vec<(Range<usize>, Range<usize>)>, r: &str, c: &str| {
+            let rs = raw.len();
+            let cs = clean.len();
+            raw.push_str(r);
+            clean.push_str(c);
+            spans.push((rs..raw.len(), cs..clean.len()));
+        };
+    let header = format!("{}{}", cells.bullet, cells.updated_plan);
+    push_mapped(&mut raw, &mut clean, &mut spans, &header, &header);
+    let branch = cells.plan_branch.trim_end();
+    push_mapped(&mut raw, &mut clean, &mut spans, &format!("\n{branch}"), "");
+    if let Some(note) = update.note() {
+        let part = format!("\n{note}");
+        push_mapped(&mut raw, &mut clean, &mut spans, &part, &part);
+    }
+    if update.steps.is_empty() {
+        let part = format!("\n{}", cells.no_steps);
+        push_mapped(&mut raw, &mut clean, &mut spans, &part, &part);
+    }
+    for step in &update.steps {
+        let mark = match step.status {
+            StepStatus::Completed => "✔",
+            StepStatus::InProgress | StepStatus::Pending => "□",
+        };
+        push_mapped(
+            &mut raw,
+            &mut clean,
+            &mut spans,
+            &format!("\n{mark}\n"),
+            &format!("\n{mark} "),
+        );
+        push_mapped(&mut raw, &mut clean, &mut spans, &step.text, &step.text);
+    }
+    let at = raw.find(text)?;
+    let end = at + text.len();
+    let mut out = String::new();
+    for (r_span, c_span) in spans {
+        let s = r_span.start.max(at);
+        let e = r_span.end.min(end);
+        if s >= e {
+            continue;
+        }
+        if r_span.len() == c_span.len() {
+            let rel_s = s - r_span.start;
+            let rel_e = e - r_span.start;
+            out.push_str(&clean[c_span.start + rel_s..c_span.start + rel_e]);
+        } else if s == r_span.start && e == r_span.end {
+            out.push_str(&clean[c_span]);
+        } else {
+            out.push_str(&raw[s..e]);
+        }
+    }
+    (out != text).then_some(out)
 }
 
 /// `job` with the Markdown of what `area` selects, when that is a rich selection inside one message
@@ -700,6 +858,12 @@ pub fn marked<S: 'static>(
     let (from, to) = (area.start().map(|p| p.offset), area.end().map(|p| p.offset));
     let keyboard = area.caret().is_some();
     for (_, item) in thread.transcript().iter() {
+        if let Item::PlanUpdate(update) = item
+            && let Some(clean) = normalize_plan_update(update, cells, &job.text)
+        {
+            job.text = clean;
+            return job;
+        }
         let (Item::Agent { text, .. } | Item::Plan { text }) = item else {
             continue;
         };
@@ -721,6 +885,15 @@ pub fn marked<S: 'static>(
                 job.text = plain;
             }
             if let Some(markdown) = table.markdown {
+                job = job.markdown(markdown);
+            }
+            return job;
+        }
+        if let Some(mixed) = mixed_table_copy(&nodes, &found) {
+            if let Some(plain) = mixed.plain {
+                job.text = plain;
+            }
+            if let Some(markdown) = mixed.markdown {
                 job = job.markdown(markdown);
             }
             return job;

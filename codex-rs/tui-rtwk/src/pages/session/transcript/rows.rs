@@ -5,21 +5,36 @@
 
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::Arc;
 
-use rtwk::foundation::{Listenable, ListenableBuilder};
-use rtwk::gestures::ExcludeSelection;
-use rtwk::layout::{Column, CrossAxisAlignment, MainAxisSize};
-use rtwk::provider::{Provider, read, select, watch};
-use rtwk::style::{Attrs, Glyphs, Style};
-use rtwk::{AnyWidget, Cx, StatelessWidget, impl_widget};
+use rtwk::foundation::{Listenable, ListenableBuilder, ValueNotifier};
+use rtwk::gestures::{ExcludeSelection, MouseRegion, PointerEvent};
+use rtwk::layout::{
+    Column, CrossAxisAlignment, EdgeInsets, Expanded, MainAxisSize, Padding, Row as FlexRow,
+    SizedBox,
+};
+use rtwk::provider::{Provider, read, select};
+use rtwk::style::{Attrs, Glyphs, Span, Style};
+use rtwk::text::{RenderStyledParagraph, Text, TextWrap};
+use rtwk::{
+    AnyWidget, Cx, Rebuild, State, StatefulWidget, StatelessWidget, impl_widget, map_static,
+};
+use rtwk_render::HitTestResult;
+use rtwk_rich::markdown::{
+    Block, Definitions, MarkdownLinkTap, MarkdownTheme, MarkdownView, MdBlock, MdInline, MdList,
+    MdListItem, MdTable,
+};
 
+use codex_tui_core::app::facts::TuiSettings;
+use codex_tui_core::data::links::web_destination;
 use codex_tui_core::features::resumed_with_daybreak;
 use codex_tui_core::screens::ScreenStates;
 use codex_tui_core::screens::backtrack::nth_user;
 use codex_tui_core::screens::cells::RuntimeMetrics;
 use codex_tui_core::screens::chat::SessionHeader;
 use codex_tui_core::threads::{
-    Item, ItemGroup, ItemKey, ThreadModel, ToolStatus, TurnState, TurnTiming,
+    CollabEvent, Item, ItemGroup, ItemKey, SubAgentKind, ThreadModel, ToolStatus, TurnState,
+    TurnTiming, local_links,
 };
 
 use super::calls;
@@ -261,9 +276,12 @@ impl RowView {
         // In the detailed transcript, reasoning entries can sit between adjacent computer calls of
         // the same turn; the call after them still joins the computer activity without a blank row.
         let joins_computer = cell_joins_computer(&thread, at, first);
+        let first_visible = top
+            || Provider::<Plan>::maybe_of(cx, false)
+                .is_some_and(|plan| is_first_visible(&thread, &plan, key, show_raw_reasoning));
         let place = Place {
             inline_room: self.room,
-            separator: !top && !joins_computer,
+            separator: !first_visible && !joins_computer,
             joins_prompt: joins,
             // the prompt a browsing sheet marks: the nth the reader chose
             highlighted: marked
@@ -281,7 +299,8 @@ impl RowView {
                 })
                 .collect(),
         };
-        let drawn = cells::cell(first, &env, &place);
+        let drawn = workspace_or_agent_cell(cx, first, &env, &place)
+            .unwrap_or_else(|| cells::cell(first, &env, &place));
         // an image the thread saved or viewed reads its preview through the host's snapshot door
         let drawn = match crate::features::artifact_source(thread.id(), key, first) {
             Some(source) => crate::features::artifact_scope(source, drawn),
@@ -333,11 +352,50 @@ impl RowView {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct TextGeneration(pub u64);
 
-/// What the list's text reads, as it is now: the thread and the tables and clock that go with it.
-/// Read in the list's build ([`Seen::of`] depends on the thread).
+/// Pointer-compared wrapper around `Rc<ThreadModel>` so `ValueNotifier<Option<ThreadPtr>>` holds
+/// the latest thread for lazy `region_text` reads without cloning the model or subscribing `Rows`
+/// to every streamed delta.
+#[derive(Clone)]
+struct ThreadPtr(Rc<ThreadModel>);
+
+impl PartialEq for ThreadPtr {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+/// Shared lazy handle to the latest `ThreadModel`, kept current by `TailObserver` so `RowsState`
+/// does not call `watch::<ThreadModel>` and rebuild `ListView` on every streamed delta.
+#[derive(Clone)]
+pub struct LiveThread(Rc<ValueNotifier<Option<ThreadPtr>>>);
+
+impl Default for LiveThread {
+    fn default() -> Self {
+        Self(Rc::new(ValueNotifier::new(None)))
+    }
+}
+
+impl PartialEq for LiveThread {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl LiveThread {
+    pub fn set(&self, thread: Rc<ThreadModel>) {
+        self.0.set_value(Some(ThreadPtr(thread)));
+    }
+
+    fn with<R>(&self, f: impl FnOnce(&ThreadModel) -> R) -> Option<R> {
+        self.0.with(|slot| slot.as_ref().map(|ptr| f(&ptr.0)))
+    }
+}
+
+/// What the list's text reads, as it is now: a lazy handle to the thread and the tables and clock
+/// that go with it. Read in the list's build without watching `ThreadModel` on every delta.
 #[derive(Clone)]
 pub struct Seen {
-    pub thread: Rc<ThreadModel>,
+    pub thread: LiveThread,
     pub cells: &'static Strings,
     pub chat: &'static Chat,
     pub fold: &'static super::strings::Strings,
@@ -346,11 +404,12 @@ pub struct Seen {
 }
 
 impl Seen {
-    /// Depends on the thread (a delta tells the state) and the language, reads the clock.
-    pub fn of<S>(cx: &mut Cx<'_, S>) -> Seen {
+    /// Subscribes only to `TextGeneration` (disclosures / retained snapshots) and reads the
+    /// thread lazily through `live`, avoiding `ListView` rebuilds on streamed deltas.
+    pub fn of_live<S>(cx: &mut Cx<'_, S>, live: LiveThread) -> Seen {
         let _ = Provider::<TextGeneration>::maybe_of(cx, true);
         Seen {
-            thread: watch::<ThreadModel, _>(cx),
+            thread: live,
             cells: cells::strings::of(cx),
             chat: chat_strings::of(cx),
             fold: super::strings::of(cx),
@@ -362,8 +421,8 @@ impl Seen {
 
 /// `ListView::region_text` over the plan: the text of row `i` (oldest first) as `seen` has the
 /// thread, several lines for a cell of several rows. A selection, Find and copy read the rows the
-/// list has not built through it. The list is given a new one when the thread changes; rtwk makes
-/// its text index again only as far as a selection asks.
+/// list has not built through it. The thread is read lazily through `LiveThread`, so streamed
+/// deltas do not rebuild `ListView`.
 pub fn region_text(
     seen: Seen,
     plan: &Rc<Plan>,
@@ -388,7 +447,9 @@ pub fn region_text(
             modes: &seen.modes,
             width,
         };
-        out.push_str(&text_of(&seen.thread, row, &with));
+        if let Some(text) = seen.thread.with(|thread| text_of(thread, row, &with)) {
+            out.push_str(&text);
+        }
     }
 }
 
@@ -402,6 +463,45 @@ pub struct Reading<'a> {
     pub open: &'a OpenSet,
     pub modes: &'a TranscriptModes,
     pub width: i32,
+}
+
+fn row_is_empty(t: &ThreadModel, row: &Row, show_raw_reasoning: bool) -> bool {
+    let Row::Cell { at, .. } = row else {
+        return false;
+    };
+    let Some(first) = at.first() else {
+        return true;
+    };
+    let Some((_, item)) = t
+        .transcript()
+        .get(first.index)
+        .filter(|(k, _)| **k == first.key)
+    else {
+        return true;
+    };
+    match item {
+        Item::User(prompt) => cells::user::is_blank(prompt),
+        Item::Reasoning { .. } => item.reasoning_text(show_raw_reasoning).trim().is_empty(),
+        Item::VoiceTranscript {
+            role: codex_tui_core::threads::voice_transcript::Role::User,
+            text,
+        } => text.trim().is_empty(),
+        _ => false,
+    }
+}
+
+fn is_first_visible(
+    t: &ThreadModel,
+    plan: &Plan,
+    key: &ItemKey,
+    show_raw_reasoning: bool,
+) -> bool {
+    let Some(pos) = plan.position(&rtwk::Key::value(key.clone())) else {
+        return false;
+    };
+    plan.rows[..pos]
+        .iter()
+        .all(|row| row_is_empty(t, row, show_raw_reasoning))
 }
 
 fn cell_joins_computer(t: &ThreadModel, at: &[At], first: &Item) -> bool {
@@ -1047,5 +1147,538 @@ fn source(item: &Item) -> String {
         }
         Item::Error { message } | Item::Warning { message } => message.clone(),
         _ => String::new(),
+    }
+}
+
+/// Renders owned-transcript agent-activity links (with full wrapped underline) and workspace /
+/// non-workspace local Markdown file links before falling back to the generic `cells::cell`.
+fn workspace_or_agent_cell(
+    cx: &mut Cx<'_>,
+    item: &Item,
+    env: &CellEnv<'_>,
+    place: &Place,
+) -> Option<AnyWidget> {
+    if env.raw {
+        return None;
+    }
+    if let Item::Collab(event) = item
+        && let CollabEvent::Activity { kind, path } = event.as_ref()
+        && super::plan::owned(cx)
+    {
+        let prefix = match kind {
+            SubAgentKind::Started => env.cells.collab_started,
+            SubAgentKind::Interacted => env.cells.collab_interacted,
+            SubAgentKind::Interrupted => env.cells.collab_interrupted,
+            SubAgentKind::Completed => env.cells.collab_completed,
+        };
+        let label = format!(
+            "{}{}{}",
+            env.cells.collab_tick, path, env.cells.collab_tick
+        );
+        let row = Text::rich(vec![
+            Span::styled(env.cells.collab_bullet, env.tokens.dim().attrs(Attrs::DIM)),
+            Span::styled(prefix, env.tokens.bold()),
+            Span::styled(label, env.tokens.accent().attrs(Attrs::UNDERLINE)),
+        ]);
+        return Some(
+            Padding::new(EdgeInsets::only(0, i32::from(place.separator), 0, 0), row).into(),
+        );
+    }
+    if place.fill.is_some() {
+        return None;
+    }
+    let text = match item {
+        Item::Agent { text, .. } | Item::Plan { text } => text,
+        _ => return None,
+    };
+    if !text.contains("](") && !text.contains("][") {
+        return None;
+    }
+    let (workspace_enabled, rendering) =
+        select::<TuiSettings, (bool, codex_tui_core::app::facts::Rendering), _>(cx, |s| {
+            (s.workspace_enabled, s.rendering)
+        });
+    if !workspace_enabled {
+        let view = cells::citation::view_with(text, place.streaming, env.cwd, env.cells, rendering);
+        let blocks = view.blocks.as_deref()?;
+        if !blocks_have_local_link(blocks, false) {
+            return None;
+        }
+        let stripped = strip_local_links(blocks);
+        let body = crate::widgets::markdown::themed(
+            MarkdownView::blocks(stripped, view.definitions),
+            env.markdown.clone(),
+        )
+        .into();
+        return Some(framed_agent(place.separator, env, body));
+    }
+    let math = crate::widgets::markdown::math_preference(cx);
+    let view = crate::widgets::markdown::reader_view(text, env.cwd, math);
+    let blocks = view.blocks.as_deref()?;
+    if !blocks_have_local_link(blocks, true) {
+        return None;
+    }
+    let body = render_workspace_blocks(blocks, &view.definitions, env.markdown);
+    Some(framed_agent(place.separator, env, body))
+}
+
+fn framed_agent(separator: bool, env: &CellEnv<'_>, body: AnyWidget) -> AnyWidget {
+    let row = FlexRow::new()
+        .cross_axis_alignment(CrossAxisAlignment::Start)
+        .child(ExcludeSelection::new(
+            Text::line(env.bullet.to_owned()).style(env.bullet_style.clone()),
+        ))
+        .child(Expanded::new(
+            1,
+            Padding::new(EdgeInsets::only(0, 0, 1, 0), body),
+        ));
+    Padding::new(EdgeInsets::only(0, i32::from(separator), 0, 0), row).into()
+}
+
+fn is_local_file_link(dest: &str, exclude_file_uri: bool) -> bool {
+    web_destination(dest).is_none()
+        && local_links::is_local_path_like(dest)
+        && local_links::is_previewable_file(dest)
+        && (!exclude_file_uri || !dest.starts_with("file://"))
+}
+
+fn inlines_have_local_link(inlines: &[MdInline], exclude_file_uri: bool) -> bool {
+    inlines.iter().any(|inline| match inline {
+        MdInline::Link {
+            destination,
+            children,
+            ..
+        } => {
+            is_local_file_link(destination, exclude_file_uri)
+                || inlines_have_local_link(children, exclude_file_uri)
+        }
+        MdInline::Emphasis(c)
+        | MdInline::Strong(c)
+        | MdInline::Strikethrough(c)
+        | MdInline::Reference { children: c, .. } => inlines_have_local_link(c, exclude_file_uri),
+        _ => false,
+    })
+}
+
+fn blocks_have_local_link(blocks: &[Block], exclude_file_uri: bool) -> bool {
+    blocks.iter().any(|block| match &**block {
+        MdBlock::Paragraph(c) | MdBlock::Heading { children: c, .. } => {
+            inlines_have_local_link(c, exclude_file_uri)
+        }
+        MdBlock::BlockQuote(c) | MdBlock::Alert { children: c, .. } => {
+            blocks_have_local_link(c, exclude_file_uri)
+        }
+        MdBlock::List(list) => list
+            .items
+            .iter()
+            .any(|item| blocks_have_local_link(&item.children, exclude_file_uri)),
+        MdBlock::Table(table) => {
+            table
+                .header
+                .iter()
+                .any(|c| inlines_have_local_link(c, exclude_file_uri))
+                || table.rows.iter().any(|r| {
+                    r.iter()
+                        .any(|c| inlines_have_local_link(c, exclude_file_uri))
+                })
+        }
+        _ => false,
+    })
+}
+
+fn strip_local_inlines(inlines: &[MdInline]) -> Vec<MdInline> {
+    let mut out = Vec::with_capacity(inlines.len());
+    for inline in inlines {
+        match inline {
+            MdInline::Link {
+                destination,
+                children,
+                ..
+            } if is_local_file_link(destination, false) => {
+                out.extend(strip_local_inlines(children));
+            }
+            MdInline::Link {
+                destination,
+                children,
+                title,
+            } => out.push(MdInline::Link {
+                destination: Arc::clone(destination),
+                children: strip_local_inlines(children).into(),
+                title: title.clone(),
+            }),
+            MdInline::Emphasis(c) => out.push(MdInline::Emphasis(strip_local_inlines(c).into())),
+            MdInline::Strong(c) => out.push(MdInline::Strong(strip_local_inlines(c).into())),
+            MdInline::Strikethrough(c) => {
+                out.push(MdInline::Strikethrough(strip_local_inlines(c).into()));
+            }
+            other => out.push(other.clone()),
+        }
+    }
+    out
+}
+
+fn strip_local_links(blocks: &[Block]) -> Vec<Block> {
+    blocks
+        .iter()
+        .map(|block| match &**block {
+            MdBlock::Paragraph(c) => Arc::new(MdBlock::Paragraph(strip_local_inlines(c))),
+            MdBlock::Heading { level, children } => Arc::new(MdBlock::Heading {
+                level: *level,
+                children: strip_local_inlines(children),
+            }),
+            MdBlock::BlockQuote(c) => Arc::new(MdBlock::BlockQuote(strip_local_links(c))),
+            MdBlock::List(list) => Arc::new(MdBlock::List(MdList {
+                items: list
+                    .items
+                    .iter()
+                    .map(|item| {
+                        Arc::new(MdListItem {
+                            children: strip_local_links(&item.children),
+                            checked: item.checked,
+                        })
+                    })
+                    .collect(),
+                ..list.clone()
+            })),
+            MdBlock::Table(table) => Arc::new(MdBlock::Table(MdTable {
+                align: table.align.clone(),
+                header: table.header.iter().map(|c| strip_local_inlines(c)).collect(),
+                rows: table
+                    .rows
+                    .iter()
+                    .map(|r| r.iter().map(|c| strip_local_inlines(c)).collect())
+                    .collect(),
+            })),
+            _ => Arc::clone(block),
+        })
+        .collect()
+}
+
+fn render_workspace_blocks(
+    blocks: &[Block],
+    definitions: &Definitions,
+    theme: &MarkdownTheme,
+) -> AnyWidget {
+    let mut col = Column::new()
+        .main_axis_size(MainAxisSize::Min)
+        .cross_axis_alignment(CrossAxisAlignment::Stretch);
+    for (idx, block) in blocks.iter().enumerate() {
+        if idx > 0 {
+            col = col.child(SizedBox::new(None, Some(1), None));
+        }
+        if let MdBlock::Paragraph(inlines) = &**block
+            && inlines_have_local_link(inlines, true)
+        {
+            col = col.child(WorkspaceParagraph::new(inlines, theme));
+        } else {
+            col = col.child(crate::widgets::markdown::reader(
+                MarkdownView::blocks(vec![Arc::clone(block)], definitions.clone()),
+                theme.clone(),
+            ));
+        }
+    }
+    col.into()
+}
+
+/// One span piece of a workspace-link paragraph, optionally tied to a link occurrence index.
+#[derive(Clone, PartialEq)]
+struct LinkPiece {
+    text: String,
+    style: Style,
+    occurrence: Option<usize>,
+    tap: Option<MarkdownLinkTap>,
+}
+
+/// A paragraph containing workspace file links: titled links render underlined, bare filename
+/// links render in code style without underline, and hovering any wrapped fragment applies a
+/// subtle bold highlight to that link occurrence alone (keeping background and underline intact).
+#[derive(Clone)]
+struct WorkspaceParagraph {
+    pieces: Rc<[LinkPiece]>,
+    occurrences: Rc<[(usize, std::ops::Range<usize>)]>,
+}
+
+impl PartialEq for WorkspaceParagraph {
+    fn eq(&self, other: &Self) -> bool {
+        self.pieces == other.pieces && self.occurrences == other.occurrences
+    }
+}
+
+impl WorkspaceParagraph {
+    fn new(inlines: &[MdInline], theme: &MarkdownTheme) -> Self {
+        let mut pieces = Vec::new();
+        let mut occurrences = Vec::new();
+        let mut next_occ = 0usize;
+        let mut byte_offset = 0usize;
+        collect_link_pieces(
+            inlines,
+            theme,
+            &Style::new(),
+            None,
+            None,
+            &mut next_occ,
+            &mut byte_offset,
+            &mut pieces,
+            &mut occurrences,
+        );
+        Self {
+            pieces: pieces.into(),
+            occurrences: occurrences.into(),
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn collect_link_pieces(
+    inlines: &[MdInline],
+    theme: &MarkdownTheme,
+    style: &Style,
+    occ: Option<usize>,
+    tap: Option<&MarkdownLinkTap>,
+    next_occ: &mut usize,
+    byte_offset: &mut usize,
+    pieces: &mut Vec<LinkPiece>,
+    occurrences: &mut Vec<(usize, std::ops::Range<usize>)>,
+) {
+    for inline in inlines {
+        match inline {
+            MdInline::Text(text) => {
+                let s = text.as_str();
+                *byte_offset += s.len();
+                pieces.push(LinkPiece {
+                    text: s.to_owned(),
+                    style: style.clone(),
+                    occurrence: occ,
+                    tap: tap.cloned(),
+                });
+            }
+            MdInline::Code(code) => {
+                *byte_offset += code.len();
+                pieces.push(LinkPiece {
+                    text: code.to_string(),
+                    style: style.merge(&theme.code),
+                    occurrence: occ,
+                    tap: tap.cloned(),
+                });
+            }
+            MdInline::Emphasis(children) => collect_link_pieces(
+                children,
+                theme,
+                &style.merge(&theme.emphasis),
+                occ,
+                tap,
+                next_occ,
+                byte_offset,
+                pieces,
+                occurrences,
+            ),
+            MdInline::Strong(children) => collect_link_pieces(
+                children,
+                theme,
+                &style.merge(&theme.strong),
+                occ,
+                tap,
+                next_occ,
+                byte_offset,
+                pieces,
+                occurrences,
+            ),
+            MdInline::Strikethrough(children) => collect_link_pieces(
+                children,
+                theme,
+                &style.merge(&theme.strikethrough),
+                occ,
+                tap,
+                next_occ,
+                byte_offset,
+                pieces,
+                occurrences,
+            ),
+            MdInline::SoftBreak | MdInline::HardBreak => {
+                *byte_offset += 1;
+                pieces.push(LinkPiece {
+                    text: "\n".to_owned(),
+                    style: style.clone(),
+                    occurrence: occ,
+                    tap: tap.cloned(),
+                });
+            }
+            MdInline::Link {
+                destination,
+                children,
+                title,
+            } => {
+                let id = *next_occ;
+                *next_occ += 1;
+                let start = *byte_offset;
+                let is_bare_file = is_local_file_link(destination, false)
+                    && matches!(children.as_ref(), [MdInline::Code(_)]);
+                let mut link_style = if is_bare_file {
+                    style.clone()
+                } else {
+                    style.merge(&theme.link)
+                };
+                if let Some(web) = web_destination(destination) {
+                    link_style = link_style.link(web);
+                }
+                let link_tap = MarkdownLinkTap {
+                    destination: destination.to_string(),
+                    title: title.as_deref().map(str::to_owned),
+                };
+                collect_link_pieces(
+                    children,
+                    theme,
+                    &link_style,
+                    Some(id),
+                    Some(&link_tap),
+                    next_occ,
+                    byte_offset,
+                    pieces,
+                    occurrences,
+                );
+                if *byte_offset > start {
+                    occurrences.push((id, start..*byte_offset));
+                }
+            }
+            MdInline::Image { children, .. } | MdInline::Reference { children, .. } => {
+                collect_link_pieces(
+                    children,
+                    theme,
+                    style,
+                    occ,
+                    tap,
+                    next_occ,
+                    byte_offset,
+                    pieces,
+                    occurrences,
+                );
+            }
+            _ => {}
+        }
+    }
+}
+
+#[derive(Clone)]
+enum ParaMsg {
+    Hover(PointerEvent),
+    Exit,
+    Tap(MarkdownLinkTap),
+}
+
+struct WorkspaceParagraphState {
+    hovered: Option<usize>,
+    hit: Rc<ValueNotifier<Option<usize>>>,
+}
+
+impl StatefulWidget for WorkspaceParagraph {
+    type State = WorkspaceParagraphState;
+
+    fn create_state(&self) -> Self::State {
+        WorkspaceParagraphState {
+            hovered: None,
+            hit: Rc::new(ValueNotifier::new(None)),
+        }
+    }
+}
+
+impl_widget!(stateful eq WorkspaceParagraph);
+
+impl State for WorkspaceParagraphState {
+    type Widget = WorkspaceParagraph;
+    type Msg = ParaMsg;
+
+    fn update(&mut self, msg: ParaMsg, w: &WorkspaceParagraph, cx: &mut Cx<'_, Self>) -> Rebuild {
+        match msg {
+            ParaMsg::Exit => {
+                if self.hovered.take().is_some() {
+                    return Rebuild::Yes;
+                }
+            }
+            ParaMsg::Tap(tap) => {
+                if let Some(taps) = Provider::<crate::widgets::markdown::LinkTaps>::maybe_of(cx, false)
+                {
+                    cx.emit(&taps.0, tap);
+                }
+            }
+            ParaMsg::Hover(event) => {
+                let active_selection = Provider::<TranscriptModes>::maybe_of(cx, false)
+                    .is_some_and(|modes| modes.area.has_selection());
+                if active_selection {
+                    if self.hovered.take().is_some() {
+                        return Rebuild::Yes;
+                    }
+                    return Rebuild::No;
+                }
+                let owner = cx.id();
+                let occurrences = w.occurrences.clone();
+                let hit = self.hit.clone();
+                let (sx, sy) = (event.screen_x, event.screen_y);
+                let _ = cx.request_viewport(
+                    move |viewport| {
+                        let mut found = None;
+                        if viewport.has_current_layout_size()
+                            && let Some(surface) = viewport.render_object_of(owner)
+                        {
+                            let tree = viewport.render_tree();
+                            let mut hits = HitTestResult::new();
+                            tree.hit_test(&mut hits, sx, sy);
+                            for (id, lx, ly) in hits.iter() {
+                                if id == surface {
+                                    break;
+                                }
+                                if let Some(para) = tree.get::<RenderStyledParagraph>(id) {
+                                    let (start, end) = para.text_range_at(lx, ly);
+                                    if start < end {
+                                        found = occurrences
+                                            .iter()
+                                            .find(|(_, range)| range.contains(&start))
+                                            .map(|(occ, _)| *occ);
+                                    }
+                                    break;
+                                }
+                            }
+                        }
+                        hit.set_value(found);
+                        true
+                    },
+                    cx.callback_with(|state: &mut WorkspaceParagraphState, _, _| {
+                        let next = state.hit.value();
+                        if state.hovered != next {
+                            state.hovered = next;
+                            Rebuild::Yes
+                        } else {
+                            Rebuild::No
+                        }
+                    }),
+                );
+            }
+        }
+        Rebuild::No
+    }
+
+    fn build(&self, w: &WorkspaceParagraph, cx: &mut Cx<'_, Self>) -> AnyWidget {
+        let hover_bold = Style::new().attrs(Attrs::BOLD);
+        let spans: Vec<Span> = w
+            .pieces
+            .iter()
+            .map(|piece| {
+                let mut style = piece.style.clone();
+                if self.hovered.is_some() && piece.occurrence == self.hovered {
+                    style = style.merge(&hover_bold);
+                }
+                let mut span = Span::styled(piece.text.clone(), style);
+                if let Some(tap) = &piece.tap {
+                    let event = tap.clone();
+                    span = span.tap(cx.map(move |()| ParaMsg::Tap(event.clone())));
+                }
+                span
+            })
+            .collect();
+        let text = Text::rich(spans).wrap(TextWrap::Word);
+        MouseRegion::new()
+            .on_hover(map_static!(cx, PointerEvent => ParaMsg, ParaMsg::Hover))
+            .on_exit(map_static!(cx, PointerEvent => ParaMsg, |_| ParaMsg::Exit))
+            .child(text)
+            .into()
     }
 }

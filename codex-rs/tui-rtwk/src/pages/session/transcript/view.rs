@@ -13,9 +13,9 @@
 
 use std::rc::Rc;
 
-use rtwk::binding::{AppBinding, ScreenMode};
+use rtwk::binding::{AppBinding, InputListener, ScreenMode};
 use rtwk::foundation::{ChangeNotifier, Listenable, ListenableBuilder, Listening, VoidCallback};
-use rtwk::layout::{Align, Alignment, Positioned, Stack, StackFit};
+use rtwk::layout::{Align, Alignment, Positioned, SizedBox, Stack, StackFit};
 use rtwk::provider::{read, select, watch};
 use rtwk::scroll::{
     ListView, OverscrollNotification, ScrollBehavior, ScrollConfiguration, ScrollNotification,
@@ -25,6 +25,7 @@ use rtwk::{
     AnyWidget, Cx, NotificationListener, Rebuild, State, StatefulWidget, StatelessWidget,
     impl_widget,
 };
+use rtwk_core::input::InputEvent;
 
 use codex_tui_core::app::SessionSlice;
 use codex_tui_core::app::facts::TuiSettings;
@@ -36,7 +37,7 @@ use super::inline::Inline;
 use super::modes::{OpenSet, TranscriptModes};
 use super::plan::{Plan, Row, starts_at_top};
 use super::prompt_header::PromptHeader;
-use super::rows::{RowView, Seen, region_text};
+use super::rows::{LiveThread, RowView, Seen, region_text};
 use super::selection::Selectable;
 use crate::app::view::Hs;
 use crate::pages::session::blossom;
@@ -156,7 +157,7 @@ impl StatefulWidget for Rows {
 
     fn create_state(&self) -> RowsState {
         RowsState {
-            tail: None,
+            live: LiveThread::default(),
             top: Rc::new(ChangeNotifier::new()),
             top_listening: None,
             follow: self.ui.follow.clone(),
@@ -166,8 +167,9 @@ impl StatefulWidget for Rows {
 }
 
 struct RowsState {
-    /// The last item of the thread as the reader last saw it: its thread, key and revision.
-    tail: Option<(ThreadId, ItemKey, u64)>,
+    /// Lazy handle to the current thread, kept fresh by `TailObserver` so `RowsState` never
+    /// subscribes to streamed deltas directly.
+    live: LiveThread,
     /// Notified when a scroll notification reaches the first row (`TOP_SLACK`).
     top: Rc<ChangeNotifier>,
     top_listening: Option<Listening>,
@@ -176,6 +178,78 @@ struct RowsState {
     follow: Follow,
     /// Listener on `ListController::visible_items_listenable` keeping the last reading current.
     visible_listener: Option<(Rc<dyn Listenable>, VoidCallback)>,
+}
+
+/// Zero-size sibling observer that watches `ThreadModel` deltas to keep [`LiveThread`] fresh,
+/// report new tail activity, and advance `Ctrl+Home` history paging without rebuilding `ListView`.
+#[derive(Clone)]
+struct TailObserver {
+    ui: Rc<ThreadUi>,
+    live: LiveThread,
+}
+
+impl PartialEq for TailObserver {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.ui, &other.ui) && self.live == other.live
+    }
+}
+
+impl_widget!(stateful eq TailObserver);
+
+impl StatefulWidget for TailObserver {
+    type State = TailObserverState;
+
+    fn create_state(&self) -> TailObserverState {
+        TailObserverState { tail: None }
+    }
+}
+
+struct TailObserverState {
+    tail: Option<(ThreadId, ItemKey, u64)>,
+}
+
+impl State for TailObserverState {
+    type Widget = TailObserver;
+    type Msg = ();
+
+    fn did_change_dependencies(&mut self, w: &TailObserver, cx: &mut Cx<'_, Self>) {
+        let thread = read::<ThreadModel, _>(cx);
+        w.live.set(Rc::clone(&thread));
+        let items = thread.transcript();
+        let tail = items
+            .item_keys()
+            .last()
+            .and_then(|key| Some((thread.id().clone(), key.clone(), items.item_revision(key)?)));
+        if let (Some(before), Some(now)) = (&self.tail, &tail)
+            && before.0 == now.0
+            && before != now
+        {
+            w.ui.follow.note_activity();
+        }
+        self.tail = tail;
+        // `Ctrl+Home` waits for the first row: each page asks for the one before it, the
+        // last one lets the view go there, a refused one lets it stay.
+        if w.ui.follow.beginning() {
+            match thread.history_state() {
+                HistoryState::Partial => {
+                    let hs = read::<Hs, _>(cx);
+                    cx.emit(&hs.load_history, thread.id().clone());
+                }
+                HistoryState::Complete => w.ui.follow.finish_beginning(),
+                HistoryState::Failed => w.ui.follow.cancel_beginning(),
+                HistoryState::Loading => {}
+            }
+        }
+    }
+
+    fn update(&mut self, (): (), _: &TailObserver, _: &mut Cx<'_, Self>) -> Rebuild {
+        Rebuild::No
+    }
+
+    fn build(&self, _: &TailObserver, cx: &mut Cx<'_, Self>) -> AnyWidget {
+        let _ = watch::<ThreadModel, _>(cx);
+        SizedBox::shrink().into()
+    }
 }
 
 /// What the list's scroll tells the list.
@@ -248,35 +322,8 @@ impl State for RowsState {
         Rebuild::No
     }
 
-    /// The thread moved: news at its end is news for a reader that is away, and a view waiting for
-    /// the first row goes on.
-    fn did_change_dependencies(&mut self, w: &Rows, cx: &mut Cx<'_, Self>) {
-        let thread = read::<ThreadModel, _>(cx);
-        let items = thread.transcript();
-        let tail = items
-            .item_keys()
-            .last()
-            .and_then(|key| Some((thread.id().clone(), key.clone(), items.item_revision(key)?)));
-        if let (Some(before), Some(now)) = (&self.tail, &tail)
-            && before.0 == now.0
-            && before != now
-        {
-            w.ui.follow.note_activity();
-        }
-        self.tail = tail;
-        // `Ctrl+Home` waits for the first row: each page asks for the one before it, the
-        // last one lets the view go there, a refused one lets it stay
-        if w.ui.follow.beginning() {
-            match thread.history_state() {
-                HistoryState::Partial => {
-                    let hs = read::<Hs, _>(cx);
-                    cx.emit(&hs.load_history, thread.id().clone());
-                }
-                HistoryState::Complete => w.ui.follow.finish_beginning(),
-                HistoryState::Failed => w.ui.follow.cancel_beginning(),
-                HistoryState::Loading => {}
-            }
-        }
+    fn did_change_dependencies(&mut self, _w: &Rows, cx: &mut Cx<'_, Self>) {
+        self.live.set(read::<ThreadModel, _>(cx));
     }
 
     /// A plan with rows before the old first row is an older page (or the session heading) that
@@ -317,11 +364,11 @@ impl State for RowsState {
         }
     }
 
-    /// Follows the thread: the rows below are equal `RowView`s and do not rebuild; only the
-    /// list's `region_text` reads the thread as it is now. The list is made again when rows are
-    /// held or let go.
+    /// Does not subscribe to `ThreadModel`: the rows below select their own items and `region_text`
+    /// reads the thread lazily via [`LiveThread`]. The list is rebuilt only when the plan,
+    /// `TextGeneration`, or held rows change.
     fn build(&self, this: &Rows, cx: &mut Cx<'_, Self>) -> AnyWidget {
-        let seen = Seen::of(cx);
+        let seen = Seen::of_live(cx, self.live.clone());
         let held = this.ui.follow.held_listenable();
         let rows = this.clone();
         let list = ListenableBuilder::new(held, move |_, _| list(&rows, seen.clone()));
@@ -356,6 +403,28 @@ impl State for RowsState {
             },
         );
         let scroll = AnyWidget::from(scroll).with_key(this.ui.follow.scroll_key());
+        // Preserve the paused reading anchor (item + in-item row offset) across viewport resize.
+        let anchored = this.ui.follow.clone();
+        let scroll: AnyWidget = InputListener::new(scroll, move |event| {
+            if matches!(event, InputEvent::Resize { .. })
+                && let Reading::At { item, rows } = anchored.place()
+            {
+                anchored.list().jump_to_index_rows(item, rows);
+            }
+            false
+        })
+        .into();
+        let observer = Positioned::new(TailObserver {
+            ui: this.ui.clone(),
+            live: self.live.clone(),
+        })
+        .top(0)
+        .left(0);
+        let scroll: AnyWidget = Stack::new()
+            .fit(StackFit::Passthrough)
+            .child(scroll)
+            .child(observer)
+            .into();
         if this.shrink {
             return WheelPolicy { child: scroll }.into();
         }

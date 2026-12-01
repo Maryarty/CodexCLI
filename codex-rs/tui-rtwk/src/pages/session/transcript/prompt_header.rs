@@ -64,9 +64,15 @@ fn pinned_at(
 ) -> Option<Pinned> {
     let first_row = rows.get(first)?;
     let search_end = if prompt_of(t, first_row).is_some() {
-        let scrolled_past_prompt = viewport
-            .and_then(|(w, seg)| super::copy::prompt_own_rows(t.transcript(), first_row, w, seg))
-            .is_some_and(|own| first_rows_above >= own);
+        let has_completion = matches!(
+            first_row,
+            Row::Cell { end: Some(end), .. } if t.transcript().timing_after(*end).is_some()
+        );
+        let scrolled_past_prompt = first_rows_above > 0
+            && has_completion
+            && viewport
+                .and_then(|(w, seg)| super::copy::prompt_own_rows(t.transcript(), first_row, w, seg))
+                .is_some_and(|own| first_rows_above >= own);
         if scrolled_past_prompt {
             first + 1
         } else {
@@ -81,10 +87,8 @@ fn pinned_at(
         .rev()
         .take_while(|(_, row)| detailed || !matches!(row, Row::Header))
         .find_map(|(i, row)| Some((i, prompt_of(t, row)?)))?;
-    let text = text
-        .chars()
-        .take(READ)
-        .collect::<String>()
+    let bounded: String = text.chars().take(READ).collect();
+    let text = codex_tui_core::kit::paste::sanitize_paste(&bounded)
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ");
@@ -194,8 +198,7 @@ impl State for PinState {
         let plan = read::<Plan, _>(cx);
         let (top, rows_above, width, detailed, list) =
             (w.top, w.rows_above, w.width, w.detailed, w.list.clone());
-        let seg = segmenter_of(cx);
-        let viewport = (width > 0).then_some((width, seg));
+        let viewport = (rows_above > 0 && width > 0).then(|| (width, segmenter_of(cx)));
         let Some(pin) = select::<ThreadModel, Option<Pinned>, _>(cx, move |t| {
             pinned_at(t, &plan.rows, top, rows_above, viewport, detailed)
         }) else {
@@ -204,14 +207,17 @@ impl State for PinState {
         let tokens = Tokens::of(cx);
         let surface = tokens.prompt_surface(cx, true);
         let mark_style = if pin.spoken {
-            tokens.error().attrs(Attrs::BOLD)
+            match surface.bg {
+                Some(bg) => crate::app::theme::voice::recording().bg(bg),
+                None => crate::app::theme::voice::recording(),
+            }
         } else {
-            tokens.bold().attrs(Attrs::DIM)
+            surface.clone().attrs(Attrs::BOLD | Attrs::DIM)
         };
         let mark = chat_strings::of(cx).prompt;
         let line = Text::rich(vec![
             Span::styled(mark.to_owned(), mark_style),
-            Span::new(pin.text.clone()),
+            Span::styled(pin.text.clone(), surface.clone()),
         ])
         .max_lines(Some(1))
         .overflow(TextOverflow::Ellipsis);

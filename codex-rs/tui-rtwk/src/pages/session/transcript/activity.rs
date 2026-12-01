@@ -371,6 +371,24 @@ impl PartialEq for ActivityKeys {
 
 impl_widget!(stateless eq ActivityKeys);
 
+/// A tile key no tile acted on (e.g. `←` on an already collapsed tile, `→` on an already expanded
+/// tile, or a repeated `Esc` that `walk_keys` ignored): swallowed while a stop is in focus so it
+/// does not leave the walk and replay to the composer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Swallow;
+
+impl Intent for Swallow {}
+
+struct Swallower(ActivityController);
+
+impl Action<Swallow> for Swallower {
+    fn is_enabled(&self, _: &Swallow) -> bool {
+        self.0.is_active()
+    }
+
+    fn invoke(&self, _: &Swallow, _: &mut ActionCx<'_>) {}
+}
+
 impl StatelessWidget for ActivityKeys {
     fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
         let walking = Walking {
@@ -378,27 +396,32 @@ impl StatelessWidget for ActivityKeys {
             plan: watch::<Plan, _>(cx),
             list: self.list.clone(),
         };
-        // A key no tile took, with a stop in focus: ← → are the tile's only when they change it
-        // (the other does nothing); F4 (the page toggles the walk) and Ctrl+Z (the root stops the
-        // app) go up as they are; any other lets go of the stop and is pressed anew, to the
-        // composer (oracle `handle_disclosure_key`: ordinary text resumes composing).
-        let (activity, km, focus) = (self.activity.clone(), keymap(cx), cx.focus_manager());
+        let km = keymap(cx);
+        let mut swallow = Vec::new();
+        for id in [LIST_MOVE_LEFT, LIST_MOVE_RIGHT, LIST_CANCEL] {
+            for name in names(&km, id) {
+                swallow.push((name, AnyIntent::new(Swallow)));
+            }
+        }
+        let body: AnyWidget = Shortcuts::new(
+            first_of_each(swallow),
+            Actions::new(self.child.clone()).action(Swallower(self.activity.clone())),
+        )
+        .into();
+        // Any other key (ordinary text, shortcuts) leaves the walk and replays to the composer
+        // (oracle `handle_disclosure_key`); F4 and Ctrl+Z pass up as they are.
+        // Sibling refocus-replay has no rtwk API yet, so `queue_key_press` stays here.
+        let activity = self.activity.clone();
         let binding = AppBinding::maybe_of(cx);
-        let group = Focus::new(self.child.clone())
+        let group = Focus::new(body)
             .focus_node(self.activity.group.clone())
             .can_request_focus(false)
             .skip_traversal(true)
             .on_key_event(move |_, key| {
-                if !activity.is_active() || is_suspend(&key) {
-                    return KeyEventResult::Ignored;
-                }
-                if pressed(&km, LIST_MOVE_LEFT, &key) || pressed(&km, LIST_MOVE_RIGHT, &key) {
-                    return KeyEventResult::Handled;
-                }
-                if focus.key_repeat().is_repeat() && pressed(&km, LIST_CANCEL, &key) {
-                    return KeyEventResult::Handled;
-                }
-                if pressed(&km, GLOBAL_FOCUS_ACTIVITY, &key) {
+                if !activity.is_active()
+                    || is_suspend(&key)
+                    || pressed(&km, GLOBAL_FOCUS_ACTIVITY, &key)
+                {
                     return KeyEventResult::Ignored;
                 }
                 let Some(binding) = &binding else {

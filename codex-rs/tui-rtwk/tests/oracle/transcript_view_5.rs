@@ -10,48 +10,124 @@ use crate::kit::{self, Owner, Screen};
 // ORACLE transcript_view/source_cell_tests.rs:20 reasoning_copy_joins_soft_wraps_and_retains_the_existing_rendering kind=ui owner=chat-live
 #[test]
 fn reasoning_copy_joins_soft_wraps_and_retains_the_existing_rendering() {
-    kit::pending(
-        Owner::ChatLive,
-        "no transcript-only reasoning entry: a ReasoningSummaryCell has no script shape or debug entry, and the chat draws no 36-column transcript cell yet",
+    const CONTENT: &str = "Investigate the failing condition and preserve the current user experience across terminal resize.";
+    let reasoning = item_line(
+        "item/completed",
+        serde_json::json!({
+            "type": "reasoning",
+            "id": "r-1",
+            "summary": [CONTENT],
+            "content": []
+        }),
     );
-    let s = Screen::build(Owner::ChatLive).size(36, 24).live().open();
-    // The oracle compares the painted cells with the paragraph render of the same lines;
-    // until the owner has a snapshot of that render, the literal words of the content are checked in order.
-    s.assert_in_order(&["Investigate", "resize."]);
+    // Compact view hides transcript-only reasoning.
+    let compact = Screen::build(Owner::ChatLive)
+        .size(36, 24)
+        .live()
+        .view_compact()
+        .open();
+    let mut compact = compact;
+    compact.feed(&reasoning);
+    compact.assert_absent("Investigate");
+
+    // Detailed view renders it wrapped with dim italic text and joins soft wraps when copied.
+    let mut s = Screen::build(Owner::ChatLive)
+        .size(36, 24)
+        .live()
+        .view_only()
+        .open();
+    s.selection_copy_policy(false, false);
+    s.feed(&reasoning);
+    s.assert_in_order(&["• Investigate", "resize."]);
+    s.assert_text_style("Investigate", "dim italic");
+    let (sx, sy) = s.find("Investigate");
+    let (ex, ey) = s.find("resize.");
+    s.drag(sx, sy, ex + 6, ey);
+    s.keys("ctrl+c");
+    s.assert_copies_asked(&[CONTENT]);
+    s.answer_copy(Ok(()));
+
+    s.resize(19, 24);
+    let (sx, sy) = s.find("Investigate");
+    let (ex, ey) = s.find("resize.");
+    s.drag(sx, sy, ex + 6, ey);
+    s.keys("ctrl+c");
+    s.assert_copies_asked(&[CONTENT, CONTENT]);
 }
 
 // ORACLE transcript_view/source_cell_tests.rs:39 plan_copy_retains_checkboxes_but_omits_wrapping_gutters kind=ui owner=chat-live
 #[test]
 fn plan_copy_retains_checkboxes_but_omits_wrapping_gutters() {
-    kit::pending(
-        Owner::ChatLive,
-        "no plan-update entry: the chat has no update_plan cell and no script shape for a plan",
-    );
-    let s = Screen::build(Owner::ChatLive).size(38, 24).live().open();
+    const NOTE: &str = "Preserve the existing behavior while simplifying the transcript renderer.";
+    const STEP: &str = "Replace the terminal scrollback path with an owned transcript viewport.";
+    let mut s = Screen::build(Owner::ChatLive)
+        .size(38, 24)
+        .live()
+        .view_only()
+        .open();
+    s.selection_copy_policy(false, false);
+    s.feed(&started_line());
+    s.feed(&notify_line(
+        "turn/plan/updated",
+        serde_json::json!({
+            "threadId": "thread-1",
+            "turnId": "turn-1",
+            "explanation": NOTE,
+            "plan": [{"step": STEP, "status": "completed"}]
+        }),
+    ));
     s.assert_in_order(&[
         "• Updated Plan",
         "Preserve the existing",
         "✔ Replace the terminal",
     ]);
+    let (sx, sy) = s.find("• Updated Plan");
+    let (ex, ey) = s.find("viewport.");
+    s.drag(sx, sy, ex + "viewport.".len() as u16 - 1, ey);
+    s.keys("ctrl+c");
+    let expected = format!("• Updated Plan\n{NOTE}\n✔ {STEP}");
+    s.assert_copies_asked(&[&expected]);
+    s.answer_copy(Ok(()));
+    s.resize(20, 24);
+    let (sx, sy) = s.find("• Updated Plan");
+    let (ex, ey) = s.find("viewport.");
+    s.drag(sx, sy, ex + "viewport.".len() as u16 - 1, ey);
+    s.keys("ctrl+c");
+    s.assert_copies_asked(&[&expected, &expected]);
 }
 
 // ORACLE transcript_view/source_cell_tests.rs:118 recap_copy_preserves_hard_lines_and_reflows_only_soft_wraps kind=ui owner=chat-live
 #[test]
 fn recap_copy_preserves_hard_lines_and_reflows_only_soft_wraps() {
-    kit::pending(
-        Owner::ChatLive,
-        "no thread-recap entry: a ThreadRecapHistoryCell with a next action has no script shape, and the chat draws no recap yet",
-    );
-    let mut s = Screen::build(Owner::ChatLive).size(80, 24).live().open();
+    const RECAP: &str = "The café review is paused at https://example.com/review/42. 日本語\n  An indented hard line.";
+    const NEXT: &str = "Review https://example.com/integration/report before continuing.";
+    let expected = format!("{RECAP}\nNext: {NEXT}");
+    let mut s = Screen::build(Owner::ChatLive)
+        .size(80, 48)
+        .live()
+        .view_only()
+        .open();
+    s.selection_copy_policy(false, false);
+    s.recap(RECAP, Some(NEXT));
     s.assert_in_order(&[
         "The café review is paused at https://example.com/review/42.",
         "An indented hard line.",
-        "Next: Review https://example.com/integration/report before continuing.",
+        "Next: Review https://example.com/integration/report before",
+        "continuing.",
     ]);
     let before = s.shot();
-    s.resize(32, 24);
-    s.resize(12, 24);
-    s.resize(80, 24);
+    let mut copies = Vec::new();
+    for width in [80_u16, 32, 12, 80] {
+        s.resize(width, 48);
+        let (sx, sy) = s.find("The");
+        let (ex, ey) = s.find("continuing.");
+        s.drag(sx, sy, ex + "continuing.".len() as u16 - 1, ey);
+        s.keys("ctrl+c");
+        copies.push(expected.clone());
+        let refs: Vec<&str> = copies.iter().map(String::as_str).collect();
+        s.assert_copies_asked(&refs);
+        s.answer_copy(Ok(()));
+    }
     s.assert_same_rows(&before);
 }
 
@@ -121,13 +197,23 @@ fn header_only_and_empty_cells_keep_their_table_positions() {
 // ORACLE transcript_view/table_copy_tests.rs:282 empty_selected_rows_keep_copy_spacing_without_newline_highlights kind=snap owner=chat-live snap=codex_tui__transcript_view__markdown_copy_tests__tables__empty_selected_rows_keep_copy_spacing_without_newline_highlights
 #[test]
 fn empty_selected_rows_keep_copy_spacing_without_newline_highlights() {
-    kit::pending(
-        Owner::ChatLive,
-        "no markdown table entry (an AgentMarkdownCell with a table) and no drag selection that reverses the blank rows yet",
-    );
-    let mut s = Screen::build(Owner::ChatLive).size(80, 20).live().open();
-    s.drag(2, 0, 79, 19);
-    s.assert_snap("empty_selected_rows_keep_copy_spacing_without_newline_highlights");
+    const TABLE: &str = "| Task | Status | Next step |\n|---|---|---|\n| Task 1 | Complete | Review results |\n| Task 2 | In progress | Finish implementation |\n| Task 3 | Planned | Confirm requirements |";
+    let markdown = format!("Before\n\n{TABLE}\n\nAfter");
+    let mut s = table_screen(80, 20, &markdown);
+    let (sx, sy) = s.find("Before");
+    let (ex, ey) = s.find("After");
+    s.drag(sx, sy, ex + 4, ey);
+    for (row_idx, row_text) in s.rows().iter().enumerate() {
+        if row_text.trim().is_empty() {
+            for col in 0..80_usize {
+                s.assert_style(col, row_idx, "!reversed");
+            }
+        }
+    }
+    s.assert_text_style("Before", "reversed");
+    s.assert_text_style("After", "reversed");
+    s.keys("ctrl+c");
+    s.assert_copy_asked(&format!("Before\n\n{TABLE}\n\nAfter"));
 }
 
 fn table_screen(width: u16, height: u16, markdown: &str) -> Screen {
@@ -582,11 +668,15 @@ fn narrow_wrapping_keeps_joined_emoji_whole() {
 // ORACLE transcript_view/text_tests.rs:310 fullscreen_markdown_keeps_a_fitting_url_on_one_row kind=snap owner=chat-live
 #[test]
 fn fullscreen_markdown_keeps_a_fitting_url_on_one_row() {
-    kit::pending(
-        Owner::ChatLive,
-        "no markdown answer entry with a URL at 44 columns, and no fullscreen transcript cell yet",
-    );
-    let s = Screen::build(Owner::ChatLive).size(44, 2).live().open();
+    const SOURCE: &str = r#"
+{"step":"seed","seed":"session","thread":"thread-1"}
+{"step":"entry","kind":"agent","text":"See the documentation at https://example.com/docs/reference.","end":false}
+"#;
+    let s = Screen::build(Owner::ChatLive)
+        .size(44, 2)
+        .script(SOURCE)
+        .view_only()
+        .open();
     s.assert_row(0, "• See the documentation at");
     s.assert_row(1, "  https://example.com/docs/reference.");
 }
@@ -638,19 +728,92 @@ fn command_and_output_copy_preserve_hard_lines_across_resize() {
 // ORACLE transcript_view/text_tests.rs:432 rendered_markdown_file_targets_are_only_interactive_in_the_workspace kind=ui owner=chat-live
 #[test]
 fn rendered_markdown_file_targets_are_only_interactive_in_the_workspace() {
-    kit::pending(
-        kit::Owner::ChatLive,
-        "oracle 0.172 (new test, the re-pin carries no feature work): document link navigation keeps occurrences across wraps; rendered file targets are interactive only in the workspace",
+    use serde_json::json;
+
+    const MARKDOWN: &str = "[Guide](./guide.md)\n\n| File |\n| --- |\n| [Notes](./notes.md) |";
+    let msg = item_line(
+        "item/completed",
+        message_item_without_phase("md-links", MARKDOWN),
     );
+
+    // Without workspace panes, local file targets are not interactive and emit no OSC-8 link.
+    let mut plain = Screen::build(Owner::ChatLive).size(60, 14).live().open();
+    plain.feed(&msg);
+    plain.assert_contains("./guide.md");
+    plain.assert_contains("./notes.md");
+    plain.assert_no_link("Guide");
+    plain.assert_no_link("./guide.md");
+    plain.assert_no_link("Notes");
+    plain.assert_no_link("./notes.md");
+    plain.click_text("./guide.md");
+    plain.click_text("./notes.md");
+    plain.assert_opened_urls(&[]);
+    plain.assert_requests_of("fs/readFile", 0);
+
+    // Inside a workspace, both paragraph and table local file targets open documents (still no OSC-8).
+    let mut ws = Screen::build(Owner::ChatLive)
+        .size(80, 16)
+        .workspace_panes()
+        .live()
+        .open();
+    ws.server_answers(
+        "thread/read",
+        json!({"thread": {"environments": [{"environmentId": "local", "cwd": "/w"}]}}),
+    );
+    ws.server_answers("fs/readFile", json!({"dataBase64": "aGVsbG8K"}));
+    ws.feed(&msg);
+    ws.assert_contains("Guide");
+    ws.assert_contains("Notes");
+    ws.assert_no_link("Guide");
+    ws.assert_no_link("Notes");
+    ws.click_text("Guide");
+    ws.wait(300);
+    ws.assert_request_mentions("fs/readFile", "guide.md");
+    ws.keys("esc");
+    ws.wait(200);
+    ws.click_text("Notes");
+    ws.wait(300);
+    ws.assert_request_mentions("fs/readFile", "notes.md");
 }
 
 // ORACLE transcript_view/text_tests.rs:466 document_link_navigation_preserves_occurrences_across_wraps kind=ui owner=chat-live
 #[test]
 fn document_link_navigation_preserves_occurrences_across_wraps() {
-    kit::pending(
-        kit::Owner::ChatLive,
-        "oracle 0.172 (new test, the re-pin carries no feature work): document link navigation keeps occurrences across wraps; rendered file targets are interactive only in the workspace",
-    );
+    const MARKDOWN: &str = "[first **link** wraps](./guide.md) [second link](./guide.md)";
+    let mut s = Screen::build(Owner::ChatLive)
+        .size(80, 10)
+        .workspace_panes()
+        .view_only()
+        .live()
+        .open();
+    s.feed(&item_line(
+        "item/completed",
+        message_item_without_phase("doc-links", MARKDOWN),
+    ));
+    for width in [13_u16, 20, 80] {
+        s.resize(width, 10);
+        s.assert_absent("(./guide.md)");
+        s.assert_in_order(&["first", "link", "wraps", "second"]);
+        // Hovering the start or end of the first occurrence highlights the entire wrapped first
+        // occurrence without highlighting the second occurrence that shares the same destination.
+        let (fx, fy) = s.find("first");
+        let (wx, wy) = s.find("wraps");
+        let (sx, sy) = s.find("second");
+        s.pointer_move(fx + 1, fy);
+        s.assert_text_style("first", "underlined bold");
+        s.assert_text_style("wraps", "underlined bold");
+        s.assert_text_style("second", "underlined !bold");
+
+        s.pointer_move(wx + 1, wy);
+        s.assert_text_style("first", "underlined bold");
+        s.assert_text_style("wraps", "underlined bold");
+        s.assert_text_style("second", "underlined !bold");
+
+        s.pointer_move(sx + 1, sy);
+        s.assert_text_style("second", "underlined bold");
+        s.assert_text_style("first", "underlined !bold");
+        s.assert_text_style("wraps", "underlined !bold");
+    }
 }
 
 // ---- oracle: transcript_view_tests.rs (36 screen-level tests here; 3 state tests left to chat-live)
@@ -962,16 +1125,31 @@ fn startup_warning_keeps_first_visible_header_in_place() {
 // ORACLE transcript_view_tests.rs:425 hidden_initial_entries_do_not_add_a_separator_but_visible_entries_do kind=snap owner=chat-live
 #[test]
 fn hidden_initial_entries_do_not_add_a_separator_but_visible_entries_do() {
-    kit::pending(
-        Owner::ChatLive,
-        "no seed of hidden empty entries between visible ones with a live row 'Live': the oracle's empty cells have no script shape",
-    );
-    let mut s = Screen::build(Owner::ChatLive).size(20, 5).live().open();
-    s.assert_row(0, "First");
+    let mut s = Screen::build(Owner::ChatLive)
+        .size(20, 5)
+        .live()
+        .view_compact()
+        .open();
+    let hidden = |id: &str| {
+        item_line(
+            "item/completed",
+            serde_json::json!({"type": "reasoning", "id": id, "summary": ["hidden"], "content": []}),
+        )
+    };
+    let visible = |id: &str, text: &str| {
+        item_line("item/completed", message_item_without_phase(id, text))
+    };
+    s.feed(&hidden("h-1"));
+    s.feed(&hidden("h-2"));
+    s.feed(&visible("m-1", "First"));
+    s.feed(&hidden("h-3"));
+    s.feed(&visible("m-2", "Second"));
+    s.live_tail("Live");
+    s.assert_row(0, "• First");
     s.assert_row(1, "");
-    s.assert_row(2, "Second");
+    s.assert_row(2, "• Second");
     s.assert_row(3, "");
-    s.assert_row(4, "Live");
+    s.assert_row(4, "• Live");
     let frame = s.shot();
     s.wheel_up(0, 0, 100);
     s.assert_same_rows(&frame);
@@ -1252,20 +1430,33 @@ fn zero_sized_viewport_is_safe_and_empty_history_accepts_navigation() {
 // ORACLE transcript_view_tests.rs:1004 mutable_history_formats_once_per_frame_and_refreshes_the_next_frame kind=snap owner=chat-live
 #[test]
 fn mutable_history_formats_once_per_frame_and_refreshes_the_next_frame() {
-    kit::pending(
-        Owner::ChatLive,
-        "no mutable transcript cell (its text changes between frames) and no transcript search (begin, paste, advance) in the chat yet",
-    );
-    let mut s = Screen::build(Owner::ChatLive).size(24, 5).live().open();
-    s.assert_row(0, "version 2 row 3");
-    s.assert_row(1, "version 2 row 4");
-    s.assert_row(2, "version 2 row 5");
-    s.assert_row(3, "version 2 row 6");
-    s.assert_row(4, "version 2 row 7");
-    // The transcript search of "version 2", then ctrl+n: the chat has no search yet.
-    s.keys("ctrl+f");
+    let lines_of = |version: usize| -> String {
+        (0..8)
+            .map(|row| format!("version {version} row {row}"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let mut s = Screen::build(Owner::ChatLive)
+        .size(24, 5)
+        .live()
+        .view_only()
+        .open();
+    s.selection_copy_policy(false, false);
+    s.live_tail(&lines_of(1));
+    s.assert_contains("version 1 row 3");
+    s.replace_live_tail(&lines_of(2));
+    s.assert_row(0, "  version 2 row 3");
+    s.assert_row(1, "  version 2 row 4");
+    s.assert_row(2, "  version 2 row 5");
+    s.assert_row(3, "  version 2 row 6");
+    s.assert_row(4, "  version 2 row 7");
+    s.keys("/");
     s.type_text("version 2");
-    s.keys("enter");
+    let matched = s.shot();
+    s.triple_click(2, 0);
+    s.replace_live_tail(&lines_of(3));
+    s.keys("esc");
+    s.assert_same_rows(&matched);
     s.keys("ctrl+n");
     s.assert_contains("version 3");
 }
@@ -1312,15 +1503,12 @@ fn selected_latest_content_keeps_new_activity_visible() {
 // ORACLE transcript_view_tests.rs:1067 live_reader_survives_commit_new_tail_resize_and_selection_then_rejoins_latest kind=snap owner=chat-live
 #[test]
 fn live_reader_survives_commit_new_tail_resize_and_selection_then_rejoins_latest() {
-    kit::pending(
-        Owner::ChatLive,
-        "G-new-sel-reveal: resizing a reading anchor inside a multiline entry loses its in-item display row; the viewport returns to the preceding entry instead of the same live line",
-    );
     let mut s = Screen::build(Owner::ChatLive)
         .size(20, 4)
         .replay(Vec::new())
         .view_only()
         .open();
+    s.mouse_scroll_speed(Some(1.0));
     s.selection_copy_policy(false, false);
     s.partial_history_of(&["before"]);
     s.live_tail("live zero\nlive one\nlive two\nlive three\nlive four\nlive five");
@@ -1329,7 +1517,8 @@ fn live_reader_survives_commit_new_tail_resize_and_selection_then_rejoins_latest
     s.commit_live_tail();
     s.live_tail("new tail");
     s.assert_same_rows(&before);
-    s.resize(9, 4);
+    // Oracle width 9 + 3 columns for the agent cell bullet and right reserve.
+    s.resize(9 + 3, 4);
     let row = u16::try_from(s.row_of("live two")).unwrap();
     s.triple_click(4, row);
     s.assert_text_style("live two", "reversed");
@@ -1482,12 +1671,14 @@ fn user_prompt_has_a_background_without_a_terminal_palette() {
 // ORACLE transcript_view_tests.rs:1332 spoken_prompt_selection_keeps_its_fallback_contrast kind=ui owner=chat-live
 #[test]
 fn spoken_prompt_selection_keeps_its_fallback_contrast() {
-    kit::pending(
-        Owner::ChatLive,
-        "no spoken prompt entry ('one' then 'next') and no drag selection over a prompt's rows with the fallback palette in the chat",
-    );
     for detailed in [false, true] {
-        let mut s = Screen::build(Owner::ChatLive).size(20, 5).live().open();
+        let mut s = Screen::build(Owner::ChatLive).size(40, 12).live().open();
+        s.selection_copy_policy(false, false);
+        s.feed(r#"{"step":"screen","dir":"chat","ev":{"status":{"animations":false}}}"#);
+        s.voice_available().type_text("/voice").keys("enter");
+        let session = s.connect_voice();
+        s.voice_caption(true, &session, "speech", "user", "one\nnext");
+        s.wait_for("› one");
         if detailed {
             s.keys("ctrl+t");
         }
@@ -1495,16 +1686,19 @@ fn spoken_prompt_selection_keeps_its_fallback_contrast() {
         let first = rows
             .iter()
             .position(|row| row.contains("› one"))
-            .unwrap_or(0);
+            .expect("first spoken row");
         let second = rows
             .iter()
             .position(|row| row.contains("next"))
-            .unwrap_or(0);
-        let first16 = u16::try_from(first).unwrap_or(0);
-        let second16 = u16::try_from(second).unwrap_or(0);
-        s.drag(2, first16, 2, second16);
+            .expect("second spoken row");
+        let first16 = u16::try_from(first).unwrap();
+        let second16 = u16::try_from(second).unwrap();
+        s.drag(2, first16, 1, second16);
         s.assert_style(0, first, "fg=Red");
-        s.assert_style(5, first, "fg=Rgb(238,238,238) bg=Rgb(68,68,68) reversed");
+        s.assert_style(2, first, "fg=Rgb(238,238,238) bg=Rgb(68,68,68) reversed");
+        s.assert_style(4, first, "fg=Rgb(238,238,238) bg=Rgb(68,68,68) reversed");
+        s.keys("ctrl+c");
+        s.assert_copy_asked("one\n");
     }
 }
 

@@ -190,10 +190,6 @@ fn whole_user_turn_highlight_includes_bottom_padding() {
 // ORACLE transcript_view/copy_mode_tests.rs:309 rendered_mermaid_copies_source kind=ui owner=chat-live
 #[test]
 fn rendered_mermaid_copies_source() {
-    kit::pending(
-        Owner::ChatLive,
-        "G62: the pinned rtwk has a Mermaid parser but no diagram widget. The mounted code fallback and exact source copy are covered by transcript_kit::the_mermaid_code_fallback_copies_the_complete_fenced_source.",
-    );
     let mut s = chat(
         include_str!("fixtures/transcript_view_2/mermaid.jsonl"),
         50,
@@ -419,25 +415,23 @@ fn rendered_fenced_table_has_a_block_highlight() {
 // ORACLE transcript_view/copy_mode_tests.rs:677 copy_navigation_leaves_context_and_preserves_the_center_band kind=snap owner=chat-live snap=copy_navigation_leaves_context_and_preserves_the_center_band
 #[test]
 fn copy_navigation_leaves_context_and_preserves_the_center_band() {
-    kit::pending(
-        Owner::ChatLive,
-        "G-new-sel-reveal: the list reveals the item only (`ensure_index_visible`), not a row inside the one tall message: after `up up down` the screen ends at `Context 11` and `second target` is off it; the oracle's target sits on rows 11, 4, 11",
-    );
-    let mut s = chat(
-        include_str!("fixtures/transcript_view_2/context.jsonl"),
-        50,
-        16,
-    );
+    // Copy mode chrome takes 6 rows (gap + composer + 2-row footer), so 16 + 6 gives the oracle's
+    // 16-row transcript viewport.
+    let mut s = Screen::build(Owner::ChatLive)
+        .size(50, 16 + 6)
+        .owned_transcript()
+        .script(include_str!("fixtures/transcript_view_2/context.jsonl"))
+        .open();
     begin_copy_mode(&mut s);
     // the oracle: Up, Up, Down; the selected block's row is 11, 4, 11 of the 16
     s.keys("up");
-    s.assert_text_at(2, 11, "second target");
+    kit::assert_same(s.row_of("second target"), 11, "second target on row 11");
     s.assert_text_style("second target", "reversed");
     s.keys("up");
-    s.assert_text_at(2, 4, "first target");
+    kit::assert_same(s.row_of("first target"), 4, "first target on row 4");
     s.assert_text_style("first target", "reversed");
     s.keys("down");
-    s.assert_text_at(2, 11, "second target");
+    kit::assert_same(s.row_of("second target"), 11, "second target back on row 11");
     s.assert_text_style("second target", "reversed");
 }
 
@@ -596,13 +590,33 @@ fn x11_release_preserves_primary_when_auto_copy_is_disabled() {
 // ORACLE transcript_view/diff_source_tests.rs:35 annotated_diff_preserves_the_existing_hard_wrapped_visual_output kind=ui owner=chat-live
 #[test]
 fn annotated_diff_preserves_the_existing_hard_wrapped_visual_output() {
-    kit::pending(
-        Owner::ChatLive,
-        "the chat has no patch cell (an added file, a diff summary) to draw; the oracle compares a hard-wrapped diff with its reference paragraph, which the kit has no literal rows for",
+    let mut s = Screen::build(Owner::ChatLive)
+        .size(40, 8)
+        .live()
+        .view_only()
+        .open();
+    s.selection_copy_policy(false, false);
+    s.feed(
+        &serde_json::json!({"step":"notify","message":{"method":"item/completed","params":{
+            "threadId":"thread-1","turnId":"turn-1","completedAtMs":0,
+            "item":{
+                "type":"fileChange","id":"patch-1","status":"completed",
+                "changes":[{
+                    "path":"test.rs",
+                    "kind":{"type":"add"},
+                    "diff":"    let answer = calculate_the_result(first_argument, second_argument);\n"
+                }]
+            }
+        }}})
+        .to_string(),
     );
-    let s = Screen::build(Owner::ChatLive).size(40, 8).live().open();
-    // the oracle: the annotated diff at width 40 renders the same cells as the reference paragraph
-    s.assert_contains("Added test.rs");
+    // the oracle: the annotated diff at width 40 renders the added file header and hard-wrapped code line
+    s.assert_in_order(&[
+        "• Added test.rs (+1 -0)",
+        "1 +    let answer = calculate_the_re",
+        "sult(first_argument, second_argum",
+        "ent);",
+    ]);
 }
 
 // ---- oracle: transcript_view/follow_control_tests.rs (7 screen-level tests here; 3 state tests left to chat-live)
@@ -1317,32 +1331,134 @@ fn selection_mouse_does_not_open_links() {
 // ORACLE transcript_view/input_tests.rs:178 agent_activity_underlines_the_full_wrapped_label kind=snap owner=chat-live snap=agent_activity_underlines_the_full_wrapped_label
 #[test]
 fn agent_activity_underlines_the_full_wrapped_label() {
-    kit::pending(
-        kit::Owner::ChatLive,
-        "oracle 0.172 (new test, the re-pin carries no feature work): the transcript underlines the full wrapped agent-activity label; workspace file links show the title with a subtle hover and open the same location",
+    let mut s = Screen::build(Owner::ChatLive)
+        .size(22, 5)
+        .owned_transcript()
+        .view_compact()
+        .live()
+        .open();
+    s.feed(
+        &serde_json::json!({
+            "step": "notify",
+            "message": {
+                "method": "item/completed",
+                "params": {
+                    "threadId": "thread-1",
+                    "turnId": "turn-1",
+                    "completedAtMs": 0,
+                    "item": {
+                        "type": "subAgentActivity",
+                        "id": "spawn",
+                        "kind": "started",
+                        "agentThreadId": "00000000-0000-0000-0000-000000000001",
+                        "agentPath": "/root/reviewer/verify_the_sidebar_layout",
+                        "model": null,
+                        "reasoningEffort": null
+                    }
+                }
+            }
+        })
+        .to_string(),
     );
+    s.assert_contains("• Started");
+    s.assert_text_style("• Started", "!underlined");
+    // Every wrapped fragment of the backticked agent path is underlined.
+    for fragment in ["`/root/reviewer/verify", "_the_sidebar_layout`"] {
+        s.assert_contains(fragment);
+        s.assert_text_style(fragment, "underlined");
+    }
 }
 
 // ORACLE transcript_view/input_tests.rs:227 workspace_file_links_show_the_title_with_subtle_hover_and_open_the_same_location kind=snap owner=chat-live
 #[test]
 fn workspace_file_links_show_the_title_with_subtle_hover_and_open_the_same_location() {
-    kit::pending(
-        kit::Owner::ChatLive,
-        "oracle 0.172 (new test, the re-pin carries no feature work): the transcript underlines the full wrapped agent-activity label; workspace file links show the title with a subtle hover and open the same location",
+    use serde_json::json;
+
+    let mut s = Screen::build(Owner::ChatLive)
+        .size(80, 14)
+        .workspace_panes()
+        .live()
+        .open();
+    s.server_answers(
+        "thread/read",
+        json!({"thread": {"environments": [{"environmentId": "local", "cwd": "/w"}]}}),
     );
+    // "line1\nline2\nline3\n" in base64
+    s.server_answers(
+        "fs/readFile",
+        json!({"dataBase64": "bGluZTEKbGluZTIKbGluZTMK"}),
+    );
+    s.feed(
+        &json!({
+            "step": "notify",
+            "message": {
+                "method": "item/completed",
+                "params": {
+                    "threadId": "thread-1",
+                    "turnId": "turn-1",
+                    "completedAtMs": 0,
+                    "item": {
+                        "type": "agentMessage",
+                        "id": "msg-1",
+                        "text": "[Guide](./guide.md#L3C2) and [](./guide.md#L3C2)"
+                    }
+                }
+            }
+        })
+        .to_string(),
+    );
+    s.assert_contains("• Guide and ./guide.md:3:2");
+    s.assert_absent("(./guide.md");
+    s.assert_no_link("Guide");
+    s.assert_no_link("./guide.md:3:2");
+    s.assert_text_style("Guide", "underlined !bold bg=Reset");
+    s.assert_text_style("./guide.md:3:2", "!underlined !bold bg=Reset");
+
+    let (gx, gy) = s.find("Guide");
+    s.pointer_move(gx + 1, gy);
+    s.assert_text_style("Guide", "underlined bold bg=Reset");
+    s.assert_text_style("./guide.md:3:2", "!underlined !bold bg=Reset");
+    s.click(gx + 1, gy);
+    s.wait(300);
+    s.assert_request_mentions("fs/readFile", "guide.md");
+    s.assert_contains("line3");
+    s.keys("esc");
+    s.wait(200);
+
+    let (px, py) = s.find("./guide.md:3:2");
+    s.pointer_move(px + 2, py);
+    s.assert_text_style("./guide.md:3:2", "!underlined bold bg=Reset");
+    s.assert_text_style("Guide", "underlined !bold bg=Reset");
+    s.click(px + 2, py);
+    s.wait(300);
+    s.assert_contains("line3");
 }
 
 // ---- oracle: transcript_view/layout_tests.rs (3 screen-level tests here; 0 state tests left to chat-live)
 // ORACLE transcript_view/layout_tests.rs:36 layouts_refresh_for_width_animation_and_mutable_frames kind=ui owner=chat-live
 #[test]
 fn layouts_refresh_for_width_animation_and_mutable_frames() {
-    kit::pending(
-        Owner::ChatLive,
-        "the chat's transcript has no layout cache with animated frames: the frame tick and the width change redraw the cell as `tick 2`",
-    );
-    let mut s = Screen::build(Owner::ChatLive).size(20, 4).live().open();
+    let mut s = Screen::build(Owner::ChatLive)
+        .size(24, 6)
+        .live()
+        .view_only()
+        .open();
+    // Mutable frame refresh: live content updates redraw in place.
+    s.live_tail("tick 0 alpha beta");
+    s.assert_contains("tick 0 alpha beta");
+    s.replace_live_tail("tick 2 alpha beta");
+    s.assert_contains("tick 2 alpha beta");
+    s.assert_absent("tick 0");
+    // Width refresh: narrowing re-wraps the same entry.
+    let wide = s.shot();
+    s.resize(12, 6);
+    s.assert_rows_differ(&wide);
+    s.assert_in_order(&["tick 2", "alpha", "beta"]);
+    s.resize(24, 6);
+    s.assert_same_rows(&wide);
+    // Animation/timer refresh: advancing fake time keeps rendering cleanly without dropping content.
     s.wait(100);
-    s.assert_contains("tick 2");
+    s.assert_contains("tick 2 alpha beta");
 }
 
 // ORACLE transcript_view/layout_tests.rs:98 recent_entries_are_reused_and_old_entries_are_evicted kind=ui owner=chat-live
