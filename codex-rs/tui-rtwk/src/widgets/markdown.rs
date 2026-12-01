@@ -10,6 +10,10 @@
 //!   the preference (`math`), and a widget that parses where it is built reads it
 //!   (`math_preference`); `math.rs` is the text of a formula for the readers that do not mount
 //!   the view;
+//! - ```` ```mermaid ```` fences are drawn natively by `MarkdownView::mermaid` (rtwk-rich feature
+//!   `mermaid`, fallback included, `CopyMode::Source` so selection copies the fence source),
+//!   unless the user's `tui.rendering.mermaid` is off (`mermaid_preference`), in which case a
+//!   declining fence builder keeps the plain code block;
 //! - a web link's destination follows the host's terminal fact (`Markdown`); only a web
 //!   address is a hyperlink (`http`, `https`: the oracle's `web_destination`).
 //!
@@ -24,11 +28,13 @@ use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
+use rtwk::gestures::CopyMode;
 use rtwk::provider::Provider;
 use rtwk::{AnyWidget, Cx, Handler, State, StatefulWidget, impl_widget};
 use rtwk_rich::markdown::{
-    Block, Definitions, LinkDestinations, MarkdownLinkTap, MarkdownStream, MarkdownTheme,
-    MarkdownView, MdBlock, MdExtensions, MdInline, MdList, MdListItem, MdText,
+    Block, Definitions, Fence, FenceBuilders, LinkDestinations, MarkdownLinkTap, MarkdownStream,
+    MarkdownTheme, MarkdownView, MdBlock, MdExtensions, MdInline, MdList, MdListItem, MdText,
+    MermaidOptions,
 };
 
 use codex_tui_core::app::facts::{Rendering, TuiSettings};
@@ -73,6 +79,27 @@ pub fn math_preference<S>(cx: &mut Cx<'_, S>) -> bool {
         || Rendering::default().math,
         |settings| settings.rendering.math,
     )
+}
+
+/// Whether the user's `tui.rendering.mermaid` draws Mermaid fences as diagrams, read where `cx`
+/// is built so that a change of the setting redraws the widget. A tree with no app above it (a
+/// widget on its own) has the config's default.
+///
+/// Flutter: `context.select<TuiSettings, bool>((s) => s.rendering.mermaid)`.
+pub fn mermaid_preference<S>(cx: &mut Cx<'_, S>) -> bool {
+    Provider::<TuiSettings>::maybe_of(cx, true).map_or_else(
+        || Rendering::default().mermaid,
+        |settings| settings.rendering.mermaid,
+    )
+}
+
+/// Cached declining builder for `mermaid` fences when `tui.rendering.mermaid` is off: overrides
+/// rtwk-rich's built-in diagram builder so the fence stays a plain code block with no notice.
+fn plain_mermaid_fences() -> FenceBuilders {
+    thread_local! {
+        static PLAIN: FenceBuilders = FenceBuilders::new().with(&["mermaid"], |_: &Fence<'_>| None);
+    }
+    PLAIN.with(Clone::clone)
 }
 
 /// A `MarkdownView` of `source` as the oracle draws it, local file links shown as written;
@@ -197,7 +224,13 @@ impl State for MarkdownState {
         let markdown = parsed
             .theme(widget.theme.clone())
             .hyperlink_schemes(schemes)
-            .link_destinations(destinations);
+            .link_destinations(destinations)
+            .mermaid(MermaidOptions::new().copy(CopyMode::Source));
+        let markdown = if mermaid_preference(cx) {
+            markdown
+        } else {
+            markdown.fence_builders(plain_mermaid_fences())
+        };
         if let Some(taps) = Provider::<LinkTaps>::maybe_of(cx, true) {
             markdown.on_link_tap(taps.0.clone()).into()
         } else {
@@ -383,5 +416,52 @@ mod tests {
         let drawn = rows("## a heading long enough to wrap");
         assert!(drawn[0].starts_with("## "), "{drawn:?}");
         assert!(drawn.len() > 1, "{drawn:?}");
+    }
+
+    #[test]
+    fn the_mermaid_preference_decides_what_a_diagram_draws_as() {
+        let fence = "```mermaid\nflowchart LR\nA[Start] --> B[End]\n```";
+        let render = |mermaid: bool| {
+            let settings = TuiSettings {
+                rendering: Rendering {
+                    mermaid,
+                    ..Rendering::default()
+                },
+                ..TuiSettings::default()
+            };
+            let mut t = rtwk_test::Tester::with(rtwk_test::Options::new().size(60, 14));
+            t.pump_widget(Provider::value(settings).child(source(fence, MarkdownTheme::default())));
+            t.screen()
+        };
+        let drawn = render(true);
+        assert!(drawn.contains("Start") && drawn.contains("End"), "{drawn}");
+        assert!(drawn.contains('┌'), "diagram borders drawn:\n{drawn}");
+        assert!(!drawn.contains("flowchart LR"), "{drawn}");
+
+        let off = render(false);
+        assert!(off.contains("flowchart LR"), "{off}");
+        assert!(off.contains("A[Start] --> B[End]"), "{off}");
+        assert!(!off.contains('┌'), "{off}");
+    }
+
+    #[test]
+    fn a_selection_over_a_mermaid_diagram_copies_its_fence_source() {
+        use rtwk::gestures::{SelectionArea, SelectionAreaController};
+
+        let body = "flowchart LR\nA[Start] --> B[End]";
+        let fence = "```mermaid\nflowchart LR\nA[Start] --> B[End]\n```";
+        let selection = SelectionAreaController::new();
+        let mut t = rtwk_test::Tester::with(rtwk_test::Options::new().size(60, 14));
+        t.pump_widget(
+            SelectionArea::new(source(fence, MarkdownTheme::default()))
+                .controller(selection.clone())
+                .copy_on_release(false),
+        );
+        let screen = t.screen();
+        assert!(screen.contains('┌'), "{screen}");
+        assert!(!screen.contains("flowchart LR"), "{screen}");
+        selection.select_all();
+        t.pump();
+        assert_eq!(selection.text(), body);
     }
 }

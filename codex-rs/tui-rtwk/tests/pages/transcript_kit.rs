@@ -252,7 +252,8 @@ fn the_mermaid_code_fallback_copies_the_complete_fenced_source() {
             "../oracle/fixtures/transcript_view_2/mermaid.jsonl"
         ))
         .open();
-    s.assert_in_order(&["graph LR", "A --> B"]);
+    s.assert_in_order(&["┌", "A", "B"]);
+    s.assert_absent("graph LR");
     s.type_text("/copy").keys("enter");
     s.keys("up");
     s.assert_contains("Copy code block");

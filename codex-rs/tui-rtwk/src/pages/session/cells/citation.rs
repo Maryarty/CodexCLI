@@ -361,7 +361,7 @@ fn prepare(
 }
 
 /// `view` under the user's `tui.rendering` preferences: a disabled table or list renderer keeps
-/// its source text (mermaid has no renderer here, so its source shows either way); with `math`
+/// its source text (`mermaid` is applied where `widgets::markdown` builds the view); with `math`
 /// off a formula is not read: its dollars stay text.
 pub fn view_with(
     source: &str,
@@ -855,5 +855,62 @@ mod tests {
             Some(third),
             view_with(&defined, true, None, &EN, rendering).blocks
         );
+    }
+
+    #[test]
+    fn cited_draws_mermaid_diagram_and_copies_its_fence_source() {
+        use codex_tui_core::app::facts::TuiSettings;
+        use rtwk::gestures::{SelectionArea, SelectionAreaController};
+        use rtwk::provider::Provider;
+        use rtwk_rich::markdown::MarkdownTheme;
+
+        let body = "flowchart LR\nA[Request] --> B[Reply]";
+        let source = "```mermaid\nflowchart LR\nA[Request] --> B[Reply]\n```";
+        let selection = SelectionAreaController::new();
+        let mut t = rtwk_test::Tester::with(rtwk_test::Options::new().size(60, 14));
+        t.pump_widget(
+            SelectionArea::new(super::cited(
+                source,
+                false,
+                None,
+                &EN,
+                MarkdownTheme::default(),
+            ))
+            .controller(selection.clone())
+            .copy_on_release(false),
+        );
+        let screen = t.screen();
+        assert!(
+            screen.contains("Request") && screen.contains("Reply"),
+            "{screen}"
+        );
+        assert!(screen.contains('┌'), "{screen}");
+        assert!(!screen.contains("flowchart LR"), "{screen}");
+        selection.select_all();
+        t.pump();
+        assert_eq!(selection.text(), body);
+
+        let settings = TuiSettings {
+            rendering: Rendering {
+                mermaid: false,
+                ..Rendering::default()
+            },
+            ..TuiSettings::default()
+        };
+        let mut off = rtwk_test::Tester::with(rtwk_test::Options::new().size(60, 14));
+        off.pump_widget(Provider::value(settings).child(super::cited(
+            source,
+            false,
+            None,
+            &EN,
+            MarkdownTheme::default(),
+        )));
+        let off_screen = off.screen();
+        assert!(off_screen.contains("flowchart LR"), "{off_screen}");
+        assert!(
+            off_screen.contains("A[Request] --> B[Reply]"),
+            "{off_screen}"
+        );
+        assert!(!off_screen.contains('┌'), "{off_screen}");
     }
 }

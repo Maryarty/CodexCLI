@@ -10909,6 +10909,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "rtwk-mermaid"
+version = "0.1.0"
+dependencies = [
+ "rtwk",
+ "rtwk-data",
+ "rtwk-framework",
+ "rtwk-math",
+ "rtwk-unicode",
+]
+
+[[package]]
 name = "rtwk-overlay"
 version = "0.1.0"
 dependencies = [
@@ -10958,6 +10969,7 @@ dependencies = [
  "rtwk",
  "rtwk-core",
  "rtwk-math",
+ "rtwk-mermaid",
  "rtwk-render",
  "rtwk-unicode",
 ]
