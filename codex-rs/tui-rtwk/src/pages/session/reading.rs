@@ -18,11 +18,11 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use rtwk::editing::{EditingKeys, KeyCx, TextArea, TextEditingController};
-use rtwk::focus::{Actions, CallbackAction, KeyPress};
+use rtwk::focus::{Actions, CallbackAction, FocusManager, KeyPress, KeyRepeat};
 use rtwk::foundation::{Listenable, ListenableBuilder, Listening};
-use rtwk::gestures::MouseTracker;
+use rtwk::gestures::{CaretMove, CaretSelection, MouseTracker};
 use rtwk::layout::{Column, CrossAxisAlignment, MainAxisSize, SizedBox};
-use rtwk::provider::{Provider, read, watch};
+use rtwk::provider::{read, watch};
 use rtwk::{AnyWidget, Cx, Rebuild, State, StatefulWidget, StatelessWidget, impl_widget};
 
 use codex_tui_core::app::effects::CopyDestination;
@@ -34,7 +34,7 @@ use codex_tui_core::screens::backtrack::nth_user;
 use codex_tui_core::threads::ThreadModel;
 
 use crate::app::copy::CopyJob;
-use crate::keymap::press::{PaneActivationGuard, is_escape, yielding};
+use crate::keymap::press::{is_escape, yielding};
 use crate::keymap::{COPY_KEYS, chords_of, meaning, pressed, pressed_fixed};
 use crate::pages::session::action_table::{composer_free, when};
 use crate::pages::session::cells::strings::Strings as CellStrings;
@@ -385,7 +385,9 @@ impl State for ModeActionsState {
         Actions::new(w.child.clone())
             .action(CallbackAction::new(cx.callback_with::<FindIntent>(
                 |s: &mut Self, _, cx| {
-                    if let Some(reader) = s.reader(cx) {
+                    if cx.key_repeat() != KeyRepeat::Reported
+                        && let Some(reader) = s.reader(cx)
+                    {
                         begin_find(&reader, cx);
                     }
                     Rebuild::No
@@ -393,7 +395,10 @@ impl State for ModeActionsState {
             )))
             .action(CallbackAction::new(cx.callback_with::<FindVerbIntent>(
                 |s: &mut Self, intent, cx| {
-                    if let Some(reader) = s.reader(cx) {
+                    let once = matches!(intent.0, find::Verb::Accept | find::Verb::Cancel);
+                    if (!once || cx.key_repeat() != KeyRepeat::Reported)
+                        && let Some(reader) = s.reader(cx)
+                    {
                         run_find(&reader, cx, intent.0);
                     }
                     Rebuild::No
@@ -402,7 +407,9 @@ impl State for ModeActionsState {
             .action(when(
                 CallbackAction::new(cx.callback_with::<SelectTranscriptIntent>(
                     |s: &mut Self, _, cx| {
-                        if let Some(reader) = s.reader(cx) {
+                        if cx.key_repeat() != KeyRepeat::Reported
+                            && let Some(reader) = s.reader(cx)
+                        {
                             begin_select(&reader, cx);
                         }
                         Rebuild::No
@@ -412,7 +419,10 @@ impl State for ModeActionsState {
             ))
             .action(CallbackAction::new(cx.callback_with::<SelectVerbIntent>(
                 |s: &mut Self, intent, cx| {
-                    if let Some(reader) = s.reader(cx) {
+                    let once = !matches!(intent.0, select::Verb::Go(..) | select::Verb::RepeatFind(_));
+                    if (!once || cx.key_repeat() != KeyRepeat::Reported)
+                        && let Some(reader) = s.reader(cx)
+                    {
                         run_select(&reader, cx, intent.0);
                     }
                     Rebuild::No
@@ -420,7 +430,10 @@ impl State for ModeActionsState {
             )))
             .action(CallbackAction::new(cx.callback_with::<CopyStepIntent>(
                 |s: &mut Self, intent, cx| {
-                    if let Some(reader) = s.reader(cx) {
+                    let once = matches!(intent.0, copy::Step::Copy | copy::Step::Leave);
+                    if (!once || cx.key_repeat() != KeyRepeat::Reported)
+                        && let Some(reader) = s.reader(cx)
+                    {
                         run_copy(&reader, cx, intent.0);
                     }
                     Rebuild::No
@@ -428,7 +441,9 @@ impl State for ModeActionsState {
             )))
             .action(CallbackAction::new(
                 cx.callback_with::<FocusActivityIntent>(|s: &mut Self, _, cx| {
-                    if let Some(reader) = s.reader(cx) {
+                    if cx.key_repeat() != KeyRepeat::Reported
+                        && let Some(reader) = s.reader(cx)
+                    {
                         focus_activity(&reader);
                     }
                     Rebuild::No
@@ -640,21 +655,7 @@ fn run_copy<S: 'static>(reader: &Reader, cx: &mut Cx<'_, S>, step: copy::Step) {
         list: &list,
         cwd: thread.screen_slots().chat.cwd.as_deref().unwrap_or(""),
     };
-    let before_item = reader.modes.copy.current().and_then(|t| t.item);
     let keyed = reader.modes.copy.run(&doc, step);
-    let after_item = reader.modes.copy.current().and_then(|t| t.item);
-    if before_item != after_item
-        && reader.ui.follow.at_tail()
-        && let Some(item) = after_item
-        && let Some(row) = reader.plan.position(&rtwk::Key::value(item))
-        && let Ok(pos) = reader.ui.follow.scroll().try_position()
-        && pos.pixels() > 0
-    {
-        // Off the stuck end before asking the lazy list to reveal an earlier row, matching
-        // `Follow::resume` so `stick_to_end` does not override the item reveal.
-        reader.ui.follow.scroll().jump_to(pos.pixels() - 1);
-        list.ensure_index_visible(row);
-    }
     match keyed {
         copy::Keyed::Pass | copy::Keyed::Taken => {}
         copy::Keyed::Copy { payload, whole } => {
@@ -782,7 +783,7 @@ struct Env {
     modes: TranscriptModes,
     overlay: OverlayController,
     keymap: Rc<Keymap>,
-    activation: Option<Rc<PaneActivationGuard>>,
+    focus: FocusManager,
     mouse: Option<MouseTracker>,
 }
 
@@ -862,7 +863,7 @@ impl State for ModeKeysState {
             modes: modes.as_ref().clone(),
             overlay: OverlayController::of(cx),
             keymap: crate::keymap::keymap(cx),
-            activation: Provider::<PaneActivationGuard>::maybe_of(cx, false),
+            focus: cx.focus_manager(),
             mouse: MouseTracker::of(cx),
         };
         let at = w.at;
@@ -930,12 +931,8 @@ fn mount(
     .into()
 }
 
-/// The first layer: a fresh pane switch key is noted, and any other key between the two Escs ends
-/// the pair; never takes the key.
+/// The first layer: any other key between the two Escs ends the pair; never takes the key.
 fn first(env: &Env, key: &KeyPress, _: KeyCx<'_>) -> bool {
-    if let Some(activation) = &env.activation {
-        activation.fresh(key);
-    }
     if !is_escape(key) {
         env.ui.modes.interrupt();
     }
@@ -947,7 +944,9 @@ fn first(env: &Env, key: &KeyPress, _: KeyCx<'_>) -> bool {
 /// types them) and its Find key (`/`).
 fn take_reader(env: &Env, key: &KeyPress, kcx: KeyCx<'_>) -> bool {
     if pressed(&env.keymap, PAGER_FIND, key) {
-        kcx.invoke(FindIntent);
+        if env.focus.key_repeat() != KeyRepeat::Reported {
+            kcx.invoke(FindIntent);
+        }
         return true;
     }
     if let Some(to) = jump_of(key) {
@@ -961,7 +960,10 @@ fn take_reader(env: &Env, key: &KeyPress, kcx: KeyCx<'_>) -> bool {
     else {
         return false;
     };
-    kcx.invoke(PagerIntent(msg));
+    let once = matches!(msg, pager::Msg::Close | pager::Msg::Action);
+    if !once || env.focus.key_repeat() != KeyRepeat::Reported {
+        kcx.invoke(PagerIntent(msg));
+    }
     true
 }
 
@@ -982,7 +984,9 @@ fn take_workspace(env: &Env, key: &KeyPress, kcx: KeyCx<'_>) -> bool {
     let Some(msg) = side_pane::single(&env.keymap, key) else {
         return false;
     };
-    kcx.invoke(WorkspaceIntent(msg));
+    if env.focus.key_repeat() != KeyRepeat::Reported {
+        kcx.invoke(WorkspaceIntent(msg));
+    }
     true
 }
 
@@ -991,12 +995,17 @@ fn take_close_details(env: &Env, key: &KeyPress, kcx: KeyCx<'_>) -> bool {
     if is_escape(key) || !pressed(&env.keymap, PAGER_CLOSE_TRANSCRIPT, key) {
         return false;
     }
-    kcx.invoke(crate::pages::session::intents::CloseTranscriptIntent);
+    if env.focus.key_repeat() != KeyRepeat::Reported {
+        kcx.invoke(crate::pages::session::intents::CloseTranscriptIntent);
+    }
     true
 }
 
 /// The presets menu takes its keys; any other closes it and goes on (`hud::Step::Other`).
 fn take_presets(env: &Env, key: &KeyPress, kcx: KeyCx<'_>) -> bool {
+    if env.focus.key_repeat() == KeyRepeat::Reported {
+        return true;
+    }
     let step = hud::Step::of(key);
     if step.is_taken() {
         kcx.invoke(PresetsIntent(step));
@@ -1016,10 +1025,22 @@ fn take_browse(env: &Env, key: &KeyPress, kcx: KeyCx<'_>) -> bool {
     }
     match browse::key(&env.keymap, key) {
         Some(step) => {
-            kcx.invoke(BrowseIntent(step));
+            let once = matches!(
+                step,
+                browse::Browse::Confirm
+                    | browse::Browse::Cancel
+                    | browse::Browse::Details
+                    | browse::Browse::Pager(pager::Msg::Close | pager::Msg::Action)
+            );
+            if !once || env.focus.key_repeat() != KeyRepeat::Reported {
+                kcx.invoke(BrowseIntent(step));
+            }
             true
         }
         None => {
+            if env.focus.key_repeat() == KeyRepeat::Reported {
+                return true;
+            }
             env.ui.modes.leave_browsing();
             false
         }
@@ -1037,23 +1058,33 @@ const HELD: &[(&[&str], Held)] = &[
 /// come before Find's. Asked when the key comes: the area applies what it was asked for after the
 /// build that mounted this layer, so the layers cannot say it when they are built.
 fn take_paused(env: &Env, key: &KeyPress, kcx: KeyCx<'_>) -> bool {
-    env.modes.find.paused(&env.modes.area) && take_held(key, kcx)
+    env.modes.find.paused(&env.modes.area) && take_held(env, key, kcx)
 }
 
 /// A held selection (a mouse range, or the reader's own over Find's match): its copy keys and
 /// Esc come before the field's.
-fn take_held(key: &KeyPress, kcx: KeyCx<'_>) -> bool {
+fn take_held(env: &Env, key: &KeyPress, kcx: KeyCx<'_>) -> bool {
     let Some(held) = meaning(HELD, key) else {
         return false;
     };
-    kcx.invoke(SelectionIntent(held));
+    if env.focus.key_repeat() != KeyRepeat::Reported {
+        kcx.invoke(SelectionIntent(held));
+    }
     true
 }
 
+/// Plain or shifted arrow keys extend a held mouse selection or clicked transcript point.
+const SELECTION_ARROWS: &[(&[&str], CaretMove)] = &[
+    (&["left", "shift+left"], CaretMove::Left),
+    (&["right", "shift+right"], CaretMove::Right),
+    (&["up", "shift+up"], CaretMove::Up),
+    (&["down", "shift+down"], CaretMove::Down),
+];
+
 /// What the reader holds while it reads, a range or the point of a click: its copy keys and Esc
-/// (a point has nothing to copy: Ctrl+C goes on, Enter stays here, neither copied nor sent); a
-/// key that turns the transcript keeps it, any other lets it go and goes on to the field
-/// (oracle `handle_selection_key`, `take_point`).
+/// (a point has nothing to copy: Ctrl+C goes on, Enter stays here, neither copied nor sent); plain
+/// or shifted arrows extend it; a key that turns the transcript keeps it, any other lets it go and
+/// goes on to the field (oracle `handle_selection_key`, `take_point`).
 fn take_selection(env: &Env, key: &KeyPress, kcx: KeyCx<'_>) -> bool {
     let range = env.modes.area.has_selection();
     let point = env
@@ -1065,10 +1096,21 @@ fn take_selection(env: &Env, key: &KeyPress, kcx: KeyCx<'_>) -> bool {
         match meaning(HELD, key) {
             Some(Held::Copy) if !range => {}
             Some(held) => {
-                kcx.invoke(SelectionIntent(held));
+                if env.focus.key_repeat() != KeyRepeat::Reported {
+                    kcx.invoke(SelectionIntent(held));
+                }
                 return true;
             }
             None => {}
+        }
+        if let Some(dir) = meaning(SELECTION_ARROWS, key) {
+            env.modes.retire();
+            if env.modes.area.caret_selection() != CaretSelection::Exclusive {
+                env.modes.area.set_caret_selection(CaretSelection::Exclusive);
+            }
+            env.modes.area.enter_caret();
+            env.modes.area.move_caret(dir, true);
+            return true;
         }
     }
     if jump_of(key).is_none() && pager_key(key, &env.ui.composer.text).is_none() {

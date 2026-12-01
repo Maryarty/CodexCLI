@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use std::rc::Rc;
 
 use rtwk::focus::FocusNode;
-use rtwk::foundation::{Listenable, ValueNotifier, VoidCallback};
+use rtwk::foundation::{ChangeNotifier, Listenable, ValueNotifier, VoidCallback};
 use rtwk::gestures::SelectionAreaController;
 
 use super::activity::ActivityController;
@@ -81,6 +81,7 @@ pub struct TranscriptModes {
     /// Which reading surface the reader is on: a copy asked on an earlier one does nothing to
     /// the page once it is confirmed ([`retire`](Self::retire)).
     epoch: Rc<Cell<u64>>,
+    retired: Rc<ChangeNotifier>,
 }
 
 impl PartialEq for TranscriptModes {
@@ -102,6 +103,7 @@ impl TranscriptModes {
             open: Rc::new(ValueNotifier::new(HashSet::new())),
             point: Rc::new(ValueNotifier::new(None)),
             epoch: Rc::new(Cell::new(0)),
+            retired: Rc::new(ChangeNotifier::new()),
         }
     }
 
@@ -110,10 +112,16 @@ impl TranscriptModes {
         self.epoch.get()
     }
 
+    /// Notifies when [`retire`](Self::retire) advances the reading surface epoch.
+    pub fn retired(&self) -> Rc<dyn Listenable> {
+        self.retired.clone()
+    }
+
     /// The reader moved on (pressed elsewhere, scrolled, the page was covered): the copies
     /// asked so far have no say over the selection or the list when they are confirmed.
     pub fn retire(&self) {
         self.epoch.set(self.epoch.get() + 1);
+        self.retired.notify_listeners();
     }
 
     /// Enters `mode`: what the mode before it marked is cleared first. Find and select keep their

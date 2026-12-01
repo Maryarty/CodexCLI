@@ -585,3 +585,53 @@ fn the_composer_is_the_same_element_while_the_turn_starts_and_the_footer_changes
     s.type_text("third");
     s.assert_composer("third");
 }
+
+#[test]
+fn a_tall_last_item_follows_its_end_without_a_sentinel() {
+    let lines: String = (0..30).map(|i| format!("tall line {i}\n")).collect();
+    let mut s = Screen::build(Owner::ChatLive).size(60, 12).live().open();
+    s.live_tail(&lines);
+    s.assert_contains("tall line 29");
+    s.assert_absent("tall line 0");
+    s.assert_absent("Back to bottom");
+}
+
+#[test]
+fn ctrl_t_and_pageup_in_one_batch_keeps_the_scroll_position() {
+    let mut s = Screen::build(Owner::ChatLive)
+        .size(48, 14)
+        .script(include_str!(
+            "../oracle/fixtures/transcript_view_5/rows40.jsonl"
+        ))
+        .open();
+    s.keys("pageup");
+    let compact = s.shot();
+    // Both Ctrl+T and PageUp in one batch: `lazy-jump-before-layout` keeps the page move.
+    s.keys("ctrl+t pageup pageup");
+    s.assert_rows_differ(&compact);
+    let detailed = s.shot();
+    s.keys("ctrl+t");
+    s.assert_same_rows(&compact);
+    s.keys("ctrl+t");
+    s.assert_same_rows(&detailed);
+}
+
+#[test]
+fn repeated_transition_keys_do_not_retrigger_reading_modes() {
+    let mut s = Screen::build(Owner::ChatLive)
+        .size(60, 14)
+        .script(MOUSE_SELECTION)
+        .open();
+    // Repeated Ctrl+T does not close details right after opening them.
+    s.keys("ctrl+t");
+    s.key_repeat("ctrl+t");
+    s.assert_contains("selected café");
+    // Repeated Esc while unmarked in select mode does not leave select mode.
+    s.keys("ctrl+t");
+    s.keys("leader [");
+    s.assert_contains("v mark · enter/q close");
+    s.key_repeat("escape");
+    s.assert_contains("v mark · enter/q close");
+    s.keys("escape");
+    s.assert_absent("v mark · enter/q close");
+}

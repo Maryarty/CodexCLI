@@ -1220,10 +1220,6 @@ fn hover_links_match_wrapped_click_targets_and_refresh_after_scrolling() {
 // ORACLE transcript_view/input_tests.rs:284 shift_click_extends_a_double_clicked_word_in_both_directions kind=snap owner=chat-live snap=shift_click_extends_a_double_clicked_word_in_both_directions
 #[test]
 fn shift_click_extends_a_double_clicked_word_in_both_directions() {
-    kit::pending(
-        Owner::ChatLive,
-        "G-new-sel-point: the pinned SelectionArea does not expose a pointer cell as a SelectionPoint or recognize Shift-click to extend the existing word range",
-    );
     let mut s = Screen::build(Owner::ChatLive)
         .size(24, 8)
         .script(include_str!("fixtures/transcript_view_2/alpha.jsonl"))
@@ -1233,11 +1229,18 @@ fn shift_click_extends_a_double_clicked_word_in_both_directions() {
     let row = u16::try_from(s.row_of("alpha beta gamma")).unwrap();
     s.double_click_text("beta");
     s.assert_text_style("beta", "reversed");
-    s.shift_click(3, row);
-    s.assert_text_style("alpha beta", "reversed");
     s.shift_click(15, row);
     s.assert_text_style("beta gamma", "reversed");
-    s.assert_snap("shift_click_extends_a_double_clicked_word_in_both_directions");
+    s.assert_text_style("alpha", "!reversed");
+    s.shift_click(3, row);
+    s.assert_text_style("alpha beta", "reversed");
+    s.assert_text_style("gamma", "!reversed");
+    s.shift_click(15, row);
+    s.assert_text_style("beta gamma", "reversed");
+    s.assert_text_style("alpha", "!reversed");
+    // An ordinary click after extending still starts a fresh, empty selection.
+    s.click(15, row);
+    s.assert_text_style("alpha beta gamma", "!reversed");
 }
 
 // ORACLE transcript_view/input_tests.rs:376 ordinary_click_opens_bare_and_markdown_links_on_release kind=ui owner=chat-live

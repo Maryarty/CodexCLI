@@ -9,9 +9,8 @@
 //! ├ fullscreen: Stack
 //! │ ├ Selectable(modes) → SelectionArea(controller: modes.area)               selection.rs
 //! │ │ └ SingleChildScrollView(controller: follow's ScrollController — stick_to_end is its)
-//! │ │   └ ListView::builder(plan.rows.len() + 1, RowView).lazy_window()
+//! │ │   └ ListView::builder(plan.rows.len(), RowView).lazy_window()
 //! │ │       .region_text(|i, width, out| text of row i, multi-line, as it is NOW)
-//! │ │       the item past the rows is of no height (`G-new-list-tall-last`)
 //! │ │     └ RowView → the cells/ widget; its Text/Markdown select natively       rows.rs
 //! │ │       folds → ExpansionTile(controller follows modes.open, one way)      fold_tile.rs
 //! │ └ PromptHeader: listens to the list's visible_items_listenable()          prompt_header.rs

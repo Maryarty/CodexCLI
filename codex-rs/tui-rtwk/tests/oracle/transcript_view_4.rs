@@ -1694,15 +1694,12 @@ fn word_and_line_drags_keep_the_initial_unit_when_direction_changes() {
 // ORACLE transcript_view/selection_tests.rs:478 keyboard_selection_moves_by_grapheme_and_keeps_its_column_across_short_lines kind=ui owner=chat-live
 #[test]
 fn keyboard_selection_moves_by_grapheme_and_keeps_its_column_across_short_lines() {
-    kit::pending(
-        Owner::ChatLive,
-        "G-new-sel-point: the pinned controller does not expose the initial byte after a stationary single click. Extending a nonempty mouse range is exercised separately.",
-    );
     let mut s = Screen::build(Owner::ChatLive)
         .size(32, 5)
         .script(include_str!("fixtures/transcript_view_4/sl_keyboard.jsonl"))
         .view_only()
         .open();
+    s.keys("ctrl+home");
     // a click at (2,0) starts the selection; four right presses extend it over the family emoji, the wide 界 and `e` with its combining mark
     s.click(2, 0);
     s.keys("right right right right");
@@ -1720,10 +1717,6 @@ fn keyboard_selection_moves_by_grapheme_and_keeps_its_column_across_short_lines(
 // ORACLE transcript_view/selection_tests.rs:511 plain_and_shift_arrows_move_selection_on_press_and_repeat kind=ui owner=chat-live
 #[test]
 fn plain_and_shift_arrows_move_selection_on_press_and_repeat() {
-    kit::pending(
-        Owner::ChatLive,
-        "G-new-sel-point: the click-first test needs the byte of the stationary click. A selected range already exposes endpoints, including for press and repeat.",
-    );
     // the oracle: `abc` / `def` / `ghi` (32x5) with a click at (3,1); left marks `d`, right `e`, up `bc` and `d`, down `ef` and `g`
     for (key, expected) in [("left", "d"), ("right", "e"), ("up", "bc"), ("down", "ef")] {
         let mut s = Screen::build(Owner::ChatLive)

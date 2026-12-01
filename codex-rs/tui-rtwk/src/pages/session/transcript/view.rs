@@ -15,14 +15,14 @@ use std::rc::Rc;
 
 use rtwk::binding::{AppBinding, ScreenMode};
 use rtwk::foundation::{ChangeNotifier, ListenableBuilder, Listening};
-use rtwk::layout::{Align, Alignment, Positioned, SizedBox, Stack, StackFit};
+use rtwk::layout::{Align, Alignment, Positioned, Stack, StackFit};
 use rtwk::provider::{read, select, watch};
 use rtwk::scroll::{
     ListView, OverscrollNotification, ScrollBehavior, ScrollConfiguration, ScrollNotification,
     SingleChildScrollView,
 };
 use rtwk::{
-    AnyWidget, Cx, GlobalKey, Key, NotificationListener, Rebuild, State, StatefulWidget,
+    AnyWidget, Cx, GlobalKey, NotificationListener, Rebuild, State, StatefulWidget,
     StatelessWidget, impl_widget,
 };
 
@@ -369,9 +369,7 @@ impl StatelessWidget for WheelPolicy {
     }
 }
 
-/// The lazy list of the plan's rows, up to the one the reader holds if it holds rows. One item past
-/// the rows, of no height: the list that sticks to its end shows the TOP of a last item taller than
-/// the window, and the end of the one above this (`G-new-list-tall-last`).
+/// The lazy list of the plan's rows, up to the one the reader holds if it holds rows.
 fn list(w: &Rows, seen: Seen) -> AnyWidget {
     // a held row the plan no longer has holds nothing
     let shown =
@@ -382,10 +380,8 @@ fn list(w: &Rows, seen: Seen) -> AnyWidget {
     let (plan, open, detailed) = (w.plan.clone(), w.open.clone(), w.detailed);
     let found = w.plan.clone();
     let region = region_text(seen, &w.plan, &w.open, w.detailed);
-    ListView::builder(shown + 1, move |i| {
-        let Some(row) = plan.rows.get(i).filter(|_| i < shown).cloned() else {
-            return AnyWidget::from(SizedBox::new(None, Some(0), None)).with_key(Key::value("end"));
-        };
+    ListView::builder(shown, move |i| {
+        let row = plan.rows[i].clone();
         let key = row.key();
         AnyWidget::from(RowView {
             row,

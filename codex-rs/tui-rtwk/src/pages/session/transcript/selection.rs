@@ -86,10 +86,12 @@ pub struct SelectableState {
     /// The newest answer of a copy this host has taken in: an older one is none of its business.
     answered: Option<u64>,
     mounted: bool,
-    /// A left press that may end in a copy to PRIMARY: X11's selection belongs to one press.
-    primary_press: bool,
-    /// The PRIMARY publication of the range held: its token lives until the range goes.
-    published: Option<Arc<()>>,
+    /// The epoch of a left press that may end in a copy to PRIMARY: X11's selection belongs to
+    /// one press, and any keyboard range change retires it.
+    primary_epoch: Option<u64>,
+    /// The PRIMARY publication of the range held and its epoch: its token lives until the range
+    /// goes or retires.
+    published: Option<(u64, Arc<()>)>,
     /// Where a left press started with no range held; a release there leaves none.
     empty_press: Option<(i32, i32)>,
     /// Whether that press may open a link when released.
@@ -220,7 +222,14 @@ impl State for SelectableState {
                 if let Some(listening) = &self.watching {
                     listening.handled();
                 }
-                self.published = None;
+                if !w.modes.area.has_selection()
+                    || self
+                        .published
+                        .as_ref()
+                        .is_some_and(|(epoch, _)| *epoch != w.modes.epoch())
+                {
+                    self.published = None;
+                }
                 // a range at the end holds the rows it is read in: what the thread brings after
                 // them waits until the reader goes on (the range may go before that)
                 let follow = &w.ui.follow;
@@ -298,8 +307,11 @@ impl State for SelectableState {
 impl SelectableState {
     fn watch(&mut self, w: &Selectable, cx: &mut Cx<'_, Self>) {
         let held: Rc<dyn Listenable> = Rc::new(super::modes::Held(w.modes.area.clone()));
-        let sources: Rc<dyn Listenable> =
-            Rc::new(<dyn Listenable>::merge([Some(held), Some(w.modes.mode.clone())]));
+        let sources: Rc<dyn Listenable> = Rc::new(<dyn Listenable>::merge([
+            Some(held),
+            Some(w.modes.mode.clone()),
+            Some(w.modes.retired()),
+        ]));
         self.watching = Some(Listening::new(cx, sources, Msg::Changed));
     }
 
@@ -316,12 +328,12 @@ impl SelectableState {
         let held = w.modes.area.has_selection();
         let job = if settings.primary_selection {
             take_native_copy(cx, &text);
-            if !std::mem::take(&mut self.primary_press) || !self.in_front(cx, false) {
+            if self.primary_epoch.take() != Some(w.modes.epoch()) || !self.in_front(cx, false) {
                 return;
             }
             let token = Arc::new(());
             let owner = PrimaryOwner::new(&token);
-            self.published = Some(token);
+            self.published = Some((w.modes.epoch(), token));
             CopyJob::primary(text, &settings, owner, held)
         } else {
             CopyJob::selected(text, false, &settings, held)
@@ -336,8 +348,9 @@ impl SelectableState {
         w.modes.retire();
         w.modes.point.set_value(None);
         self.published = None;
-        self.primary_press =
-            read::<TuiSettings, _>(cx).primary_selection && self.in_front(cx, false);
+        self.primary_epoch = (read::<TuiSettings, _>(cx).primary_selection
+            && self.in_front(cx, false))
+        .then_some(w.modes.epoch());
         self.empty_press =
             (!w.modes.area.has_selection()).then_some((press.screen_x, press.screen_y));
         self.link_press =

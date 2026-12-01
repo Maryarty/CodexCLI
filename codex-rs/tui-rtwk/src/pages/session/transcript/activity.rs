@@ -326,19 +326,25 @@ pub fn walk_keys<S: 'static>(cx: &mut Cx<'_, S>, tile: AnyWidget) -> AnyWidget {
         return tile;
     };
     let keys = keymap(cx);
-    let table: Vec<(String, AnyIntent)> = KEYS
-        .iter()
-        .flat_map(|(id, step)| {
-            names(&keys, *id)
-                .into_iter()
-                .map(|name| (name, AnyIntent::new(Walk(*step))))
-        })
-        .collect();
-    Shortcuts::new(
-        first_of_each(table),
+    let mut repeat: Vec<(String, AnyIntent)> = Vec::new();
+    let mut once: Vec<(String, AnyIntent)> = Vec::new();
+    for (id, step) in KEYS {
+        let target = if step == Move::Leave {
+            &mut once
+        } else {
+            &mut repeat
+        };
+        for name in names(&keys, id) {
+            target.push((name, AnyIntent::new(Walk(step))));
+        }
+    }
+    let layer = Shortcuts::new(
+        first_of_each(repeat),
         Actions::new(tile).action(Walker(walking)),
-    )
-    .into()
+    );
+    Shortcuts::new(first_of_each(once), layer)
+        .include_repeats(false)
+        .into()
 }
 
 /// The layer around the list: the stops' group node, and what the tiles' walking keys step over.
