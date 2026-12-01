@@ -103,27 +103,6 @@ pub fn is_escape(key: &KeyPress) -> bool {
     key.code == KeyCode::Escape && key.mods == Mods::NONE
 }
 
-/// The fixed controls of the workspace's modal divider preview.
-pub enum ResizeKey {
-    Finish(PaneActivationKey),
-    Step(i32),
-}
-
-pub fn resize_key(key: &KeyPress) -> Option<ResizeKey> {
-    if let Some(activation @ (PaneActivationKey::Enter | PaneActivationKey::Escape)) =
-        PaneActivationKey::of_press(key)
-    {
-        return Some(ResizeKey::Finish(activation));
-    }
-    Some(match (key.code, key.mods, key.ch) {
-        (KeyCode::Left, Mods::SHIFT, _) => ResizeKey::Step(-10),
-        (KeyCode::Right, Mods::SHIFT, _) => ResizeKey::Step(10),
-        (KeyCode::Left, Mods::NONE, _) | (_, Mods::NONE, Some('h')) => ResizeKey::Step(-1),
-        (KeyCode::Right, Mods::NONE, _) | (_, Mods::NONE, Some('l')) => ResizeKey::Step(1),
-        _ => return None,
-    })
-}
-
 /// A physical key that completes a workspace interaction before the composer regains focus.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum PaneActivationKey {
@@ -161,21 +140,14 @@ impl PaneActivationKey {
         }
         Self::of(event.code, event.modifiers)
     }
-
-    pub fn repeats(event: &KeyEvent<'_>) -> bool {
-        event.kind == KeyKind::Repeat
-            && matches!(
-                Self::of(event.code, event.modifiers),
-                Some(Self::Enter | Self::Escape)
-            )
-    }
 }
 
 /// Held transition keys never activate the next view. Fresh presses still reach it.
 ///
-/// TEMPORARY (G-new-key-repeats): rtwk accepts key repeats on every binding without a per-binding
-/// `include_repeats: false` flag (`Flutter SingleActivator(includeRepeats: false)`). Remove once
-/// `G-new-key-repeats` lands.
+/// TEMPORARY (G-new-key-repeats): `Shortcuts::include_repeats(false)` handles same-layer repeats
+/// on dock layers, but rtwk does not yet suppress repeats of a key held across a focus transition
+/// into `TextArea` (which must keep repeating arrows during normal editing), and `EditingKeys` /
+/// `KeyCx` do not expose `KeyRepeat`. Remove once cross-focus repeat suppression lands.
 #[derive(Clone, Default)]
 pub(crate) struct PaneActivationGuard(Rc<Cell<Option<PaneActivationKey>>>);
 
@@ -213,15 +185,6 @@ impl PaneActivationGuard {
 
     pub(crate) fn clear(&self) {
         self.0.set(None);
-    }
-}
-
-/// The previous/next button of a confirmation controlled by the arrow keys.
-pub fn horizontal_focus(key: &KeyPress) -> Option<bool> {
-    match (key.code, key.mods) {
-        (KeyCode::Left, Mods::NONE) => Some(false),
-        (KeyCode::Right, Mods::NONE) => Some(true),
-        _ => None,
     }
 }
 

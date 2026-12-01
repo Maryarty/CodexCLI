@@ -19,7 +19,7 @@ use rtwk::{AnyWidget, Cx, Handler, Key, Rebuild, State, StatefulWidget, Str, imp
 
 use crate::pages::session::thread_ui::ThreadUi;
 
-use super::side_pane::{ActivateTabIntent, DockState, Msg, Pane, StepTabIntent};
+use super::side_pane::{ActivateTabIntent, Msg, Pane, StepTabIntent};
 
 fn first_line(text: &str) -> Option<Str> {
     text.lines()
@@ -151,8 +151,8 @@ impl State for ChatTabState {
     }
 }
 
-pub(super) fn view(
-    cx: &mut Cx<'_, DockState>,
+pub(super) fn view<S: State<Msg = Msg>>(
+    cx: &mut Cx<'_, S>,
     focus: &FocusNode,
     selected: Option<&ThreadId>,
     open: &Rc<[Pane]>,
@@ -219,14 +219,18 @@ pub(super) fn view(
         .scroll_direction(Axis::Horizontal)
         .can_request_focus(false);
     let list = Shortcuts::new(
-        [
-            ("left", AnyIntent::new(StepTabIntent(-1))),
-            ("right", AnyIntent::new(StepTabIntent(1))),
-            ("enter", AnyIntent::new(ActivateTabIntent)),
-        ],
-        Focus::new(list).focus_node(focus.clone()),
+        [("enter", AnyIntent::new(ActivateTabIntent))],
+        Shortcuts::new(
+            [
+                ("left", AnyIntent::new(StepTabIntent(-1))),
+                ("right", AnyIntent::new(StepTabIntent(1))),
+            ],
+            Focus::new(list).focus_node(focus.clone()),
+        )
+        .debug_label("side-tabs"),
     )
-    .debug_label("side-tabs");
+    .include_repeats(false)
+    .debug_label("side-tabs-activate");
     let add = Button::new(words.side_add_tab_symbol).on_pressed(cx.map(|()| Msg::FocusTabs));
     Listener::new()
         .behavior(HitTestBehavior::Opaque)

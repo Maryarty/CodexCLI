@@ -10,14 +10,12 @@ use rtwk::layout::{Column, Expanded};
 use rtwk::prelude::HitTestBehavior;
 use rtwk::style::Theme;
 use rtwk::widgets::Text;
-use rtwk::{AnyWidget, Cx, Handler, Str};
+use rtwk::{AnyWidget, Cx, Handler, State, Str};
 
 use crate::features::{self, SavedChats};
 use crate::keymap::press::PaneActivationKey;
 
-use super::{
-    ConsumeChooserKeyIntent, DismissChooserIntent, Dock, DockState, HideFromChooserIntent, Msg,
-};
+use super::{ConsumeChooserKeyIntent, DismissChooserIntent, Dock, HideFromChooserIntent, Msg};
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub enum SideChoice {
@@ -37,7 +35,7 @@ struct Row {
 
 impl Row {
     /// The heading of a group of rows, which a tap and the cursor pass.
-    fn heading(cx: &mut Cx<'_, DockState>, label: Str) -> Self {
+    fn heading<S: State<Msg = Msg>>(cx: &mut Cx<'_, S>, label: Str) -> Self {
         Self {
             choice: SideChoice::Files,
             label,
@@ -45,7 +43,7 @@ impl Row {
         }
     }
 
-    fn new(cx: &mut Cx<'_, DockState>, choice: SideChoice, label: Str) -> Self {
+    fn new<S: State<Msg = Msg>>(cx: &mut Cx<'_, S>, choice: SideChoice, label: Str) -> Self {
         let target = choice.clone();
         let press = cx.map(move |pointer: PointerEvent| {
             if pointer.button == 0 {
@@ -76,7 +74,7 @@ impl ChooserControls {
         }
     }
 
-    pub(super) fn view(&self, w: &Dock, cx: &mut Cx<'_, DockState>) -> AnyWidget {
+    pub(super) fn view<S: State<Msg = Msg>>(&self, w: &Dock, cx: &mut Cx<'_, S>) -> AnyWidget {
         let words = crate::pages::session::strings::of(cx);
         if !w.parent.model.has_turn_history() {
             let cancel =
@@ -99,6 +97,7 @@ impl ChooserControls {
                 ],
                 Focus::new(notice).focus_node(self.focus.clone()).autofocus(),
             )
+            .include_repeats(false)
             .debug_label("side-chooser-cold");
             return FocusScope::new(shortcuts).into();
         }
@@ -207,7 +206,12 @@ impl ChooserControls {
                 AnyIntent::new(DismissChooserIntent::with_key(PaneActivationKey::Right)),
             ));
         }
-        FocusScope::new(Shortcuts::new(keys, content).debug_label("side-chooser")).into()
+        FocusScope::new(
+            Shortcuts::new(keys, content)
+                .include_repeats(false)
+                .debug_label("side-chooser"),
+        )
+        .into()
     }
 }
 

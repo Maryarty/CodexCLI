@@ -19,7 +19,7 @@ use rtwk::binding::InputListener;
 use rtwk::controls::Pressable;
 use rtwk::focus::{
     Action, ActionCx, Actions, AnyIntent, CallbackAction, Focus, FocusNode, FocusScope, Intent,
-    KeyCombo, KeyEventResult, KeyPress, Shortcuts,
+    KeyCombo, KeyHandler, KeyPress, Shortcuts,
 };
 use rtwk::gestures::{AbsorbPointer, Listener, PointerEvent};
 use rtwk::layout::{
@@ -234,10 +234,9 @@ fn initial_fractions(preferred_width: Option<u8>) -> [f64; 2] {
 }
 
 pub(super) struct DockState {
-    width: i32,
     split: SplitController,
     tabs_focus: FocusNode,
-    chooser: Option<chooser::ChooserControls>,
+    chooser: Option<Rc<chooser::ChooserControls>>,
     parent_key: GlobalKey,
     child_key: GlobalKey,
     hidden: bool,
@@ -246,8 +245,15 @@ pub(super) struct DockState {
     resize_focus: FocusNode,
     close_pending: Option<PendingClose>,
     docs: Vec<features::DocumentTab>,
+    docs_rev: u64,
     viewed_doc: Option<u64>,
     doc_next: u64,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub(super) enum DockCmd {
+    At(i32, Msg),
+    Resized(i32),
 }
 
 #[derive(Clone, Copy)]
@@ -258,7 +264,6 @@ enum Resize {
 
 #[derive(Clone, PartialEq, Debug)]
 pub enum Msg {
-    Width(i32),
     FocusParent,
     FocusChild,
     FocusSidebarContent,
@@ -429,7 +434,8 @@ pub(super) fn chords(keymap: &Keymap) -> Vec<(KeyCombo, KeyCombo, Msg)> {
 
 #[derive(Clone, PartialEq)]
 struct Commands {
-    send: Handler<Msg>,
+    send: Handler<DockCmd>,
+    width: i32,
     tabs_focus: FocusNode,
     side_surface_open: bool,
     archivable_child: Option<ThreadId>,
@@ -437,7 +443,7 @@ struct Commands {
 
 pub(super) fn take<S>(cx: &mut Cx<'_, S>, message: Msg) {
     if let Some(commands) = Provider::<Commands>::maybe_of(cx, false) {
-        cx.emit(&commands.send, message);
+        cx.emit(&commands.send, DockCmd::At(commands.width, message));
     }
 }
 
@@ -450,7 +456,10 @@ pub(crate) fn open_document<S>(cx: &mut Cx<'_, S>, thread: ThreadId, destination
     let Some(open) = Open::link(thread, destination) else {
         return false;
     };
-    cx.emit(&commands.send, Msg::OpenDocument(Rc::new(open)));
+    cx.emit(
+        &commands.send,
+        DockCmd::At(commands.width, Msg::OpenDocument(Rc::new(open))),
+    );
     true
 }
 
@@ -493,7 +502,11 @@ impl State for DocumentFocusState {
 
 /// A document tab as the dock's content: Esc closes it and a link of its Markdown opens as one of
 /// a transcript does.
-fn document(cx: &mut Cx<'_, DockState>, tab: &features::DocumentTab, cwd: &str) -> AnyWidget {
+fn document<S: State<Msg = Msg>>(
+    cx: &mut Cx<'_, S>,
+    tab: &features::DocumentTab,
+    cwd: &str,
+) -> AnyWidget {
     let view = features::document_view(cx, tab, cwd, Msg::CloseDocument(tab.id), Msg::OpenLink);
     FocusScope::new(
         Stack::new()
@@ -513,7 +526,10 @@ pub(super) fn interrupt_side<S>(cx: &mut Cx<'_, S>) -> bool {
     let Some(child) = &commands.archivable_child else {
         return false;
     };
-    cx.emit(&commands.send, Msg::Archive(child.clone()));
+    cx.emit(
+        &commands.send,
+        DockCmd::At(commands.width, Msg::Archive(child.clone())),
+    );
     true
 }
 
@@ -549,7 +565,6 @@ impl StatefulWidget for Dock {
 
     fn create_state(&self) -> DockState {
         DockState {
-            width: 0,
             split: SplitController::new().with_fractions(initial_fractions(self.preferred_width)),
             tabs_focus: FocusNode::new(),
             chooser: None,
@@ -561,6 +576,7 @@ impl StatefulWidget for Dock {
             resize_focus: FocusNode::new(),
             close_pending: None,
             docs: Vec::new(),
+            docs_rev: 0,
             viewed_doc: None,
             doc_next: 0,
         }
@@ -576,12 +592,13 @@ impl DockState {
         }
     }
 
-    fn wide(&self) -> bool {
-        self.width >= SPLIT_AT && self.zoom.is_none() && !self.hidden
+    fn wide(&self, width: i32) -> bool {
+        width >= SPLIT_AT && self.zoom.is_none() && !self.hidden
     }
 
-    fn docked(&self, w: &Dock) -> bool {
-        self.wide() && (w.child.is_some() || self.chooser.is_some() || self.viewed_doc.is_some())
+    fn docked(&self, w: &Dock, width: i32) -> bool {
+        self.wide(width)
+            && (w.child.is_some() || self.chooser.is_some() || self.viewed_doc.is_some())
     }
 
     fn set_viewed_doc(&mut self, next: Option<u64>) {
@@ -613,7 +630,8 @@ impl DockState {
         self.hidden = false;
         self.zoom = None;
         self.set_viewed_doc(None);
-        let chooser = chooser::ChooserControls::new(w.child.as_ref().map(|child| child.model.id()));
+        let chooser =
+            Rc::new(chooser::ChooserControls::new(w.child.as_ref().map(|child| child.model.id())));
         if w.on_child() {
             Self::focus(cx, &w.parent, &w.active);
         }
@@ -627,40 +645,98 @@ impl DockState {
         matches!(self.resize, Some(Resize::Keyboard(_)))
     }
 
-    fn clamped_child_width(&self, cells: i32) -> i32 {
-        cells.clamp(CHILD_MIN, (self.width - 1 - PARENT_MIN).max(CHILD_MIN))
+    fn clamped_child_width(width: i32, cells: i32) -> i32 {
+        cells.clamp(CHILD_MIN, (width - 1 - PARENT_MIN).max(CHILD_MIN))
     }
 
-    fn set_child_width(&self, cells: i32) -> i32 {
-        let child = self.clamped_child_width(cells);
+    fn set_child_width(&self, width: i32, cells: i32) -> i32 {
+        let child = Self::clamped_child_width(width, cells);
         self.split
-            .set_fractions(&[f64::from(self.width - 1 - child), f64::from(child)]);
+            .set_fractions(&[f64::from(width - 1 - child), f64::from(child)]);
         child
     }
 
-    fn child_width(&self) -> i32 {
+    fn child_width(&self, width: i32) -> i32 {
         // SplitView updates its fractions before its next layout publishes the measured sizes.
         let fractions = self.split.fractions();
-        if fractions.len() == 2 && self.width > 1 {
-            let exact = f64::from(self.width - 1) * fractions[1];
+        if fractions.len() == 2 && width > 1 {
+            let exact = f64::from(width - 1) * fractions[1];
             #[allow(clippy::cast_possible_truncation)]
             let cells = exact.round() as i32;
-            self.clamped_child_width(cells)
+            Self::clamped_child_width(width, cells)
         } else {
             self.split.sizes().get(1).copied().unwrap_or(CHILD_MIN)
         }
     }
 
-    fn save_width(&self, before: i32, cells: i32, cx: &mut Cx<'_, Self>) {
-        if before != cells {
-            let percent = ((cells * 100 + self.width / 2) / self.width).clamp(1, 99);
+    fn save_width(&self, width: i32, before: i32, cells: i32, cx: &mut Cx<'_, Self>) {
+        if before != cells && width > 0 {
+            let percent = ((cells * 100 + width / 2) / width).clamp(1, 99);
             let percent = u8::try_from(percent).unwrap_or(99);
             features::save_sidebar_width(cx, percent);
         }
     }
+}
 
+#[derive(Clone)]
+struct DockBody {
+    width: i32,
+    dock: Dock,
+    split: SplitController,
+    tabs_focus: FocusNode,
+    chooser: Option<Rc<chooser::ChooserControls>>,
+    parent_key: GlobalKey,
+    child_key: GlobalKey,
+    hidden: bool,
+    zoom: Option<ThreadId>,
+    resize: bool,
+    resize_focus: FocusNode,
+    close_pending: bool,
+    docs: Rc<[features::DocumentTab]>,
+    docs_rev: u64,
+    viewed_doc: Option<u64>,
+    on_cmd: Handler<DockCmd>,
+}
+
+impl PartialEq for DockBody {
+    fn eq(&self, other: &Self) -> bool {
+        self.width == other.width
+            && self.dock == other.dock
+            && self.split == other.split
+            && self.tabs_focus == other.tabs_focus
+            && match (&self.chooser, &other.chooser) {
+                (Some(a), Some(b)) => Rc::ptr_eq(a, b),
+                (None, None) => true,
+                _ => false,
+            }
+            && self.parent_key == other.parent_key
+            && self.child_key == other.child_key
+            && self.hidden == other.hidden
+            && self.zoom == other.zoom
+            && self.resize == other.resize
+            && self.resize_focus == other.resize_focus
+            && self.close_pending == other.close_pending
+            && self.docs_rev == other.docs_rev
+            && self.viewed_doc == other.viewed_doc
+            && self.on_cmd == other.on_cmd
+    }
+}
+
+struct DockBodyState;
+
+impl StatefulWidget for DockBody {
+    type State = DockBodyState;
+
+    fn create_state(&self) -> DockBodyState {
+        DockBodyState
+    }
+}
+
+impl_widget!(stateful eq DockBody);
+
+impl DockBodyState {
     fn pane(
-        &self,
+        w: &DockBody,
         cx: &mut Cx<'_, Self>,
         pane: &Pane,
         key: &GlobalKey,
@@ -678,9 +754,10 @@ impl DockState {
         }
         .scoped();
         let controls = Commands {
-            send: cx.map(|msg: Msg| msg),
-            tabs_focus: self.tabs_focus.clone(),
-            side_surface_open: self.chooser.is_some() || self.viewed_doc.is_some(),
+            send: w.on_cmd.clone(),
+            width: w.width,
+            tabs_focus: w.tabs_focus.clone(),
+            side_surface_open: w.chooser.is_some() || w.viewed_doc.is_some(),
             archivable_child: (activate == Msg::FocusChild && !pane.temporary)
                 .then(|| pane.model.id().clone()),
         };
@@ -715,11 +792,11 @@ impl DockState {
         .with_key(key.key())
     }
 
-    fn workspace_actions(&self, cx: &mut Cx<'_, Self>, child: AnyWidget) -> AnyWidget {
-        let resize = self.keyboard_resize();
-        let chooser_open = self.chooser.is_some();
-        let tabs_focus = self.tabs_focus.clone();
-        let tabs_focus_activate = self.tabs_focus.clone();
+    fn workspace_actions(w: &DockBody, cx: &mut Cx<'_, Self>, child: AnyWidget) -> AnyWidget {
+        let resize = w.resize;
+        let chooser_open = w.chooser.is_some();
+        let tabs_focus = w.tabs_focus.clone();
+        let tabs_focus_activate = w.tabs_focus.clone();
         let activation = read::<PaneActivationGuard, _>(cx);
         let arm_tab = activation.clone();
         let arm_dismiss = activation.clone();
@@ -792,9 +869,196 @@ impl DockState {
     }
 }
 
+impl State for DockBodyState {
+    type Widget = DockBody;
+    type Msg = Msg;
+
+    fn update(&mut self, msg: Msg, w: &DockBody, cx: &mut Cx<'_, Self>) -> Rebuild {
+        cx.emit(&w.on_cmd, DockCmd::At(w.width, msg));
+        Rebuild::No
+    }
+
+    fn build(&self, w: &DockBody, cx: &mut Cx<'_, Self>) -> AnyWidget {
+        let wide = w.width >= SPLIT_AT
+            && w.zoom.is_none()
+            && !w.hidden
+            && (w.dock.child.is_some() || w.chooser.is_some() || w.viewed_doc.is_some());
+        let on_child = w.dock.on_child();
+        let resize = w.resize;
+        let parent = Self::pane(
+            w,
+            cx,
+            &w.dock.parent,
+            &w.parent_key,
+            !on_child,
+            Msg::FocusParent,
+            resize && !on_child,
+        );
+        let viewing = w
+            .viewed_doc
+            .and_then(|id| w.docs.iter().find(|tab| tab.id == id))
+            .cloned();
+        let child = w.dock.child.as_ref().map(|child| {
+            Self::pane(
+                w,
+                cx,
+                child,
+                &w.child_key,
+                on_child && w.chooser.is_none() && viewing.is_none(),
+                Msg::FocusChild,
+                resize && on_child,
+            )
+        });
+        let shown: AnyWidget = if wide {
+            let docs: Vec<(u64, Str)> = w
+                .docs
+                .iter()
+                .map(|tab| (tab.id, tab.name.clone()))
+                .collect();
+            let strip = side_tabs::view(
+                cx,
+                &w.tabs_focus,
+                w.dock
+                    .child
+                    .as_ref()
+                    .map(|child| child.model.id())
+                    .filter(|_| viewing.is_none()),
+                &w.dock.open,
+                &docs,
+                viewing.as_ref().map(|tab| tab.id),
+            );
+            let content: AnyWidget = match (&w.chooser, child) {
+                (_, child) if viewing.is_some() => {
+                    let shown = viewing.as_ref().map_or_else(
+                        || SizedBox::shrink().into(),
+                        |tab| document(cx, tab, &w.dock.cwd),
+                    );
+                    match child {
+                        Some(child) => Stack::new()
+                            .fit(StackFit::Expand)
+                            .child(Offstage::new(true, child))
+                            .child(shown)
+                            .into(),
+                        None => shown,
+                    }
+                }
+                (Some(chooser), Some(child)) => Stack::new()
+                    .fit(StackFit::Expand)
+                    .child(Offstage::new(true, child))
+                    .child(chooser.view(&w.dock, cx))
+                    .into(),
+                (Some(chooser), None) => chooser.view(&w.dock, cx),
+                (None, Some(child)) => child,
+                (None, None) => SizedBox::shrink().into(),
+            };
+            let child = Column::new().child(strip).child(Expanded::new(1, content));
+            let mut split = SplitView::new([
+                SplitPane::new(parent).min_size(PARENT_MIN),
+                SplitPane::new(child).min_size(CHILD_MIN),
+            ])
+            .controller(&w.split);
+            if w.close_pending {
+                // Keep the gutter but clear its line under the modal's text.
+                split = split.kind(BorderType::None);
+            }
+            Listener::new()
+                .on_pointer_down(cx.map(|event: PointerEvent| match event.button {
+                    0 => Msg::DividerDown(event.x),
+                    _ => Msg::Ignore,
+                }))
+                .on_pointer_up(cx.map(|event: PointerEvent| match event.button {
+                    0 => Msg::DividerUp,
+                    _ => Msg::Ignore,
+                }))
+                .child(split)
+                .into()
+        } else if let Some(tab) = viewing.as_ref() {
+            let mut stack = Stack::new()
+                .fit(StackFit::Expand)
+                .child(Offstage::new(true, parent));
+            if let Some(child) = child {
+                stack = stack.child(Offstage::new(true, child));
+            }
+            stack.child(document(cx, tab, &w.dock.cwd)).into()
+        } else if let Some(child) = child {
+            Stack::new()
+                .fit(StackFit::Expand)
+                .child(Offstage::new(on_child, parent))
+                .child(Offstage::new(!on_child, child))
+                .into()
+        } else {
+            parent
+        };
+        // Every open tab reads its file for as long as it is open, shown or not.
+        let shown = w.docs.iter().fold(
+            Stack::new().fit(StackFit::Expand).child(shown),
+            |stack, tab| {
+                stack.child(
+                    features::document_watch(tab.source.clone()).with_key(Key::value(tab.id)),
+                )
+            },
+        );
+        let resize_step_bindings: Vec<(&'static str, AnyIntent)> = if resize {
+            vec![
+                ("shift+left", AnyIntent::new(ResizeStepIntent(-10))),
+                ("shift+right", AnyIntent::new(ResizeStepIntent(10))),
+                ("left", AnyIntent::new(ResizeStepIntent(-1))),
+                ("h", AnyIntent::new(ResizeStepIntent(-1))),
+                ("right", AnyIntent::new(ResizeStepIntent(1))),
+                ("l", AnyIntent::new(ResizeStepIntent(1))),
+            ]
+        } else {
+            Vec::new()
+        };
+        let resize_finish_bindings: Vec<(&'static str, AnyIntent)> = if resize {
+            vec![
+                (
+                    "enter",
+                    AnyIntent::new(FinishResizeIntent(Activation(PaneActivationKey::Enter))),
+                ),
+                (
+                    "escape",
+                    AnyIntent::new(FinishResizeIntent(Activation(PaneActivationKey::Escape))),
+                ),
+            ]
+        } else {
+            Vec::new()
+        };
+        let shown = Shortcuts::new(
+            resize_finish_bindings,
+            Shortcuts::new(
+                resize_step_bindings,
+                AbsorbPointer::new().absorbing(resize).child(shown),
+            )
+            .debug_label("side-resize"),
+        )
+        .include_repeats(false)
+        .debug_label("side-resize-finish");
+        let mut focus = Focus::new(shown)
+            .focus_node(w.resize_focus.clone())
+            .skip_traversal(true);
+        if resize {
+            focus = focus.on_key(KeyHandler::all(cx.map(|_: KeyPress| Msg::Ignore)));
+        }
+        let keymap = crate::keymap::keymap(cx);
+        let keys = ACTIONS
+            .iter()
+            .filter_map(|(action, _)| {
+                let intent = workspace_intent(*action)?;
+                Some(crate::keymap::bindings(&keymap, *action, &intent))
+            })
+            .flatten()
+            .collect();
+        let shown = Shortcuts::new(crate::keymap::first_of_each(keys), focus)
+            .include_repeats(false)
+            .debug_label("workspace-dock");
+        Self::workspace_actions(w, cx, shown.into())
+    }
+}
+
 impl State for DockState {
     type Widget = Dock;
-    type Msg = Msg;
+    type Msg = DockCmd;
 
     fn init_state(&mut self, w: &Dock, _: &mut Cx<'_, Self>) {
         Self::sync_first_prompts(w);
@@ -851,7 +1115,22 @@ impl State for DockState {
         self.resize_focus.dispose();
     }
 
-    fn update(&mut self, msg: Msg, w: &Dock, cx: &mut Cx<'_, Self>) -> Rebuild {
+    fn update(&mut self, cmd: DockCmd, w: &Dock, cx: &mut Cx<'_, Self>) -> Rebuild {
+        let (width, msg) = match cmd {
+            DockCmd::Resized(width) => {
+                let mut changed = false;
+                if let Some(Resize::Keyboard(_)) = self.resize.take() {
+                    Self::focus(cx, w.active_pane(), &w.active);
+                    changed = true;
+                }
+                if width < SPLIT_AT && self.chooser.take().is_some() {
+                    Self::focus(cx, w.active_pane(), &w.active);
+                    changed = true;
+                }
+                return if changed { Rebuild::Yes } else { Rebuild::No };
+            }
+            DockCmd::At(width, msg) => (width, msg),
+        };
         let msg = match msg {
             Msg::CloseSelected if w.on_child() => Msg::CloseTab(w.active.clone()),
             Msg::StepFocusedTab(step) if w.on_child() || self.tabs_focus.has_primary_focus() => {
@@ -860,15 +1139,6 @@ impl State for DockState {
             other => other,
         };
         match msg {
-            Msg::Width(width) if width != self.width => {
-                self.width = width;
-                if let Some(Resize::Keyboard(_)) = self.resize.take() {
-                    Self::focus(cx, w.active_pane(), &w.active);
-                }
-                if width < SPLIT_AT && self.chooser.take().is_some() {
-                    Self::focus(cx, w.active_pane(), &w.active);
-                }
-            }
             Msg::OpenDocument(open) => {
                 self.hidden = false;
                 self.zoom = None;
@@ -892,6 +1162,7 @@ impl State for DockState {
                     self.docs.push(tab.clone());
                     tab
                 };
+                self.docs_rev += 1;
                 self.set_viewed_doc(Some(tab.id));
                 tab.focus.request_focus();
             }
@@ -906,7 +1177,7 @@ impl State for DockState {
             }
             Msg::OpenLink(thread, url) => {
                 if let Some(open) = Open::link(thread.clone(), &url) {
-                    return self.update(Msg::OpenDocument(Rc::new(open)), w, cx);
+                    return self.update(DockCmd::At(width, Msg::OpenDocument(Rc::new(open))), w, cx);
                 }
                 features::open_transcript_link(cx, thread, url);
                 return Rebuild::No;
@@ -916,6 +1187,7 @@ impl State for DockState {
                     return Rebuild::No;
                 };
                 self.docs.remove(at).dispose();
+                self.docs_rev += 1;
                 if self.viewed_doc == Some(id) {
                     self.viewed_doc = None;
                     Self::focus(cx, w.active_pane(), &w.active);
@@ -945,7 +1217,7 @@ impl State for DockState {
                 self.set_viewed_doc(None);
                 Self::focus(cx, w.child.as_ref().unwrap_or(&w.parent), &w.active);
             }
-            Msg::FocusSidebarContent | Msg::FocusTabs if self.width >= SPLIT_AT => {
+            Msg::FocusSidebarContent | Msg::FocusTabs if width >= SPLIT_AT => {
                 self.open_chooser(cx, w);
             }
             Msg::DismissChooser if self.chooser.is_some() => {
@@ -953,6 +1225,7 @@ impl State for DockState {
                 Self::focus(cx, w.child.as_ref().unwrap_or(&w.parent), &w.active);
             }
             Msg::Choose(chooser::SideChoice::Files, _) => return Rebuild::No,
+            Msg::Choose(_, true) if cx.key_repeat().is_repeat() => return Rebuild::No,
             Msg::Choose(chooser::SideChoice::File(file), keyboard) if self.chooser.is_some() => {
                 if keyboard {
                     read::<PaneActivationGuard, _>(cx).arm(PaneActivationKey::Enter);
@@ -961,7 +1234,7 @@ impl State for DockState {
                 let mut file = *file;
                 file.location = None;
                 let open = Open::new(w.parent.model.id().clone(), file);
-                return self.update(Msg::OpenDocument(Rc::new(open)), w, cx);
+                return self.update(DockCmd::At(width, Msg::OpenDocument(Rc::new(open))), w, cx);
             }
             Msg::Choose(choice, keyboard)
                 if self.chooser.is_some() && !w.on_child() && w.parent.model.has_turn_history() =>
@@ -1023,7 +1296,7 @@ impl State for DockState {
                 self.set_viewed_doc(None);
                 Self::focus(cx, &w.parent, &w.active);
             }
-            Msg::Zoom if !self.hidden && self.width >= SPLIT_AT => {
+            Msg::Zoom if !self.hidden && width >= SPLIT_AT => {
                 self.zoom = self.zoom.is_none().then(|| w.active.clone());
             }
             Msg::CloseTab(_) | Msg::Archive(_) if self.close_pending.is_none() => {
@@ -1047,7 +1320,9 @@ impl State for DockState {
                     archive,
                     on_decision: {
                         let proof = proof.clone();
-                        cx.map(move |accepted| Msg::CloseDecision(proof.clone(), accepted))
+                        cx.map(move |accepted| {
+                            DockCmd::At(width, Msg::CloseDecision(proof.clone(), accepted))
+                        })
                     },
                 };
                 let result =
@@ -1070,34 +1345,34 @@ impl State for DockState {
                 }
             }
             Msg::Step(delta) if self.keyboard_resize() => {
-                self.set_child_width(self.child_width() - delta);
+                self.set_child_width(width, self.child_width(width) - delta);
             }
-            Msg::Nudge(direction) if self.docked(w) && w.on_child() => {
-                let step = (self.width.saturating_mul(2).saturating_add(50) / 100).max(1);
-                let before = self.child_width();
-                let after = self.set_child_width(before - direction * step);
-                self.save_width(before, after, cx);
+            Msg::Nudge(direction) if self.docked(w, width) && w.on_child() => {
+                let step = (width.saturating_mul(2).saturating_add(50) / 100).max(1);
+                let before = self.child_width(width);
+                let after = self.set_child_width(width, before - direction * step);
+                self.save_width(width, before, after, cx);
             }
-            Msg::Share(percent) if self.docked(w) => {
+            Msg::Share(percent) if self.docked(w, width) => {
                 let side = if w.on_child() { percent } else { 100 - percent };
-                let before = self.child_width();
-                let after = self.set_child_width(((self.width - 1) * i32::from(side) + 99) / 100);
-                self.save_width(before, after, cx);
+                let before = self.child_width(width);
+                let after = self.set_child_width(width, ((width - 1) * i32::from(side) + 99) / 100);
+                self.save_width(width, before, after, cx);
             }
-            Msg::Resize if self.docked(w) && self.resize.is_none() => {
-                self.resize = Some(Resize::Keyboard(self.child_width()));
+            Msg::Resize if self.docked(w, width) && self.resize.is_none() => {
+                self.resize = Some(Resize::Keyboard(self.child_width(width)));
                 self.resize_focus.request_focus();
             }
             Msg::FinishResize if self.keyboard_resize() => {
                 if let Some(Resize::Keyboard(before)) = self.resize.take() {
-                    let after = self.child_width();
-                    self.save_width(before, after, cx);
+                    let after = self.child_width(width);
+                    self.save_width(width, before, after, cx);
                 }
                 composer_node(&w.active_pane().ui).request_focus();
             }
-            Msg::DividerDown(column) if self.docked(w) && self.resize.is_none() => {
+            Msg::DividerDown(column) if self.docked(w, width) && self.resize.is_none() => {
                 if let [left, right] = self.split.sizes().as_slice()
-                    && left + right + 1 == self.width
+                    && left + right + 1 == width
                     && column == *left
                 {
                     self.resize = Some(Resize::Pointer(*right));
@@ -1106,15 +1381,15 @@ impl State for DockState {
             }
             Msg::DividerUp if matches!(self.resize, Some(Resize::Pointer(_))) => {
                 if let Some(Resize::Pointer(before)) = self.resize.take()
-                    && self.wide()
+                    && self.wide(width)
                 {
                     let after = self
                         .split
                         .sizes()
                         .get(1)
                         .copied()
-                        .unwrap_or_else(|| self.child_width());
-                    self.save_width(before, after, cx);
+                        .unwrap_or_else(|| self.child_width(width));
+                    self.save_width(width, before, after, cx);
                 }
                 return Rebuild::No;
             }
@@ -1124,193 +1399,54 @@ impl State for DockState {
     }
 
     fn build(&self, w: &Dock, cx: &mut Cx<'_, Self>) -> AnyWidget {
-        let wide = self.docked(w);
-        let on_child = w.on_child();
+        let dock = w.clone();
+        let split = self.split.clone();
+        let tabs_focus = self.tabs_focus.clone();
+        let chooser = self.chooser.clone();
+        let parent_key = self.parent_key.clone();
+        let child_key = self.child_key.clone();
+        let hidden = self.hidden;
+        let zoom = self.zoom.clone();
         let resize = self.keyboard_resize();
-        let parent = self.pane(
-            cx,
-            &w.parent,
-            &self.parent_key,
-            !on_child,
-            Msg::FocusParent,
-            resize && !on_child,
-        );
-        let viewing = self
-            .viewed_doc
-            .and_then(|id| self.docs.iter().find(|tab| tab.id == id))
-            .cloned();
-        let child = w.child.as_ref().map(|child| {
-            self.pane(
-                cx,
-                child,
-                &self.child_key,
-                on_child && self.chooser.is_none() && viewing.is_none(),
-                Msg::FocusChild,
-                resize && on_child,
-            )
-        });
-        let shown: AnyWidget = if wide {
-            let docs: Vec<(u64, Str)> = self
-                .docs
-                .iter()
-                .map(|tab| (tab.id, tab.name.clone()))
-                .collect();
-            let strip = side_tabs::view(
-                cx,
-                &self.tabs_focus,
-                w.child
-                    .as_ref()
-                    .map(|child| child.model.id())
-                    .filter(|_| viewing.is_none()),
-                &w.open,
-                &docs,
-                viewing.as_ref().map(|tab| tab.id),
-            );
-            let content: AnyWidget = match (&self.chooser, child) {
-                (_, child) if viewing.is_some() => {
-                    let shown = viewing.as_ref().map_or_else(
-                        || SizedBox::shrink().into(),
-                        |tab| document(cx, tab, &w.cwd),
-                    );
-                    match child {
-                        Some(child) => Stack::new()
-                            .fit(StackFit::Expand)
-                            .child(Offstage::new(true, child))
-                            .child(shown)
-                            .into(),
-                        None => shown,
-                    }
-                }
-                (Some(chooser), Some(child)) => Stack::new()
-                    .fit(StackFit::Expand)
-                    .child(Offstage::new(true, child))
-                    .child(chooser.view(w, cx))
-                    .into(),
-                (Some(chooser), None) => chooser.view(w, cx),
-                (None, Some(child)) => child,
-                (None, None) => SizedBox::shrink().into(),
-            };
-            let child = Column::new().child(strip).child(Expanded::new(1, content));
-            let mut split = SplitView::new([
-                SplitPane::new(parent).min_size(PARENT_MIN),
-                SplitPane::new(child).min_size(CHILD_MIN),
-            ])
-            .controller(&self.split);
-            if self.close_pending.is_some() {
-                // Keep the gutter but clear its line under the modal's text.
-                split = split.kind(BorderType::None);
-            }
-            Listener::new()
-                .on_pointer_down(cx.map(|event: PointerEvent| match event.button {
-                    0 => Msg::DividerDown(event.x),
-                    _ => Msg::Ignore,
-                }))
-                .on_pointer_up(cx.map(|event: PointerEvent| match event.button {
-                    0 => Msg::DividerUp,
-                    _ => Msg::Ignore,
-                }))
-                .child(split)
-                .into()
-        } else if let Some(tab) = viewing.as_ref() {
-            let mut stack = Stack::new()
-                .fit(StackFit::Expand)
-                .child(Offstage::new(true, parent));
-            if let Some(child) = child {
-                stack = stack.child(Offstage::new(true, child));
-            }
-            stack.child(document(cx, tab, &w.cwd)).into()
-        } else if let Some(child) = child {
-            Stack::new()
-                .fit(StackFit::Expand)
-                .child(Offstage::new(on_child, parent))
-                .child(Offstage::new(!on_child, child))
-                .into()
-        } else {
-            parent
-        };
-        let sampled = self.width;
-        let tell = cx.local_sender();
-        let sample = tell.clone();
-        let measure = LayoutBuilder::new(move |_, room| {
-            if room.max_width != sampled {
-                sample(Msg::Width(room.max_width));
-            }
-            SizedBox::shrink().into()
-        });
-        // Every open tab reads its file for as long as it is open, shown or not.
-        let shown = self.docs.iter().fold(
-            Stack::new()
-                .fit(StackFit::Expand)
-                .child(measure)
-                .child(shown),
-            |stack, tab| {
-                stack.child(
-                    features::document_watch(tab.source.clone()).with_key(Key::value(tab.id)),
-                )
-            },
-        );
-        let resize_bindings: Vec<(&'static str, AnyIntent)> = if resize {
-            vec![
-                ("shift+left", AnyIntent::new(ResizeStepIntent(-10))),
-                ("shift+right", AnyIntent::new(ResizeStepIntent(10))),
-                ("left", AnyIntent::new(ResizeStepIntent(-1))),
-                ("h", AnyIntent::new(ResizeStepIntent(-1))),
-                ("right", AnyIntent::new(ResizeStepIntent(1))),
-                ("l", AnyIntent::new(ResizeStepIntent(1))),
-                (
-                    "enter",
-                    AnyIntent::new(FinishResizeIntent(Activation(PaneActivationKey::Enter))),
-                ),
-                (
-                    "escape",
-                    AnyIntent::new(FinishResizeIntent(Activation(PaneActivationKey::Escape))),
-                ),
-            ]
-        } else {
-            Vec::new()
-        };
-        let shown = Shortcuts::new(
-            resize_bindings,
-            AbsorbPointer::new().absorbing(resize).child(shown),
-        )
-        .debug_label("side-resize");
-        let shown = Focus::new(shown)
-            .focus_node(self.resize_focus.clone())
-            .skip_traversal(true)
-            .on_key_event(move |node, _| {
-                if resize && node.has_primary_focus() {
-                    KeyEventResult::Handled
-                } else {
-                    KeyEventResult::Ignored
-                }
-            });
-        let keymap = crate::keymap::keymap(cx);
-        let keys = ACTIONS
-            .iter()
-            .filter_map(|(action, _)| {
-                let intent = workspace_intent(*action)?;
-                Some(crate::keymap::bindings(&keymap, *action, &intent))
-            })
-            .flatten()
-            .collect();
-        let shown = Shortcuts::new(crate::keymap::first_of_each(keys), shown)
-            .debug_label("workspace-dock");
-        let shown = self.workspace_actions(cx, shown.into());
-        let activation = read::<PaneActivationGuard, _>(cx);
         let resize_focus = self.resize_focus.clone();
-        InputListener::with_raw_key_repeats(shown, move |event| {
+        let close_pending = self.close_pending.is_some();
+        let docs: Rc<[features::DocumentTab]> = Rc::from(self.docs.clone());
+        let docs_rev = self.docs_rev;
+        let viewed_doc = self.viewed_doc;
+        let on_cmd = cx.map(|cmd: DockCmd| cmd);
+        let body = LayoutBuilder::new(move |_, room| {
+            DockBody {
+                width: room.max_width,
+                dock: dock.clone(),
+                split: split.clone(),
+                tabs_focus: tabs_focus.clone(),
+                chooser: chooser.clone(),
+                parent_key: parent_key.clone(),
+                child_key: child_key.clone(),
+                hidden,
+                zoom: zoom.clone(),
+                resize,
+                resize_focus: resize_focus.clone(),
+                close_pending,
+                docs: docs.clone(),
+                docs_rev,
+                viewed_doc,
+                on_cmd: on_cmd.clone(),
+            }
+            .into()
+        });
+        let tell = cx.local_sender();
+        let activation = read::<PaneActivationGuard, _>(cx);
+        InputListener::new(body, move |event| {
             if let InputEvent::Resize { width, .. } = event
                 && let Ok(width) = i32::try_from(*width)
             {
-                tell(Msg::Width(width));
+                tell(DockCmd::Resized(width));
             }
             if matches!(event, InputEvent::Focus(false)) {
                 activation.clear();
             }
-            resize
-                && (matches!(event, InputEvent::Paste(_))
-                    || matches!(event, InputEvent::Key(key)
-                        if resize_focus.has_primary_focus() && PaneActivationKey::repeats(key)))
+            resize && matches!(event, InputEvent::Paste(_))
         })
         .into()
     }
@@ -1418,14 +1554,20 @@ impl State for ConfirmCloseState {
         let actions = Actions::new(
             Shortcuts::new(
                 [
-                    ("left", AnyIntent::new(ConfirmSwitchFocusIntent)),
-                    ("right", AnyIntent::new(ConfirmSwitchFocusIntent)),
                     ("enter", AnyIntent::new(ConfirmAcceptIntent)),
                     ("escape", AnyIntent::new(ConfirmCancelIntent)),
                 ],
-                actions,
+                Shortcuts::new(
+                    [
+                        ("left", AnyIntent::new(ConfirmSwitchFocusIntent)),
+                        ("right", AnyIntent::new(ConfirmSwitchFocusIntent)),
+                    ],
+                    actions,
+                )
+                .debug_label("side-confirm-close"),
             )
-            .debug_label("side-confirm-close"),
+            .include_repeats(false)
+            .debug_label("side-confirm-close-activate"),
         )
         .action(CallbackAction::new(cx.callback_with(
             move |_, _: ConfirmSwitchFocusIntent, _| {
@@ -1459,14 +1601,6 @@ impl State for ConfirmCloseState {
         } else {
             words.side_close_title
         };
-        let dialog = Dialog::new(body.child(actions)).title(title);
-        let cancel = self.cancel.clone();
-        let close = self.close.clone();
-        InputListener::with_raw_key_repeats(dialog, move |event| {
-            matches!(event, InputEvent::Key(key)
-                if (cancel.has_primary_focus() || close.has_primary_focus())
-                    && PaneActivationKey::repeats(key))
-        })
-        .into()
+        Dialog::new(body.child(actions)).title(title).into()
     }
 }
