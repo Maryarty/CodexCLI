@@ -16,12 +16,13 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use rtwk::binding::InputListener;
-use rtwk::foundation::{Listenable, ListenableBuilder, VoidCallback};
+use rtwk::foundation::{ChangeNotifier, Listenable, ListenableBuilder, Listening};
 use rtwk::gestures::{
     Listener, MouseTracker, PointerEvent, RenderExcludeSelection, SelectionArea, SelectionPoint,
 };
 use rtwk::navigation::Route;
 use rtwk::provider::{Provider, read, select, watch};
+use rtwk::render::Pen;
 use rtwk::scroll::ScrollNotification;
 use rtwk::style::{Attrs, Style};
 use rtwk::{
@@ -63,6 +64,7 @@ impl PartialEq for Selectable {
 
 impl_widget!(stateful eq Selectable);
 
+#[derive(Clone)]
 pub enum Msg {
     /// A release copied what its press selected: the text of it.
     Copied(String),
@@ -96,7 +98,9 @@ pub struct SelectableState {
     point_press: Option<(i32, i32)>,
     /// The native Text callback comes after the pointer event's listeners.
     link_released: bool,
-    watching: Option<(Rc<dyn Listenable>, VoidCallback)>,
+    watching: Option<Listening>,
+    scrolled: Rc<ChangeNotifier>,
+    scrolled_listening: Option<Listening>,
 }
 
 impl StatefulWidget for Selectable {
@@ -113,6 +117,7 @@ impl State for SelectableState {
 
     fn init_state(&mut self, w: &Selectable, cx: &mut Cx<'_, Self>) {
         self.watch(w, cx);
+        self.scrolled_listening = Some(Listening::new(cx, self.scrolled.clone(), Msg::Scrolled));
     }
 
     fn did_update_widget(&mut self, old: &Selectable, w: &Selectable, cx: &mut Cx<'_, Self>) {
@@ -124,6 +129,9 @@ impl State for SelectableState {
 
     fn dispose(&mut self) {
         self.unwatch();
+        if let Some(listening) = self.scrolled_listening.take() {
+            listening.cancel();
+        }
     }
 
     /// The copy the host confirmed lets the selection go and takes the list back to its end, as
@@ -159,7 +167,11 @@ impl State for SelectableState {
         if let Some(copied) = &feedback.completion.clear
             && w.modes.area.text() == **copied
         {
-            w.modes.area.clear();
+            if w.modes.mode.value() == Mode::Select {
+                w.modes.select.clear_mark(&w.modes.area);
+            } else {
+                w.modes.area.clear();
+            }
         }
         if feedback.completion.follow {
             w.ui.follow.jump_to_latest();
@@ -182,6 +194,9 @@ impl State for SelectableState {
             }
             Msg::Release(release) => self.released(w, cx, &release),
             Msg::Scrolled => {
+                if let Some(listening) = &self.scrolled_listening {
+                    listening.handled();
+                }
                 // what is under the cursor is no longer what was pressed
                 w.modes.retire();
                 self.empty_press = None;
@@ -202,6 +217,9 @@ impl State for SelectableState {
                 }
             }
             Msg::Changed => {
+                if let Some(listening) = &self.watching {
+                    listening.handled();
+                }
                 self.published = None;
                 // a range at the end holds the rows it is read in: what the thread brings after
                 // them waits until the reader goes on (the range may go before that)
@@ -227,9 +245,9 @@ impl State for SelectableState {
             .on_pointer_up(map_static!(cx, PointerEvent => Msg, Msg::Release))
             .child(w.child.clone());
         let rows = NotificationListener::<ScrollNotification>::new(rows).on_notification({
-            let scrolled = cx.local_sender();
+            let scrolled = self.scrolled.clone();
             move |_| {
-                scrolled(Msg::Scrolled);
+                scrolled.notify_listeners();
                 false
             }
         });
@@ -249,6 +267,8 @@ impl State for SelectableState {
             let area = SelectionArea::new(rows.clone())
                 // the oracle draws the selection REVERSED over the cell's own style
                 .style(Style::new().attrs(Attrs::REVERSE).pen())
+                .keyboard(true)
+                .caret_pen(Pen::new().attrs(Attrs::BOLD | Attrs::UNDERLINE | Attrs::REVERSE))
                 .controller(controller.clone())
                 .copy_on_release(copy_on_release)
                 .on_copy(on_copy.clone())
@@ -278,16 +298,14 @@ impl State for SelectableState {
 impl SelectableState {
     fn watch(&mut self, w: &Selectable, cx: &mut Cx<'_, Self>) {
         let held: Rc<dyn Listenable> = Rc::new(super::modes::Held(w.modes.area.clone()));
-        let sources = <dyn Listenable>::merge([Some(held), Some(w.modes.mode.clone())]);
-        let send = cx.local_sender();
-        let listener: VoidCallback = Rc::new(move || send(Msg::Changed));
-        sources.add_listener(listener.clone());
-        self.watching = Some((sources, listener));
+        let sources: Rc<dyn Listenable> =
+            Rc::new(<dyn Listenable>::merge([Some(held), Some(w.modes.mode.clone())]));
+        self.watching = Some(Listening::new(cx, sources, Msg::Changed));
     }
 
     fn unwatch(&mut self) {
-        if let Some((sources, listener)) = self.watching.take() {
-            sources.remove_listener(&listener);
+        if let Some(listening) = self.watching.take() {
+            listening.cancel();
         }
     }
 

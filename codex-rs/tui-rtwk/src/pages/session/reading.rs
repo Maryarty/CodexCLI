@@ -17,13 +17,13 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use rtwk::editing::{EditingKeys, TextArea, TextEditingController};
-use rtwk::focus::{Actions, AnyIntent, CallbackAction, KeyPress};
+use rtwk::editing::{EditingKeys, KeyCx, TextArea, TextEditingController};
+use rtwk::focus::{Actions, CallbackAction, KeyPress};
 use rtwk::foundation::{Listenable, ListenableBuilder, Listening};
 use rtwk::gestures::MouseTracker;
 use rtwk::layout::{Column, CrossAxisAlignment, MainAxisSize, SizedBox};
 use rtwk::provider::{Provider, read, watch};
-use rtwk::{AnyWidget, Cx, Rebuild, State, StatefulWidget, impl_widget};
+use rtwk::{AnyWidget, Cx, Rebuild, State, StatefulWidget, StatelessWidget, impl_widget};
 
 use codex_tui_core::app::effects::CopyDestination;
 use codex_tui_core::app::facts::TuiSettings;
@@ -43,7 +43,7 @@ use crate::pages::session::intents::{
     PagerIntent, PresetsIntent, Scroll, ScrollIntent, SelectTranscriptIntent, SelectVerbIntent,
     SelectionIntent, WorkspaceIntent,
 };
-use crate::pages::session::live::browse::{self, Browse};
+use crate::pages::session::live::browse;
 use crate::pages::session::page_actions::hs;
 use crate::pages::session::side_pane;
 use crate::pages::session::strings::Strings as Chat;
@@ -464,8 +464,58 @@ fn begin_find<S: 'static>(reader: &Reader, cx: &mut Cx<'_, S>) {
     }
 }
 
+fn match_land_byte(text: &str, start: usize) -> usize {
+    if text.as_bytes().get(start) == Some(&b'\n') && start + 1 < text.len() {
+        start + 1
+    } else {
+        start
+    }
+}
+
 fn run_find<S: 'static>(reader: &Reader, cx: &mut Cx<'_, S>, verb: find::Verb) {
     let thread = read::<ThreadModel, _>(cx);
+    if reader.modes.select.in_find() {
+        match verb {
+            find::Verb::Accept => {
+                let ((), older) = reader.host(&thread, |host| {
+                    if reader.modes.find.query.text().is_empty()
+                        && let Some(prev) = reader.modes.select.last_query()
+                    {
+                        reader.modes.find.query.set_text(&prev);
+                        reader.modes.find.refresh(host);
+                    }
+                    if let Some(m) = reader.modes.find.current_match() {
+                        let query = reader.modes.find.query.text().to_string();
+                        let row_text = (host.doc.text)(m.row);
+                        let byte = match_land_byte(&row_text, m.range.start);
+                        reader.modes.select.set_last_query(query);
+                        reader.modes.find.finish(host.doc, false, false);
+                        reader.modes.mode.set_value(Mode::Select);
+                        reader
+                            .modes
+                            .select
+                            .accept_find(host.doc, select::Caret { row: m.row, byte });
+                        reader.ui.composer.node.request_focus();
+                    }
+                });
+                if older {
+                    let hs = hs(cx);
+                    cx.emit(&hs.load_history, thread.id().clone());
+                }
+                return;
+            }
+            find::Verb::Cancel => {
+                reader.doc(&thread, |doc| {
+                    reader.modes.find.finish(doc, true, false);
+                    reader.modes.mode.set_value(Mode::Select);
+                    reader.modes.select.cancel_find(doc);
+                });
+                reader.ui.composer.node.request_focus();
+                return;
+            }
+            find::Verb::Older | find::Verb::Newer => {}
+        }
+    }
     let (step, older) = reader.host(&thread, |host| reader.modes.find.run(host, verb));
     if let find::Step::Leave { latest } = step {
         reader.modes.leave();
@@ -513,11 +563,38 @@ fn run_select<S: 'static>(reader: &Reader, cx: &mut Cx<'_, S>, verb: select::Ver
         select::Step::Leave => reader.modes.leave(),
         select::Step::Find => {
             // the caret and the mark stay held while Find opens over them
+            reader.doc(&thread, |doc| reader.modes.select.enter_find(doc));
             reader.modes.mode.set_value(Mode::Find);
             let ((), older) = reader.host(&thread, |host| reader.modes.find.begin(host));
             if older {
                 let hs = hs(cx);
                 cx.emit(&hs.load_history, thread.id().clone());
+            }
+        }
+        select::Step::RepeatFind(newer) => {
+            if let Some(query) = reader.modes.select.last_query() {
+                reader.doc(&thread, |doc| {
+                    let texts: Vec<String> = (0..doc.rows).map(|r| (doc.text)(r)).collect();
+                    let found = find::scan(&texts, &query);
+                    let cur = reader.modes.select.current_caret(doc);
+                    let next = if newer {
+                        found
+                            .iter()
+                            .find(|m| (m.row, m.range.start) > (cur.row, cur.byte))
+                    } else {
+                        found
+                            .iter()
+                            .rev()
+                            .find(|m| (m.row, m.range.end) <= (cur.row, cur.byte))
+                    };
+                    if let Some(m) = next {
+                        let byte = match_land_byte(&texts[m.row], m.range.start);
+                        reader
+                            .modes
+                            .select
+                            .land(doc, select::Caret { row: m.row, byte });
+                    }
+                });
             }
         }
     }
@@ -550,8 +627,8 @@ fn begin_copy<S: 'static>(reader: &Reader, cx: &mut Cx<'_, S>, cutter: copy::Cut
         cwd: thread.screen_slots().chat.cwd.as_deref().unwrap_or(""),
     };
     reader.modes.enter(Mode::Copy);
-    reader.ui.follow.jump_to_latest();
     reader.modes.copy.begin(cutter, &doc);
+    reader.ui.follow.jump_to_latest();
 }
 
 fn run_copy<S: 'static>(reader: &Reader, cx: &mut Cx<'_, S>, step: copy::Step) {
@@ -563,7 +640,22 @@ fn run_copy<S: 'static>(reader: &Reader, cx: &mut Cx<'_, S>, step: copy::Step) {
         list: &list,
         cwd: thread.screen_slots().chat.cwd.as_deref().unwrap_or(""),
     };
-    match reader.modes.copy.run(&doc, step) {
+    let before_item = reader.modes.copy.current().and_then(|t| t.item);
+    let keyed = reader.modes.copy.run(&doc, step);
+    let after_item = reader.modes.copy.current().and_then(|t| t.item);
+    if before_item != after_item
+        && reader.ui.follow.at_tail()
+        && let Some(item) = after_item
+        && let Some(row) = reader.plan.position(&rtwk::Key::value(item))
+        && let Ok(pos) = reader.ui.follow.scroll().try_position()
+        && pos.pixels() > 0
+    {
+        // Off the stuck end before asking the lazy list to reveal an earlier row, matching
+        // `Follow::resume` so `stick_to_end` does not override the item reveal.
+        reader.ui.follow.scroll().jump_to(pos.pixels() - 1);
+        list.ensure_index_visible(row);
+    }
+    match keyed {
         copy::Keyed::Pass | copy::Keyed::Taken => {}
         copy::Keyed::Copy { payload, whole } => {
             let settings = read::<TuiSettings, _>(cx);
@@ -649,11 +741,8 @@ pub enum At {
     Reader,
 }
 
-/// The keys of the modes over a field.
-///
-/// TEMPORARY (G43): relays `AnyIntent` through `ModeKeysState` (`cx.local_sender()`) to
-/// `Actions::maybe_invoke` because `rtwk::editing::KeyCx` has no `invoke(intent)` yet; once G43
-/// lands, `ModeKeys` becomes stateless and calls `kcx.invoke(intent)` directly.
+/// The keys of the modes over a field: each layer is an `EditingKeys` that raises its intent with
+/// `KeyCx::invoke` when it takes a key.
 #[derive(Clone)]
 pub struct ModeKeys {
     pub ui: Rc<ThreadUi>,
@@ -674,20 +763,18 @@ impl PartialEq for ModeKeys {
 
 impl_widget!(stateful eq ModeKeys);
 
-/// Nothing to keep beyond the G43 relay: turns what the layers raise into the nearest `Actions`.
-pub struct ModeKeysState {
-    tell: Option<Rc<dyn Fn(AnyIntent)>>,
-}
+/// Stateless beyond needing `Cx<'_, impl State>` for `MouseTracker::of(cx)`.
+pub struct ModeKeysState;
 
 impl StatefulWidget for ModeKeys {
     type State = ModeKeysState;
 
     fn create_state(&self) -> ModeKeysState {
-        ModeKeysState { tell: None }
+        ModeKeysState
     }
 }
 
-/// What a layer reads and tells.
+/// What a layer reads.
 #[derive(Clone)]
 struct Env {
     at: At,
@@ -695,21 +782,14 @@ struct Env {
     modes: TranscriptModes,
     overlay: OverlayController,
     keymap: Rc<Keymap>,
-    tell: Rc<dyn Fn(AnyIntent)>,
     activation: Option<Rc<PaneActivationGuard>>,
     mouse: Option<MouseTracker>,
-}
-
-impl Env {
-    fn out(&self, intent: impl rtwk::focus::Intent + PartialEq) {
-        (self.tell)(AnyIntent::new(intent));
-    }
 }
 
 /// One mode's layer: mounted while `on`, it answers `take`.
 struct Layer {
     on: fn(&Env) -> bool,
-    take: fn(&Env, &KeyPress) -> bool,
+    take: fn(&Env, &KeyPress, KeyCx<'_>) -> bool,
 }
 
 /// The layers over the composer's field, nearest first.
@@ -768,14 +848,9 @@ const QUERY: [Layer; 2] = [
 
 impl State for ModeKeysState {
     type Widget = ModeKeys;
-    type Msg = AnyIntent;
+    type Msg = ();
 
-    fn init_state(&mut self, _: &ModeKeys, cx: &mut Cx<'_, Self>) {
-        self.tell = Some(cx.local_sender());
-    }
-
-    fn update(&mut self, intent: AnyIntent, _: &ModeKeys, cx: &mut Cx<'_, Self>) -> Rebuild {
-        Actions::maybe_invoke(cx, &intent);
+    fn update(&mut self, (): (), _: &ModeKeys, _: &mut Cx<'_, Self>) -> Rebuild {
         Rebuild::No
     }
 
@@ -787,7 +862,6 @@ impl State for ModeKeysState {
             modes: modes.as_ref().clone(),
             overlay: OverlayController::of(cx),
             keymap: crate::keymap::keymap(cx),
-            tell: self.tell.clone().unwrap_or_else(|| Rc::new(|_| {})),
             activation: Provider::<PaneActivationGuard>::maybe_of(cx, false),
             mouse: MouseTracker::of(cx),
         };
@@ -836,7 +910,11 @@ fn field_of(_: &Env) -> AnyWidget {
 }
 
 /// `take` as a door of the field (not in a read-only field).
-fn mount(env: &Env, take: fn(&Env, &KeyPress) -> bool, child: AnyWidget) -> AnyWidget {
+fn mount(
+    env: &Env,
+    take: fn(&Env, &KeyPress, KeyCx<'_>) -> bool,
+    child: AnyWidget,
+) -> AnyWidget {
     let controller = match env.at {
         At::Composer | At::Reader => env.ui.composer.text.clone(),
         At::Query => env.modes.find.query.clone(),
@@ -844,7 +922,7 @@ fn mount(env: &Env, take: fn(&Env, &KeyPress) -> bool, child: AnyWidget) -> AnyW
     let env = env.clone();
     EditingKeys::new(
         yielding(move |_: &TextEditingController, key: &KeyPress, kcx| {
-            !kcx.read_only && take(&env, key)
+            !kcx.read_only && take(&env, key, kcx)
         }),
         child,
     )
@@ -854,7 +932,7 @@ fn mount(env: &Env, take: fn(&Env, &KeyPress) -> bool, child: AnyWidget) -> AnyW
 
 /// The first layer: a fresh pane switch key is noted, and any other key between the two Escs ends
 /// the pair; never takes the key.
-fn first(env: &Env, key: &KeyPress) -> bool {
+fn first(env: &Env, key: &KeyPress, _: KeyCx<'_>) -> bool {
     if let Some(activation) = &env.activation {
         activation.fresh(key);
     }
@@ -867,13 +945,13 @@ fn first(env: &Env, key: &KeyPress) -> bool {
 /// The keys of a page that only reads: the transcript's ends, Ctrl+Home and Ctrl+End (the
 /// composer's own keys do this where there is a composer), the pager's own keys (a composer
 /// types them) and its Find key (`/`).
-fn take_reader(env: &Env, key: &KeyPress) -> bool {
+fn take_reader(env: &Env, key: &KeyPress, kcx: KeyCx<'_>) -> bool {
     if pressed(&env.keymap, PAGER_FIND, key) {
-        env.out(FindIntent);
+        kcx.invoke(FindIntent);
         return true;
     }
     if let Some(to) = jump_of(key) {
-        env.out(ScrollIntent(to));
+        kcx.invoke(ScrollIntent(to));
         return true;
     }
     // the pager's own keys: the page has no composer to take them
@@ -883,7 +961,7 @@ fn take_reader(env: &Env, key: &KeyPress) -> bool {
     else {
         return false;
     };
-    env.out(PagerIntent(msg));
+    kcx.invoke(PagerIntent(msg));
     true
 }
 
@@ -900,32 +978,37 @@ fn jump_of(key: &KeyPress) -> Option<Scroll> {
 }
 
 /// A workspace pane's single key, after every mode's.
-fn take_workspace(env: &Env, key: &KeyPress) -> bool {
+fn take_workspace(env: &Env, key: &KeyPress, kcx: KeyCx<'_>) -> bool {
     let Some(msg) = side_pane::single(&env.keymap, key) else {
         return false;
     };
-    env.out(WorkspaceIntent(msg));
+    kcx.invoke(WorkspaceIntent(msg));
     true
 }
 
 /// The detailed transcript (Ctrl+T) closes on its close key, Esc aside (Esc is the page's ladder).
-fn take_close_details(env: &Env, key: &KeyPress) -> bool {
+fn take_close_details(env: &Env, key: &KeyPress, kcx: KeyCx<'_>) -> bool {
     if is_escape(key) || !pressed(&env.keymap, PAGER_CLOSE_TRANSCRIPT, key) {
         return false;
     }
-    env.out(crate::pages::session::intents::CloseTranscriptIntent);
+    kcx.invoke(crate::pages::session::intents::CloseTranscriptIntent);
     true
 }
 
 /// The presets menu takes its keys; any other closes it and goes on (`hud::Step::Other`).
-fn take_presets(env: &Env, key: &KeyPress) -> bool {
+fn take_presets(env: &Env, key: &KeyPress, kcx: KeyCx<'_>) -> bool {
     let step = hud::Step::of(key);
-    env.out(PresetsIntent(step));
-    step.is_taken()
+    if step.is_taken() {
+        kcx.invoke(PresetsIntent(step));
+        true
+    } else {
+        env.overlay.set_value(Overlay::None);
+        false
+    }
 }
 
 /// Esc Esc: the prompts are browsed; another key ends browsing and goes on to the composer.
-fn take_browse(env: &Env, key: &KeyPress) -> bool {
+fn take_browse(env: &Env, key: &KeyPress, kcx: KeyCx<'_>) -> bool {
     // a prefix of `open_transcript` goes on to the leader layer
     let opens = chords_of(&env.keymap, GLOBAL_OPEN_TRANSCRIPT);
     if opens.iter().any(|(prefix, _)| prefix.accepts_press(key)) {
@@ -933,11 +1016,11 @@ fn take_browse(env: &Env, key: &KeyPress) -> bool {
     }
     match browse::key(&env.keymap, key) {
         Some(step) => {
-            env.out(BrowseIntent(step));
+            kcx.invoke(BrowseIntent(step));
             true
         }
         None => {
-            env.out(BrowseIntent(Browse::Leave));
+            env.ui.modes.leave_browsing();
             false
         }
     }
@@ -953,17 +1036,17 @@ const HELD: &[(&[&str], Held)] = &[
 /// The reader's own range over Find's match (`FindController::paused`): its copy keys and Esc
 /// come before Find's. Asked when the key comes: the area applies what it was asked for after the
 /// build that mounted this layer, so the layers cannot say it when they are built.
-fn take_paused(env: &Env, key: &KeyPress) -> bool {
-    env.modes.find.paused(&env.modes.area) && take_held(env, key)
+fn take_paused(env: &Env, key: &KeyPress, kcx: KeyCx<'_>) -> bool {
+    env.modes.find.paused(&env.modes.area) && take_held(key, kcx)
 }
 
 /// A held selection (a mouse range, or the reader's own over Find's match): its copy keys and
 /// Esc come before the field's.
-fn take_held(env: &Env, key: &KeyPress) -> bool {
+fn take_held(key: &KeyPress, kcx: KeyCx<'_>) -> bool {
     let Some(held) = meaning(HELD, key) else {
         return false;
     };
-    env.out(SelectionIntent(held));
+    kcx.invoke(SelectionIntent(held));
     true
 }
 
@@ -971,7 +1054,7 @@ fn take_held(env: &Env, key: &KeyPress) -> bool {
 /// (a point has nothing to copy: Ctrl+C goes on, Enter stays here, neither copied nor sent); a
 /// key that turns the transcript keeps it, any other lets it go and goes on to the field
 /// (oracle `handle_selection_key`, `take_point`).
-fn take_selection(env: &Env, key: &KeyPress) -> bool {
+fn take_selection(env: &Env, key: &KeyPress, kcx: KeyCx<'_>) -> bool {
     let range = env.modes.area.has_selection();
     let point = env
         .modes
@@ -982,39 +1065,47 @@ fn take_selection(env: &Env, key: &KeyPress) -> bool {
         match meaning(HELD, key) {
             Some(Held::Copy) if !range => {}
             Some(held) => {
-                env.out(SelectionIntent(held));
+                kcx.invoke(SelectionIntent(held));
                 return true;
             }
             None => {}
         }
     }
     if jump_of(key).is_none() && pager_key(key, &env.ui.composer.text).is_none() {
-        env.out(SelectionIntent(Held::Clear));
+        env.modes.let_go();
     }
     false
 }
 
 /// F3 once a match is read, or while the query is typed.
-fn take_find(env: &Env, key: &KeyPress) -> bool {
+fn take_find(_: &Env, key: &KeyPress, kcx: KeyCx<'_>) -> bool {
     let Some(verb) = find::command_of(key) else {
         return false;
     };
-    env.out(FindVerbIntent(verb));
+    kcx.invoke(FindVerbIntent(verb));
     true
 }
 
+/// `n` / `N` in select mode: repeats the last search accepted from Find inside select mode.
+/// Kept separate from `select::KEYS` because repeating Find is the page's coordination of Find
+/// and Select, not `SelectController`'s own key table.
+const REPEAT_FIND: &[(&[&str], select::Verb)] = &[
+    (&["n"], select::Verb::RepeatFind(false)),
+    (&["shift+n"], select::Verb::RepeatFind(true)),
+];
+
 /// `leader [`: the caret over the transcript; a key of the mode ends here.
-fn take_select(env: &Env, key: &KeyPress) -> bool {
-    let Some(verb) = meaning(select::KEYS, key) else {
+fn take_select(_: &Env, key: &KeyPress, kcx: KeyCx<'_>) -> bool {
+    let Some(verb) = meaning(select::KEYS, key).or_else(|| meaning(REPEAT_FIND, key)) else {
         return false;
     };
-    env.out(SelectVerbIntent(verb));
+    kcx.invoke(SelectVerbIntent(verb));
     true
 }
 
 /// `/copy`: the mode's keys while it is on; PageUp and PageDown turn the transcript. Every other
 /// key is the mode's and does nothing, so no text reaches the composer.
-fn take_copy(env: &Env, key: &KeyPress) -> bool {
+fn take_copy(env: &Env, key: &KeyPress, kcx: KeyCx<'_>) -> bool {
     let Some(step) = meaning(copy::KEYS, key) else {
         return true;
     };
@@ -1022,10 +1113,10 @@ fn take_copy(env: &Env, key: &KeyPress) -> bool {
         let Some(pages) = pager_key(key, &env.ui.composer.text) else {
             return false;
         };
-        env.out(ScrollIntent(Scroll::Page(pages)));
+        kcx.invoke(ScrollIntent(Scroll::Page(pages)));
         return true;
     }
-    env.out(CopyStepIntent(step));
+    kcx.invoke(CopyStepIntent(step));
     true
 }
 
@@ -1047,7 +1138,7 @@ impl PartialEq for ReaderBody {
 
 impl_widget!(stateless eq ReaderBody);
 
-impl rtwk::StatelessWidget for ReaderBody {
+impl StatelessWidget for ReaderBody {
     fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
         let field = TextArea::new()
             .controller(self.ui.composer.text.clone())

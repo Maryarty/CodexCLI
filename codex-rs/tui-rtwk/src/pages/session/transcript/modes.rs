@@ -117,11 +117,19 @@ impl TranscriptModes {
     }
 
     /// Enters `mode`: what the mode before it marked is cleared first. Find and select keep their
-    /// own state and begin it themselves (`find.begin`, `select.begin`); this one only says
-    /// which mode takes the keys and has no marks left of another.
+    /// own state and begin it themselves (`find.begin`, `select.begin`); select keeps an existing
+    /// selection for `enter_caret` and avoids queueing an `area.clear()` that would wipe its
+    /// initial caret keys in the same frame.
     pub fn enter(&self, mode: Mode) {
         if self.mode.value() != mode {
-            self.clear();
+            if mode == Mode::Select {
+                self.point.set_value(None);
+                self.area.clear_decorations();
+                self.activity.leave();
+                self.copy.end();
+            } else {
+                self.clear();
+            }
         }
         self.mode.set_value(mode);
     }
@@ -141,7 +149,8 @@ impl TranscriptModes {
 
     /// Nothing marked, nothing held, nothing in focus.
     fn clear(&self) {
-        self.let_go();
+        self.select.end(&self.area);
+        self.point.set_value(None);
         self.area.clear_decorations();
         self.activity.leave();
         self.copy.end();

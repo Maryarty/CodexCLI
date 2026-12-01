@@ -201,6 +201,9 @@ pub const TRANSCRIPT_TOP: ActionId = ActionId::new(Context::Pager, "transcript_t
 pub const TRANSCRIPT_LATEST: ActionId = ActionId::new(Context::Pager, "transcript_latest");
 pub const TRANSCRIPT_TOP_ALT: ActionId = ActionId::new(Context::Pager, "transcript_top_alt");
 pub const TRANSCRIPT_LATEST_ALT: ActionId = ActionId::new(Context::Pager, "transcript_latest_alt");
+/// Find's older and newer match keys (`ctrl+p`, `ctrl+n`).
+pub const FIND_OLDER: ActionId = ActionId::new(Context::Pager, "find_older");
+pub const FIND_NEWER: ActionId = ActionId::new(Context::Pager, "find_newer");
 /// The agents page's Tab and Shift+Tab step the filter (`center_filter_hint`).
 pub const AGENTS_FILTER_NEXT: ActionId = ActionId::new(Context::Agents, "filter_next");
 pub const AGENTS_FILTER_PREVIOUS: ActionId = ActionId::new(Context::Agents, "filter_previous");
@@ -514,6 +517,14 @@ pub const TABLE: &[Fixed] = &[
             exact(Key::Char('>'), ALT),
             exact(Key::Char('>'), ALT_SHIFT),
         ],
+    },
+    Fixed {
+        id: FIND_OLDER,
+        bindings: &[exact(Key::Char('p'), CTRL)],
+    },
+    Fixed {
+        id: FIND_NEWER,
+        bindings: &[exact(Key::Char('n'), CTRL)],
     },
     Fixed {
         id: AGENTS_FILTER_NEXT,

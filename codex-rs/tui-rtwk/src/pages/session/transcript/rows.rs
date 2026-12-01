@@ -6,6 +6,7 @@
 use std::rc::Rc;
 
 use rtwk::foundation::{Listenable, ListenableBuilder};
+use rtwk::gestures::ExcludeSelection;
 use rtwk::layout::{Column, CrossAxisAlignment, MainAxisSize};
 use rtwk::provider::{Provider, read, select, watch};
 use rtwk::style::{Attrs, Style};
@@ -176,10 +177,14 @@ fn header(cx: &mut Cx<'_>, _detailed: bool, room: Option<Room>) -> AnyWidget {
             )
         }
     };
-    if daybreak {
-        return transcript_header::with_daybreak(heading, &tokens, cells::strings::of(cx).bullet);
-    }
-    heading
+    let heading = if daybreak {
+        transcript_header::with_daybreak(heading, &tokens, cells::strings::of(cx).bullet)
+    } else {
+        heading
+    };
+    // `Row::Header` has no `region_text`: exclude it from `SelectionArea` so the caret and drags
+    // stay on the transcript's rows.
+    ExcludeSelection::new(heading).into()
 }
 
 impl RowView {
@@ -285,7 +290,8 @@ impl RowView {
         if let Some(done) = timing.and_then(|timing| {
             separator::completion(timing, facts, cells, self.room.map(|room| room.width))
         }) {
-            col = col.child(done);
+            // The completion row is not part of `region_text`: exclude it from `SelectionArea`.
+            col = col.child(ExcludeSelection::new(done));
         }
         col.into()
     }

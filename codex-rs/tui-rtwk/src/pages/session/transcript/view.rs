@@ -12,10 +12,9 @@
 //! - each row ([`RowView`]) selects its own items.
 
 use std::rc::Rc;
-use std::time::Duration;
 
 use rtwk::binding::{AppBinding, ScreenMode};
-use rtwk::foundation::{ListenableBuilder, Listening};
+use rtwk::foundation::{ChangeNotifier, ListenableBuilder, Listening};
 use rtwk::layout::{Align, Alignment, Positioned, SizedBox, Stack, StackFit};
 use rtwk::provider::{read, select, watch};
 use rtwk::scroll::{
@@ -154,9 +153,8 @@ impl StatefulWidget for Rows {
         RowsState {
             tail: None,
             scroll_key: GlobalKey::new(),
-            batches: 0,
-            laid: None,
-            send: None,
+            top: Rc::new(ChangeNotifier::new()),
+            top_listening: None,
         }
     }
 }
@@ -166,103 +164,41 @@ struct RowsState {
     tail: Option<(ThreadId, ItemKey, u64)>,
     /// The scroll view keeps its place when a wheel speed comes or goes above it (`WheelPolicy`).
     scroll_key: GlobalKey,
-    /// How many batches of rows came to a list that fitted its window: it is made again for each
-    /// (`G-new-list-batch-follow`).
-    batches: u32,
-    /// The list made again waits for its first layout (`Msg::Laid`).
-    laid: Option<Listening>,
-    /// Sends `Msg::Top` from scroll notifications without minting a sender in `build`.
-    send: Option<Rc<dyn Fn(Msg)>>,
+    /// Notified when a scroll notification reaches the first row (`TOP_SLACK`).
+    top: Rc<ChangeNotifier>,
+    top_listening: Option<Listening>,
 }
 
-/// What the list's scroll and layout tell the list.
+/// What the list's scroll tells the list.
 #[derive(Clone, PartialEq)]
 enum Msg {
     /// The reader is at the first row: an older page, when there is one.
     Top,
-    /// The list made again for a batch of rows laid out: its window is bound by the next build.
-    Laid,
-    /// The frame of an item that grew in a list that fitted its window is done.
-    Grown,
 }
 
 /// The cells from the first row that count as being at it.
 const TOP_SLACK: i64 = 3;
-
-impl RowsState {
-    /// The rows lay out inside the window: nothing to scroll to, and nothing to lose by a list
-    /// made again.
-    fn fitted(&self, w: &Rows) -> bool {
-        w.ui.follow
-            .scroll()
-            .try_position()
-            .is_ok_and(|position| position.max_scroll_extent() == 0)
-    }
-
-    /// The list is made again, as a first frame lays out its rows. TEMPORARY
-    /// (`G-new-list-batch-follow`): the list that was left is let go of after the frame, and
-    /// takes with it the binding the new one found its window in, which the build after the
-    /// frame makes again (`G-new-list-remount-unbind`).
-    fn remount(&mut self, w: &Rows, cx: &mut Cx<'_, Self>) {
-        self.batches += 1;
-        self.laid = Some(Listening::new(
-            cx,
-            w.ui.follow.list().visible_items_listenable(),
-            Msg::Laid,
-        ));
-    }
-
-    /// An item of a list that fitted its window grew (a card that filled in): the frame it is
-    /// laid out in is looked at once it is done (`Msg::Grown`).
-    fn look_after_frame(&self, cx: &mut Cx<'_, Self>) {
-        if let Some(binding) = AppBinding::maybe_of(cx) {
-            binding.add_post_frame_callback(cx.map(|_: Duration| Msg::Grown));
-        }
-    }
-
-    /// A list whose rows fit its window shows them all. TEMPORARY (`G-new-list-batch-follow`):
-    /// one that grew in the layout shows only the last rows with blank rows above them until it
-    /// is laid out again, which the next layout does not do by itself: made again.
-    fn grown(&mut self, w: &Rows, cx: &mut Cx<'_, Self>) -> Rebuild {
-        let shown =
-            w.ui.follow
-                .list()
-                .visible_items()
-                .is_some_and(|v| v.first == 0);
-        if shown
-            || !self.fitted(w)
-            || w.plan.rows.is_empty()
-            || self.laid.is_some()
-            || w.ui.reader.area.has_selection()
-            || w.ui.follow.held().is_some()
-            || w.ui.reader.activity.is_active()
-        {
-            return Rebuild::No;
-        }
-        self.remount(w, cx);
-        Rebuild::Yes
-    }
-}
 
 impl State for RowsState {
     type Widget = Rows;
     type Msg = Msg;
 
     fn init_state(&mut self, _: &Rows, cx: &mut Cx<'_, Self>) {
-        self.send = Some(cx.local_sender());
+        self.top_listening = Some(Listening::new(cx, self.top.clone(), Msg::Top));
     }
 
-    fn update(&mut self, msg: Msg, w: &Rows, cx: &mut Cx<'_, Self>) -> Rebuild {
-        if msg == Msg::Laid {
-            self.laid = None;
-            return Rebuild::Yes;
+    fn dispose(&mut self) {
+        if let Some(listening) = &self.top_listening {
+            listening.cancel();
         }
-        if msg == Msg::Grown {
-            return self.grown(w, cx);
+    }
+
+    fn update(&mut self, msg: Msg, _: &Rows, cx: &mut Cx<'_, Self>) -> Rebuild {
+        if let Some(listening) = &self.top_listening {
+            listening.handled();
         }
         let thread = read::<ThreadModel, _>(cx);
         let ask = match msg {
-            Msg::Laid | Msg::Grown => false,
             Msg::Top => {
                 thread.can_load_history() && thread.history_state() != HistoryState::Loading
             }
@@ -288,11 +224,6 @@ impl State for RowsState {
             && before != now
         {
             w.ui.follow.note_activity();
-            // a card that fills in grows in the layout of a list that fitted it
-            // (`G-new-list-batch-follow`)
-            if self.fitted(w) {
-                self.look_after_frame(cx);
-            }
         }
         self.tail = tail;
         // `Ctrl+Home` waits for the first row: each page asks for the one before it, the
@@ -314,12 +245,7 @@ impl State for RowsState {
     /// joined: the list keeps the rows on the screen where they were. The first cell stood with no
     /// blank row above it and has one now: a reader at the top keeps its text where it was and
     /// the new blank row goes above the window.
-    fn did_update_widget(&mut self, old: &Rows, w: &Rows, cx: &mut Cx<'_, Self>) {
-        let can_remount = self.fitted(w)
-            && w.plan.rows.len() > old.plan.rows.len() + 1
-            && !w.ui.reader.area.has_selection()
-            && w.ui.follow.held().is_none()
-            && !w.ui.reader.activity.is_active();
+    fn did_update_widget(&mut self, old: &Rows, w: &Rows, _: &mut Cx<'_, Self>) {
         // a history that was replaced has no range that is the reader's, nor rows it holds
         if old.plan.replaced_by(&w.plan) {
             w.ui.reader.let_go();
@@ -327,9 +253,6 @@ impl State for RowsState {
         }
         // the other presentation is another list, read from where it was left
         if old.detailed != w.detailed {
-            if can_remount {
-                self.remount(w, cx);
-            }
             if let Some(reading) = w.ui.modes.take_restored() {
                 w.ui.follow.resume(reading);
             } else if !w.ui.modes.browsing() {
@@ -339,12 +262,6 @@ impl State for RowsState {
         }
         let first = old.plan.rows.first();
         let before = first.and_then(|first| w.plan.position(&first.key()));
-        // a batch of rows that comes to a list laid out with its rows inside its window is laid
-        // out as an update, and shows only the last of them: a list made again lays them out as
-        // a first frame does. Never remount when prepending rows or holding a selection/focus.
-        if can_remount && before.is_none_or(|n| n == 0) {
-            self.remount(w, cx);
-        }
         let Some(n) = before.filter(|n| *n > 0) else {
             return;
         };
@@ -363,20 +280,17 @@ impl State for RowsState {
         let seen = Seen::of(cx);
         let held = this.ui.follow.held_listenable();
         let rows = this.clone();
-        let batches = self.batches;
-        let list = ListenableBuilder::new(held, move |_, _| list(&rows, seen.clone(), batches));
+        let list = ListenableBuilder::new(held, move |_, _| list(&rows, seen.clone()));
         let scroll = SingleChildScrollView::new(list).controller(this.ui.follow.scroll());
-        let (follow, send) = (this.ui.follow.clone(), self.send.clone());
+        let (follow, top) = (this.ui.follow.clone(), self.top.clone());
         let (past, area) = (follow.clone(), this.ui.reader.area.clone());
         let scroll = NotificationListener::<ScrollNotification>::new(scroll).on_notification(
             move |scroll| {
                 if scroll.depth() == 0 {
                     let metrics = scroll.metrics;
                     follow.viewed(metrics.max_scroll_extent.saturating_sub(metrics.pixels));
-                    if metrics.pixels <= TOP_SLACK
-                        && let Some(send) = &send
-                    {
-                        send(Msg::Top);
+                    if metrics.pixels <= TOP_SLACK {
+                        top.notify_listeners();
                     }
                     if !follow.away() {
                         follow.clear_unseen();
@@ -458,7 +372,7 @@ impl StatelessWidget for WheelPolicy {
 /// The lazy list of the plan's rows, up to the one the reader holds if it holds rows. One item past
 /// the rows, of no height: the list that sticks to its end shows the TOP of a last item taller than
 /// the window, and the end of the one above this (`G-new-list-tall-last`).
-fn list(w: &Rows, seen: Seen, batches: u32) -> AnyWidget {
+fn list(w: &Rows, seen: Seen) -> AnyWidget {
     // a held row the plan no longer has holds nothing
     let shown =
         w.ui.follow
@@ -468,7 +382,7 @@ fn list(w: &Rows, seen: Seen, batches: u32) -> AnyWidget {
     let (plan, open, detailed) = (w.plan.clone(), w.open.clone(), w.detailed);
     let found = w.plan.clone();
     let region = region_text(seen, &w.plan, &w.open, w.detailed);
-    let list = ListView::builder(shown + 1, move |i| {
+    ListView::builder(shown + 1, move |i| {
         let Some(row) = plan.rows.get(i).filter(|_| i < shown).cloned() else {
             return AnyWidget::from(SizedBox::new(None, Some(0), None)).with_key(Key::value("end"));
         };
@@ -484,6 +398,6 @@ fn list(w: &Rows, seen: Seen, batches: u32) -> AnyWidget {
     .lazy_window()
     .controller(w.ui.follow.list())
     .find_item_index_callback(move |key| found.position(key))
-    .region_text(region);
-    AnyWidget::from(list).with_key(Key::value(batches))
+    .region_text(region)
+    .into()
 }

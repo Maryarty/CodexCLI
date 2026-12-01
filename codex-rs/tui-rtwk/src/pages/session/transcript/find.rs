@@ -22,9 +22,7 @@ use rtwk::foundation::ValueNotifier;
 use rtwk::gestures::{SelectionAreaController, SelectionPoint};
 
 use codex_tui_core::keymap::ActionId;
-use codex_tui_core::keymap::fixed::{
-    HISTORY_NEXT, HISTORY_PREVIOUS, POPUP_NEXT, POPUP_PREVIOUS, SEARCH_ACCEPT, SEARCH_CANCEL,
-};
+use codex_tui_core::keymap::fixed::{FIND_NEWER, FIND_OLDER, SEARCH_ACCEPT, SEARCH_CANCEL};
 use codex_tui_core::threads::HistoryState;
 
 use super::select::Doc;
@@ -81,25 +79,19 @@ pub enum Verb {
     Newer,
 }
 
-/// The keys of the mode: Enter and Esc (Ctrl+C) are the search keys of the fixed table, the
-/// walk keys are the popup's previous/next (`command_of` leaves out the history's arrows).
-// sp-page (b): core `keymap::fixed` needs FIND_OLDER (ctrl+p) and FIND_NEWER (ctrl+n); until
-// then the walk keys are the popup's previous/next keys that are not the history's arrows.
+/// The keys of the mode: Enter and Esc (Ctrl+C) are the search keys of the fixed table, and
+/// `ctrl+p` / `ctrl+n` step to the older and newer match.
 pub const KEYS: &[(ActionId, Verb)] = &[
     (SEARCH_CANCEL, Verb::Cancel),
     (SEARCH_ACCEPT, Verb::Accept),
-    (POPUP_PREVIOUS, Verb::Older),
-    (POPUP_NEXT, Verb::Newer),
+    (FIND_OLDER, Verb::Older),
+    (FIND_NEWER, Verb::Newer),
 ];
 
 /// The command a key press is in [`KEYS`]. While typing, the query's field has every other key.
 pub fn command_of(key: &KeyPress) -> Option<Verb> {
-    let arrow = pressed_fixed(HISTORY_PREVIOUS, key) || pressed_fixed(HISTORY_NEXT, key);
     KEYS.iter()
-        .find(|(id, command)| {
-            let walks = matches!(command, Verb::Older | Verb::Newer);
-            pressed_fixed(*id, key) && !(walks && arrow)
-        })
+        .find(|(id, _)| pressed_fixed(*id, key))
         .map(|(_, command)| *command)
 }
 
@@ -240,6 +232,12 @@ impl FindController {
 
     /// Closes Find: no query, no match on the screen; `back` puts the list where it was.
     pub fn end(&self, doc: &Doc, back: bool) {
+        self.finish(doc, back, true);
+    }
+
+    /// Closes Find, optionally leaving `doc.area` untouched for a caller (such as Select mode)
+    /// that is about to place its own caret or selection in the same turn.
+    pub fn finish(&self, doc: &Doc, back: bool, clear_area: bool) {
         self.phase.set_value(Phase::Closed);
         self.query.clear();
         self.limited.set_value(false);
@@ -251,7 +249,7 @@ impl FindController {
         self.scanned.set_value(String::new());
         let had = self.shown.with(Option::is_some);
         self.shown.set_value(None);
-        if had {
+        if clear_area && had {
             doc.area.clear();
         }
         let origin = self.origin.value();
@@ -259,6 +257,12 @@ impl FindController {
         if let Some((row, above)) = origin.filter(|_| back) {
             doc.list.jump_to_index_rows(row, above);
         }
+    }
+
+    /// The match currently shown on the screen, if any.
+    pub fn current_match(&self) -> Option<Match> {
+        let i = self.current.value()?;
+        self.matches.with(|found| found.get(i).cloned())
     }
 
     /// Pastes `text` into the query, normalizing CR/CRLF to `\n` and keeping only whole graphemes

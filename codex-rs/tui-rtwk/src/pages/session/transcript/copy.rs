@@ -268,7 +268,13 @@ impl CopyController {
             .and_then(|target| target.item)
             .and_then(|item| doc.plan.position(&rtwk::Key::value(item)));
         if let Some(row) = row {
-            doc.list.ensure_index_visible(row);
+            let tall_shown = doc
+                .list
+                .visible_items()
+                .is_some_and(|seen| seen.first == row && seen.last == row);
+            if !tall_shown {
+                doc.list.ensure_index_visible(row);
+            }
         }
     }
 }
