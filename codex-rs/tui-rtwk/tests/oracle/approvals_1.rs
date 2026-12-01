@@ -62,10 +62,6 @@ fn deny_shortcut_submits_denied_exec_decision() {
 // ORACLE bottom_pane/approval_overlay.rs:1484 approval_headers_preserve_wrapped_url_destinations kind=snap owner=dialogs-pane snap=approval_header_wrapped_url
 #[test]
 fn approval_headers_preserve_wrapped_url_destinations() {
-    kit::pending(
-        Owner::DialogsPane,
-        "G72: the wrapped URL is plain text, so no cell carries its OSC 8 link (rtwk Text links only a Span::link; the rows equal the oracle's snapshot, pinned in tests/sheets/approvals.rs)",
-    );
     // The oracle draws the header alone at 32 columns; the sheet draws it two
     // cells in, so 36 columns, and the header's rows are the region.
     let s = Screen::build(Owner::DialogsPane)
@@ -271,12 +267,8 @@ fn ctrl_shift_a_opens_fullscreen() {
 // ORACLE bottom_pane/approval_overlay.rs:2399 exec_history_cell_wraps_with_two_space_indent kind=ui owner=dialogs-pane
 #[test]
 fn exec_history_cell_wraps_with_two_space_indent() {
-    kit::pending(
-        Owner::DialogsPane,
-        "G49: the decision cell's rows are the oracle's apart from the wrap: `TextWrap::Word` keeps `tui/src/render/mod.rs` whole and breaks `renderable.` / `rs`, the oracle's textwrap breaks after each slash (`  git add tui/src/render/` / `  mod.rs tui/src/render/` / `  renderable.rs this time`); the cell's own rows are pinned in tests/sheets/approvals.rs",
-    );
     let mut s = Screen::build(Owner::DialogsPane)
-        .size(28, 8)
+        .size(28, 12)
         .script(include_str!("fixtures/approvals_1/exec_zsh_git_add.jsonl"))
         .open();
     s.keys("y");
@@ -979,10 +971,6 @@ fn text_fields_inherit_composer_chord_context_and_submit_binding() {
 // ORACLE bottom_pane/mcp_server_elicitation.rs:2635 form_prompt_preserves_the_complete_wrapped_url_destination kind=snap owner=dialogs-pane snap=mcp_form_wrapped_url
 #[test]
 fn form_prompt_preserves_the_complete_wrapped_url_destination() {
-    kit::pending(
-        Owner::DialogsPane,
-        "G49 + G72: the entry approvals/mcp_wrapped_url_form exists and every row but the message equals the oracle snapshot; rtwk Text does not break after a slash (the oracle breaks `https://github.com/openai/` / `codex/pull/12345?diff=split before`) and the URL is plain text, so no cell carries its OSC 8 link",
-    );
     let s = Screen::build(Owner::DialogsPane)
         .size(40, 20)
         .entry("approvals", "mcp_wrapped_url_form")

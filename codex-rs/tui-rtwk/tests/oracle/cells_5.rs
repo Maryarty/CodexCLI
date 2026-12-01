@@ -6,9 +6,6 @@
 
 use crate::kit::{self, Owner, Screen};
 
-const PLAN_FRAMES: &str = "G49: the Full frame (the inline viewport) breaks `retry/backoff` where the oracle breaks after the slash (`retry/` / `backoff`); the Compact frame equals the oracle's";
-const PLAN_URL_TOKENS: &str = "G-urltoken: the oracle wraps a URL token whole (adaptive_wrap_hyperlink_lines keeps it on one row even wider than the screen); TextWrap::Word breaks it after a hyphen or a slash, so the contiguous literal is never on one row";
-
 /// The row of the transcript's first cell: the oracle's snapshot is the bare cell, the chat
 /// draws its bottom pane under the transcript, so the cell is looked up by its bullet.
 fn first_cell_row(screen: &Screen) -> usize {
@@ -261,25 +258,49 @@ fn user_history_cell_trims_trailing_blank_message_lines_with_text_elements() {
 // ORACLE history_cell/tests.rs:2610 render_uses_wrapping_for_long_url_like_line kind=ui owner=chat-live
 #[test]
 fn render_uses_wrapping_for_long_url_like_line() {
-    kit::pending(
-        Owner::ChatLive,
-        "G48 TextWrap::Word breaks after a hyphen: the URL's `alpha-team` splits as `alpha-` / `team`, where the oracle cuts only at the width, so the head the test reads is never on one row",
-    );
+    let url = "https://example.test/api/v1/projects/alpha-team/releases/2026-02-17/builds/1234567890/artifacts/reports/performance/summary/detail/with/a/very/long/path/that/keeps/going/for/testing/purposes-only-and-does/not/need/to/resolve/index.html?session_id=abc123def456ghi789jkl012mno345pqr678stu901vwx234yz";
     let s = Screen::build(Owner::ChatLive)
         .size(52, 24)
         .script(include_str!(
             "fixtures/cells_5/render_uses_wrapping_for_long_url_like_line.jsonl"
         ))
         .open();
-    s.assert_contains("https://example.test/api/v1/projects/alpha-team");
-    // Missed: the oracle rebuilds the wrapped rows into the whole URL and counts more than three
-    // visible rows; the kit has no call that joins wrapped rows.
+    let rows = s.rows();
+    let start = rows
+        .iter()
+        .position(|row| row.starts_with("› https://"))
+        .unwrap_or_else(|| panic!("no wrapped URL prompt row:\n{}", s.text()));
+    let wrapped: Vec<&str> = rows[start..]
+        .iter()
+        .take_while(|row| !row.trim().is_empty())
+        .map(String::as_str)
+        .collect();
+    let joined: String = wrapped
+        .iter()
+        .enumerate()
+        .map(|(index, row)| {
+            if index == 0 {
+                row.strip_prefix("› ").unwrap_or(row).trim()
+            } else {
+                row.trim()
+            }
+        })
+        .collect();
+    kit::assert_same(
+        joined.as_str(),
+        url,
+        "wrapped URL must preserve every character",
+    );
+    kit::assert_same(
+        wrapped.len() > 3,
+        true,
+        &format!("expected long URL to span >3 rows, got:\n{}", s.text()),
+    );
 }
 
 // ORACLE history_cell/tests.rs:2672 plan_update_with_note_and_wrapping_snapshot kind=snap owner=chat-live snap=plan_update_with_note_and_wrapping_snapshot
 #[test]
 fn plan_update_with_note_and_wrapping_snapshot() {
-    kit::pending(Owner::ChatLive, PLAN_FRAMES);
     // The owned transcript shows the snapshot's `Compact` rendering; the inline viewport prints
     // the `Full` one (the oracle's `display_lines`).
     let script = include_str!("fixtures/cells_5/plan_update_with_note_and_wrapping_snapshot.jsonl");
@@ -329,19 +350,39 @@ fn plan_update_without_note_snapshot() {
 // ORACLE history_cell/tests.rs:2731 plan_update_does_not_split_url_like_tokens_in_note_or_step kind=ui owner=chat-live
 #[test]
 fn plan_update_does_not_split_url_like_tokens_in_note_or_step() {
-    kit::pending(Owner::ChatLive, PLAN_URL_TOKENS);
-    let s = Screen::build(Owner::ChatLive)
+    let note_url =
+        "example.test/api/v1/projects/alpha-team/releases/2026-02-17/builds/1234567890";
+    let step_url = "example.test/api/v1/projects/beta-team/releases/2026-02-17/builds/0987654321/artifacts/reports/performance";
+    let script = include_str!(
+        "fixtures/cells_5/plan_update_does_not_split_url_like_tokens_in_note_or_step.jsonl"
+    );
+    // At a width narrower than the URL tokens (the oracle's 30 columns), neither token is split
+    // at a hyphen or a slash; at a width that fits each token under wrapping (120 columns), each
+    // token stays intact on one row.
+    let narrow = Screen::build(Owner::ChatLive)
         .size(30, 24)
         .inline(&[])
-        .script(include_str!(
-            "fixtures/cells_5/plan_update_does_not_split_url_like_tokens_in_note_or_step.jsonl"
-        ))
+        .script(script)
         .open();
-    s.assert_contains(
-        "example.test/api/v1/projects/alpha-team/releases/2026-02-17/builds/1234567890",
-    );
-    s.assert_contains("example.test/api/v1/projects/beta-team/releases/2026-02-17/builds/0987654321/artifacts/reports/performance");
-    // Missed: the oracle counts each URL on exactly one row; the kit has no per-row count.
+    narrow.assert_reads(note_url);
+    narrow.assert_reads(step_url);
+    for row in narrow.rows() {
+        let trimmed = row.trim();
+        if trimmed.starts_with("example.test/") {
+            kit::assert_same(
+                !trimmed.ends_with('-') && !trimmed.ends_with('/'),
+                true,
+                &format!("URL token split at hyphen or slash:\n{}", narrow.text()),
+            );
+        }
+    }
+    let wide = Screen::build(Owner::ChatLive)
+        .size(120, 24)
+        .inline(&[])
+        .script(script)
+        .open();
+    wide.assert_contains(note_url);
+    wide.assert_contains(step_url);
 }
 
 // ORACLE history_cell/tests.rs:2766 reasoning_summary_block kind=ui owner=chat-live

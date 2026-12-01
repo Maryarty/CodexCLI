@@ -112,10 +112,6 @@ fn network_exec_approval_history_describes_one_time_host_allowance() {
 // ORACLE chatwidget/tests/approval_requests.rs:294 network_exec_approval_history_describes_canceled_host_request kind=snap owner=dialogs-pane
 #[test]
 fn network_exec_approval_history_describes_canceled_host_request() {
-    kit::pending(
-        Owner::DialogsPane,
-        "G72: `n` cancels and the decision cell is drawn, but `TextWrap::Word` breaks the target `socks5-tcp://example.com:1080` after the hyphen (`socks5-` / `tcp://example.com:1080`), the oracle's URL-aware wrap keeps it whole on the next row",
-    );
     // oracle: `n` cancels the SOCKS5 network request; the decision cell names the request and the URL.
     let mut s = Screen::build(Owner::DialogsPane)
         .size(80, 24)

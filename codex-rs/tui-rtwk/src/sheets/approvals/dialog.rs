@@ -19,7 +19,7 @@ use rtwk::prelude::HitTestBehavior;
 use rtwk::provider::{read, select};
 use rtwk::semantics::BlockSemantics;
 use rtwk::style::{Attrs, Span, Style, TerminalBrightness};
-use rtwk::text::{Text, TextWrap};
+use rtwk::text::{LineBreaks, Text, TextWrap};
 use rtwk::{AnyWidget, BuildCx, Cx, Rebuild, State, StatefulWidget, impl_widget};
 use rtwk_rich::highlight::{Highlighter, SyntaxTheme, language_named};
 
@@ -289,7 +289,7 @@ impl State for RequestDialogState {
         let spans = |pieces: &[Piece]| -> Vec<Span> {
             pieces
                 .iter()
-                .map(|piece| Span::styled(piece.text.clone(), tone(piece.tone)))
+                .flat_map(|piece| present::linked_spans(&piece.text, &tone(piece.tone), false))
                 .collect()
         };
         // The oracle's bottom pane: a blank row, the question in bold, the
@@ -305,7 +305,9 @@ impl State for RequestDialogState {
         };
         if let Some(title) = &body.title {
             header.push(Block {
-                widget: inset(Text::new(title.clone()).style(tokens.bold()).into()),
+                widget: inset(
+                    present::linked_text(title, tokens.bold(), LineBreaks::empty(), false).into(),
+                ),
                 text: title.clone(),
             });
             header.push(blank());
@@ -314,7 +316,12 @@ impl State for RequestDialogState {
             header.push(match line {
                 Line::Blank => blank(),
                 Line::Pieces(pieces) => Block {
-                    widget: inset(Text::rich(spans(pieces)).wrap(TextWrap::Word).into()),
+                    widget: inset(
+                        Text::rich(spans(pieces))
+                            .wrap(TextWrap::Word)
+                            .line_breaks(LineBreaks::empty())
+                            .into(),
+                    ),
                     text: pieces.iter().map(|piece| piece.text.as_str()).collect(),
                 },
                 Line::Command(command) => {

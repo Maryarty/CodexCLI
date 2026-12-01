@@ -22,7 +22,7 @@ use rtwk::layout::{
 use rtwk::overlay::{Dialog, close_dialog};
 use rtwk::provider::read;
 use rtwk::style::{Attrs, Span, Style};
-use rtwk::text::{Text, TextWrap};
+use rtwk::text::{LineBreaks, Text};
 use rtwk::{AnyWidget, Cx, Rebuild, State, StatefulWidget, impl_widget};
 
 use codex_tui_core::ids::RequestKey;
@@ -656,13 +656,16 @@ impl UserInputViewState {
                 tokens.error(),
             ));
         }
-        let text = Text::new(question.text.clone())
-            .wrap(TextWrap::Word)
-            .style(if answered {
+        let text = super::present::linked_text(
+            &question.text,
+            if answered {
                 Style::new()
             } else {
                 tokens.accent()
-            });
+            },
+            LineBreaks::all(),
+            true,
+        );
 
         let mut column = Column::new()
             .main_axis_size(MainAxisSize::Min)

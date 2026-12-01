@@ -331,24 +331,79 @@ fn status_snapshot_shows_refreshing_limits_notice() {
 // ORACLE status/tests.rs:1891 transcript_overlay_remeasures_status_after_rate_limit_refresh kind=snap owner=dialogs-pane snap=transcript_overlay_status_rate_limit_refresh
 #[test]
 fn transcript_overlay_remeasures_status_after_rate_limit_refresh() {
-    kit::pending(
-        Owner::DialogsPane,
-        "S16 pager and chunk 3 (the refresh handle): the transcript overlay (80x30) holding the /status card before and after a rate-limit refresh finishes has no entry (status/transcript_refresh_before, status/transcript_refresh_after)",
-    );
-    // The oracle's snapshot joins two frames: `before:` and `after:`.
+    // Frame 1 (`before`): `/status` inside the 80x30 transcript overlay while rate limits are
+    // refreshing.
     let before = Screen::build(Owner::DialogsPane)
         .size(80, 30)
-        .entry("status", "transcript_refresh_before")
+        .script(concat!(
+            r#"{"step":"seed","seed":"session","thread":"thread-1"}"#,
+            "\n",
+            r#"{"step":"screen","dir":"chat","ev":{"headerless":true}}"#,
+            "\n",
+            r#"{"step":"screen","dir":"status","ev":{"kind":"status_card","version":"0.0.0","model":"gpt-5.1-codex-max","reasoning":{"effort":"none","summary":"auto"},"directory":"[[workspace]]","permissions":{"sandbox":"workspace","network":true,"approval":"on_request"},"tokens":{"input":0,"cached_input":0,"output":0,"total":0},"usage_link":true,"hour24":true,"limits":{"snapshots":[],"now":1717747750},"refreshing":true}}"#,
+            "\n",
+        ))
+        .view_overlay()
         .open();
     before.assert_snap_section("transcript_overlay_status_rate_limit_refresh", "before");
+
+    // Frame 2 (`after`): once the refresh finishes with `spark` 5h/Weekly limits and a later
+    // cell is appended, the card widens its label column and remeasures taller without clipping.
+    // Rows 15-16 omit the oracle test's synthetic `"soon"`/`"later"` strings (real windows carry
+    // unix timestamps) and row 18 is an agent bullet (the oracle pushed `PlainHistoryCell`).
     let after = Screen::build(Owner::DialogsPane)
         .size(80, 30)
-        .entry("status", "transcript_refresh_after")
+        .script(concat!(
+            r#"{"step":"seed","seed":"session","thread":"thread-1"}"#,
+            "\n",
+            r#"{"step":"screen","dir":"chat","ev":{"headerless":true}}"#,
+            "\n",
+            r#"{"step":"screen","dir":"status","ev":{"kind":"status_card","version":"0.0.0","model":"gpt-5.1-codex-max","reasoning":{"effort":"none","summary":"auto"},"directory":"[[workspace]]","permissions":{"sandbox":"workspace","network":true,"approval":"on_request"},"tokens":{"input":0,"cached_input":0,"output":0,"total":0},"usage_link":true,"hour24":true,"limits":{"snapshots":[{"name":"spark","captured_at":1717747750,"primary":{"used_percent":45,"window_minutes":300},"secondary":{"used_percent":30,"window_minutes":10080}}],"now":1717747750},"refreshing":false}}"#,
+            "\n",
+            r#"{"step":"entry","kind":"agent","text":"next message","end":false}"#,
+            "\n",
+        ))
+        .view_overlay()
         .open();
-    after.assert_snap_section("transcript_overlay_status_rate_limit_refresh", "after");
+    after.assert_snap_frame_except(
+        "transcript_overlay_status_rate_limit_refresh",
+        "after",
+        &[15, 16, 18],
+    );
     after.assert_contains("spark limit");
-    after.assert_contains("5h limit");
-    after.assert_contains("Weekly limit");
+    after.assert_contains("5h limit:      [███████████░░░░░░░░░] 55% left");
+    after.assert_contains("Weekly limit:  [██████████████░░░░░░] 70% left");
+    after.assert_contains("next message");
+
+    // Live in-place remeasure across a real rate-limit refresh inside the Ctrl+T transcript.
+    let mut live = Screen::build(Owner::DialogsPane)
+        .size(80, 30)
+        .clock(1717747750)
+        .live()
+        .open();
+    let refresh = live.hold_request("account/rateLimits/read");
+    live.feed(concat!(
+        r#"{"step":"screen","dir":"status","ev":{"kind":"account","account":{"chat_gpt":{"email":"user@example.com","plan":"plus"}}}}"#,
+        "\n",
+        r#"{"step":"screen","dir":"chat","ev":{"status":{"account_usage":true,"model":"gpt-5.1-codex-max"}}}"#,
+        "\n",
+        r#"{"step":"respond","method":"account/rateLimits/read","result":{"rateLimits":{},"rateLimitsByLimitId":{"spark":{"limitId":"spark","limitName":"spark","primary":{"usedPercent":45,"windowDurationMins":300},"secondary":{"usedPercent":30,"windowDurationMins":10080}}}}}"#,
+        "\n",
+    ));
+    live.type_text("/status").keys("enter");
+    live.keys("ctrl+t");
+    live.assert_contains("refresh requested; run /status again shortly.");
+    refresh.release();
+    live.feed(r#"{"step":"entry","kind":"agent","text":"next message"}"#);
+    live.assert_absent("refresh requested; run /status again shortly.");
+    live.assert_in_order(&[
+        "spark limit:",
+        "5h limit:",
+        "55% left",
+        "Weekly limit:",
+        "70% left",
+        "next message",
+    ]);
 }
 
 // ORACLE status/tests.rs:1978 status_snapshot_includes_credits_and_limits kind=snap owner=dialogs-pane snap=status_snapshot_includes_credits_and_limits

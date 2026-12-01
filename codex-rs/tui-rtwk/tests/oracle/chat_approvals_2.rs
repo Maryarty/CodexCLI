@@ -960,23 +960,24 @@ fn async_questions_reject_blank_answers_but_allow_explicit_skip() {
 // ORACLE chatwidget/tests/questions_tests.rs:673 expanded_question_yields_mouse_to_terminal_for_links kind=ui owner=dialogs-pane
 #[test]
 fn expanded_question_yields_mouse_to_terminal_for_links() {
-    kit::pending(
-        Owner::DialogsPane,
-        "pending(G-new-mouse-yield): the editor is built and shows the URL title; what is left is terminal state: an open widget cannot lower the mouse reporting (`Mouse::sync` takes the larger of what the tree needs and the floor, `Off` only for the screen-reader mode), so the oracle's `mouse_capture(owned_screen) == Disabled` while expanded and `Inherit` after collapsing cannot be had; the kit has no reader of the terminal's mouse mode",
-    );
-    // oracle: a question titled with a long URL: mouse capture is inherited, then disabled when expanded (owned screen); the
-    // warnings popup shows the URL; collapsing restores the inherited capture (terminal state, not drawn).
+    // oracle: a question titled with a long URL yields mouse capture via `YieldMouse` while
+    // expanded so the terminal handles link clicks, and restores it when collapsed.
     let url = "https://example.com/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/r2/overview";
     let mut s = Screen::build(Owner::DialogsPane)
         .size(100, 24)
         .script(include_str!("fixtures/chat_approvals_2/q_url.jsonl"))
         .open();
+    s.assert_contains("? 1 question");
+    s.assert_absent("Type your answer");
     s.keys("alt+up");
-    s.assert_contains(url);
-    // the warnings popup (`open_warnings(&[])`) has no key in the oracle test: the URL is on the expanded editor
+    s.assert_contains(&format!("  {url}"));
+    s.assert_contains("Type your answer");
     s.keys("alt+down");
+    s.assert_contains("? 1 question");
+    s.assert_absent("Type your answer");
     s.keys("alt+up");
-    s.assert_contains(url);
+    s.assert_contains(&format!("  {url}"));
+    s.assert_contains("Type your answer");
 }
 
 // ORACLE chatwidget/tests/questions_tests.rs:694 question_queue_key_does_not_steer_the_running_turn kind=ui owner=dialogs-pane

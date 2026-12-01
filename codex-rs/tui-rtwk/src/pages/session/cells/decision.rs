@@ -5,11 +5,18 @@
 //! is the transcript's entry for them.
 
 use rtwk::AnyWidget;
+use rtwk::text::LineBreaks;
 
 use codex_tui_core::threads::Item;
 
 use super::dispatch::{CellEnv, Place, below};
 use crate::sheets::approvals::{DecisionCell, ReviewLineCell};
+
+/// URL-preserving `LineBreaks` matching the oracle's `adaptive_wrap_line`: `LineBreaks::empty()`
+/// when `text` contains a URL-like token, `LineBreaks::all()` otherwise.
+pub(super) fn adaptive_breaks(text: &str) -> LineBreaks {
+    DecisionCell::adaptive_breaks(text)
+}
 
 /// A decision or a review line.
 /// The cell of `item` when it is this file's (`cell_list!`).

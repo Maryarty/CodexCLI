@@ -23,6 +23,7 @@ use rtwk::binding::{AppBinding, Timer};
 use rtwk::editing::{TextEditingController, TextSelection};
 use rtwk::focus::{Focus, FocusNode, KeyEventResult, KeyPress};
 use rtwk::foundation::{Listenable, Listening};
+use rtwk::gestures::YieldMouse;
 use rtwk::layout::{
     Alignment, BoxWidget, Column, CrossAxisAlignment, EdgeInsets, Expanded, MainAxisAlignment,
     MainAxisSize, OverflowBox, Padding, Row, SizedBox, SizedOverflowBox,
@@ -954,11 +955,14 @@ impl State for AsyncState {
                 .child(Padding::new(EdgeInsets::symmetric(INSET_X, INSET_Y), body)),
         )
         .focus_node(self.node.clone());
-        if self.focus_is_input(w) {
+        let editor: AnyWidget = if self.focus_is_input(w) {
             focus.into()
         } else {
             focus.autofocus().into()
-        }
+        };
+        // Expanded questions yield mouse tracking to the terminal so long URL titles remain
+        // terminal-clickable; collapsing unmounts this widget and restores mouse tracking.
+        YieldMouse::new(editor).into()
     }
 }
 

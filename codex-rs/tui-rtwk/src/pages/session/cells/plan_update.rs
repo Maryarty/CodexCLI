@@ -17,8 +17,7 @@ use std::sync::Arc;
 
 use rtwk::layout::{Column, CrossAxisAlignment, Expanded, MainAxisSize, Row, SizedBox};
 use rtwk::style::{Attrs, Span, Style};
-use rtwk::text::segmenter_of;
-use rtwk::widgets::Text;
+use rtwk::text::{Text, TextWrap, segmenter_of};
 use rtwk::{AnyWidget, Cx, LayoutBuilder, Rebuild, State, StatefulWidget, impl_widget};
 
 use codex_tui_core::threads::{PlanStep, PlanUpdate, StepStatus};
@@ -267,8 +266,12 @@ fn revealed(update: &PlanUpdate, tokens: &Tokens, strings: &Strings) -> AnyWidge
         .main_axis_size(MainAxisSize::Min)
         .cross_axis_alignment(CrossAxisAlignment::Stretch);
     if let Some(note) = update.note() {
+        let breaks = super::decision::adaptive_breaks(note);
         body = body.child(
-            Text::new(note.to_owned()).style(tokens.dim().attrs(Attrs::DIM | Attrs::ITALIC)),
+            Text::new(note.to_owned())
+                .style(tokens.dim().attrs(Attrs::DIM | Attrs::ITALIC))
+                .wrap(TextWrap::Word)
+                .line_breaks(breaks),
         );
     }
     if update.steps.is_empty() {
@@ -278,6 +281,7 @@ fn revealed(update: &PlanUpdate, tokens: &Tokens, strings: &Strings) -> AnyWidge
     }
     for step in &update.steps {
         let (mark, style) = marker(step, tokens);
+        let breaks = super::decision::adaptive_breaks(&step.text);
         body = body.child(
             Row::new()
                 .cross_axis_alignment(CrossAxisAlignment::Start)
@@ -286,7 +290,13 @@ fn revealed(update: &PlanUpdate, tokens: &Tokens, strings: &Strings) -> AnyWidge
                     None,
                     Some(Text::new(mark).style(style.clone()).into()),
                 ))
-                .child(Expanded::new(1, Text::new(step.text.clone()).style(style))),
+                .child(Expanded::new(
+                    1,
+                    Text::new(step.text.clone())
+                        .style(style)
+                        .wrap(TextWrap::Word)
+                        .line_breaks(breaks),
+                )),
         );
     }
     Column::new()

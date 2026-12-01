@@ -11,7 +11,7 @@
 use rtwk::AnyWidget;
 use rtwk::layout::{Column, CrossAxisAlignment, MainAxisSize};
 use rtwk::style::{Attrs, Span};
-use rtwk::widgets::Text;
+use rtwk::text::{Text, TextWrap};
 
 use crate::app::theme::Tokens;
 
@@ -78,9 +78,13 @@ pub fn cell(command: Option<&str>, stdin: &str, tokens: &Tokens, strings: &Strin
         .cross_axis_alignment(CrossAxisAlignment::Stretch)
         .child(Text::rich(spans));
     for (index, line) in stdin.lines().enumerate() {
+        let breaks = super::decision::adaptive_breaks(line);
         column = column.child(glyph_row(
             glyph(index, strings),
-            Text::new(line.to_owned()).into(),
+            Text::new(line.to_owned())
+                .wrap(TextWrap::Word)
+                .line_breaks(breaks)
+                .into(),
             dim.clone(),
         ));
     }

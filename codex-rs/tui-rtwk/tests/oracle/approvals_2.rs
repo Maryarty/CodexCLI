@@ -653,10 +653,6 @@ fn request_user_input_hidden_options_footer_snapshot() {
 // ORACLE bottom_pane/request_user_input/mod.rs:3729 wrapped_question_preserves_the_complete_url_destination kind=snap owner=dialogs-pane snap=request_user_input_wrapped_url
 #[test]
 fn wrapped_question_preserves_the_complete_url_destination() {
-    kit::pending(
-        Owner::DialogsPane,
-        "G49 + G72: every row but the wrapped question equals the oracle's (entry approvals/user_input_url_question); rtwk Text does not break after a slash (the oracle: `Review https://github.com/openai/` / `codex/pull/12345?diff=split before`) and a plain string has no autolink (no OSC 8 link on the URL)",
-    );
     let s = Screen::build(Owner::DialogsPane)
         .size(40, 18)
         .entry("approvals", "user_input_url_question")
@@ -828,10 +824,6 @@ fn full_screen_request_is_available_before_and_during_verification() {
 // ORACLE bottom_pane/user_verification_tests.rs:160 long_url_tokens_remain_visible_in_a_narrow_verification_prompt kind=snap owner=dialogs-pane snap=user_verification_long_urls
 #[test]
 fn long_url_tokens_remain_visible_in_a_narrow_verification_prompt() {
-    kit::pending(
-        Owner::DialogsPane,
-        "G72: the first differing row is row 9 of the snapshot: the oracle cuts the URL token at the width (`  tion/critical-release-cand`, then `  idate`), TextWrap::Word breaks it after the hyphen (`  tion/critical-release-`, then `  candidate`); every row before it and the options and hint under it equal the snapshot; and the URL is plain text with no OSC 8 link (`assert_link` after the snapshot is not reached)",
-    );
     let mut s = Screen::build(Owner::DialogsPane)
         .size(30, 18)
         .entry("approvals", "user_verification_long_urls")

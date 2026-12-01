@@ -23,7 +23,7 @@ use rtwk::layout::{
 use rtwk::overlay::Dialog;
 use rtwk::provider::read;
 use rtwk::style::{Attrs, Span, Style};
-use rtwk::text::{Text, TextWrap};
+use rtwk::text::{LineBreaks, Text, TextWrap};
 use rtwk::{AnyWidget, Cx, Rebuild, State, StatefulWidget, impl_widget};
 
 use codex_tui_core::ids::RequestKey;
@@ -397,13 +397,16 @@ impl State for FormViewState {
                 tokens.dim(),
             ));
         }
-        let prompt = Text::new(prompt_text(s, form, elicitation, self.current))
-            .wrap(TextWrap::Word)
-            .style(if answered {
+        let prompt = super::present::linked_text(
+            &prompt_text(s, form, elicitation, self.current),
+            if answered {
                 Style::new()
             } else {
                 tokens.accent()
-            });
+            },
+            LineBreaks::all(),
+            true,
+        );
 
         let input: AnyWidget = match &field.input {
             FieldInput::Text => {

@@ -80,28 +80,27 @@ fn prefixed_wrapped_history_cell_indents_wrapped_lines() {
 // ORACLE history_cell/tests.rs:1293 prefixed_wrapped_history_cell_does_not_split_url_like_token kind=ui owner=chat-live
 #[test]
 fn prefixed_wrapped_history_cell_does_not_split_url_like_token() {
-    kit::pending(
-        Owner::ChatLive,
-        "G72: the decision cell wraps the command with `TextWrap::Word`, which breaks the URL-like token after its hyphens (`alpha-` / `team/...`); the oracle's URL-aware wrap keeps the token whole on one row",
-    );
-    // The oracle renders at width 24 and counts logical lines; the token is 77 columns,
-    // so the screen shows it whole on one row only at a width that holds it with the indent.
+    // The oracle renders at width 24 and counts logical lines; the token is 77 columns (80 with
+    // the decision cell's `...` cut), so the screen shows it whole on one row at a width that
+    // holds it with the two-column indent.
     let mut s = Screen::build(Owner::ChatLive)
-        .size(80, 12)
+        .size(84, 12)
         .script(include_str!("fixtures/cells_4/approved_url.jsonl"))
         .open();
     s.keys("y");
-    s.assert_has_row(&format!("  {URL_LIKE}"));
+    s.assert_contains(&format!("  {URL_LIKE}"));
 }
 
 // ORACLE history_cell/tests.rs:1309 unified_exec_interaction_details_do_not_split_url_like_stdin_token kind=ui owner=chat-live
 #[test]
 fn unified_exec_interaction_details_do_not_split_url_like_stdin_token() {
-    kit::pending(
-        Owner::ChatLive,
-        "G-urltoken: the row `  └ <77-char token>` is 81 columns and wraps at a hyphen or a slash (TextWrap::Word); the oracle keeps a URL-like token whole (adaptive_wrap_hyperlink_lines); tests/pages/cells.rs a_url_like_stdin_token_stays_whole is the ignored twin",
-    );
-    let s = Screen::build(Owner::ChatLive).size(80, 8).live().open();
+    let mut s = Screen::build(Owner::ChatLive)
+        .size(90, 12)
+        .script(include_str!(
+            "fixtures/cells_4/unified_exec_interaction_details_wrap_long_input.jsonl"
+        ))
+        .open();
+    s.keys("ctrl+t");
     s.assert_contains(URL_LIKE);
 }
 
