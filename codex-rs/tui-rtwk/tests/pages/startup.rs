@@ -666,13 +666,15 @@ mod command_line {
     }
 
     #[test]
-    fn resume_alone_is_the_picker_and_fork_needs_an_id() {
+    fn resume_and_fork_without_id_open_pickers_and_last_starts_lookup() {
         let cli = parse(&["resume"]).expect("parses");
-        assert!(cli.resume && cli.session.is_none());
-        let refused = parse(&["fork"]).expect_err("a fork has no picker here");
-        assert!(
-            refused.to_string().contains("needs a session ID"),
-            "{refused}"
-        );
+        assert!(cli.resume && !cli.fork && cli.session.is_none());
+        let cli = parse(&["fork"]).expect("parses");
+        assert!(cli.fork && !cli.resume && cli.session.is_none());
+        for (word, action) in [("resume", Action::Resume), ("fork", Action::Fork)] {
+            let cli = parse(&[word, "--last"]).expect("parses");
+            assert_eq!(cli.session, Some(Start::last(action)));
+            assert!(!cli.resume && !cli.fork);
+        }
     }
 }

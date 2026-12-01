@@ -10,7 +10,7 @@
 //! then, whatever the command line said.
 
 use rtwk::Handler;
-use rtwk::layout::SizedBox;
+use rtwk::layout::{BoxConstraints, ConstrainedBox, SizedBox, UNBOUNDED};
 use rtwk::navigation::{Navigator, PageRoute, PopInvoked, PopScope};
 use rtwk::provider::{Provider, read, select};
 use rtwk::{AnyWidget, Cx, Rebuild, State, StatefulWidget, impl_widget};
@@ -26,6 +26,7 @@ use crate::pages::startup::onboarding;
 pub enum Start {
     Agents,
     Resume,
+    Fork,
 }
 
 impl Start {
@@ -36,8 +37,15 @@ impl Start {
     fn route(self, left: Handler<PopInvoked>) -> PageRoute<()> {
         match self {
             Start::Agents => crate::pages::agents::start_route_then(left),
-            Start::Resume => PageRoute::new(move |_| {
-                PopScope::new(crate::pages::resume::Screen { live: true })
+            Start::Resume | Start::Fork => PageRoute::new(move |_| {
+                // Inline mode measures `max_intrinsic_height` before the picker's `LayoutBuilder`
+                // has run its first pass; reserve the picker's minimum chrome + list height so
+                // frame 1 never lays out at height 1 and overflows.
+                let picker = ConstrainedBox::new(
+                    BoxConstraints::new(0, UNBOUNDED, 13, UNBOUNDED),
+                    crate::pages::resume::Screen { live: true },
+                );
+                PopScope::new(picker)
                     .on_pop_invoked_with_result(left.clone())
                     .into()
             }),

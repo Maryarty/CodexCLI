@@ -57,6 +57,8 @@ pub struct UiState {
     pub start_agents: bool,
     /// Open the resume picker over the chat at start (`codex-rtwk resume`).
     pub start_resume: bool,
+    /// Open the fork picker over the chat at start (`codex-rtwk fork`).
+    pub start_fork: bool,
     /// The first thread waits for the host's startup checks and prompts.
     pub awaits_facts: bool,
     /// The colours the terminal shows (`TerminalInfo::color_mode`), as the presenter lowers
@@ -113,6 +115,7 @@ impl UiApp {
                 debug: false,
                 start_agents: false,
                 start_resume: false,
+                start_fork: false,
                 awaits_facts: false,
                 color_mode: ColorMode::TrueColor,
                 provisional_draft: false,
@@ -141,7 +144,29 @@ impl UiApp {
 
     pub fn with_start_resume(mut self, on: bool) -> Self {
         self.ui.start_resume = on;
+        if on {
+            self.core = self
+                .core
+                .with_start_picker(codex_tui_core::screens::startup::Action::Resume);
+        }
         self.with_synced_first_thread()
+    }
+
+    pub fn with_start_fork(mut self, on: bool) -> Self {
+        self.ui.start_fork = on;
+        if on {
+            self.core = self
+                .core
+                .with_start_picker(codex_tui_core::screens::startup::Action::Fork);
+        }
+        self.with_synced_first_thread()
+    }
+
+    /// Seeds initial welcome animation settings from bootstrap config before effective status
+    /// facts arrive from the host.
+    pub fn with_startup_welcome(mut self, animations: bool, welcome: bool) -> Self {
+        self.core = self.core.with_startup_welcome(animations, welcome);
+        self
     }
 
     /// `codex resume <id>` / `codex fork <id>`: the first thread is that
@@ -179,7 +204,7 @@ impl UiApp {
     /// answers the startup facts has it wait for the startup steps, any
     /// other starts it on connect.
     fn with_synced_first_thread(mut self) -> Self {
-        let when = if self.ui.start_agents || self.ui.start_resume {
+        let when = if self.ui.start_agents || self.ui.start_resume || self.ui.start_fork {
             FirstThread::Never
         } else if self.ui.awaits_facts {
             FirstThread::AfterLaunch

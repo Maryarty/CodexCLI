@@ -121,6 +121,12 @@ pub fn view(app: &UiApp, cx: &mut ViewCx<'_, '_, UiApp>) -> AnyWidget {
             start: Start::Resume,
         }
         .into()
+    } else if app.ui.start_fork {
+        StartPage {
+            chat: pages::session::home(app),
+            start: Start::Fork,
+        }
+        .into()
     } else {
         pages::session::home(app)
     };
@@ -132,7 +138,8 @@ pub fn view(app: &UiApp, cx: &mut ViewCx<'_, '_, UiApp>) -> AnyWidget {
             awaits_facts: app.ui.awaits_facts,
             provisional_draft: app.ui.provisional_draft
                 && !app.ui.start_agents
-                && !app.ui.start_resume,
+                && !app.ui.start_resume
+                && !app.ui.start_fork,
         };
         super::consent::ConsentGate { child: gate.into() }.into()
     };

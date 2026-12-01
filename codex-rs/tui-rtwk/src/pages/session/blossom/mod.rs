@@ -14,8 +14,8 @@ use std::time::Duration;
 
 use crate::app::theme::{BlossomPalette, Tokens};
 use rtwk::animation::{AnimatedBuilder, AnimationController};
-use rtwk::gestures::GestureDetector;
-use rtwk::layout::{CellPainter, Center, CustomPaint};
+use rtwk::gestures::{GestureDetector, PointerEvent};
+use rtwk::layout::{CellPainter, Center, CustomPaint, EdgeInsets, Padding};
 use rtwk::{AnyWidget, Cx, LayoutBuilder, Rebuild, State, StatefulWidget, impl_widget};
 use rtwk_core::canvas::Canvas;
 
@@ -27,22 +27,28 @@ use self::sequence::{
 
 const FRAME_MS: u64 = 50;
 const SETTLED_PHASE: f64 = 0.5;
+/// Rows reserved for the session header above the centered empty-session blossom so the artwork
+/// never paints over the heading on short terminals (oracle `stage.intersection(available)`).
+const HEADER_ROWS: i32 = 3;
 
-pub(in crate::pages::session) use self::policy::startup_only;
+pub(in crate::pages::session) use self::policy::{action_allows, startup_only, welcome_enabled};
 
 pub(in crate::pages::session) fn welcome() -> AnyWidget {
     LayoutBuilder::new(|_, constraints| {
         let width = (constraints.max_width - 4).clamp(0, i32::from(MAX_COLUMNS));
         let height = width * 21 / i32::from(MAX_COLUMNS);
-        if height < 14 || height > constraints.max_height {
+        if height < 14 || height > constraints.max_height - HEADER_ROWS {
             return AnyWidget::default();
         }
-        Center::new(Blossom {
-            width,
-            height,
-            replay: None,
-            faded: false,
-        })
+        Padding::new(
+            EdgeInsets::only(0, HEADER_ROWS, 0, 0),
+            Center::new(Blossom {
+                width,
+                height,
+                replay: None,
+                faded: false,
+            }),
+        )
         .into()
     })
     .into()
@@ -95,7 +101,7 @@ impl StatefulWidget for Blossom {
 
 impl State for BlossomState {
     type Widget = Blossom;
-    type Msg = ();
+    type Msg = bool;
 
     fn init_state(&mut self, w: &Blossom, cx: &mut Cx<'_, Self>) {
         let animation = AnimationController::new(cx).with_duration(SPIN_DURATION + STATIC_FADE);
@@ -148,9 +154,10 @@ impl State for BlossomState {
         }
     }
 
-    fn update(&mut self, (): (), _: &Blossom, cx: &mut Cx<'_, Self>) -> Rebuild {
-        if let Some(animation) = &self.animation
-            && !animation.is_animating()
+    fn update(&mut self, plain_tap: bool, w: &Blossom, cx: &mut Cx<'_, Self>) -> Rebuild {
+        if plain_tap
+            && w.replay.is_none()
+            && let Some(animation) = &self.animation
             && !self.paused
         {
             animation.forward(Some(0.0), cx);
@@ -192,9 +199,12 @@ impl State for BlossomState {
             })
             .into()
         });
+        if w.replay.is_some() {
+            return paint.into();
+        }
         GestureDetector::new()
             .child(paint)
-            .on_tap(cx.map(|_| ()))
+            .on_tap(cx.map(|event: PointerEvent| event.modifiers.is_empty()))
             .into()
     }
 }

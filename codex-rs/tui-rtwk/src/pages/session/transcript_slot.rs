@@ -44,6 +44,7 @@ pub(super) fn transcript(
     let live = ListenableBuilder::new(listen, move |_, _| {
         let blossom = ui.composer.text.text().is_empty()
             && !ui.composer.draft.shell()
+            && !ui.composer.draft.is_confirmed()
             && overlay.value() == Overlay::None
             && !ui.composer.history.searching();
         activity.layer(

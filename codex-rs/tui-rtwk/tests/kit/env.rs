@@ -159,6 +159,9 @@ pub(super) struct Env {
     tui: Option<TuiSettings>,
     /// The app runs inline (`--no-alt-screen`) under these shell rows.
     pub(super) inline: Option<Vec<String>>,
+    /// Choose the screen post-probe via `app::run::terminal_options(ScreenPolicy::Auto)`
+    /// for `(remote, emulator)`.
+    auto_screen: Option<(bool, rtwk_core::terminal::Emulator)>,
 }
 
 impl Env {
@@ -179,13 +182,14 @@ impl Env {
         for (name, value) in &self.vars {
             options = options.env(name, value);
         }
-        let (fg, palette, depth, legacy, bidi, notifications) = (
+        let (fg, palette, depth, legacy, bidi, notifications, auto_screen) = (
             self.foreground,
             self.palette.clone(),
             self.depth,
             self.legacy_text,
             self.bidi_terminal,
             self.notifications,
+            self.auto_screen,
         );
         options.terminal(move |terminal| {
             terminal.foreground_rgb = fg;
@@ -201,6 +205,13 @@ impl Env {
             }
             if notifications {
                 terminal.notifications = NotificationProtocol::Osc9;
+            }
+            if let Some((remote, emulator)) = auto_screen {
+                terminal.remote = remote;
+                terminal.emulator = emulator;
+                terminal.options = codex_tui_rtwk::app::run::terminal_options(
+                    codex_tui_rtwk::app::run::ScreenPolicy::Auto,
+                );
             }
         })
     }
@@ -596,6 +607,18 @@ impl Open {
     /// A variable of the app's environment.
     pub fn env(mut self, name: &'static str, value: &'static str) -> Open {
         self.env.vars.push((name, value));
+        self
+    }
+
+    /// Resolve fullscreen vs inline post-probe via `app::run::terminal_options(ScreenPolicy::Auto)`
+    /// for a terminal that is (or is not) Apple Terminal over SSH.
+    pub fn auto_screen(mut self, terminal_app_over_ssh: bool) -> Open {
+        let emulator = if terminal_app_over_ssh {
+            rtwk_core::terminal::Emulator::AppleTerminal
+        } else {
+            rtwk_core::terminal::Emulator::Unknown
+        };
+        self.env.auto_screen = Some((terminal_app_over_ssh, emulator));
         self
     }
 }

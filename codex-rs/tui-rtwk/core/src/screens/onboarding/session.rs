@@ -21,6 +21,20 @@ pub struct Start {
 }
 
 impl Start {
+    /// `codex resume --last` / `codex fork --last`: look up the most recent saved session; if
+    /// none exists, fall back to a fresh startup draft instead of failing the launch.
+    pub fn last(action: Action) -> Self {
+        Self {
+            action,
+            id: String::new(),
+        }
+    }
+
+    /// Whether this launch asks for the most recent saved session (`--last`).
+    pub fn is_last(&self) -> bool {
+        self.id.is_empty()
+    }
+
     /// The words of the oracle's refusal for an id nothing is saved under.
     fn missing(&self) -> String {
         let verb = match self.action {
@@ -116,6 +130,33 @@ pub fn read(model: &mut Model, answer: Result<Found, ()>, fx: &mut AppFx) {
         Ok(found) => Phase::Read(start, found),
         Err(()) => Phase::Missing(start),
     };
+    super::follow(model, fx);
+}
+
+/// `--last` resolved to the saved session `id`: continue with the same cwd and launch steps as
+/// a named session.
+pub fn resolved_last(model: &mut Model, id: String, found: Found, fx: &mut AppFx) {
+    let Phase::Reading(start) = &model.session else {
+        return;
+    };
+    let start = Start {
+        action: start.action,
+        id,
+    };
+    model.session = Phase::Read(start, found);
+    super::follow(model, fx);
+}
+
+/// `--last` found no saved session: fall back to a fresh session (oracle
+/// `SessionSelection::StartFresh`).
+pub fn fallback_fresh(model: &mut Model, fx: &mut AppFx) {
+    let Phase::Reading(start) = &model.session else {
+        return;
+    };
+    if !start.is_last() {
+        return;
+    }
+    model.session = Phase::None;
     super::follow(model, fx);
 }
 

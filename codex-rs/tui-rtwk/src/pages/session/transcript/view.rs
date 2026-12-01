@@ -26,6 +26,7 @@ use rtwk::{
     impl_widget,
 };
 
+use codex_tui_core::app::SessionSlice;
 use codex_tui_core::app::facts::TuiSettings;
 use codex_tui_core::ids::ThreadId;
 use codex_tui_core::screens::ScreenStates;
@@ -112,10 +113,14 @@ impl StatelessWidget for Transcript {
         let startup = select::<ThreadModel, bool, _>(cx, |t| {
             blossom::startup_only(t.transcript()) && t.last_submit().is_none() && !t.read_only()
         });
-        let welcome = select::<ScreenStates, bool, _>(cx, |s| {
-            s.chat.status.animations && s.chat.status.empty_state && !s.chat.raw_output
+        let action_allows = select::<SessionSlice, bool, _>(cx, |s| {
+            blossom::action_allows(s.launching)
         });
-        if self.blossom && !self.detailed && startup && welcome {
+        let welcome = select::<ScreenStates, bool, _>(cx, |s| {
+            blossom::welcome_enabled(s.chat.status.animations, s.chat.status.empty_state)
+                && !s.chat.raw_output
+        });
+        if self.blossom && !self.detailed && startup && action_allows && welcome {
             stack = stack.child(blossom::welcome());
         }
         stack.into()

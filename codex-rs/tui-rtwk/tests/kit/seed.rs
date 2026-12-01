@@ -75,8 +75,12 @@ pub struct Open {
     pub(super) draft: Option<String>,
     /// The prompt and the image files of the command line (`Open::initial_prompt`).
     pub(super) initial: Option<(String, Vec<std::path::PathBuf>)>,
-    /// The session the command line names (`Open::resume`, `Open::fork`).
+    /// The session the command line names (`Open::resume`, `Open::fork`, `--last`).
     pub(super) launch: Option<codex_tui_core::screens::onboarding::session::Start>,
+    /// The initial session picker (`codex resume` / `codex fork` without id).
+    pub(super) start_picker: Option<Action>,
+    /// Bootstrap welcome animation settings (`animations`, `welcome`) before effective config.
+    pub(super) startup_welcome: Option<(bool, bool)>,
     /// What the usage page's host answers (`Open::usage_accounts`, `usage_report`).
     pub(super) usage: super::usage::Host,
     /// The transcript alone, no composer or footer (`Open::view_only`).
@@ -115,6 +119,8 @@ impl Screen {
             draft: None,
             initial: None,
             launch: None,
+            start_picker: None,
+            startup_welcome: None,
             usage: super::usage::Host::default(),
             view_only: false,
             compact: false,
@@ -154,6 +160,36 @@ impl Open {
             action: Action::Fork,
             id: id.to_string(),
         });
+        self
+    }
+
+    /// The command line is `codex resume --last`.
+    pub fn resume_last(mut self) -> Open {
+        self.launch = Some(Start::last(Action::Resume));
+        self
+    }
+
+    /// The command line is `codex fork --last`.
+    pub fn fork_last(mut self) -> Open {
+        self.launch = Some(Start::last(Action::Fork));
+        self
+    }
+
+    /// The command line is `codex resume` (opens the resume picker as the first screen).
+    pub fn resume_picker(mut self) -> Open {
+        self.start_picker = Some(Action::Resume);
+        self
+    }
+
+    /// The command line is `codex fork` (opens the fork picker as the first screen).
+    pub fn fork_picker(mut self) -> Open {
+        self.start_picker = Some(Action::Fork);
+        self
+    }
+
+    /// Bootstrap welcome animation settings (`tui.animations`, `tui.effects.welcome`).
+    pub fn startup_welcome(mut self, animations: bool, welcome: bool) -> Open {
+        self.startup_welcome = Some((animations, welcome));
         self
     }
 
@@ -395,6 +431,8 @@ impl Open {
     fn driven(&self, debug: bool) -> Harness {
         let initial = self.initial.clone();
         let launch = self.launch.clone();
+        let start_picker = self.start_picker;
+        let startup_welcome = self.startup_welcome;
         let first_login = self.first_login;
         let clock = self.clock;
         let color_mode = self.env.color_mode();
@@ -407,8 +445,17 @@ impl Open {
                     Some(mode) => app.with_color_mode(mode),
                     None => app,
                 };
+                let app = match start_picker {
+                    Some(Action::Resume) => app.with_start_resume(true),
+                    Some(Action::Fork) => app.with_start_fork(true),
+                    None => app,
+                };
                 let app = match launch {
                     Some(start) => app.with_start_session(start),
+                    None => app,
+                };
+                let app = match startup_welcome {
+                    Some((animations, welcome)) => app.with_startup_welcome(animations, welcome),
                     None => app,
                 };
                 let app = if first_login {

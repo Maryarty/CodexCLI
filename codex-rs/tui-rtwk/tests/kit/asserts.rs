@@ -118,6 +118,73 @@ impl Screen {
             .map(|(at, _)| at)
             .collect()
     }
+
+    /// Whether the empty-session blossom braille artwork (`U+2801..=U+28FF`) is drawn on screen.
+    pub fn has_blossom(&self) -> bool {
+        self.text()
+            .chars()
+            .any(|ch| ('\u{2801}'..='\u{28ff}').contains(&ch))
+    }
+
+    /// Clicks at `(x, y)` and verifies that the blossom replays its animation iff `enabled`.
+    pub fn assert_blossom_click(&mut self, x: u16, y: u16, enabled: bool) {
+        let blossom_snapshot = |this: &Self| {
+            let grid = this.grid();
+            let mut cells = Vec::new();
+            for row in 0..grid.height {
+                for col in 0..grid.width {
+                    let cell = grid.cell(col, row);
+                    if cell
+                        .text
+                        .chars()
+                        .any(|ch| ('\u{2801}'..='\u{28ff}').contains(&ch))
+                    {
+                        cells.push((col, row, cell.text.clone(), cell.fg));
+                    }
+                }
+            }
+            cells
+        };
+        let before = blossom_snapshot(self);
+        assert_eq!(
+            !before.is_empty(),
+            enabled,
+            "blossom visibility before click at ({x}, {y}):\n{}",
+            self.text()
+        );
+        self.click(x, y);
+        self.wait(200);
+        let after = blossom_snapshot(self);
+        assert_eq!(
+            !after.is_empty(),
+            enabled,
+            "blossom visibility after click at ({x}, {y}):\n{}",
+            self.text()
+        );
+        assert_eq!(
+            before != after,
+            enabled,
+            "blossom click replay mismatch (expected enabled={enabled}) at ({x}, {y})"
+        );
+    }
+
+    /// Some cell on screen shows `glyph` in the theme's accent color (`>` in the startup header).
+    pub fn assert_accent_glyph(&self, glyph: char) {
+        let want = Tokens::new(data()).accent().fg;
+        let grid = self.grid();
+        let needle = glyph.to_string();
+        let found = (0..grid.height).any(|y| {
+            (0..grid.width).any(|x| {
+                let cell = grid.cell(x, y);
+                cell.text == needle && Some(cell.fg) == want
+            })
+        });
+        assert!(
+            found,
+            "no accent-colored `{glyph}` (want {want:?}) on:\n{}",
+            self.text()
+        );
+    }
 }
 
 /// A status line handed to the host as a widget: `prefix` (no link) and the status text under

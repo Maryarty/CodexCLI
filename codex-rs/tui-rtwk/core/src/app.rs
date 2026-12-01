@@ -1140,7 +1140,7 @@ impl CodexApp {
         Some(visible)
     }
 
-    /// `codex resume <id>` / `codex fork <id>`: the session is read once the
+    /// `codex resume <id>` / `codex fork <id>` / `--last`: the session is read once the
     /// connection is up, its directory decided after the startup steps (a
     /// prompt when it differs from this one), and the app opens it in place
     /// of a fresh thread. The first thread starts after the launch.
@@ -1151,6 +1151,27 @@ impl CodexApp {
             &mut Rc::make_mut(&mut self.screens).onboarding,
             start,
         );
+        self
+    }
+
+    /// `codex resume` / `codex fork` (no id): the session picker opens first, and cancelling it
+    /// clears the pending launch action and starts a fresh thread.
+    pub fn with_start_picker(mut self, action: crate::screens::startup::Action) -> Self {
+        self.first_thread = FirstThread::Never;
+        Rc::make_mut(&mut self.session).launching = Some(action);
+        Rc::make_mut(&mut self.screens).resume.action = match action {
+            crate::screens::startup::Action::Resume => crate::screens::resume::Action::Resume,
+            crate::screens::startup::Action::Fork => crate::screens::resume::Action::Fork,
+        };
+        self
+    }
+
+    /// Seeds initial welcome animation settings from bootstrap config before effective status
+    /// facts arrive from the host (oracle `StartupPresentation::welcome_motion`).
+    pub fn with_startup_welcome(mut self, animations: bool, welcome: bool) -> Self {
+        let status = Rc::make_mut(&mut Rc::make_mut(&mut self.screens).chat.status);
+        status.animations = animations;
+        status.empty_state = welcome;
         self
     }
 
@@ -2967,6 +2988,7 @@ fn send_voice_settings(
 
 /// The first thread of the process, on the default backend.
 fn start_first_thread(app: &mut CodexApp, fx: &mut AppFx) {
+    set_status(app, Session::Starting);
     fx.ask(app, AppCtx::StartThread { switch: None }, |app, ticket| {
         start_thread(app, ticket, BackendId::default())
     });
@@ -3021,12 +3043,20 @@ fn read_session(app: &mut CodexApp, fx: &mut AppFx) {
     let Some(start) = session::to_read(&mut Rc::make_mut(&mut app.screens).onboarding) else {
         return;
     };
+    let ask = if start.is_last() {
+        ThreadAsk::list(crate::threads::asks::ListQuery {
+            limit: Some(1),
+            sort_key: Some(codex_app_server_protocol::ThreadSortKey::UpdatedAt),
+            archived: Some(false),
+            ..Default::default()
+        })
+    } else {
+        ThreadAsk::Read { thread: start.id }
+    };
     fx.ask(app, AppCtx::SessionRead, |_, ticket| Command::Screen {
         ticket,
         thread: ThreadId::default(),
-        command: ScreenCommand::Agents(agents::Command::Thread(ThreadAsk::Read {
-            thread: start.id,
-        })),
+        command: ScreenCommand::Agents(agents::Command::Thread(ask)),
     });
 }
 
@@ -3494,24 +3524,65 @@ fn apply_reply(app: &mut CodexApp, ticket: Ticket, reply: Reply, fx: &mut AppFx)
             }
             AppCtx::Worktree { step, .. } => step.advance(app, address, ticket, answer, fx),
             AppCtx::SessionRead => {
-                // An id nothing is saved under (or a server that cannot read
-                // it) ends the launch with the oracle's message.
-                let read = match answer {
+                match answer {
                     Answer::Thread(ThreadReply::Read { thread, .. }) => {
-                        Ok(crate::screens::onboarding::session::Found {
+                        let read = Ok(crate::screens::onboarding::session::Found {
                             cwd: Some(thread.cwd.to_string()),
                             thread: Some(crate::screens::onboarding::session::Resumed {
                                 provider: thread.model_provider.clone(),
                                 loaded: thread.status
                                     != codex_app_server_protocol::ThreadStatus::NotLoaded,
                             }),
-                        })
+                        });
+                        host_asks::step(app, fx, |screens, fx| {
+                            crate::screens::onboarding::session::read(
+                                &mut screens.onboarding,
+                                read,
+                                fx,
+                            );
+                        });
                     }
-                    _ => Err(()),
-                };
-                host_asks::step(app, fx, |screens, fx| {
-                    crate::screens::onboarding::session::read(&mut screens.onboarding, read, fx);
-                });
+                    Answer::Thread(ThreadReply::Listed(page)) => {
+                        if let Some(thread) = page.data.into_iter().next() {
+                            let found = crate::screens::onboarding::session::Found {
+                                cwd: Some(thread.cwd.to_string()),
+                                thread: Some(crate::screens::onboarding::session::Resumed {
+                                    provider: thread.model_provider,
+                                    loaded: thread.status
+                                        != codex_app_server_protocol::ThreadStatus::NotLoaded,
+                                }),
+                            };
+                            host_asks::step(app, fx, |screens, fx| {
+                                crate::screens::onboarding::session::resolved_last(
+                                    &mut screens.onboarding,
+                                    thread.id,
+                                    found,
+                                    fx,
+                                );
+                            });
+                        } else {
+                            Rc::make_mut(&mut app.session).launching = None;
+                            host_asks::step(app, fx, |screens, fx| {
+                                crate::screens::onboarding::session::fallback_fresh(
+                                    &mut screens.onboarding,
+                                    fx,
+                                );
+                            });
+                            release_held_start(app, fx);
+                        }
+                    }
+                    _ => {
+                        // An id nothing is saved under (or a server that cannot read
+                        // it) ends the launch with the oracle's message.
+                        host_asks::step(app, fx, |screens, fx| {
+                            crate::screens::onboarding::session::read(
+                                &mut screens.onboarding,
+                                Err(()),
+                                fx,
+                            );
+                        });
+                    }
+                }
             }
             AppCtx::OpenSession { action, thread } => {
                 session_opened(app, action, thread, answer, fx);
@@ -3815,6 +3886,7 @@ fn apply_intent(app: &mut CodexApp, intent: Intent, fx: &mut AppFx) {
         Intent::Screen(ScreenIntent::Onboarding(
             crate::screens::onboarding::Intent::StartPageLeft,
         )) => {
+            Rc::make_mut(&mut app.session).launching = None;
             start_fresh_thread(app, fx);
         }
         Intent::Screen(ScreenIntent::Chat(chat::Intent::Session {

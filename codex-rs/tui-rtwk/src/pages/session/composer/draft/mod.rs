@@ -428,15 +428,20 @@ impl DraftController {
     fn sync(&self) {
         let i = &self.0;
         let now = i.text.buffer();
-        let (cut, moved, prefixed) = {
+        let (cut, moved, prefixed, emptiness_changed) = {
             let mut st = i.st.borrow_mut();
             let before = std::mem::replace(&mut st.seen, now.clone());
             if TextBuffer::ptr_eq(&before, &now) {
-                (false, false, false)
+                (false, false, false, false)
             } else {
                 let count = scan(&now.text(), &st.atoms).len();
                 let prev = std::mem::replace(&mut st.active_count, count);
-                (count != prev, true, Self::inserted_at_start(&before, &now))
+                (
+                    count != prev,
+                    true,
+                    Self::inserted_at_start(&before, &now),
+                    before.text().is_empty() != now.text().is_empty(),
+                )
             }
         };
         let mut shell = false;
@@ -464,7 +469,7 @@ impl DraftController {
         let renumbered = self.renumber();
         // an edit withdraws the startup confirmation (it tells its own listeners)
         let withdrawn = moved && self.sync_confirmed();
-        if (cut || shell || renumbered) && !withdrawn {
+        if (cut || shell || renumbered || emptiness_changed) && !withdrawn {
             i.changed.notify_listeners();
         }
     }

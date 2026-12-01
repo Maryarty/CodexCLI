@@ -84,7 +84,7 @@ pub type DaemonSlot = Arc<Mutex<Option<Mismatch>>>;
 /// The file check is only a presentation hint. The normal account and trust checks still
 /// decide when a session may start.
 pub fn can_show_draft(cli: &codex_tui_rtwk::Cli) -> bool {
-    if cli.agents || cli.resume || cli.session.is_some() || cli.remote.is_some() || cli.oss {
+    if cli.agents || cli.resume || cli.fork || cli.session.is_some() || cli.remote.is_some() || cli.oss {
         return false;
     }
     std::env::var(codex_login::CODEX_ACCESS_TOKEN_ENV_VAR)

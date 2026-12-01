@@ -98,4 +98,48 @@ impl Screen {
         self.h.advance(100);
         self
     }
+
+    /// The host delivers effective welcome animation settings (`tui.animations`,
+    /// `tui.effects.welcome`) via `ChatEv::Status`.
+    pub fn welcome_settings(&mut self, animations: bool, welcome: bool) -> &mut Screen {
+        self.h
+            .inject([AppEv::Screen(ScreenEv::Chat(chat::Ev::Status(Box::new(
+                chat::StatusFacts {
+                    animations,
+                    empty_state: welcome,
+                    ..chat::StatusFacts::default()
+                },
+            ))))]);
+        self.h.advance(100);
+        self
+    }
+
+    /// The server answers the pending `--last` lookup (`thread/list`) with no saved sessions,
+    /// falling back to a fresh startup draft (`SessionSelection::StartFresh`).
+    pub fn finish_last_lookup_empty(&mut self) -> &mut Screen {
+        let request = self
+            .h
+            .fake
+            .commands()
+            .into_iter()
+            .find(|command| {
+                matches!(
+                    command,
+                    Command::Screen {
+                        command: ScreenCommand::Agents(
+                            codex_tui_core::screens::agents::Command::Thread(
+                                codex_tui_core::threads::ThreadAsk::List(_)
+                            )
+                        ),
+                        ..
+                    }
+                )
+            })
+            .expect("the app asked for `thread/list` to resolve `--last`");
+        self.answer_request(
+            &request,
+            serde_json::json!({ "data": [], "nextCursor": null }),
+        );
+        self
+    }
 }

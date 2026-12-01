@@ -34,7 +34,7 @@ use codex_arg0::arg0_dispatch_or_else;
 use codex_tui_rtwk::Cli;
 use codex_tui_rtwk::app::UiApp;
 use codex_tui_rtwk::app::UnsentSlot;
-use codex_tui_rtwk::app::run::run_on;
+use codex_tui_rtwk::app::run::{open_terminal, run_with_terminal};
 use codex_tui_rtwk::services::shell::Backend;
 use codex_tui_rtwk::services::startup::UpdateAction;
 
@@ -111,7 +111,10 @@ async fn launch(cli: &Cli, arg0_paths: Arg0DispatchPaths) -> anyhow::Result<Laun
         }
     }
     let startup_warning = target::startup_warning(&flags);
-    let alternate_screen = terminal_mode::alternate_screen(cli).await;
+    let bootstrap = terminal_mode::bootstrap(cli).await;
+    let terminal = open_terminal(bootstrap.screen_policy)
+        .map_err(|error| anyhow::anyhow!("the terminal app failed: {error}"))?;
+    let alternate_screen = terminal.info().alternate_screen;
     let provisional_draft = startup::can_show_draft(cli);
     // The update the startup page's prompt chose: run once the terminal is
     // restored (the oracle's `UpdatePromptOutcome::RunUpdate`).
@@ -158,8 +161,10 @@ async fn launch(cli: &Cli, arg0_paths: Arg0DispatchPaths) -> anyhow::Result<Laun
         .with_debug_screens(cli.debug_screens)
         .with_start_agents(cli.agents)
         .with_start_resume(cli.resume)
+        .with_start_fork(cli.fork)
         .with_awaited_facts(true)
         .with_provisional_draft(provisional_draft)
+        .with_startup_welcome(bootstrap.animations, bootstrap.welcome)
         .with_folder_consent(true)
         .with_unsent_slot(unsent.clone())
         .with_startup_failure_slot(startup_failure.clone())
@@ -170,7 +175,7 @@ async fn launch(cli: &Cli, arg0_paths: Arg0DispatchPaths) -> anyhow::Result<Laun
     if let Some(message) = cli.initial_message(cli.lang(&rtwk::l10n::requested())) {
         app = app.with_initial_prompt(message);
     }
-    let result = run_on(app, alternate_screen);
+    let result = run_with_terminal(app, terminal);
     // Quitting waited for the commands the app had sent (`shell::quit`), then aborted the backend
     // future (rtwk unmounts the app and aborts its task), so nothing after its loop runs: the
     // client came back through `done_rx`, and the shutdown happens here.

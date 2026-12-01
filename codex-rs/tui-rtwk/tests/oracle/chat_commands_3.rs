@@ -1239,25 +1239,108 @@ fn owned_startup_keeps_the_live_bottom_geometry() {
 // ORACLE startup_draft_layout_tests.rs:37 new_startup_decoration_tracks_draft_and_session_action kind=ui owner=chat-nav-pane
 #[test]
 fn new_startup_decoration_tracks_draft_and_session_action() {
-    kit::pending(
-        Owner::ChatNavPane,
-        "the startup blossom decoration is not in the port, its pending state is the Enter-confirm startup submission (absent: Enter before the session queues the prompt), and the kit has no any-braille-glyph assertion",
-    );
-    let mut s = Screen::build(Owner::ChatNavPane).size(80, 32).live().open();
+    let mut visible = Vec::new();
+    // 1. Empty New startup draft -> blossom visible.
+    let mut s = Screen::build(Owner::ChatNavPane)
+        .size(80, 32)
+        .live()
+        .held_start()
+        .open();
+    visible.push(s.has_blossom());
+    // 2. Non-empty whitespace draft (" ") -> blossom hidden.
     s.type_text(" ");
-    // The oracle asserts the blossom glyphs (U+2801..U+28FF) are drawn for states [T, F, T, F, F, F, T].
+    visible.push(s.has_blossom());
+    // 3. Cleared back to empty ("") -> blossom visible again.
+    s.keys("backspace");
+    visible.push(s.has_blossom());
+    // 4. Pending startup submission (Enter confirms startup draft) -> blossom hidden.
+    s.type_text("hello");
+    s.keys("enter");
+    s.assert_contains("Waiting for startup");
+    visible.push(s.has_blossom());
+    // 5. Resume session action -> blossom hidden.
+    let resume = Screen::build(Owner::ChatNavPane)
+        .size(80, 32)
+        .live()
+        .held_start()
+        .resume("saved")
+        .open();
+    visible.push(resume.has_blossom());
+    // 6. Fork session action -> blossom hidden.
+    let fork = Screen::build(Owner::ChatNavPane)
+        .size(80, 32)
+        .live()
+        .held_start()
+        .fork("saved")
+        .open();
+    visible.push(fork.has_blossom());
+    // 7. NewWhileRunning (`/new` with `thread/start` held on an empty session) -> blossom visible.
+    let mut running = Screen::build(Owner::ChatNavPane)
+        .size(80, 32)
+        .live()
+        .open();
+    running.server_answers(
+        "thread/start",
+        serde_json::json!({
+            "thread": {
+                "id": "thread-2", "environments": null, "extra": null, "sessionId": "thread-2",
+                "forkedFromId": null, "attachedToThreadId": null, "parentThreadId": null,
+                "preview": "", "ephemeral": false, "section": null, "sectionEnteredAt": null,
+                "projectId": null, "historyMode": "legacy", "modelProvider": "openai",
+                "model": null, "reasoningEffort": null, "createdAt": 0, "updatedAt": 0,
+                "recencyAt": 0, "status": {"type": "idle"}, "path": null, "cwd": "/work",
+                "cliVersion": "0.0.0", "originator": null, "source": "cli",
+                "canAcceptDirectInput": true, "threadSource": null, "agentNickname": null,
+                "agentRole": null, "gitInfo": null, "name": null, "daybreakEnabled": null,
+                "turns": []
+            },
+            "model": "gpt-5", "modelProvider": "openai", "serviceTier": null, "cwd": "/work",
+            "instructionSources": [], "approvalPolicy": "never", "approvalsReviewer": "user",
+            "sandbox": {"type": "readOnly"}, "reasoningEffort": null
+        }),
+    );
+    let hold = running.hold_request("thread/start");
+    running.type_text("/new").keys("enter");
+    running.assert_requests_of("thread/start", 1);
+    visible.push(running.has_blossom());
+    running.release(&hold);
+
+    kit::assert_same(
+        visible,
+        vec![true, false, true, false, false, false, true],
+        "startup blossom visibility across draft and session-action states",
+    );
 }
 
 // ORACLE startup_draft_layout_tests.rs:72 configured_welcome_opt_out_disables_blossom_and_clicks kind=ui owner=chat-nav-pane
 #[test]
 fn configured_welcome_opt_out_disables_blossom_and_clicks() {
-    kit::pending(
-        Owner::ChatNavPane,
-        "the welcome opt-out settings (config.toml animations / welcome) are not seedable by the kit; the blossom glyph check is a kit gap",
-    );
-    let _screen = Screen::build(Owner::ChatNavPane).size(80, 44).live().open();
-    // The oracle asserts the blossom glyphs per settings and effective config, and the blossom click handling:
-    // no kit seed writes config.toml, and no kit assertion checks an any-braille-glyph set (kit gap).
+    for (animations, welcome, enabled) in [
+        (true, true, true),
+        (false, true, false),
+        (true, false, false),
+        (false, false, false),
+    ] {
+        // Provisional startup frame (bootstrap config) and effective config frame both obey the
+        // opt-out and disable blossom clicks when opted out.
+        for effective in [false, true] {
+            let mut s = Screen::build(Owner::ChatNavPane)
+                .size(80, 44)
+                .live()
+                .held_start()
+                .startup_welcome(animations, welcome)
+                .open();
+            if effective {
+                s.welcome_settings(animations, welcome);
+            }
+            kit::assert_same(
+                s.has_blossom(),
+                enabled,
+                "blossom visibility matches welcome opt-out",
+            );
+            s.assert_blossom_click(40, 22, enabled);
+        }
+    }
 }
 
 // ---- oracle: startup_draft_tests.rs (8 screen-level tests here; 15 state tests left to chat-nav-pane)
@@ -1327,38 +1410,98 @@ fn startup_draft_renders_full_empty_and_multiline_composer_frames() {
 // ORACLE startup_draft_tests.rs:265 terminal_app_ssh_fallback_renders_inline_startup kind=snap owner=chat-nav-pane snap=terminal_app_ssh_startup
 #[test]
 fn terminal_app_ssh_fallback_renders_inline_startup() {
-    kit::pending(
-        Owner::ChatNavPane,
-        "Terminal.app over SSH without TERM_PROGRAM is identified by the device-attributes replies. Pinned rtwk fixes its buffer before exposing the probe result, so the app cannot use that identity for inline startup.",
-    );
-    let s = Screen::build(Owner::ChatNavPane).size(48, 16).live().open();
-    s.assert_snap("terminal_app_ssh_startup");
+    const LABELS: [&str; 2] = [
+        "terminal_app_over_ssh=false, owned=true",
+        "terminal_app_over_ssh=true, owned=false",
+    ];
+    for (terminal_app_over_ssh, label) in [(false, LABELS[0]), (true, LABELS[1])] {
+        let s = Screen::build(Owner::ChatNavPane)
+            .size(48, 16)
+            .live()
+            .held_start()
+            .auto_screen(terminal_app_over_ssh)
+            .open();
+        s.assert_accent_glyph('>');
+        s.snap("terminal_app_ssh_startup")
+            .labelled(&LABELS)
+            .frame(label)
+            .assert();
+    }
 }
 
 // ORACLE startup_draft_tests.rs:322 startup_draft_clears_loading_status_when_starting_fresh kind=snap owner=chat-nav-pane snap=startup_draft_fresh_session_transitions
 #[test]
 fn startup_draft_clears_loading_status_when_starting_fresh() {
-    kit::pending(
-        Owner::ChatNavPane,
-        "pending(G-new-launch-lookup): the oracle's four transitions start a fresh session after `codex resume --last` / `codex fork --last` finds no session (the lookup fallback) and after the session picker of `codex resume` / `codex fork` is cancelled; the port's command line names a session by id only (`Start { action, id }`, no `--last`, no picker as a first screen), so neither state can be entered black-box. The frames they end in are the startup draft's `empty (48 columns)` frame, which `startup_draft_renders_full_empty_and_multiline_composer_frames` matches",
-    );
-    let s = Screen::build(Owner::ChatNavPane).size(48, 24).live().open();
-    s.assert_snap_section(
-        "startup_draft_fresh_session_transitions",
+    const LABELS: [&str; 6] = [
         "resume lookup fallback",
-    );
-    s.assert_snap_section(
-        "startup_draft_fresh_session_transitions",
         "fork lookup fallback",
-    );
-    s.assert_snap_section(
-        "startup_draft_fresh_session_transitions",
         "resume picker cancellation",
-    );
-    s.assert_snap_section(
-        "startup_draft_fresh_session_transitions",
         "fork picker cancellation",
-    );
+        "before",
+        "after",
+    ];
+    let snap = |s: &Screen, frame: &str| {
+        s.snap("startup_draft_fresh_session_transitions")
+            .labelled(&LABELS)
+            .frame(frame)
+            .assert();
+    };
+
+    // 1. `codex resume --last` lookup fallback: clears `Resuming session…`, keeps draft.
+    let mut resume_last = Screen::build(Owner::ChatNavPane)
+        .size(48, 24)
+        .live()
+        .held_start()
+        .inline(&[])
+        .resume_last()
+        .open();
+    resume_last.type_text("draft while loading");
+    snap(&resume_last, "before");
+    resume_last.finish_last_lookup_empty();
+    resume_last.assert_absent("Resuming session");
+    resume_last.assert_composer("draft while loading");
+    snap(&resume_last, "after");
+
+    // 2. `codex fork --last` lookup fallback: clears `Forking session…`, keeps draft.
+    let mut fork_last = Screen::build(Owner::ChatNavPane)
+        .size(48, 24)
+        .live()
+        .held_start()
+        .inline(&[])
+        .fork_last()
+        .open();
+    fork_last.type_text("draft while loading");
+    snap(&fork_last, "before#2");
+    fork_last.finish_last_lookup_empty();
+    fork_last.assert_absent("Forking session");
+    fork_last.assert_composer("draft while loading");
+    snap(&fork_last, "after#2");
+
+    // 3. `codex resume` picker cancellation: hidden while picker owns input, then fresh draft.
+    let mut resume_picker = Screen::build(Owner::ChatNavPane)
+        .size(48, 24)
+        .live()
+        .held_start()
+        .inline(&[])
+        .resume_picker()
+        .open();
+    resume_picker.assert_absent("Ask Codex to do anything");
+    resume_picker.keys("esc");
+    resume_picker.assert_absent("Resuming session");
+    snap(&resume_picker, "after#3");
+
+    // 4. `codex fork` picker cancellation: hidden while picker owns input, then fresh draft.
+    let mut fork_picker = Screen::build(Owner::ChatNavPane)
+        .size(48, 24)
+        .live()
+        .held_start()
+        .inline(&[])
+        .fork_picker()
+        .open();
+    fork_picker.assert_absent("Ask Codex to do anything");
+    fork_picker.keys("esc");
+    fork_picker.assert_absent("Forking session");
+    snap(&fork_picker, "after#4");
 }
 
 // ORACLE startup_draft_tests.rs:411 startup_draft_hydrates_its_header_without_moving_the_composer kind=ui owner=chat-nav-pane

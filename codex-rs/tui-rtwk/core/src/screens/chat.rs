@@ -197,7 +197,7 @@ impl Default for StatusFacts {
             starfield_effect: true,
             account_usage: false,
             card: super::status::CardFacts::default(),
-            empty_state: false,
+            empty_state: true,
             notification_policy: NotificationPolicy::default(),
             permissions: Default::default(),
             agent_threads: None,

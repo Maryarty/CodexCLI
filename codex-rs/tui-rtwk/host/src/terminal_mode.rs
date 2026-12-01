@@ -1,4 +1,5 @@
-//! Choose the startup viewport before the terminal's application modes are entered.
+//! Choose the startup viewport and welcome presentation before the terminal's application modes
+//! are entered.
 
 use std::io;
 use std::path::Path;
@@ -7,35 +8,59 @@ use codex_config::types::AltScreenMode;
 use codex_core::config::{
     Config, ConfigLoadOptions, find_codex_home, load_config_toml_with_layer_stack,
 };
-use codex_terminal_detection::{TerminalName, terminal_info};
 use codex_tui_core::app::facts::TuiSettings;
 use codex_tui_rtwk::Cli;
+use codex_tui_rtwk::app::run::ScreenPolicy;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use codex_utils_cli::CliConfigOverrides;
 
-pub(super) async fn alternate_screen(cli: &Cli) -> bool {
-    if cli.no_alt_screen {
-        return false;
-    }
-    // Read the same config layers as the backend. It still owns presentation of broken config.
-    let configured = match find_codex_home() {
-        Ok(home) => match load(home.as_path(), cli).await {
-            Ok(mode) => mode,
-            Err(error) => {
-                tracing::debug!(%error, "could not read startup screen mode");
-                AltScreenMode::Auto
-            }
-        },
-        Err(_) => AltScreenMode::Auto,
-    };
-    match configured {
-        AltScreenMode::Always => true,
-        AltScreenMode::Never => false,
-        AltScreenMode::Auto => !terminal_app_over_ssh(),
+/// Presentation settings read from bootstrap config before the terminal opens.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Bootstrap {
+    pub screen_policy: ScreenPolicy,
+    pub animations: bool,
+    pub welcome: bool,
+}
+
+impl Default for Bootstrap {
+    fn default() -> Self {
+        Self {
+            screen_policy: ScreenPolicy::Auto,
+            animations: true,
+            welcome: true,
+        }
     }
 }
 
-async fn load(home: &Path, cli: &Cli) -> io::Result<AltScreenMode> {
+pub(super) async fn bootstrap(cli: &Cli) -> Bootstrap {
+    // Read the same config layers as the backend. It still owns presentation of broken config.
+    let (configured, animations, welcome) = match find_codex_home() {
+        Ok(home) => match load(home.as_path(), cli).await {
+            Ok(loaded) => loaded,
+            Err(error) => {
+                tracing::debug!(%error, "could not read startup presentation config");
+                (AltScreenMode::Auto, true, true)
+            }
+        },
+        Err(_) => (AltScreenMode::Auto, true, true),
+    };
+    let screen_policy = if cli.no_alt_screen {
+        ScreenPolicy::Inline
+    } else {
+        match configured {
+            AltScreenMode::Always => ScreenPolicy::Alternate,
+            AltScreenMode::Never => ScreenPolicy::Inline,
+            AltScreenMode::Auto => ScreenPolicy::Auto,
+        }
+    };
+    Bootstrap {
+        screen_policy,
+        animations,
+        welcome,
+    }
+}
+
+async fn load(home: &Path, cli: &Cli) -> io::Result<(AltScreenMode, bool, bool)> {
     let cwd = match cli.cwd.as_deref() {
         Some(path) => AbsolutePathBuf::relative_to_current_dir(path)?,
         None => AbsolutePathBuf::current_dir()?,
@@ -52,21 +77,10 @@ async fn load(home: &Path, cli: &Cli) -> io::Result<AltScreenMode> {
         ConfigLoadOptions::default(),
     )
     .await?;
-    Ok(loaded
-        .config_toml
-        .tui
-        .map_or(AltScreenMode::Auto, |tui| tui.alternate_screen))
-}
-
-fn terminal_app_over_ssh() -> bool {
-    let ssh = std::env::var_os("SSH_TTY").is_some() || std::env::var_os("SSH_CONNECTION").is_some();
-    if !ssh {
-        return false;
-    }
-    let terminal = terminal_info();
-    // SSH normally forwards TERM without TERM_PROGRAM. rtwk reads device identity during its
-    // native probe, but the screen options must be fixed before open and its input queue is private.
-    terminal.name == TerminalName::AppleTerminal && terminal.multiplexer.is_none()
+    Ok(loaded.config_toml.tui.map_or(
+        (AltScreenMode::Auto, true, true),
+        |tui| (tui.alternate_screen, tui.animations, tui.effects.welcome),
+    ))
 }
 
 /// A reloaded setting cannot switch the terminal's buffer. Copy mode only owns its transcript
@@ -96,15 +110,21 @@ mod tests {
             cwd: Some(cwd.path().to_owned()),
             ..Cli::default()
         };
-        assert_eq!(load(home.path(), &cli).await?, AltScreenMode::Auto);
+        assert_eq!(load(home.path(), &cli).await?, (AltScreenMode::Auto, true, true));
         std::fs::File::create(home.path().join("config.toml"))?
-            .write_all(b"[tui]\nalternate_screen = 'never'\n")?;
-        assert_eq!(load(home.path(), &cli).await?, AltScreenMode::Never);
+            .write_all(b"[tui]\nalternate_screen = 'never'\nanimations = false\n[tui.effects]\nwelcome = false\n")?;
+        assert_eq!(
+            load(home.path(), &cli).await?,
+            (AltScreenMode::Never, false, false)
+        );
         cli.config_overrides
             .push("tui.alternate_screen=always".into());
-        assert_eq!(load(home.path(), &cli).await?, AltScreenMode::Always);
+        assert_eq!(
+            load(home.path(), &cli).await?,
+            (AltScreenMode::Always, false, false)
+        );
         cli.no_alt_screen = true;
-        assert!(!alternate_screen(&cli).await);
+        assert_eq!(bootstrap(&cli).await.screen_policy, ScreenPolicy::Inline);
         Ok(())
     }
 
