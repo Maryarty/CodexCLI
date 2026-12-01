@@ -68,7 +68,7 @@ pub struct ComposerFooter {
     pub draft: DraftController,
     /// The composer's global keys (Ctrl+C clear, Vim toggle, Ctrl+V image) around the query of
     /// Ctrl+R: they hold wherever the draft's focus is. None: the search has no such keys.
-    pub global: Option<GlobalKeys>,
+    pub global: Option<GlobalScope>,
     pub slot: AnyWidget,
 }
 
@@ -81,20 +81,11 @@ pub struct GlobalScope {
     pub thread: Option<ThreadId>,
 }
 
-impl GlobalScope {
-    fn from_keys(keys: &GlobalKeys) -> GlobalScope {
-        GlobalScope {
-            c: keys.c.clone(),
-            thread: keys.thread.clone(),
-        }
-    }
-}
-
 impl StatelessWidget for ComposerFooter {
     fn build(&self, _cx: &mut Cx<'_>) -> AnyWidget {
         let (history, vim, slot) = (self.history.clone(), self.vim.clone(), self.slot.clone());
         let draft = self.draft.clone();
-        let global = self.global.as_ref().map(GlobalScope::from_keys);
+        let global = self.global.clone();
         ListenableBuilder::new(Rc::new(history.clone()), move |_, _| {
             if history.searching() {
                 return HistorySearchFooter {

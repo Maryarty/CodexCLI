@@ -31,8 +31,8 @@ use crate::keymap::{holds_command_mod, holds_ctrl_or_alt, pressed, pressed_fixed
 use crate::pages::session::composer::box_::{
     ChatComposer, ComposerBox, Field, Keys, Layers, ModeWrap,
 };
-use crate::pages::session::composer::edit_keys::{GlobalKeys, wants_search_key};
-use crate::pages::session::composer::footer::ComposerFooter;
+use crate::pages::session::composer::edit_keys::wants_search_key;
+use crate::pages::session::composer::footer::{ComposerFooter, GlobalScope};
 use crate::pages::session::composer::restricted::restrict;
 use crate::pages::session::composer::strings as composer_strings;
 use crate::pages::session::footer::{FooterSlot, Sparkle};
@@ -552,11 +552,9 @@ fn footer(cx: &mut Cx<'_>, ui: &Rc<ThreadUi>, presentation: Presentation) -> Any
                 history: ui.composer.history.clone(),
                 vim: ui.composer.vim.clone(),
                 draft: ui.composer.draft.clone(),
-                global: Some(GlobalKeys {
+                global: Some(GlobalScope {
                     c: ui.composer.clone(),
                     thread: Some(thread.id().clone()),
-                    field: ui.composer.text.clone(),
-                    child: SizedBox::shrink().into(),
                 }),
                 slot: slot.into(),
             }
