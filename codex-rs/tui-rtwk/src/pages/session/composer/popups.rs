@@ -24,6 +24,8 @@ use std::rc::Rc;
 use std::rc::Weak;
 
 use rtwk::AnyWidget;
+use rtwk::Cx;
+use rtwk::StatelessWidget;
 use rtwk::controls::SelectionController;
 use rtwk::editing::EditingKeys;
 use rtwk::editing::KeyCx;
@@ -33,6 +35,8 @@ use rtwk::foundation::ChangeNotifier;
 use rtwk::foundation::Listenable;
 use rtwk::foundation::ValueNotifier;
 use rtwk::foundation::VoidCallback;
+use rtwk::impl_widget;
+use rtwk::provider::Provider;
 use rtwk::scroll::ListController;
 use rtwk::widgets::SizedBox;
 
@@ -42,6 +46,9 @@ use codex_tui_core::commands::CommandPopup;
 use codex_tui_core::commands::CommandPopupFlags;
 use codex_tui_core::commands::PopupRow;
 use codex_tui_core::commands::ServiceTierCommand;
+use codex_tui_core::commands::args::ArgumentTarget;
+use codex_tui_core::commands::args::CompletionPolicy;
+use codex_tui_core::commands::args::choices as arg_choices;
 use codex_tui_core::commands::has_slash_command_prefix;
 use codex_tui_core::data::files::FileMatches;
 use codex_tui_core::data::files::FileSearchAsk;
@@ -49,6 +56,8 @@ use codex_tui_core::data::mention::Mention;
 use codex_tui_core::data::task::TaskMention;
 use codex_tui_core::data::usage::MentionUsage;
 use codex_tui_core::keymap::ActionId;
+use codex_tui_core::keymap::Keymap;
+use codex_tui_core::keymap::actions::COMPOSER_SUBMIT;
 use codex_tui_core::keymap::fixed::DISMISS;
 use codex_tui_core::keymap::fixed::POPUP_ACCEPT;
 use codex_tui_core::keymap::fixed::POPUP_COMPLETE;
@@ -67,7 +76,9 @@ use codex_tui_core::kit::mentions::session::Sources;
 use codex_tui_core::kit::mentions::session::completion_separator;
 use codex_tui_core::kit::mentions::session::starts_after_element;
 use codex_tui_core::kit::mentions::target::Doc;
+use codex_tui_core::screens::composer::restricted::Restricted;
 
+use crate::keymap::pressed;
 use crate::keymap::pressed_fixed;
 use crate::keymap::unmodified;
 use crate::pages::session::intents::PickIntent;
@@ -93,6 +104,15 @@ impl Highlight {
         match row {
             Some(row) => self.list.ensure_index_visible(row),
             None => self.list.jump_to_index(0),
+        }
+    }
+
+    /// Resets the scroll window to the top and puts the highlight on `row` (`state.reset()`).
+    pub fn reset(&self, row: Option<usize>) {
+        self.cursor.set_cursor(row);
+        self.list.jump_to_index(0);
+        if let Some(row) = row {
+            self.list.ensure_index_visible(row);
         }
     }
 
@@ -134,11 +154,11 @@ pub struct SlashSetup {
     pub tiers: Vec<ServiceTierCommand>,
 }
 
-/// The popup that is up: the command token it filters by and the rows that leaves.
+/// The popup that is up: the command list, or the finite first-argument choices.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Shown {
-    pub token: String,
-    pub rows: Vec<PopupRow>,
+pub enum Shown {
+    Commands { token: String, rows: Vec<PopupRow> },
+    Arguments(ArgumentTarget),
 }
 
 /// What an Enter or a Tab on the popup asks of the page.
@@ -162,9 +182,15 @@ struct SlashInner {
     setup: ValueNotifier<SlashSetup>,
     /// The popup is allowed (not in a shell line, a search or Vim's Normal mode).
     on: ValueNotifier<bool>,
+    /// Whether the thread is parent-owned (`blocks_direct_input`).
+    parent_owned: ValueNotifier<bool>,
+    /// The restricted composer mode, when active (`RestrictedInputMode`).
+    restricted: ValueNotifier<Option<Restricted>>,
     shown: Rc<ValueNotifier<Option<Shown>>>,
-    /// Esc closed the popup for this command token.
+    /// Esc closed the command popup for this command token.
     dismissed: ValueNotifier<Option<String>>,
+    /// Esc or Tab closed the argument popup for this argument identity.
+    dismissed_arg: ValueNotifier<Option<String>>,
     highlight: Highlight,
 }
 
@@ -175,8 +201,11 @@ impl SlashController {
             mentions,
             setup: ValueNotifier::new(SlashSetup::default()),
             on: ValueNotifier::new(true),
+            parent_owned: ValueNotifier::new(false),
+            restricted: ValueNotifier::new(None),
             shown: Rc::new(ValueNotifier::new(None)),
             dismissed: ValueNotifier::new(None),
+            dismissed_arg: ValueNotifier::new(None),
             highlight: Highlight::default(),
         });
         on_text(&text, &inner, SlashInner::sync);
@@ -193,6 +222,21 @@ impl SlashController {
         self.0.sync();
     }
 
+    pub fn set_parent_owned(&self, parent_owned: bool) {
+        if self.0.parent_owned.value() != parent_owned {
+            self.0.parent_owned.set_value(parent_owned);
+            self.0.sync();
+        }
+    }
+
+    pub fn set_restricted(&self, restricted: Option<Restricted>) {
+        let changed = self.0.restricted.value() != restricted;
+        self.0.restricted.set_value(restricted);
+        if changed || self.is_argument() {
+            self.0.sync();
+        }
+    }
+
     /// What is shown, for the options view and the layer that mounts the keys.
     pub fn shown(&self) -> &Rc<ValueNotifier<Option<Shown>>> {
         &self.0.shown
@@ -206,6 +250,18 @@ impl SlashController {
         self.0.shown.with(Option::is_some)
     }
 
+    pub fn is_command(&self) -> bool {
+        self.0
+            .shown
+            .with(|s| matches!(s, Some(Shown::Commands { .. })))
+    }
+
+    pub fn is_argument(&self) -> bool {
+        self.0
+            .shown
+            .with(|s| matches!(s, Some(Shown::Arguments(_))))
+    }
+
     /// The row the highlight is on, when it can be taken (a side conversation lists commands it
     /// cannot run).
     pub fn selected(&self) -> Option<CommandItem> {
@@ -214,7 +270,10 @@ impl SlashController {
 
     fn row(&self, at: usize) -> Option<CommandItem> {
         self.0.shown.with(|shown| {
-            let row = shown.as_ref()?.rows.get(at)?;
+            let Some(Shown::Commands { rows, .. }) = shown.as_ref() else {
+                return None;
+            };
+            let row = rows.get(at)?;
             (!row.unavailable).then(|| row.item.clone())
         })
     }
@@ -223,16 +282,18 @@ impl SlashController {
     /// for a row that `selected_item` answers); none to take: the highlight stays.
     pub fn step(&self, down: bool) {
         let hl = &self.0.highlight;
-        let next = self.0.shown.with(|shown| {
-            let rows = &shown.as_ref()?.rows;
-            let mut at = hl.at();
-            for _ in 0..rows.len() {
-                at = Highlight::after(at, rows.len(), down);
-                if rows.get(at?).is_some_and(|row| !row.unavailable) {
-                    return at;
+        let next = self.0.shown.with(|shown| match shown.as_ref()? {
+            Shown::Commands { rows, .. } => {
+                let mut at = hl.at();
+                for _ in 0..rows.len() {
+                    at = Highlight::after(at, rows.len(), down);
+                    if rows.get(at?).is_some_and(|row| !row.unavailable) {
+                        return at;
+                    }
                 }
+                None
             }
-            None
+            Shown::Arguments(target) => Highlight::after(hl.at(), target.matches.len(), down),
         });
         if next.is_some() {
             hl.put(next);
@@ -241,9 +302,66 @@ impl SlashController {
 
     /// Esc: the popup closes for this token, the draft stays.
     pub fn dismiss(&self) {
+        let arg_identity = self.0.shown.with(|shown| match shown.as_ref() {
+            Some(Shown::Arguments(target)) => Some(target.identity.clone()),
+            _ => None,
+        });
+        if let Some(identity) = arg_identity {
+            self.0.dismissed_arg.set_value(Some(identity));
+            self.0.close();
+            return;
+        }
         let token = self.0.token();
         self.0.dismissed.set_value(token);
         self.0.sync();
+    }
+
+    /// Records the current command token as dismissed (Vim Insert Esc after closing an argument
+    /// popup so the command popup does not reopen on the same line).
+    pub fn dismiss_command_token(&self) {
+        let token = self.0.token();
+        self.0.dismissed.set_value(token);
+    }
+
+    /// Closes the popup without recording a dismissed token.
+    pub fn close(&self) {
+        self.0.close();
+    }
+
+    /// Tab (or tap on row `at`) on the argument popup: revalidates the live token, policy, and
+    /// restricted mode before replacing the argument range while preserving any trailing text.
+    pub fn accept_argument(&self, at: Option<usize>) -> bool {
+        let picked = self.0.shown.with(|shown| {
+            let Some(Shown::Arguments(target)) = shown.as_ref() else {
+                return None;
+            };
+            let idx = at.or(self.0.highlight.at())?;
+            let value = *target.matches.get(idx)?;
+            Some((target.clone(), value))
+        });
+        if let Some((shown_target, value)) = picked
+            && self.0.arg_target().is_some_and(|live| {
+                live.range == shown_target.range
+                    && live.identity == shown_target.identity
+                    && live.prefix == shown_target.prefix
+                    && live.choices.contains(&value)
+            })
+        {
+            let text = self.0.text.text();
+            let line = text.split('\n').next().unwrap_or("");
+            let next_identity = format!("{}{value}", &line[..shown_target.range.start]);
+            self.0.dismissed_arg.set_value(Some(next_identity));
+            self.0
+                .text
+                .replace(shown_target.range.start, shown_target.range.end, value);
+            self.0
+                .text
+                .move_caret(shown_target.range.start + value.len(), false);
+            let dismissed = self.0.arg_target().map(|t| t.identity);
+            self.0.dismissed_arg.set_value(dismissed);
+        }
+        self.0.close();
+        true
     }
 
     /// Enter (or a tap on row `at`): the command runs; one that takes arguments keeps what was
@@ -285,9 +403,9 @@ impl SlashController {
         let text = self.0.text.text();
         let first = text.lines().next().unwrap_or("");
         let named = format!("/{}", item.command());
-        // a name already typed in full is not completed again (the argument popup of `/raw
-        // on|off` is not ported)
-        if !first.trim_start().starts_with(&named) {
+        let exact_with_arguments = first == named
+            && matches!(item, CommandItem::Builtin(cmd) if !arg_choices(*cmd).is_empty());
+        if exact_with_arguments || !first.trim_start().starts_with(&named) {
             let completed = format!("{named} ");
             self.0.text.set_text(&completed);
             self.0.text.move_caret(completed.len(), false);
@@ -305,7 +423,52 @@ impl SlashInner {
         name_under(first, 0).map(|(name, _)| format!("/{name}"))
     }
 
+    fn arg_target(&self) -> Option<ArgumentTarget> {
+        let text = self.text.text();
+        let cursor = self.text.selection().extent_offset;
+        let elements = self.mentions.elements();
+        let setup = self.setup.value();
+        let policy = CompletionPolicy {
+            flags: setup.flags.into(),
+            restricted: self.restricted.value(),
+            parent_owned: self.parent_owned.value(),
+        };
+        ArgumentTarget::resolve(&text, cursor, &elements, policy)
+    }
+
     fn sync(&self) {
+        // an `@token` at the caret has the `@` popup (a path as the command's argument)
+        let allowed = self.on.value() && !self.mentions.claims_caret();
+        // first try the finite first-argument completion popup (`sync_slash_argument_popup`)
+        let arg_target = allowed.then(|| self.arg_target()).flatten();
+        if arg_target.as_ref().is_some_and(|t| {
+            self.dismissed_arg.value().as_deref() == Some(t.identity.as_str())
+        }) {
+            self.close();
+            return;
+        }
+        self.dismissed_arg.set_value(None);
+        if let Some(target) = arg_target.filter(|t| !t.matches.is_empty()) {
+            let before = self.shown.value();
+            let same = matches!(
+                &before,
+                Some(Shown::Arguments(was))
+                    if was.identity == target.identity
+                        && was.prefix == target.prefix
+                        && was.range == target.range
+                        && was.choices == target.choices
+            );
+            let len = target.matches.len();
+            self.shown.set_value(Some(Shown::Arguments(target)));
+            if same {
+                self.highlight
+                    .put(self.highlight.at().filter(|at| *at < len).or(Some(0)));
+            } else {
+                self.highlight.reset(Some(0));
+            }
+            return;
+        }
+
         let text = self.text.text();
         let cursor = self.text.selection().extent_offset;
         let first_end = text.find('\n').unwrap_or(text.len());
@@ -318,8 +481,6 @@ impl SlashInner {
         self.dismissed.set_value(None);
         let setup = self.setup.value();
         let flags: CommandFlags = setup.flags.into();
-        // an `@token` at the caret has the `@` popup (a path as the command's argument)
-        let allowed = self.on.value() && !self.mentions.claims_caret();
         let open = allowed
             && cursor <= first_end
             && name_under(first, cursor).is_some_and(|(name, rest)| {
@@ -335,7 +496,7 @@ impl SlashInner {
                 let token = format!("/{name}");
                 let mut popup = CommandPopup::new(setup.flags, setup.tiers);
                 popup.on_composer_text_change(token.clone());
-                Some(Shown {
+                Some(Shown::Commands {
                     token,
                     rows: popup.rows(),
                 })
@@ -344,20 +505,30 @@ impl SlashInner {
         let before = self.shown.value();
         self.shown.set_value(shown.clone());
         // a row that cannot be taken is never the highlight (the oracle draws it unselected)
-        let first = shown
-            .as_ref()
-            .and_then(|now| now.rows.iter().position(|row| !row.unavailable));
-        self.highlight.put(match (&before, &shown) {
-            (_, None) => None,
+        let first = shown.as_ref().and_then(|now| match now {
+            Shown::Commands { rows, .. } => rows.iter().position(|row| !row.unavailable),
+            Shown::Arguments(_) => Some(0),
+        });
+        match (&before, &shown) {
+            (_, None) => self.highlight.put(None),
             // the same filter: the highlight stays; a new one: the first row, the window at the
             // top (`state.reset()`)
-            (Some(was), Some(now)) if was.token == now.token => self
-                .highlight
-                .at()
-                .filter(|at| now.rows.get(*at).is_some_and(|row| !row.unavailable))
-                .or(first),
-            (_, Some(_)) => first,
-        });
+            (
+                Some(Shown::Commands {
+                    token: was_token, ..
+                }),
+                Some(Shown::Commands {
+                    token: now_token,
+                    rows,
+                }),
+            ) if was_token == now_token => self.highlight.put(
+                self.highlight
+                    .at()
+                    .filter(|at| rows.get(*at).is_some_and(|row| !row.unavailable))
+                    .or(first),
+            ),
+            (_, Some(_)) => self.highlight.reset(first),
+        }
     }
 
     fn close(&self) {
@@ -525,6 +696,11 @@ impl MentionController {
         self.0.with_doc(|doc, src| {
             self.0.on.value() && self.0.session.with(|s| s.claims_caret(doc, src))
         })
+    }
+
+    /// The byte ranges of atomic elements in the draft.
+    pub fn elements(&self) -> Vec<Range<usize>> {
+        self.0.host.elements()
     }
 
     pub fn rows(&self) -> usize {
@@ -773,13 +949,37 @@ pub struct PopupKeys {
 
 impl PopupKeys {
     pub fn over(self, child: impl Into<AnyWidget>) -> AnyWidget {
-        let text = self.text.clone();
-        EditingKeys::new(move |_, key, cx| self.take(key, cx), child)
-            .controller(text)
-            .into()
+        PopupKeyLayer {
+            keys: self,
+            child: child.into(),
+        }
+        .into()
     }
 
-    fn take(&self, key: &KeyPress, cx: KeyCx<'_>) -> bool {
+    fn take(&self, km: &Keymap, key: &KeyPress, cx: KeyCx<'_>) -> bool {
+        if self.slash.is_argument() {
+            // Configured submit bindings (e.g. a modified Down) route to submission instead of
+            // moving the argument selection (`slash_argument.rs:223`).
+            if pressed(km, COMPOSER_SUBMIT, key) {
+                return false;
+            }
+            return match key_of(key) {
+                Some(PopupKey::Previous) => {
+                    self.slash.step(false);
+                    true
+                }
+                Some(PopupKey::Next) => {
+                    self.slash.step(true);
+                    true
+                }
+                Some(PopupKey::Complete) => self.slash.accept_argument(None),
+                Some(PopupKey::Dismiss) => {
+                    self.slash.dismiss();
+                    true
+                }
+                _ => false,
+            };
+        }
         let Some(meaning) = key_of(key) else {
             return false;
         };
@@ -849,4 +1049,27 @@ impl PopupKeys {
 /// A popup's place in the column above the composer while it is closed: nothing.
 pub(crate) fn closed() -> AnyWidget {
     SizedBox::shrink().into()
+}
+
+#[derive(Clone)]
+struct PopupKeyLayer {
+    keys: PopupKeys,
+    child: AnyWidget,
+}
+
+impl_widget!(stateless PopupKeyLayer);
+
+impl StatelessWidget for PopupKeyLayer {
+    fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
+        let km = Provider::<Keymap>::maybe_of(cx, true)
+            .unwrap_or_else(|| Rc::new(Keymap::defaults()));
+        let keys = self.keys.clone();
+        let text = keys.text.clone();
+        EditingKeys::new(
+            move |_, key, kcx| keys.take(&km, key, kcx),
+            self.child.clone(),
+        )
+        .controller(text)
+        .into()
+    }
 }

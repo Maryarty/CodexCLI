@@ -168,14 +168,27 @@ impl SlashOptions {
             let Some(shown) = use_value_listenable(h, slash.shown().clone()) else {
                 return closed();
             };
-            let pick = slash.clone();
-            let taps = taps(h, shown.rows.len(), move |at, cx| {
-                if let super::Slash::Run(line) = pick.accept(Some(at)) {
-                    Actions::maybe_invoke(cx, &AnyIntent::new(PickIntent(line)));
+            match shown {
+                super::Shown::Commands { rows, .. } => {
+                    let pick = slash.clone();
+                    let taps = taps(h, rows.len(), move |at, cx| {
+                        if let super::Slash::Run(line) = pick.accept(Some(at)) {
+                            Actions::maybe_invoke(cx, &AnyIntent::new(PickIntent(line)));
+                        }
+                    });
+                    let part = part(h, slash.highlight(), rows.len(), taps);
+                    open(slash::view(&mut use_context(h), rows, part))
                 }
-            });
-            let part = part(h, slash.highlight(), shown.rows.len(), taps);
-            open(slash::view(&mut use_context(h), shown.rows, part))
+                super::Shown::Arguments(target) => {
+                    let pick = slash.clone();
+                    let len = target.matches.len();
+                    let taps = taps(h, len, move |at, _| {
+                        pick.accept_argument(Some(at));
+                    });
+                    let part = part(h, slash.highlight(), len, taps);
+                    open(slash::arguments(target, part))
+                }
+            }
         })
         .into()
     }
@@ -355,6 +368,9 @@ impl Part {
         height: i32,
         row: impl Fn(usize, bool) -> AnyWidget + 'static,
     ) -> AnyWidget {
+        if height <= 0 {
+            return SizedBox::shrink().into();
+        }
         let list = self.list(len, row).item_extent(1);
         SizedBox::new(None, Some(height), Some(self.wheeled(list))).into()
     }
@@ -457,25 +473,70 @@ impl Part {
     }
 }
 
-/// The first `take` characters of `text` in `style`, the ones at `indices`
-/// bold, as the runs between them.
+/// What each entry of `match_indices` indexes into `text` (`mentions_v2/render.rs`).
+#[derive(Clone, Copy)]
+enum MatchUnit {
+    Scalar,
+    Grapheme,
+}
+
+/// The first `take` Unicode scalar values of `text` in `style`, bolding every extended grapheme
+/// cluster whose scalar range hits `indices` so truncation never splits a grapheme cluster.
 fn matched(text: &str, indices: Option<&[usize]>, take: usize, style: &Style) -> Vec<Span> {
+    matched_by(text, indices, take, style, MatchUnit::Scalar)
+}
+
+fn matched_by(
+    text: &str,
+    indices: Option<&[usize]>,
+    take: usize,
+    style: &Style,
+    unit: MatchUnit,
+) -> Vec<Span> {
+    let slice = if take == usize::MAX {
+        text
+    } else {
+        let end = text
+            .char_indices()
+            .nth(take)
+            .map_or(text.len(), |(at, _)| at);
+        &text[..end]
+    };
     let bold = style.clone().attrs(Attrs::BOLD);
     let Some(indices) = indices else {
-        let shown: String = text.chars().take(take).collect();
-        return vec![Span::styled(shown, style.clone())];
+        return vec![Span::styled(slice.to_owned(), style.clone())];
     };
     let mut spans: Vec<Span> = Vec::new();
     let mut run = String::new();
     let mut run_bold = false;
-    for (at, ch) in text.chars().enumerate().take(take) {
-        let is_bold = indices.contains(&at);
+    let mut chars = slice.char_indices().enumerate().peekable();
+    let mut grapheme_idx = 0usize;
+    for (start, end) in rtwk::render::grapheme_boundaries(slice) {
+        let grapheme = &slice[start..end];
+        let (index_start, index_end) = match unit {
+            MatchUnit::Scalar => {
+                let first = chars.peek().map_or(0, |(i, _)| *i);
+                let mut last = first;
+                while let Some((i, _)) = chars.next_if(|(_, (byte, _))| *byte < end) {
+                    last = i + 1;
+                }
+                (first, last)
+            }
+            MatchUnit::Grapheme => {
+                let first = grapheme_idx;
+                grapheme_idx += 1;
+                (first, grapheme_idx)
+            }
+        };
+        let is_bold = indices
+            .iter()
+            .any(|&at| at >= index_start && at < index_end);
         if is_bold != run_bold && !run.is_empty() {
             let own = if run_bold { &bold } else { style };
             spans.push(Span::styled(std::mem::take(&mut run), own.clone()));
         }
         run_bold = is_bold;
-        run.push(ch);
+        run.push_str(grapheme);
     }
     if !run.is_empty() {
         let own = if run_bold { &bold } else { style };

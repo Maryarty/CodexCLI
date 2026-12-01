@@ -462,11 +462,7 @@ fn remote_image_rows_snapshots() {
 // ORACLE bottom_pane/chat_composer.rs:9528 slash_popup_model_clipping_snapshot kind=snap owner=chat-live snap=slash_popup_mo_clipped
 #[test]
 fn slash_popup_model_clipping_snapshot() {
-    kit::pending(
-        Owner::ChatNavPane,
-        "G68: the popup rows float in a different layout from the oracle's: a `▎` bar and a right-aligned detail, not aligned name/description columns with a `›` marker, no `enter insert · esc close` line, no `100% context left` footer",
-    );
-    let mut s = ready(60, 3);
+    let mut s = alone(60, 3);
     s.type_text("/mo");
     // the draft and its cursor stay visible above the clipped picker
     s.assert_cursor(5, 1);
@@ -636,46 +632,100 @@ fn slash_tab_completion_moves_cursor_to_end() {
 // ORACLE bottom_pane/chat_composer/slash_argument_tests.rs:9 slash_argument_completion_and_dismissal kind=snap owner=chat-live snap=slash_argument_popup
 #[test]
 fn slash_argument_completion_and_dismissal() {
-    kit::pending(
-        kit::Owner::ChatLive,
-        "oracle 0.172 (new test, the re-pin carries no feature work): the slash command argument popup: completion keeps the tail, dismissal, the parent's policy and the restricted mode are checked before acceptance, a modified Down submits",
-    );
+    let mut s = ready(60, 12);
+    s.type_text("/raw");
+    s.keys("tab");
+    let p = prompt(&s);
+    s.assert_row(p, "› /raw");
+    s.assert_cursor(7, p);
+    let top = s
+        .rows()
+        .iter()
+        .position(|r| r.starts_with("› on"))
+        .unwrap_or(usize::MAX);
+    s.assert_snap_region("slash_argument_popup", top, 0);
+
+    s.keys("down tab");
+    s.assert_row(prompt(&s), "› /raw off");
+    s.assert_absent("› on");
+    s.assert_absent("  off");
+
+    s.keys("ctrl+u");
+    s.type_text("/raw o");
+    s.assert_contains("› on");
+    s.keys("esc");
+    s.assert_absent("› on");
+    s.type_text("n");
+    s.assert_row(prompt(&s), "› /raw on");
+    s.assert_contains("› on");
 }
 
 // ORACLE bottom_pane/chat_composer/slash_argument_tests.rs:46 slash_argument_completion_preserves_tail_and_enter_submits_literal kind=ui owner=chat-live
 #[test]
 fn slash_argument_completion_preserves_tail_and_enter_submits_literal() {
-    kit::pending(
-        kit::Owner::ChatLive,
-        "oracle 0.172 (new test, the re-pin carries no feature work): the slash command argument popup: completion keeps the tail, dismissal, the parent's policy and the restricted mode are checked before acceptance, a modified Down submits",
-    );
+    let mut s = ready(100, 24);
+    s.paste("/mcp loX server\nmore");
+    s.keys("up home");
+    s.keys(&times("right", 7));
+    s.assert_contains("› login");
+    s.keys("tab");
+    let p = prompt(&s);
+    s.assert_row(p, "› /mcp login server");
+    s.assert_row(p + 1, "  more");
+
+    let mut s = ready(100, 24);
+    s.type_text("/raw o");
+    s.assert_contains("› on");
+    s.keys("enter");
+    s.assert_contains("Usage: /raw [on|off]");
 }
 
 // ORACLE bottom_pane/chat_composer/slash_argument_tests.rs:67 slash_argument_popup_gives_modified_down_to_submit_binding kind=ui owner=chat-live
 #[test]
 fn slash_argument_popup_gives_modified_down_to_submit_binding() {
-    kit::pending(
-        kit::Owner::ChatLive,
-        "oracle 0.172 (new test, the re-pin carries no feature work): the slash command argument popup: completion keeps the tail, dismissal, the parent's policy and the restricted mode are checked before acceptance, a modified Down submits",
-    );
+    let mut s = Screen::build(Owner::ChatLive)
+        .size(100, 24)
+        .live()
+        .keymap(&[("composer.submit", "ctrl+alt+down")])
+        .open();
+    s.wait_for(PLACEHOLDER);
+    s.type_text("/raw off");
+    s.assert_contains("› off");
+    s.keys("ctrl+alt+down");
+    s.assert_row(prompt(&s), PLACEHOLDER);
+    s.assert_absent("Usage: /raw [on|off]");
 }
 
 // ORACLE bottom_pane/chat_composer/slash_argument_tests.rs:142 slash_argument_revalidates_restricted_mode_before_acceptance_and_redraw kind=ui owner=chat-live
 #[test]
 fn slash_argument_revalidates_restricted_mode_before_acceptance_and_redraw() {
-    kit::pending(
-        kit::Owner::ChatLive,
-        "oracle 0.172 (new test, the re-pin carries no feature work): the slash command argument popup: completion keeps the tail, dismissal, the parent's policy and the restricted mode are checked before acceptance, a modified Down submits",
-    );
+    let mut s = ready(100, 24);
+    s.type_text("/mcp ");
+    s.assert_contains("› verbose");
+    s.becomes_unavailable();
+    s.assert_thread_unavailable();
+    s.assert_absent("› verbose");
+    s.keys("tab");
+    let p = prompt(&s);
+    s.assert_row(p, "› /mcp");
+    s.assert_cursor(7, p);
+    s.assert_absent("› verbose");
+    s.keys("tab");
+    s.assert_row(prompt(&s), "› /mcp");
 }
 
 // ORACLE bottom_pane/chat_composer/slash_argument_tests.rs:159 slash_argument_respects_parent_owned_policy_before_acceptance kind=ui owner=chat-live
 #[test]
 fn slash_argument_respects_parent_owned_policy_before_acceptance() {
-    kit::pending(
-        kit::Owner::ChatLive,
-        "oracle 0.172 (new test, the re-pin carries no feature work): the slash command argument popup: completion keeps the tail, dismissal, the parent's policy and the restricted mode are checked before acceptance, a modified Down submits",
-    );
+    let mut s = ready(100, 24);
+    s.type_text("/raw ");
+    s.assert_contains("› on");
+    s.parent_owned();
+    s.assert_absent("› on");
+    // With no suggestion to accept, Tab retains ordinary bare-command submission.
+    s.keys("tab");
+    s.assert_absent("/raw");
+    s.assert_absent("Usage: /raw [on|off]");
 }
 
 // ---- oracle: bottom_pane/chat_composer.rs (49 screen-level tests here; 22 state tests left to chat-live)

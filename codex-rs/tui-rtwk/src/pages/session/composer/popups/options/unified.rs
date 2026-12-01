@@ -33,10 +33,12 @@ use super::At;
 use super::Look;
 use super::MAX_ROWS;
 use super::POPUP_HEIGHT;
+use super::MatchUnit;
 use super::Part;
 use super::Strings;
 use super::TAG_CELLS;
 use super::matched;
+use super::matched_by;
 use crate::widgets::dots::dots_end;
 use crate::widgets::tab_strip::Tabs;
 
@@ -277,7 +279,7 @@ impl UnifiedRows {
         let primary =
             Text::rich_line(self.primary_spans(row, selected)).overflow(TextOverflow::Ellipsis);
         let content: AnyWidget = match self.secondary(row, selected) {
-            Some(secondary) => Row::new()
+            Some(secondary) if self.primary > 0 => Row::new()
                 .child(SizedBox::new(
                     Some(self.primary),
                     Some(1),
@@ -289,7 +291,7 @@ impl UnifiedRows {
                     Text::rich_line(secondary).overflow(TextOverflow::Ellipsis),
                 ))
                 .into(),
-            None => primary.into(),
+            _ => primary.into(),
         };
         Row::new()
             .child(SizedBox::new(Some(2), Some(1), Some(mark.into())))
@@ -340,6 +342,7 @@ impl UnifiedRows {
             .or_else(|| {
                 (row.mention_type == MentionType::Plugin)
                     .then(|| self.table.plugin_description(&row.capabilities))
+                    .filter(|description| !description.is_empty())
             });
         let Some(start) = file_name_start(row) else {
             return description.map(|text| vec![Span::styled(text, dim)]);
@@ -347,7 +350,13 @@ impl UnifiedRows {
         let mut spans = if start == 0 {
             vec![Span::styled(self.table.current_dir, dim.clone())]
         } else {
-            matched(&row.display_name, row.match_indices.as_deref(), start, &dim)
+            matched_by(
+                &row.display_name,
+                row.match_indices.as_deref(),
+                start,
+                &dim,
+                MatchUnit::Grapheme,
+            )
         };
         if let Some(text) = description {
             spans.push(Span::styled(self.table.description_gap, dim.clone()));

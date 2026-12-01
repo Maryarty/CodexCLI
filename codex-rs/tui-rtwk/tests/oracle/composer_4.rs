@@ -641,10 +641,58 @@ fn unavailable_thread_expands_pasted_commands_without_dispatching() {
 // ORACLE bottom_pane/chat_composer/reconnect_tests.rs:228 unavailable_thread_accepts_highlighted_recovery_completion kind=snap owner=chat-live snap=unavailable_thread_recovery_completion
 #[test]
 fn unavailable_thread_accepts_highlighted_recovery_completion() {
-    kit::pending(
-        kit::Owner::ChatLive,
-        "oracle 0.172 (new test, the re-pin carries no feature work): the composer after a disconnect: an edit invalidates the ordinary redo, an unavailable thread accepts the highlighted recovery completion",
-    );
+    let mut s = chat(80, 12);
+    s.becomes_unavailable();
+    s.assert_thread_unavailable();
+    s.type_text("/sub");
+    let expected = kit::snap_rows("unavailable_thread_recovery_completion", "");
+    let top = s
+        .rows()
+        .iter()
+        .position(|r| r.starts_with("› /subagents"))
+        .unwrap_or(usize::MAX);
+    // the highlighted recovery completion and draft rows match the oracle snapshot
+    s.assert_row(top, &expected[0]);
+    s.assert_row(prompt(&s), &expected[2]);
+    s.keys("enter");
+    // `/subagents` dispatched from the highlighted completion (opens Agents, clears draft)
+    s.assert_absent("› /subagents");
+    s.keys("esc");
+    s.assert_composer("");
+
+    // a non-recovery command (`/compact`) stays in the draft on Enter
+    s.type_text("/comp");
+    s.keys("enter");
+    s.assert_composer("/comp");
+
+    // moving the highlight onto a non-recovery command (`/statusline`) leaves the draft alone
+    s.keys("ctrl+u");
+    s.type_text("/status ");
+    s.keys("left down enter");
+    s.assert_row(prompt(&s), "› /status");
+    s.assert_cursor(9, prompt(&s));
+
+    // parent-owned unavailable thread accepts highlighted `/subagents` via custom submit binding
+    let mut s = Screen::build(Owner::ChatLive)
+        .size(80, 16)
+        .live()
+        .keymap(&[("composer.submit", "ctrl+alt+down")])
+        .open();
+    s.parent_owned();
+    s.becomes_unavailable();
+    s.assert_thread_unavailable();
+    s.type_text("/");
+    for _ in 0..80 {
+        if s.rows().iter().any(|r| r.starts_with("› /subagents")) {
+            break;
+        }
+        s.keys("down");
+    }
+    s.assert_contains("› /subagents");
+    s.keys("ctrl+alt+down");
+    s.assert_absent("› /subagents");
+    s.keys("esc");
+    s.assert_absent("› /");
 }
 
 // ORACLE bottom_pane/chat_composer/reconnect_tests.rs:432 disconnected_edit_invalidates_ordinary_redo kind=ui owner=chat-live
@@ -1506,10 +1554,6 @@ fn vim_search_query_edits_and_paste_preserve_the_draft() {
 // ORACLE bottom_pane/chat_composer/vim_search_tests.rs:116 empty_vim_normal_slash_opens_commands kind=snap owner=chat-live snap=vim_empty_normal_slash
 #[test]
 fn empty_vim_normal_slash_opens_commands() {
-    kit::pending(
-        Owner::ChatNavPane,
-        "G68: the command popup is the Popover rows (a `▎` bar, right-aligned details, one row per command) and not the oracle's `› /model` table with wrapped descriptions over the draft's three rows; Normal-mode `/` itself opens Insert with the popup (asserted below)",
-    );
     let mut s = vim_alone(60, 9);
     s.keys("f9");
     s.type_text("/");

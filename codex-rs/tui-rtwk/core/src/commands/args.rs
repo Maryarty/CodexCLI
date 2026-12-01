@@ -5,6 +5,13 @@
 //! positional. Quoting follows the shell (`'..'`, `".."`, a backslash). The failures are typed:
 //! their words are the UI's.
 
+use std::ops::Range;
+
+use crate::commands::{
+    CommandFlags, SlashCommand, builtins_for_input, find_builtin_command, parse_slash_name,
+};
+use crate::screens::composer::restricted::Restricted;
+
 /// What a command takes besides its positional words.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Spec<'a> {
@@ -186,4 +193,139 @@ fn named(
         }
     }
     Err(ArgError::Unknown(name.to_owned()))
+}
+
+// ---- slash command first-argument completion (`chat_composer/slash_argument.rs`) --------
+
+/// The finite first arguments offered by the inline argument completion popup for `command`.
+pub fn choices(command: SlashCommand) -> &'static [&'static str] {
+    match command {
+        SlashCommand::Raw => &["on", "off"],
+        SlashCommand::Ide => &["on", "off", "status"],
+        SlashCommand::Usage => &["daily", "weekly", "cumulative"],
+        SlashCommand::Voice => &["settings", "mute", "stop"],
+        SlashCommand::Keymap => &["debug"],
+        SlashCommand::Goal => &["clear", "edit", "pause", "resume"],
+        SlashCommand::Mcp => &["verbose", "login"],
+        SlashCommand::Pets => &["off"],
+        _ => &[],
+    }
+}
+
+/// The composer policy gates that decide which slash arguments may be completed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CompletionPolicy {
+    pub flags: CommandFlags,
+    pub restricted: Option<Restricted>,
+    pub parent_owned: bool,
+}
+
+/// A live first-argument token on the first line eligible for completion.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ArgumentTarget {
+    /// Byte range of the first argument token in the draft.
+    pub range: Range<usize>,
+    /// The portion of the argument token before the caret.
+    pub prefix: String,
+    /// The first line up to the end of the argument token (what Esc dismisses).
+    pub identity: String,
+    /// Policy-permitted choices for this command at this draft position.
+    pub choices: Vec<&'static str>,
+    /// Prefix-filtered choices shown in the popup.
+    pub matches: Vec<&'static str>,
+}
+
+impl ArgumentTarget {
+    /// Character positions of the typed prefix matched against each candidate choice.
+    pub fn match_indices(&self) -> Vec<usize> {
+        (0..self.prefix.chars().count()).collect()
+    }
+
+    /// Resolves the live slash-argument completion target at `cursor` in `text`, respecting atomic
+    /// `elements`, feature `flags`, `restricted` mode, and `parent_owned` policy.
+    pub fn resolve(
+        text: &str,
+        cursor: usize,
+        elements: &[Range<usize>],
+        policy: CompletionPolicy,
+    ) -> Option<ArgumentTarget> {
+        let line = text.split('\n').next()?;
+        if cursor > line.len() || !line.is_char_boundary(cursor) {
+            return None;
+        }
+        let (name, _, start) = parse_slash_name(line)?;
+        if cursor <= 1 + name.len() || cursor < start {
+            return None;
+        }
+        let command = find_builtin_command(name, policy.flags)?;
+        let choices = choices(command);
+        if choices.is_empty()
+            || !builtins_for_input(policy.flags)
+                .iter()
+                .any(|(_, visible)| *visible == command)
+        {
+            return None;
+        }
+        let end = start
+            + line[start..]
+                .find(char::is_whitespace)
+                .unwrap_or(line.len() - start);
+        if cursor > end || elements.iter().any(|r| r.start < end && r.end > start) {
+            return None;
+        }
+        match policy.restricted {
+            Some(Restricted::Disconnected | Restricted::DraftHandoff) => return None,
+            Some(Restricted::UnavailableThread)
+                if !command.available_when_thread_unavailable()
+                    || text.trim().lines().count() != 1 =>
+            {
+                return None;
+            }
+            Some(Restricted::UnavailableThread) | None => {}
+        }
+        let choices: Vec<&'static str> = choices
+            .iter()
+            .copied()
+            .filter(|value| {
+                // Restricted recovery dispatch intentionally bypasses parent-owned input policy.
+                if !policy.parent_owned
+                    || policy.restricted == Some(Restricted::UnavailableThread)
+                {
+                    return true;
+                }
+                let mut completed = text.to_owned();
+                completed.replace_range(start..end, value);
+                parse_slash_name(&completed)
+                    .is_some_and(|(_, args, _)| command.allowed_when_parent_owned(args))
+            })
+            .collect();
+        if choices.is_empty() {
+            return None;
+        }
+        let prefix = line[start..cursor].to_owned();
+        let prefix_lower = prefix.to_ascii_lowercase();
+        let matches: Vec<&'static str> = choices
+            .iter()
+            .copied()
+            .filter(|value| value.starts_with(&prefix_lower))
+            .collect();
+        Some(ArgumentTarget {
+            range: start..end,
+            prefix,
+            identity: line[..end].to_owned(),
+            choices,
+            matches,
+        })
+    }
+}
+
+/// Whether a highlighted slash command in the command popup may be accepted while the thread is
+/// unavailable (`chat_composer/reconnect.rs`).
+pub fn allows_recovery_command(command: SlashCommand, text: &str) -> bool {
+    (command == SlashCommand::Config || command.available_when_thread_unavailable())
+        && text.trim().lines().count() == 1
+        && (command.supports_inline_args()
+            || text
+                .split_once(char::is_whitespace)
+                .is_none_or(|(_, args)| args.trim().is_empty()))
 }

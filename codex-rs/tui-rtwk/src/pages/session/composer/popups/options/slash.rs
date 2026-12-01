@@ -20,6 +20,7 @@ use rtwk::text::segmenter_of;
 
 use codex_tui_core::commands::CommandItem;
 use codex_tui_core::commands::PopupRow;
+use codex_tui_core::commands::args::ArgumentTarget;
 
 use super::Part;
 use super::matched;
@@ -67,7 +68,7 @@ pub(super) fn view(cx: &mut BuildCx<'_>, rows: Vec<PopupRow>, part: Part) -> Any
     LayoutBuilder::new(move |cx, constraints| {
         let seg = segmenter_of(cx);
         let width = usize::try_from(constraints.max_width).unwrap_or(0);
-        if width == 0 || lines.is_empty() {
+        if width == 0 || constraints.max_height <= 0 || lines.is_empty() {
             return AnyWidget::default();
         }
         let mark = seg.width(part.table.mark_off);
@@ -125,4 +126,46 @@ fn cells(line: &Line, part: &Part, gutter: i32, column: i32, selected: bool) -> 
             Text::new(line.description.clone()).style(side),
         ))
         .into()
+}
+
+/// The finite first-argument completion popup (`slash_argument.rs`): cursor mark and choice name
+/// with matched prefix bold.
+pub(super) fn arguments(target: ArgumentTarget, part: Part) -> AnyWidget {
+    let indices: Rc<[usize]> = target.match_indices().into();
+    let choices: Rc<[&'static str]> = target.matches.into();
+    LayoutBuilder::new(move |cx, constraints| {
+        let seg = segmenter_of(cx);
+        let width = usize::try_from(constraints.max_width).unwrap_or(0);
+        if width == 0 || constraints.max_height <= 0 || choices.is_empty() {
+            return AnyWidget::default();
+        }
+        let gutter = i32::try_from(seg.width(part.table.mark_off)).unwrap_or(0);
+        let (choices, indices, view) = (choices.clone(), indices.clone(), part.clone());
+        part.shrunk(choices.len(), move |at, selected| {
+            let Some(&choice) = choices.get(at) else {
+                return AnyWidget::default();
+            };
+            let name = if selected {
+                view.look.selected.clone()
+            } else {
+                Style::new()
+            };
+            let mark = Text::line(if selected {
+                view.table.mark_on
+            } else {
+                view.table.mark_off
+            })
+            .style(name.clone());
+            let spans = matched(choice, Some(&indices), usize::MAX, &name);
+            Row::new()
+                .cross_axis_alignment(CrossAxisAlignment::Start)
+                .child(SizedBox::new(Some(gutter), Some(1), Some(mark.into())))
+                .child(Expanded::new(
+                    1,
+                    Text::rich_line(spans).overflow(TextOverflow::Ellipsis),
+                ))
+                .into()
+        })
+    })
+    .into()
 }

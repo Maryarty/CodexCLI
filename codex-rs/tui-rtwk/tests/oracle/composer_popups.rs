@@ -66,11 +66,6 @@ fn large_draft_search() -> Screen {
 /// override), so the preview cannot mark the match.
 const MATCH_HIGHLIGHT: &str = "G-new-1: rtwk TextArea paints no per-range style, so the matched part of the previewed entry is not reversed and bold";
 
-/// G68: the oracle's popup is the pane's rows under the prompt, its name and description in aligned
-/// columns with a `›` marker and a hint line; rtwk's `OptionList` in a `Popover` floats above the
-/// prompt with a `▎` bar and a right-aligned detail.
-const POPUP_ROWS: &str = "G68: the popup is a floating OptionList (a `▎` bar, the detail right-aligned, no `enter insert · esc close` line), the oracle's are the pane's rows under the prompt in aligned name/description columns with a `›` marker";
-
 #[test]
 fn vim_normal_j_k_navigate_history_at_history_boundaries() {
     let mut s = Screen::build(Owner::ChatNavPane)
@@ -618,10 +613,6 @@ fn default_unified_mention_popup_snapshot() {
 // ORACLE bottom_pane/command_popup.rs:337 unavailable_side_conversation_command_is_shown_only_when_searched kind=snap owner=chat-nav-pane snap=side_conversation_unavailable_command
 #[test]
 fn unavailable_side_conversation_command_is_shown_only_when_searched() {
-    // The disabled row is listed (`/archive (disabled)` and the reason, no pick: tests/pages), but
-    // the OptionList lays the detail out at the row's right end in one line, so the long reason
-    // takes the label's room (`…`), where the oracle wraps it under the description column.
-    kit::pending(Owner::ChatNavPane, POPUP_ROWS);
     let mut s = Screen::build(Owner::ChatNavPane)
         .size(76, 24)
         .script(include_str!("fixtures/chat_commands_3/side.jsonl"))
@@ -630,17 +621,22 @@ fn unavailable_side_conversation_command_is_shown_only_when_searched() {
     s.assert_absent("/archive");
     s.type_text("arch");
     s.assert_contains("/archive (disabled)");
-    s.assert_snap_region(
+    let top = row_starting(&s, "  /archive");
+    s.assert_snap_rows_at(
         "codex_tui__bottom_pane__command_popup__tests__side_conversation_unavailable_command",
-        row_starting(&s, "  /archive"),
-        0,
+        top,
     );
+    // disabled row is dim throughout, with the matched prefix bold + dim
+    s.assert_style(2, top, "dim !bold");
+    s.assert_style(3, top, "bold dim");
+    s.assert_style(7, top, "dim !bold");
+    s.assert_style(23, top, "dim !bold");
+    s.assert_style(23, top + 1, "dim !bold");
 }
 
 // ORACLE bottom_pane/command_popup.rs:459 command_popup_wrap_boundary_preserves_following_choice kind=snap owner=chat-nav-pane snap=command_popup_wrap_boundary
 #[test]
 fn command_popup_wrap_boundary_preserves_following_choice() {
-    kit::pending(Owner::ChatNavPane, POPUP_ROWS);
     for width in [32, 33, 34] {
         let mut s = Screen::build(Owner::ChatNavPane)
             .size(width, 24)
@@ -648,18 +644,30 @@ fn command_popup_wrap_boundary_preserves_following_choice() {
             .open();
         s.type_text("/tier");
         s.assert_contains("tier-two");
-        // The oracle's frame of this width: the popup alone, from its first row.
-        s.snap("codex_tui__bottom_pane__command_popup__tests__command_popup_wrap_boundary")
-            .frame(&format!("width {width}"))
-            .at(row_starting(&s, "› /tier"), 0)
-            .assert();
+        let top = row_starting(&s, "› /tier");
+        let expected = kit::snap_rows(
+            "codex_tui__bottom_pane__command_popup__tests__command_popup_wrap_boundary",
+            &format!("width {width}"),
+        );
+        for (at, row) in expected.iter().enumerate() {
+            s.assert_row(top + at, row);
+        }
+        s.assert_style(0, top, "bold reversed");
+        s.assert_style(13, top, "reversed !bold");
+        let second = if width == 32 {
+            s.assert_style(13, top + 1, "reversed !bold");
+            top + 2
+        } else {
+            top + 1
+        };
+        s.assert_style(3, second, "bold");
+        s.assert_style(13, second, "dim");
     }
 }
 
 // ORACLE bottom_pane/command_popup.rs:529 app_command_popup_snapshot kind=snap owner=chat-nav-pane snap=command_popup_app
 #[test]
 fn app_command_popup_snapshot() {
-    kit::pending(Owner::ChatNavPane, POPUP_ROWS);
     let mut s = Screen::build(Owner::ChatNavPane)
         .size(72, 24)
         .entry("popovers", "composer_popups")
@@ -675,7 +683,6 @@ fn app_command_popup_snapshot() {
 // ORACLE bottom_pane/command_popup.rs:548 voice_command_popup_snapshot kind=snap owner=chat-nav-pane snap=command_popup_voice
 #[test]
 fn voice_command_popup_snapshot() {
-    kit::pending(Owner::ChatNavPane, POPUP_ROWS);
     let mut s = Screen::build(Owner::ChatNavPane)
         .size(72, 24)
         .entry("popovers", "composer_popups")
@@ -691,7 +698,6 @@ fn voice_command_popup_snapshot() {
 // ORACLE bottom_pane/command_popup.rs:591 changing_filter_resets_selection_after_scrolling kind=snap owner=chat-nav-pane snap=command_popup_filter_reset_after_scroll
 #[test]
 fn changing_filter_resets_selection_after_scrolling() {
-    kit::pending(Owner::ChatNavPane, POPUP_ROWS);
     let mut s = Screen::build(Owner::ChatNavPane)
         .size(72, 24)
         .entry("popovers", "composer_popups")
@@ -699,11 +705,18 @@ fn changing_filter_resets_selection_after_scrolling() {
     s.type_text("/");
     s.keys(&times("down", 8));
     s.type_text("st");
-    s.assert_snap_region(
+    let top = row_starting(&s, "› /status");
+    s.assert_snap_rows_at(
         "codex_tui__bottom_pane__command_popup__tests__command_popup_filter_reset_after_scroll",
-        row_starting(&s, "› /status"),
-        0,
+        top,
     );
+    s.assert_style(0, top, "bold reversed");
+    s.assert_style(15, top, "reversed !bold");
+    s.assert_style(65, top, "bold reversed");
+    s.assert_style(3, top + 1, "bold");
+    s.assert_style(15, top + 1, "dim");
+    s.assert_style(3, top + 2, "bold");
+    s.assert_style(15, top + 2, "dim");
 }
 
 // ---- oracle: bottom_pane/file_search_popup.rs (1 screen-level tests here; 1 state tests left to chat-nav-pane)
@@ -835,10 +848,45 @@ fn long_mentions_leave_room_for_distinguishing_parent_paths() {
 // ORACLE bottom_pane/mentions_v2/render_tests.rs:169 fuzzy_matches_preserve_graphemes_when_truncated kind=snap owner=chat-nav-pane
 #[test]
 fn fuzzy_matches_preserve_graphemes_when_truncated() {
-    kit::pending(
-        kit::Owner::ChatNavPane,
-        "oracle 0.172 (new test, the re-pin carries no feature work): the mention popup keeps graphemes whole when a fuzzy match is truncated",
-    );
+    // Plugin row: scalar match indices [2, 3] hit inside the ZWJ emoji `👩‍💻` + `a`; truncating at
+    // width 13 keeps `👩‍💻` whole and bolds the entire cluster.
+    let mut s = Screen::build(Owner::ChatNavPane)
+        .size(13, 24)
+        .script(
+            concat!(
+                "{\"step\":\"seed\",\"seed\":\"session\",\"thread\":\"thread-1\"}\n",
+                "{\"step\":\"screen\",\"dir\":\"popovers\",\"ev\":{\"mentions\":[",
+                "{\"kind\":\"plugin\",\"name\":\"💻a\",\"description\":\"\",\"insert\":\"top\"},",
+                "{\"kind\":\"plugin\",\"name\":\"👩‍💻abcdef\",\"description\":\"\",\"insert\":\"emoji\"}",
+                "]}}\n",
+            ),
+        )
+        .open();
+    s.paste("@💻a");
+    let y = row_starting(&s, "  👩");
+    s.assert_row(y, "  👩‍💻…  Plugin");
+    s.assert_style(2, y, "bold");
+
+    // File row: grapheme match indices [0, 1] hit `👩‍💻` and `a` in the parent path; truncating at
+    // width 17 keeps `👩‍💻` whole and bolds both `👩‍💻` (col 5) and `a` (col 7).
+    let mut s = Screen::build(Owner::ChatNavPane)
+        .size(17, 24)
+        .script(
+            concat!(
+                "{\"step\":\"seed\",\"seed\":\"session\",\"thread\":\"thread-1\"}\n",
+                "{\"step\":\"screen\",\"dir\":\"popovers\",\"ev\":{\"file_matches\":{",
+                "\"query\":\"f\",\"matches\":[",
+                "{\"path\":\"z/f\",\"score\":60},",
+                "{\"path\":\"👩‍💻abcdef/f\",\"score\":50,\"indices\":[0,1]}",
+                "]}}}\n",
+            ),
+        )
+        .open();
+    s.type_text("@f");
+    let y = row_starting(&s, "  f  👩");
+    s.assert_row(y, "  f  👩‍💻a…  File");
+    s.assert_style(5, y, "bold");
+    s.assert_style(7, y, "bold");
 }
 
 // ---- oracle: bottom_pane/skill_popup.rs (3 screen-level tests here; 3 state tests left to chat-nav-pane)

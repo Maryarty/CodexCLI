@@ -317,17 +317,18 @@ impl State for EffectsState {
 }
 
 /// The popups are allowed while the draft is no shell line, no search stands over it, Vim is not
-/// in Normal mode and the draft is not restricted.
+/// in Normal mode and the draft is not restricted (an unavailable thread keeps slash command and
+/// argument recovery popups open, without mentions).
 fn allow_popups(w: &ComposerEffects) {
     let c = &w.c;
     let normal = c.vim.enabled() && c.vim.mode() == VimMode::Normal;
-    let on = w.restricted.is_none()
-        && !c.draft.shell()
+    let base = !c.draft.shell()
         && !c.history.searching()
         && !normal
         && c.vim.searching().is_none();
-    c.slash.set_on(on);
-    c.mentions.set_on(on);
+    c.slash.set_restricted(w.restricted);
+    c.slash.set_on(base && matches!(w.restricted, None | Some(Restricted::UnavailableThread)));
+    c.mentions.set_on(base && w.restricted.is_none());
 }
 
 /// The model's data the popups are made of, told when it moves: the commands that exist now
@@ -336,13 +337,18 @@ fn feed_popups(w: &ComposerEffects, cx: &mut Cx<'_, EffectsState>) {
     if w.c.draft.is_plain() {
         return;
     }
-    let model =
-        select::<ThreadModel, Option<String>, _>(cx, |t| t.screen_slots().chat.model.clone());
+    let (model, parent_owned) = select::<ThreadModel, (Option<String>, bool), _>(cx, |t| {
+        (
+            t.screen_slots().chat.model.clone(),
+            t.screen_slots().chat.parent_owned,
+        )
+    });
     let tui = read::<TuiSettings, _>(cx);
     let daybreak = select::<ThreadModel, popup::Thread, _>(cx, move |t| popup::Thread::of(t, &tui));
     let slash = select::<ScreenStates, popup::Slash, _>(cx, move |states| {
         popup::slash(states, model.as_deref(), &daybreak)
     });
+    w.c.slash.set_parent_owned(parent_owned);
     w.c.slash.configure(popup::setup(&slash));
     let sources = select::<ScreenStates, MentionSources, _>(cx, |states| {
         let held = states.popovers.sources();

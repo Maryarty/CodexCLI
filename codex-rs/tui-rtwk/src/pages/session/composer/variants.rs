@@ -354,7 +354,9 @@ impl StatelessWidget for StandaloneComposer {
         let (mentions, slash) = (c.mentions.clone(), c.slash.clone());
         let panel = self.panel.clone();
         LayoutBuilder::new(move |_, constraints| {
-            let room = (constraints.max_height - FOOTER_ROWS - DRAFT_ROWS).max(0);
+            let show_footer = constraints.max_height > DRAFT_ROWS;
+            let footer_rows = if show_footer { FOOTER_ROWS } else { 0 };
+            let room = (constraints.max_height - footer_rows - DRAFT_ROWS).max(0);
             let cap = BoxConstraints::new(0, UNBOUNDED, 0, room);
             let mut body = Column::new()
                 .cross_axis_alignment(CrossAxisAlignment::Start)
@@ -377,16 +379,17 @@ impl StatelessWidget for StandaloneComposer {
                     }
                     .widget(),
                 );
-            body.child(ConstrainedBox::new(cap, popups))
-                .child(Expanded::new(
-                    1,
-                    BoxWidget::new()
-                        .style(surface.clone())
-                        .padding(EdgeInsets::only(0, 1, 1, 1))
-                        .child(chat.clone()),
-                ))
-                .child(footer.clone())
-                .into()
+            body = body.child(ConstrainedBox::new(cap, popups)).child(Expanded::new(
+                1,
+                BoxWidget::new()
+                    .style(surface.clone())
+                    .padding(EdgeInsets::only(0, 1, 1, 1))
+                    .child(chat.clone()),
+            ));
+            if show_footer {
+                body = body.child(footer.clone());
+            }
+            body.into()
         })
         .into()
     }

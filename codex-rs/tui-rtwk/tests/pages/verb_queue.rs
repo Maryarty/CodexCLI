@@ -15,7 +15,9 @@ const DONE: &str = include_str!("../oracle/fixtures/chat_commands_2/done.jsonl")
 /// A turn runs; `command` and then `follow_up` are queued behind it (Tab); the turn ends.
 fn drained(script: &'static str, command: &str, follow_up: &str) -> Screen {
     let mut s = Screen::build(Owner::ChatNavPane).script(script).open();
-    s.type_text(command).keys("tab");
+    // Dismiss the slash command popup before queueing with Tab (commands with finite argument
+    // completions like `/mcp` complete to `/mcp ` on Tab while the popup is open).
+    s.type_text(command).keys("esc tab");
     s.type_text(follow_up).keys("tab");
     s.assert_no_turn();
     s.feed(DONE);
