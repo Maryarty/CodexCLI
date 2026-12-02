@@ -4,30 +4,29 @@
 //! search line, checkable rows with a description column, arrows for what is
 //! hidden, the preview of what the checked rows make and a key hint. In
 //! Flutter it is a bottom sheet whose content is a `Column(min)` over a
-//! `TextField` with a `TextEditingController` (its `FocusNode.onKeyEvent`
-//! takes the keys that are the list's: Space, the arrows), a `ListView`
-//! over a `ListController` with the cursor in a `SelectionController` keyed
-//! by the item's id. What is checked and in which order before Save is the
-//! sheet's draft (`SetupDraft`); what Enter saves is the model's request
-//! (`Edit::SetupSaved`, ADR-013). The mouse (ADR-011): a tap moves the cursor
-//! to a row, a tap on the row the cursor is on toggles it; the wheel is the
-//! `ListView`'s own.
+//! `TextField` with a `TextEditingController` (wrapped in an `EditingKeys`
+//! layer over `Shortcuts` + `Actions` for the list's keys: Space, the arrows),
+//! a `ListView` (`shrink_wrap`) over a `ListController` with the cursor in a
+//! `SelectionController` keyed by the item's id. What is checked and in which
+//! order before Save is the sheet's draft (`SetupDraft`); what Enter saves is
+//! the model's request (`Edit::SetupSaved`, ADR-013). The mouse (ADR-011): a
+//! tap moves the cursor to a row, a tap on the row the cursor is on toggles
+//! it; the wheel is the `ListView`'s own.
 
 use std::rc::Rc;
 
-use rtwk::NotificationListener;
 use rtwk::controls::SelectionController;
-use rtwk::editing::{TextEditingController, TextField};
-use rtwk::focus::{FocusNode, KeyEventResult, KeyPress};
-use rtwk::foundation::{ListenableBuilder, ValueListenableBuilder, ValueNotifier};
+use rtwk::editing::{EditingKeys, TextEditingController, TextField};
+use rtwk::focus::{Actions, CallbackAction, Focus, FocusNode, Intent};
+use rtwk::foundation::{ListenableBuilder, Listening};
 use rtwk::gestures::{GestureDetector, PointerEvent};
 use rtwk::layout::{
-    BoxWidget, Column, CrossAxisAlignment, EdgeInsets, Expanded, MainAxisSize, Padding, Row,
-    SizedBox,
+    BoxConstraints, BoxWidget, Column, ConstrainedBox, CrossAxisAlignment, EdgeInsets, Expanded,
+    MainAxisSize, Padding, Row, SizedBox, UNBOUNDED,
 };
 use rtwk::overlay::{Dialog, close_dialog};
-use rtwk::provider::select;
-use rtwk::scroll::{ListController, ListView, ScrollNotification};
+use rtwk::provider::{read, select};
+use rtwk::scroll::{ListController, ListView};
 use rtwk::style::Style;
 use rtwk::text::{Text, TextOverflow, TextWrap, segmenter_of};
 use rtwk::{AnyWidget, Cx, LayoutBuilder, Rebuild, State, StatefulWidget, impl_widget};
@@ -38,14 +37,18 @@ use codex_tui_core::features::settings::{
     CHOOSE_STATUSLINE_PROVIDER, CREATE_CUSTOM_STATUSLINE, Offer, Setup, SetupItem, SetupKind,
     USE_THEME_COLORS, Which,
 };
-use codex_tui_core::keymap::Keymap;
+use codex_tui_core::keymap::actions::{LIST_ACCEPT, LIST_CANCEL};
 
 use super::draft::SetupDraft;
-use super::keys::{Keys, ListKey, is_space, list_key};
+use super::keys::{
+    SheetShortcuts, editing_move, editing_side, is_plain_space, keyed, normalized_press,
+    space_combo,
+};
 use super::strings::{self, Strings};
 use crate::app::theme::Tokens;
+use crate::keymap::{keymap, pressed};
 use crate::widgets::dots::dots_end;
-use crate::widgets::session_list::{Move, Scrolled, page_rows, target};
+use crate::widgets::session_list::{Move, page_rows, target};
 
 /// Rows of the list shown at once (`MAX_POPUP_ROWS`).
 const WINDOW: usize = 8;
@@ -104,14 +107,14 @@ pub struct SetupSheet {
 
 /// Widget state: the controllers and the draft (R14).
 pub struct SetupState {
-    keys: Keys,
     draft: SetupDraft,
     ready: bool,
     node: FocusNode,
     query: TextEditingController,
+    last_query: Rc<str>,
+    query_listening: Option<Listening>,
     cursor: SelectionController<String>,
     list: ListController,
-    scroll: Rc<ValueNotifier<Scrolled>>,
 }
 
 /// What a key means to the list (the oracle's list keymap and `MultiSelectPicker::handle_key_event`).
@@ -124,6 +127,10 @@ pub enum Act {
     Close,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct SetupIntent(Act);
+impl Intent for SetupIntent {}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Msg {
     Act(Act),
@@ -133,49 +140,35 @@ pub enum Msg {
     Row(usize),
 }
 
-/// The act of a key; none: the key is the search field's.
-fn act_of(keys: &Keymap, key: &KeyPress) -> Option<Act> {
-    if is_space(key) {
-        return Some(Act::Toggle);
-    }
-    // Left and Right reorder; with a search typed they move nothing (the
-    // oracle's search has no caret to move).
-    match list_key(keys, key, true)? {
-        ListKey::Move(mv) => Some(Act::Move(mv)),
-        ListKey::Left => Some(Act::Reorder(-1)),
-        ListKey::Right => Some(Act::Reorder(1)),
-        ListKey::Accept => Some(Act::Save),
-        ListKey::Cancel => Some(Act::Close),
-    }
-}
-
 impl StatefulWidget for SetupSheet {
     type State = SetupState;
 
     fn create_state(&self) -> SetupState {
         SetupState {
-            keys: Keys::new(),
             draft: SetupDraft::default(),
             ready: false,
             node: FocusNode::new(),
             query: TextEditingController::new(""),
+            last_query: Rc::from(""),
+            query_listening: None,
             cursor: SelectionController::new(),
             list: ListController::new(),
-            scroll: Rc::new(ValueNotifier::new(Scrolled::default())),
         }
     }
 }
 
 impl_widget!(stateful eq SetupSheet);
 
+fn offered_from(states: &FeatureStates, which: Which) -> Option<Setup> {
+    match states.settings.offers.get(&which) {
+        Some(Offer::Setup(setup)) => Some(super::items::filled(setup.clone())),
+        _ => None,
+    }
+}
+
 /// The setup the model offers, with the words of its items.
 fn offered(cx: &mut Cx<'_, SetupState>, which: Which) -> Option<Setup> {
-    select::<FeatureStates, Option<Setup>, _>(cx, move |states| {
-        match states.settings.offers.get(&which) {
-            Some(Offer::Setup(setup)) => Some(super::items::filled(setup.clone())),
-            _ => None,
-        }
-    })
+    select::<FeatureStates, Option<Setup>, _>(cx, move |states| offered_from(states, which))
 }
 
 impl SetupState {
@@ -199,17 +192,12 @@ impl SetupState {
     fn settle(&self, setup: &Setup, rows: &[Entry]) {
         let keep = self.at(setup, rows);
         let first = rows.iter().position(|row| matches!(row, Entry::Item(_)));
+        self.list.jump_to_index(0);
         if let Some(at) = keep.or(first) {
             self.put(setup, rows, at);
         } else {
             self.cursor.set_cursor(None);
         }
-        let len = i64::try_from(rows.len()).unwrap_or(0);
-        let window = i64::try_from(WINDOW).unwrap_or(8);
-        self.scroll.set_value(Scrolled {
-            pixels: 0,
-            max: (len - window).max(0),
-        });
     }
 
     /// `offered` is the setup as the model has it, `setup` as the user left it.
@@ -277,27 +265,20 @@ impl State for SetupState {
     type Msg = Msg;
 
     fn init_state(&mut self, _: &SetupSheet, cx: &mut Cx<'_, Self>) {
-        let send = cx.local_sender();
-        let keys = self.keys.clone();
-        self.node.set_on_key_event(Some(Rc::new(move |_, key| {
-            match act_of(&keys.get(), &key) {
-                Some(act) => {
-                    send(Msg::Act(act));
-                    KeyEventResult::Handled
-                }
-                None => KeyEventResult::Ignored,
-            }
-        })));
+        self.query_listening = Some(Listening::new(cx, Rc::new(self.query.clone()), Msg::Query));
     }
 
     fn dispose(&mut self) {
-        self.node.set_on_key_event(None);
+        if let Some(listening) = self.query_listening.take() {
+            listening.cancel();
+        }
+        self.node.dispose();
         self.query.dispose();
         self.cursor.dispose();
+        self.list.dispose();
     }
 
     fn did_change_dependencies(&mut self, w: &SetupSheet, cx: &mut Cx<'_, Self>) {
-        self.keys.refresh(cx);
         if let (Some(setup), false) = (offered(cx, w.which), self.ready) {
             self.ready = true;
             let rows = entries(&setup, "");
@@ -306,15 +287,31 @@ impl State for SetupState {
     }
 
     fn update(&mut self, msg: Msg, w: &SetupSheet, cx: &mut Cx<'_, Self>) -> Rebuild {
-        let Some(offered) = offered(cx, w.which) else {
+        if matches!(msg, Msg::Query)
+            && let Some(listening) = &self.query_listening
+        {
+            listening.handled();
+        }
+        let Some(offered) = offered_from(&read::<FeatureStates, _>(cx), w.which) else {
             return Rebuild::No;
         };
         let setup = self.draft.view(&offered);
-        let rows = entries(&setup, &self.query.text());
         match msg {
-            Msg::Query => self.settle(&setup, &rows),
-            Msg::Act(act) => self.act(act, &offered, &setup, &rows, cx),
+            Msg::Query => {
+                let now = self.query.text();
+                if now == self.last_query {
+                    return Rebuild::No;
+                }
+                self.last_query = now;
+                let rows = entries(&setup, &self.last_query);
+                self.settle(&setup, &rows);
+            }
+            Msg::Act(act) => {
+                let rows = entries(&setup, &self.query.text());
+                self.act(act, &offered, &setup, &rows, cx);
+            }
             Msg::Row(row) => {
+                let rows = entries(&setup, &self.query.text());
                 if self.at(&setup, &rows) == Some(row) {
                     self.act(Act::Toggle, &offered, &setup, &rows, cx);
                 } else if matches!(rows.get(row), Some(Entry::Item(_))) {
@@ -329,6 +326,7 @@ impl State for SetupState {
         let s = strings::of(cx);
         let tokens = Tokens::of(cx);
         let seg = segmenter_of(cx);
+        let keys = keymap(cx);
         let Some(offered) = offered(cx, w.which) else {
             return Dialog::bare(Text::new(String::new())).into();
         };
@@ -337,7 +335,7 @@ impl State for SetupState {
         } else {
             offered
         };
-        let setup = self.draft.view(&offered);
+        let setup = Rc::new(self.draft.view(&offered));
         let (title, subtitle, placeholder, hint) = match setup.kind {
             SetupKind::StatusLine => (
                 s.status_title,
@@ -358,138 +356,176 @@ impl State for SetupState {
                 s.skills_hint,
             ),
         };
-        // The skills' list area is two rows taller than its rows
-        // (`rows_height`: the rows, at most eight, plus two); the others'
-        // is as tall as its rows.
-        let spare: usize = if setup.kind == SetupKind::Skills {
-            2
-        } else {
-            0
-        };
-        let setup = Rc::new(setup);
-        let (query, cursor, list, scroll) = (
-            self.query.clone(),
-            self.cursor.clone(),
-            self.list.clone(),
-            self.scroll.clone(),
-        );
+        let query_text = self.query.text();
+        let rows = Rc::new(entries(&setup, &query_text));
+        let listed = !rows.is_empty();
         let taps: Rc<Vec<_>> = Rc::new(
-            (0..setup.items.len() * 2)
+            (0..rows.len())
                 .map(|row| cx.map(move |_: PointerEvent| Msg::Row(row)))
                 .collect(),
         );
-        // The rows follow the search text; the marks follow the scroll.
-        let body = {
-            let (setup, tokens, scroll, cursor) = (setup.clone(), tokens.clone(), scroll, cursor);
-            ListenableBuilder::new(self.query.listenable(), move |_, _| {
-                let rows = Rc::new(entries(&setup, &query.text()));
-                if rows.is_empty() {
-                    return Text::line(format!("{}{}", s.indent, s.no_matches))
-                        .style(tokens.dim())
-                        .into();
-                }
-                // The name column is as wide as the widest name in view
-                // (`ColumnWidthMode::AutoVisible`).
-                let widths: Rc<Vec<usize>> = Rc::new(
-                    rows.iter()
-                        .map(|row| match row {
-                            Entry::Item(index) => {
-                                let item = &setup.items[*index];
-                                let w = seg.width(name_of(s, item));
-                                if item.action {
-                                    w.saturating_sub(4)
-                                } else {
-                                    w
-                                }
-                            }
-                            // the rule counts as a name of its own width, less the check
-                            // the names carry (`compute_desc_col`)
-                            Entry::Break => seg.width(s.section_break).saturating_sub(4),
-                        })
-                        .collect(),
-                );
-                let items = {
-                    let (setup, rows, tokens, scroll, cursor, taps) = (
-                        setup.clone(),
-                        rows.clone(),
-                        tokens.clone(),
-                        scroll.clone(),
-                        cursor.clone(),
-                        taps.clone(),
-                    );
-                    ListView::builder(rows.len(), move |at: usize| -> AnyWidget {
-                        let (setup, rows, tokens, widths, scroll, cursor) = (
-                            setup.clone(),
-                            rows.clone(),
-                            tokens.clone(),
-                            widths.clone(),
-                            scroll.clone(),
-                            cursor.clone(),
-                        );
-                        let row = ValueListenableBuilder::new(
-                            scroll,
-                            move |_, scrolled: &Scrolled, _| {
-                                let top = usize::try_from(scrolled.pixels).unwrap_or(0);
-                                let wide = widths.iter().skip(top).take(WINDOW).copied().max();
-                                let wide = i32::try_from(wide.unwrap_or(0)).unwrap_or(0);
-                                match rows[at] {
-                                    Entry::Break => {
-                                        Text::line(format!("{}{}", s.indent, s.section_break))
-                                            .style(tokens.dim())
-                                            .into()
-                                    }
-                                    Entry::Item(index) => {
-                                        item_row(s, &setup, index, wide, &cursor, &tokens)
-                                    }
-                                }
-                            },
-                        );
-                        match taps.get(at) {
-                            Some(tap) => {
-                                GestureDetector::new().on_tap(tap.clone()).child(row).into()
-                            }
-                            None => row.into(),
-                        }
-                    })
-                    .controller(list.clone())
-                    .item_extent(1)
-                };
-                let scrolled = NotificationListener::<ScrollNotification>::new(items)
-                    .on_notification({
-                        let scroll = scroll.clone();
-                        move |note| {
-                            scroll.set_value(Scrolled {
-                                pixels: note.metrics.pixels,
-                                max: note.metrics.max_scroll_extent,
-                            });
-                            false
-                        }
-                    });
-                SizedBox::new(
-                    None,
-                    Some(i32::try_from(rows.len().min(WINDOW) + spare).unwrap_or(1)),
-                    Some(scrolled.into()),
-                )
+        let body: AnyWidget = if !listed {
+            Text::line(format!("{}{}", s.indent, s.no_matches))
+                .style(tokens.dim())
                 .into()
+        } else {
+            // The name column is as wide as the widest name in view
+            // (`ColumnWidthMode::AutoVisible`).
+            let widths: Rc<Vec<usize>> = Rc::new(
+                rows.iter()
+                    .map(|row| match row {
+                        Entry::Item(index) => {
+                            let item = &setup.items[*index];
+                            let w = seg.width(name_of(s, item));
+                            if item.action {
+                                w.saturating_sub(4)
+                            } else {
+                                w
+                            }
+                        }
+                        // the rule counts as a name of its own width, less the check
+                        // the names carry (`compute_desc_col`)
+                        Entry::Break => seg.width(s.section_break).saturating_sub(4),
+                    })
+                    .collect(),
+            );
+            let watched = Rc::new(self.list.as_scroll_controller().clone());
+            let (setup_rows, rows_for_list, tokens_rows, cursor_rows, list_rows) = (
+                setup.clone(),
+                rows.clone(),
+                tokens.clone(),
+                self.cursor.clone(),
+                self.list.clone(),
+            );
+            let items = ListView::builder(rows.len(), move |at: usize| -> AnyWidget {
+                let (setup, rows, tokens, widths, cursor, list, watched, tap) = (
+                    setup_rows.clone(),
+                    rows_for_list.clone(),
+                    tokens_rows.clone(),
+                    widths.clone(),
+                    cursor_rows.clone(),
+                    list_rows.clone(),
+                    watched.clone(),
+                    taps.get(at).cloned(),
+                );
+                let row: AnyWidget = ListenableBuilder::new(watched, move |_, _| {
+                    let top = list
+                        .try_position()
+                        .ok()
+                        .map_or(0, |pos| usize::try_from(pos.pixels().max(0)).unwrap_or(0));
+                    let wide = widths.iter().skip(top).take(WINDOW).copied().max();
+                    let wide = i32::try_from(wide.unwrap_or(0)).unwrap_or(0);
+                    match rows[at] {
+                        Entry::Break => Text::line(format!("{}{}", s.indent, s.section_break))
+                            .style(tokens.dim())
+                            .into(),
+                        Entry::Item(index) => {
+                            let (setup, cursor, tokens) =
+                                (setup.clone(), cursor.clone(), tokens.clone());
+                            ListenableBuilder::new(cursor.listenable(), move |_, _| {
+                                item_row(s, &setup, index, wide, &cursor, &tokens)
+                            })
+                            .into()
+                        }
+                    }
+                })
+                .into();
+                match tap {
+                    Some(tap) => GestureDetector::new().on_tap(tap).child(row).into(),
+                    None => row,
+                }
             })
+            .controller(self.list.clone())
+            .item_extent(1)
+            .shrink_wrap(true);
+            let max_rows = i32::try_from(WINDOW).unwrap_or(8);
+            let constrained =
+                ConstrainedBox::new(BoxConstraints::new(0, UNBOUNDED, 0, max_rows), items);
+            // The skills' list area leaves two blank rows beneath its items
+            // (`rows_height`: the rows, at most eight, plus two); the others'
+            // is as tall as its rows.
+            if setup.kind == SetupKind::Skills {
+                Column::new()
+                    .main_axis_size(MainAxisSize::Min)
+                    .cross_axis_alignment(CrossAxisAlignment::Stretch)
+                    .child(constrained)
+                    .child(SizedBox::new(None, Some(2), None))
+                    .into()
+            } else {
+                constrained.into()
+            }
         };
         let mark = |above: bool| -> AnyWidget {
+            let list = self.list.clone();
+            let watched = Rc::new(self.list.as_scroll_controller().clone());
             let style = tokens.dim();
-            ValueListenableBuilder::new(self.scroll.clone(), move |_, scrolled: &Scrolled, _| {
-                let on = if above {
-                    scrolled.above()
-                } else {
-                    scrolled.below()
-                };
-                let text = if on {
-                    if above { s.more_above } else { s.more_below }
-                } else {
-                    ""
-                };
-                Text::line(text.to_string()).style(style.clone()).into()
-            })
+            SizedBox::new(
+                None,
+                Some(1),
+                Some(
+                    ListenableBuilder::new(watched, move |_, _| {
+                        let on = listed
+                            && list.try_position().is_ok_and(|at| {
+                                if above {
+                                    at.pixels() > 0
+                                } else {
+                                    at.pixels() < at.max_scroll_extent()
+                                }
+                            });
+                        let text = if on {
+                            if above { s.more_above } else { s.more_below }
+                        } else {
+                            ""
+                        };
+                        Text::line(text).style(style.clone()).into()
+                    })
+                    .into(),
+                ),
+            )
             .into()
         };
+        let query_paste = self.query.clone();
+        let field = TextField::new()
+            .controller(self.query.clone())
+            .placeholder(placeholder)
+            .focus_node(self.node.clone())
+            .autofocus(true)
+            .on_paste(move |text| {
+                // Whitespace folds to one blank; nothing left: ignored
+                // (`normalize_pasted_search_query`).
+                if let Some(text) = normalize_paste(text) {
+                    query_paste.insert(&text);
+                }
+                true
+            });
+        let edit_keys = keys.clone();
+        let search_field = EditingKeys::new(
+            move |_, key, kcx| {
+                let effective = normalized_press(key);
+                if is_plain_space(&effective) {
+                    kcx.invoke(SetupIntent(Act::Toggle));
+                    return true;
+                }
+                if let Some(mv) = editing_move(&edit_keys, &effective) {
+                    kcx.invoke(SetupIntent(Act::Move(mv)));
+                    return true;
+                }
+                if let Some(right) = editing_side(&edit_keys, &effective) {
+                    kcx.invoke(SetupIntent(Act::Reorder(if right { 1 } else { -1 })));
+                    return true;
+                }
+                if pressed(&edit_keys, LIST_ACCEPT, &effective) {
+                    kcx.invoke(SetupIntent(Act::Save));
+                    return true;
+                }
+                if pressed(&edit_keys, LIST_CANCEL, &effective) {
+                    kcx.invoke(SetupIntent(Act::Close));
+                    return true;
+                }
+                false
+            },
+            field,
+        );
         let mut column = Column::new()
             .main_axis_size(MainAxisSize::Min)
             .cross_axis_alignment(CrossAxisAlignment::Start)
@@ -505,28 +541,7 @@ impl State for SetupState {
             .child(
                 Row::new()
                     .child(SizedBox::new(Some(2), None, None))
-                    .child(Expanded::new(
-                        1,
-                        TextField::new()
-                            .controller(self.query.clone())
-                            .placeholder(placeholder)
-                            .focus_node(self.node.clone())
-                            .autofocus(true)
-                            .on_changed(cx.map(|_: Rc<str>| Msg::Query))
-                            .on_paste({
-                                // Whitespace folds to one blank; nothing left: ignored
-                                // (`normalize_pasted_search_query`).
-                                let query = self.query.clone();
-                                let send = cx.local_sender();
-                                move |text| {
-                                    if let Some(text) = normalize_paste(text) {
-                                        query.insert(&text);
-                                        send(Msg::Query);
-                                    }
-                                    true
-                                }
-                            }),
-                    )),
+                    .child(Expanded::new(1, search_field)),
             )
             .child(mark(true))
             .child(body)
@@ -550,13 +565,12 @@ impl State for SetupState {
         ) {
             column = column.child(preview);
         }
-        let keys = self.keys.get();
         let default_hint = if setup.kind == SetupKind::Skills {
-            super::keys::keyed(hint, &keys)
+            keyed(hint, &keys)
         } else {
             hint.to_owned()
         };
-        let action_hint = super::keys::keyed(s.popup_hint, &keys);
+        let action_hint = keyed(s.popup_hint, &keys);
         let hint_widget = {
             let cursor = self.cursor.clone();
             let dim = tokens.dim();
@@ -578,7 +592,24 @@ impl State for SetupState {
             })
         };
         column = column.child(hint_widget);
-        Dialog::bare(BoxWidget::new().style(Style::new()).child(column)).into()
+        let dialog = Dialog::bare(BoxWidget::new().style(Style::new()).child(column));
+        let focused = Focus::new(dialog).can_request_focus(false);
+        let mut shortcuts = SheetShortcuts::new();
+        shortcuts.push_oneshot(space_combo(), SetupIntent(Act::Toggle));
+        shortcuts.push_moves(&keys, true, |mv| SetupIntent(Act::Move(mv)));
+        shortcuts.push_sides(
+            &keys,
+            true,
+            SetupIntent(Act::Reorder(-1)),
+            SetupIntent(Act::Reorder(1)),
+        );
+        shortcuts.push_action(&keys, LIST_ACCEPT, SetupIntent(Act::Save));
+        shortcuts.push_action(&keys, LIST_CANCEL, SetupIntent(Act::Close));
+        Actions::new(shortcuts.wrap(focused))
+            .action(CallbackAction::new(
+                cx.map(|SetupIntent(act)| Msg::Act(act)),
+            ))
+            .into()
     }
 }
 

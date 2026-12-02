@@ -6,35 +6,34 @@
 //! events, and the hooks of one event. Each page's cursor is a
 //! `SelectionController`, the list's scroll a `ListController` (the sheet owns
 //! them; going to a page puts them where the oracle's fresh `ScrollState`
-//! does), the keys come from the `FocusNode.onKeyEvent` of a `Focus`. Which
-//! page is open and what Space and `t` changed before the app takes it are
-//! the sheet's draft (`HooksDraft`); what a hook is, and what Space and `t`
-//! ask of the app, are the model's (`Hooks`, `Edit::HookEnabled`,
-//! `Edit::HookTrusted`, `Edit::HooksTrusted`, ADR-013). The mouse (ADR-011, beyond the oracle):
-//! a tap puts the cursor on a row, a tap on the row the cursor is on does
-//! what Enter does; the wheel scrolls the list.
+//! does), and keys route declaratively through `Shortcuts` + `Actions` above
+//! the sheet's `Focus`. Which page is open and what Space and `t` changed
+//! before the app takes it are the sheet's draft (`HooksDraft`); what a hook
+//! is, and what Space and `t` ask of the app, are the model's (`Hooks`,
+//! `Edit::HookEnabled`, `Edit::HookTrusted`, `Edit::HooksTrusted`, ADR-013).
+//! The mouse (ADR-011, beyond the oracle): a tap puts the cursor on a row, a
+//! tap on the row the cursor is on does what Enter does; the wheel scrolls the
+//! list.
 //!
 //! The events table has two spellings, picked from the measured width
 //! (`LayoutBuilder`): under 72 cells of content (the oracle's threshold) it
 //! is the narrow one, the counts in one column.
 
-use std::cell::Cell;
 use std::ops::Range;
 use std::rc::Rc;
 
 use linkify::{LinkFinder, LinkKind};
-use rtwk::NotificationListener;
 use rtwk::controls::SelectionController;
-use rtwk::focus::{Focus, FocusNode, KeyEventResult, KeyPress};
-use rtwk::foundation::{ValueListenableBuilder, ValueNotifier};
+use rtwk::focus::{Actions, CallbackAction, Focus, FocusNode, Intent, KeyCombo};
+use rtwk::foundation::ListenableBuilder;
 use rtwk::gestures::{GestureDetector, PointerEvent};
 use rtwk::layout::{
     BoxConstraints, BoxWidget, Column, ConstrainedBox, CrossAxisAlignment, EdgeInsets, Expanded,
     Flexible, MainAxisSize, Padding, Row, SizedBox, UNBOUNDED,
 };
 use rtwk::overlay::{Dialog, close_dialog};
-use rtwk::provider::select;
-use rtwk::scroll::{ListController, ListView, ScrollNotification};
+use rtwk::provider::{read, select};
+use rtwk::scroll::{ListController, ListView};
 use rtwk::style::{Attrs, Span, Style};
 use rtwk::text::{LineBreaks, Text, TextAlign, TextOverflow, TextWrap, segmenter_of};
 use rtwk::{AnyWidget, Cx, Handler, LayoutBuilder, Rebuild, State, StatefulWidget, impl_widget};
@@ -50,13 +49,13 @@ use codex_tui_core::keymap::Keymap;
 use codex_tui_core::keymap::actions::{LIST_ACCEPT, LIST_CANCEL};
 
 use super::draft::{HooksDraft, HooksView};
-use super::keys::{Keys, ListKey, is_interrupt, is_letter, is_space, list_key};
+use super::keys::{SheetShortcuts, ctrl_c_combo, space_combo};
 use super::strings::{self, Strings};
 use crate::app::theme::Tokens;
 use crate::keymap::{keymap, primary_label};
 use crate::widgets::dots::dots_end;
 use crate::widgets::measure::Measure;
-use crate::widgets::session_list::{Move, Scrolled, target};
+use crate::widgets::session_list::{Move, target};
 
 /// The sheet of the hooks browser.
 #[derive(Clone, Debug, PartialEq)]
@@ -80,10 +79,9 @@ const COMMAND_LINES: usize = 3;
 
 /// Widget state: the controllers (R14).
 pub struct HooksState {
-    keys: Keys,
     draft: HooksDraft,
     /// The page the controllers were last put for (none: no page yet).
-    seen: Cell<Option<usize>>,
+    seen: Option<usize>,
     node: FocusNode,
     /// The cursor of the events page: an index among the events.
     events: SelectionController<usize>,
@@ -91,7 +89,6 @@ pub struct HooksState {
     handlers: SelectionController<usize>,
     /// The list of the page open (one at a time).
     list: ListController,
-    scroll: Rc<ValueNotifier<Scrolled>>,
 }
 
 /// What a key means to the browser (the oracle's list keymap and
@@ -107,6 +104,10 @@ pub enum Act {
     Dismiss,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct HooksIntent(Act);
+impl Intent for HooksIntent {}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Msg {
     Act(Act),
@@ -114,51 +115,33 @@ pub enum Msg {
     Row(usize),
 }
 
-fn act_of(keys: &Keymap, key: &KeyPress) -> Option<Act> {
-    if is_space(key) {
-        return Some(Act::Toggle);
-    }
-    if is_letter(key, 't') {
-        return Some(Act::Trust);
-    }
-    if is_interrupt(key) {
-        return Some(Act::Dismiss);
-    }
-    match list_key(keys, key, false)? {
-        ListKey::Move(mv) => Some(Act::Move(mv)),
-        ListKey::Accept => Some(Act::Accept),
-        ListKey::Cancel => Some(Act::Close),
-        ListKey::Left | ListKey::Right => None,
-    }
-}
-
 impl StatefulWidget for HooksSheet {
     type State = HooksState;
 
     fn create_state(&self) -> HooksState {
         HooksState {
-            keys: Keys::new(),
             draft: HooksDraft::default(),
-            seen: Cell::new(None),
+            seen: None,
             node: FocusNode::new(),
             events: SelectionController::new(),
             handlers: SelectionController::new(),
             list: ListController::new(),
-            scroll: Rc::new(ValueNotifier::new(Scrolled::default())),
         }
     }
 }
 
 impl_widget!(stateful eq HooksSheet);
 
+fn offered_from(states: &FeatureStates) -> Option<Hooks> {
+    match states.settings.offers.get(&Which::Hooks) {
+        Some(Offer::Hooks(browser)) => Some(browser.clone()),
+        _ => None,
+    }
+}
+
 /// The browser the model offers.
 fn offered(cx: &mut Cx<'_, HooksState>) -> Option<Hooks> {
-    select::<FeatureStates, Option<Hooks>, _>(cx, |states| {
-        match states.settings.offers.get(&Which::Hooks) {
-            Some(Offer::Hooks(browser)) => Some(browser.clone()),
-            _ => None,
-        }
-    })
+    select::<FeatureStates, Option<Hooks>, _>(cx, offered_from)
 }
 
 impl HooksState {
@@ -177,28 +160,16 @@ impl HooksState {
         self.list.ensure_index_visible(at);
     }
 
-    /// The list is at its top, the marks as a window of `WINDOW` rows leaves
-    /// them: the oracle's fresh `ScrollState` of a page.
-    fn rewind(&self, rows: usize) {
-        self.list.jump_to_index(0);
-        self.scroll.set_value(Scrolled {
-            pixels: 0,
-            max: i64::try_from(rows.saturating_sub(WINDOW)).unwrap_or(0),
-        });
-    }
-
-    /// The model went to another page (or opened): the cursor goes where the
-    /// oracle's `open_selected_event` / `return_to_events` put it. Asked by
-    /// the build (the model's change reaches no other hook of the state before
-    /// the frame draws it) and by the first dependency change; the controllers
-    /// are handles, so it takes `&self`.
-    fn arrive(&self, hooks: &HooksView) {
+    /// The sheet opened or switched page: place the cursor and scroll position
+    /// where the oracle's `open_selected_event` / `return_to_events` put them.
+    fn arrive(&mut self, hooks: &HooksView) {
         let page = hooks.page.map_or(0, |event| event.index() + 1);
-        if self.seen.get() == Some(page) {
+        if self.seen == Some(page) {
             return;
         }
-        let first = self.seen.get().is_none();
-        self.seen.set(Some(page));
+        let first = self.seen.is_none();
+        self.seen = Some(page);
+        self.list.jump_to_index(0);
         match hooks.page {
             None => {
                 let at = if first {
@@ -206,12 +177,10 @@ impl HooksState {
                 } else {
                     self.events.cursor().unwrap_or(0)
                 };
-                self.rewind(HookEvent::ALL.len());
                 self.put(&self.events, at);
             }
             Some(event) => {
                 let rows = hooks.of(event).len();
-                self.rewind(rows);
                 if rows > 0 {
                     self.put(&self.handlers, 0);
                 } else {
@@ -242,6 +211,8 @@ impl HooksState {
             Act::Accept if hooks.page.is_none() => {
                 if let Some(at) = self.events.cursor() {
                     self.draft.page = Some(HookEvent::ALL[at]);
+                    let next = self.draft.view(offered);
+                    self.arrive(&next);
                 }
                 None
             }
@@ -258,6 +229,8 @@ impl HooksState {
             // Esc: the hooks of an event go back to the events; the events close.
             Act::Close if hooks.page.is_some() => {
                 self.draft.page = None;
+                let next = self.draft.view(offered);
+                self.arrive(&next);
                 None
             }
             Act::Close | Act::Dismiss => {
@@ -275,35 +248,22 @@ impl State for HooksState {
     type Widget = HooksSheet;
     type Msg = Msg;
 
-    fn init_state(&mut self, _: &HooksSheet, cx: &mut Cx<'_, Self>) {
-        let send = cx.local_sender();
-        let keys = self.keys.clone();
-        self.node.set_on_key_event(Some(Rc::new(move |_, key| {
-            match act_of(&keys.get(), &key) {
-                Some(act) => {
-                    send(Msg::Act(act));
-                    KeyEventResult::Handled
-                }
-                None => KeyEventResult::Ignored,
-            }
-        })));
-    }
-
     fn dispose(&mut self) {
-        self.node.set_on_key_event(None);
+        self.node.dispose();
         self.events.dispose();
         self.handlers.dispose();
+        self.list.dispose();
     }
 
     fn did_change_dependencies(&mut self, _: &HooksSheet, cx: &mut Cx<'_, Self>) {
-        self.keys.refresh(cx);
         if let Some(offered) = offered(cx) {
-            self.arrive(&self.draft.view(&offered));
+            let hooks = self.draft.view(&offered);
+            self.arrive(&hooks);
         }
     }
 
     fn update(&mut self, msg: Msg, _: &HooksSheet, cx: &mut Cx<'_, Self>) -> Rebuild {
-        let Some(offered) = offered(cx) else {
+        let Some(offered) = offered_from(&read::<FeatureStates, _>(cx)) else {
             return Rebuild::No;
         };
         match msg {
@@ -325,13 +285,12 @@ impl State for HooksState {
     fn build(&self, _: &HooksSheet, cx: &mut Cx<'_, Self>) -> AnyWidget {
         let s = strings::of(cx);
         let tokens = Tokens::of(cx);
+        let keys = keymap(cx);
         let Some(offered) = offered(cx) else {
             return Dialog::bare(Text::new(String::new())).into();
         };
         let hooks = self.draft.view(&offered);
-        self.arrive(&hooks);
         let surface = tokens.prompt_surface(cx, false);
-        let keys = keymap(cx);
         let hint = footer_hint(s, &keys, &hooks, self.hook_under_cursor(&hooks));
         let footer = Padding::new(
             EdgeInsets::only(INSET, 0, 0, 0),
@@ -347,7 +306,6 @@ impl State for HooksState {
             hooks: Rc::new(hooks),
             cursor,
             list: self.list.clone(),
-            scroll: self.scroll.clone(),
             taps: Rc::new(Vec::new()),
         };
         let taps: Rc<Vec<_>> = Rc::new(
@@ -374,12 +332,23 @@ impl State for HooksState {
             .child(footer);
         // The footer row is the sheet's too: what it does not write is
         // cleared, not left to the page under it.
-        Focus::new(Dialog::bare(
+        let focused = Focus::new(Dialog::bare(
             BoxWidget::new().style(Style::new()).child(column),
         ))
         .focus_node(self.node.clone())
-        .autofocus()
-        .into()
+        .autofocus();
+        let mut shortcuts = SheetShortcuts::new();
+        shortcuts.push_oneshot(space_combo(), HooksIntent(Act::Toggle));
+        shortcuts.push_oneshot(KeyCombo::char('t'), HooksIntent(Act::Trust));
+        shortcuts.push_oneshot(ctrl_c_combo(), HooksIntent(Act::Dismiss));
+        shortcuts.push_moves(&keys, false, |mv| HooksIntent(Act::Move(mv)));
+        shortcuts.push_action(&keys, LIST_ACCEPT, HooksIntent(Act::Accept));
+        shortcuts.push_action(&keys, LIST_CANCEL, HooksIntent(Act::Close));
+        Actions::new(shortcuts.wrap(focused))
+            .action(CallbackAction::new(
+                cx.map(|HooksIntent(act)| Msg::Act(act)),
+            ))
+            .into()
     }
 }
 
@@ -428,7 +397,6 @@ struct Page {
     hooks: Rc<HooksView>,
     cursor: SelectionController<usize>,
     list: ListController,
-    scroll: Rc<ValueNotifier<Scrolled>>,
     taps: Rc<Vec<Handler<PointerEvent>>>,
 }
 
@@ -436,7 +404,9 @@ impl Page {
     fn build(&self, seg: Measure, content: i32) -> AnyWidget {
         match self.hooks.page {
             None => self.events_page(content < NARROW),
-            Some(event) => self.handlers_page(seg, usize::try_from(content.max(1)).unwrap_or(1), event),
+            Some(event) => {
+                self.handlers_page(seg, usize::try_from(content.max(1)).unwrap_or(1), event)
+            }
         }
     }
 
@@ -484,20 +454,30 @@ impl Page {
     /// The mark of rows above or below the window, in the accent colour; the
     /// row stays when it shows nothing.
     fn mark(&self, above: bool) -> AnyWidget {
-        let (s, style) = (self.s, self.tokens.accent());
-        ValueListenableBuilder::new(self.scroll.clone(), move |_, scrolled: &Scrolled, _| {
-            let on = if above {
-                scrolled.above()
-            } else {
-                scrolled.below()
-            };
-            let text = match (on, above) {
-                (false, _) => "",
-                (true, true) => s.more_above,
-                (true, false) => s.more_below,
-            };
-            Text::line(text.to_string()).style(style.clone()).into()
-        })
+        let (s, style, list) = (self.s, self.tokens.accent(), self.list.clone());
+        let watched = Rc::new(self.list.as_scroll_controller().clone());
+        SizedBox::new(
+            None,
+            Some(1),
+            Some(
+                ListenableBuilder::new(watched, move |_, _| {
+                    let on = list.try_position().is_ok_and(|at| {
+                        if above {
+                            at.pixels() > 0
+                        } else {
+                            at.pixels() < at.max_scroll_extent()
+                        }
+                    });
+                    let text = match (on, above) {
+                        (false, _) => "",
+                        (true, true) => s.more_above,
+                        (true, false) => s.more_below,
+                    };
+                    Text::line(text).style(style.clone()).into()
+                })
+                .into(),
+            ),
+        )
         .into()
     }
 
@@ -510,26 +490,26 @@ impl Page {
         row: impl Fn(usize) -> AnyWidget + 'static,
     ) -> AnyWidget {
         let taps = self.taps.clone();
+        let cursor = self.cursor.clone();
+        let row = Rc::new(row);
         let items = ListView::builder(count, move |at: usize| -> AnyWidget {
-            let row = row(at);
-            match taps.get(at) {
-                Some(tap) => GestureDetector::new().on_tap(tap.clone()).child(row).into(),
-                None => row,
-            }
+            let (row, tap) = (row.clone(), taps.get(at).cloned());
+            ListenableBuilder::new(cursor.listenable(), move |_, _| {
+                let built = row(at);
+                match &tap {
+                    Some(tap) => GestureDetector::new()
+                        .on_tap(tap.clone())
+                        .child(built)
+                        .into(),
+                    None => built,
+                }
+            })
+            .into()
         })
         .controller(self.list.clone())
-        .item_extent(1);
-        let scrolled = NotificationListener::<ScrollNotification>::new(items).on_notification({
-            let scroll = self.scroll.clone();
-            move |note| {
-                scroll.set_value(Scrolled {
-                    pixels: note.metrics.pixels,
-                    max: note.metrics.max_scroll_extent,
-                });
-                false
-            }
-        });
-        let shown = i32::try_from(count.min(WINDOW)).unwrap_or(1);
+        .item_extent(1)
+        .shrink_wrap(true);
+        let max_rows = i32::try_from(WINDOW).unwrap_or(8);
         // Flexible in the page: the header and the details keep their rows, the
         // list gives way in a short terminal.
         Flexible::new(
@@ -542,14 +522,10 @@ impl Page {
                 .child(Flexible::new(
                     1,
                     ConstrainedBox::new(
-                        BoxConstraints::new(0, UNBOUNDED, 0, shown),
+                        BoxConstraints::new(0, UNBOUNDED, 0, max_rows),
                         // A page's list is its own (a fresh scroll position, as
                         // the oracle's fresh `ScrollState`).
-                        SizedBox::new(
-                            None,
-                            Some(shown),
-                            Some(AnyWidget::from(scrolled).with_key(page)),
-                        ),
+                        AnyWidget::from(items).with_key(page),
                     ),
                 ))
                 .child(self.mark(false)),

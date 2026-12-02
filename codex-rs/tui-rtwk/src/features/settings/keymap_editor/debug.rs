@@ -4,28 +4,27 @@
 //! says what a terminal that sends nothing means. In Flutter it is a `Focus` over a `Column`
 //! with an `AnimationController` for the three seconds.
 
-use std::rc::Rc;
 use std::time::Duration;
 
 use rtwk::Handler;
 use rtwk::animation::{AnimationController, AnimationStatus};
-use rtwk::focus::{Focus, FocusNode, KeyEventResult, KeyPress};
+use rtwk::focus::{Focus, FocusNode, KeyHandler, KeyPress};
 use rtwk::layout::{BoxWidget, Column, CrossAxisAlignment, Expanded, MainAxisSize, Row};
 use rtwk::overlay::Dialog;
-use rtwk::provider::select;
+use rtwk::provider::read;
 use rtwk::style::{Span, Style};
 use rtwk::text::{Text, TextWrap};
 use rtwk::{AnyWidget, Cx, Rebuild, State, StatefulWidget, impl_widget};
 
 use codex_tui_core::features::FeatureStates;
 use codex_tui_core::features::settings::keymap::{self, KeyMatch, Source};
-use codex_tui_core::keymap::KeymapSpec;
+use codex_tui_core::keymap::Keymap;
 
 use super::capture::refusal_words;
 use super::strings::{self, Strings};
 use crate::app::theme::Tokens;
 use crate::keymap::press::{self, is_ctrl_c, stroke_of};
-use crate::keymap::{keymap, stroke_label};
+use crate::keymap::stroke_label;
 
 /// How long the inspector waits for a first key before it says more (`MISSING_KEY_HINT_DELAY`).
 pub const MISSING_KEY_HINT_DELAY: Duration = Duration::from_secs(3);
@@ -95,10 +94,12 @@ fn source_word(s: &Strings, source: Source) -> &'static str {
 impl InspectorState {
     fn inspect(&mut self, key: &KeyPress, cx: &mut Cx<'_, Self>) {
         let s = strings::of(cx);
-        let live = keymap(cx);
-        let spec = select::<FeatureStates, KeymapSpec, _>(cx, |states| {
-            states.settings.facts.keymap_spec.clone()
-        });
+        let live = read::<Keymap, _>(cx);
+        let spec = read::<FeatureStates, _>(cx)
+            .settings
+            .facts
+            .keymap_spec
+            .clone();
         let stroke = stroke_of(key);
         self.report = Some(Report {
             detected: stroke.as_ref().map_or_else(|| raw_of(key, s), stroke_label),
@@ -116,15 +117,6 @@ impl State for InspectorState {
     type Msg = Msg;
 
     fn init_state(&mut self, _: &Inspector, cx: &mut Cx<'_, Self>) {
-        let send = cx.local_sender();
-        self.node.set_on_key_event(Some(Rc::new(move |_, key| {
-            // the app stops on Ctrl+Z before any view reads it (the oracle's event stream)
-            if press::is_suspend(&key) {
-                return KeyEventResult::Ignored;
-            }
-            send(Msg::Key(key));
-            KeyEventResult::Handled
-        })));
         let clock = AnimationController::new(cx).with_duration(MISSING_KEY_HINT_DELAY);
         clock.add_status_listener(cx.map(|status: AnimationStatus| {
             let _ = status;
@@ -135,7 +127,7 @@ impl State for InspectorState {
     }
 
     fn dispose(&mut self) {
-        self.node.set_on_key_event(None);
+        self.node.dispose();
         if let Some(clock) = self.clock.take() {
             clock.dispose();
         }
@@ -234,6 +226,11 @@ impl InspectorState {
         Focus::new(Dialog::bare(BoxWidget::new().style(surface).child(column)))
             .focus_node(self.node.clone())
             .autofocus()
+            .on_key(KeyHandler::filter_map(
+                // the app stops on Ctrl+Z before any view reads it (the oracle's event stream)
+                |key| (!press::is_suspend(&key)).then_some(key),
+                cx.map(Msg::Key),
+            ))
             .into()
     }
 }

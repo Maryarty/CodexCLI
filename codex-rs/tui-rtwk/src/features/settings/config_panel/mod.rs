@@ -1,9 +1,11 @@
 //! The /config panel (the oracle's `config_panel/`: `mod.rs`, `input.rs`, `render.rs`): a tab
 //! strip of five groups over the rows of the catalogue, each a name, a value and a description,
-//! with a search line that lists every group's matches. In Flutter it is a bottom sheet with a
-//! `TabBar` over a `Column` of tappable rows. What the group, the cursor and the search text are
-//! is the sheet's (`ConfigState`); what a row holds is the model's (`ConfigPanel`, ADR-013): a
-//! switch asks `Edit::Toggled`, a choice `Edit::Chosen`, the test `Edit::TestNotification`.
+//! with a search line (`TextField` + `TextEditingController`) that lists every group's matches.
+//! In Flutter it is a bottom sheet with a `TabBar` over a `Column` of tappable rows,
+//! `Shortcuts` + `Actions` above the sheet's `Focus`, and an `EditingKeys` layer around the search
+//! `TextField`. What the group, the cursor and the search text are is the sheet's (`ConfigState`);
+//! holds is the model's (`ConfigPanel`, ADR-013): a switch asks `Edit::Toggled`, a choice
+//! `Edit::Chosen`, the test `Edit::TestNotification`.
 //! The mouse (ADR-011, beyond the oracle): a tap puts the cursor on a row, a second tap does
 //! what Enter does; a tap on a tab selects the group.
 
@@ -12,14 +14,17 @@ mod editors;
 use std::rc::Rc;
 
 use rtwk::Handler;
-use rtwk::focus::{Focus, FocusNode, KeyCombo, KeyEventResult, KeyPress};
+use rtwk::controls::SelectionController;
+use rtwk::editing::{EditingKeys, TextEditingController, TextField};
+use rtwk::focus::{Actions, CallbackAction, Focus, FocusNode, Intent, KeyCombo};
+use rtwk::foundation::{ListenableBuilder, Listening};
 use rtwk::gestures::{GestureDetector, PointerEvent};
 use rtwk::layout::{
     BoxWidget, Column, CrossAxisAlignment, EdgeInsets, Expanded, MainAxisSize, Padding, Row,
     SizedBox,
 };
 use rtwk::overlay::{Dialog, close_dialog};
-use rtwk::provider::select;
+use rtwk::provider::{read, select};
 use rtwk::style::Style;
 use rtwk::text::{Text, TextWrap, segmenter_of};
 use rtwk::{AnyWidget, Cx, Rebuild, State, StatefulWidget, impl_widget};
@@ -28,11 +33,15 @@ use codex_tui_core::features::FeatureStates;
 use codex_tui_core::features::settings::{
     ConfigPanel, Edit, Offer, PanelNotice, Section, SettingId, Value, Which,
 };
+use codex_tui_core::keymap::Keymap;
+use codex_tui_core::keymap::actions::{LIST_ACCEPT, LIST_CANCEL};
 
-use super::keys::{Keys, ListKey, is_interrupt, letter_of, list_key};
+use super::keys::{
+    SheetShortcuts, ctrl_c_combo, editing_move, editing_side, normalized_press,
+};
 use super::strings::{self, Strings};
 use crate::app::theme::Tokens;
-use crate::keymap::{types_text, unmodified};
+use crate::keymap::{keymap, pressed};
 use crate::widgets::dots::dots_end;
 use crate::widgets::session_list::{Move, target};
 use crate::widgets::tab_strip::Tabs;
@@ -45,16 +54,17 @@ pub struct ConfigSheet;
 
 /// Widget state: the group, the cursor and the search text, and the editor on top.
 pub struct ConfigState {
-    keys: Keys,
     node: FocusNode,
     section: usize,
-    cursor: usize,
+    cursor: SelectionController<usize>,
     searching: bool,
-    query: String,
+    query: TextEditingController,
+    last_query: Rc<str>,
+    query_listening: Option<Listening>,
     /// The editor of a row that is up in place of the list.
     editor: Option<Editor>,
     /// The row of the editor's list the cursor is on.
-    pick: usize,
+    pick: SelectionController<usize>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,38 +74,20 @@ pub enum Act {
     Accept,
     Close,
     Search,
-    Backspace,
-    Type(char),
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ConfigIntent(Act);
+impl Intent for ConfigIntent {}
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Msg {
     Act(Act),
+    /// The search text changed.
+    Query,
     /// A tap on a row (of the list or of the editor).
     Row(usize),
     Tab(usize),
-}
-
-fn act_of(keys: &codex_tui_core::keymap::Keymap, key: &KeyPress, searching: bool) -> Option<Act> {
-    if is_interrupt(key) {
-        return Some(Act::Close);
-    }
-    if KeyCombo::parse("backspace").is_ok_and(|combo| combo.accepts_press(key)) {
-        return Some(Act::Backspace);
-    }
-    if let Some(ch) = letter_of(key)
-        && types_text(key)
-        && (searching || (ch == '/' && unmodified(key)))
-    {
-        return Some(if searching { Act::Type(ch) } else { Act::Search });
-    }
-    match list_key(keys, key, searching)? {
-        ListKey::Move(mv) => Some(Act::Move(mv)),
-        ListKey::Left => Some(Act::Group(false)),
-        ListKey::Right => Some(Act::Group(true)),
-        ListKey::Accept => Some(Act::Accept),
-        ListKey::Cancel => Some(Act::Close),
-    }
 }
 
 impl StatefulWidget for ConfigSheet {
@@ -103,38 +95,47 @@ impl StatefulWidget for ConfigSheet {
 
     fn create_state(&self) -> ConfigState {
         ConfigState {
-            keys: Keys::new(),
             node: FocusNode::new(),
             section: 0,
-            cursor: 0,
+            cursor: SelectionController::new(),
             searching: false,
-            query: String::new(),
+            query: TextEditingController::new(""),
+            last_query: Rc::from(""),
+            query_listening: None,
             editor: None,
-            pick: 0,
+            pick: SelectionController::new(),
         }
     }
 }
 
 impl_widget!(stateful eq ConfigSheet);
 
+fn offered_from(states: &FeatureStates) -> Option<ConfigPanel> {
+    match states.settings.offers.get(&Which::Config) {
+        Some(Offer::Config(panel)) => Some(panel.clone()),
+        _ => None,
+    }
+}
+
 fn offered(cx: &mut Cx<'_, ConfigState>) -> Option<ConfigPanel> {
-    select::<FeatureStates, Option<ConfigPanel>, _>(cx, |states| {
-        match states.settings.offers.get(&Which::Config) {
-            Some(Offer::Config(panel)) => Some(panel.clone()),
-            _ => None,
-        }
-    })
+    select::<FeatureStates, Option<ConfigPanel>, _>(cx, offered_from)
 }
 
 impl ConfigState {
+    fn put(controller: &SelectionController<usize>, at: usize) {
+        controller.select(at);
+        controller.set_cursor(Some(at));
+    }
+
     fn visible(&self, panel: &ConfigPanel) -> Vec<usize> {
-        panel.visible(Section::ALL[self.section], &self.query)
+        panel.visible(Section::ALL[self.section], &self.query.text())
     }
 
     /// The row Enter acts on: the model's request, or the dialog it opens.
     fn accept(&mut self, panel: &ConfigPanel, cx: &mut Cx<'_, Self>) {
         let rows = self.visible(panel);
-        let Some(row) = rows.get(self.cursor).map(|at| &panel.rows[*at]) else {
+        let at = self.cursor.cursor().unwrap_or(0);
+        let Some(row) = rows.get(at).map(|at| &panel.rows[*at]) else {
             return;
         };
         match (&row.value, row.id) {
@@ -149,10 +150,13 @@ impl ConfigState {
             (_, id) => match editors::dialog_of(id) {
                 Some(which) => {
                     close_dialog::<_, ()>(cx, None);
-                    super::open(cx, super::Args {
-                        which,
-                        inspect: false,
-                    });
+                    super::open(
+                        cx,
+                        super::Args {
+                            which,
+                            inspect: false,
+                        },
+                    );
                 }
                 None if editors::is_choice(id) => self.edit(Editor::Choice(id)),
                 None => {}
@@ -162,7 +166,7 @@ impl ConfigState {
 
     fn edit(&mut self, editor: Editor) {
         self.editor = Some(editor);
-        self.pick = 0;
+        Self::put(&self.pick, 0);
     }
 
     fn act(&mut self, act: Act, panel: &ConfigPanel, cx: &mut Cx<'_, Self>) {
@@ -173,33 +177,32 @@ impl ConfigState {
         let rows = self.visible(panel);
         match act {
             Act::Move(mv) => {
-                if let Some(to) = target(rows.len(), Some(self.cursor), &|_| true, mv, rows.len()) {
-                    self.cursor = to;
+                if let Some(to) = target(
+                    rows.len(),
+                    self.cursor.cursor(),
+                    &|_| true,
+                    mv,
+                    rows.len(),
+                ) {
+                    Self::put(&self.cursor, to);
                 }
             }
-            Act::Group(next) if self.query.is_empty() => {
+            Act::Group(next) if self.query.text().is_empty() => {
                 let count = Section::ALL.len();
                 self.section = (self.section + if next { 1 } else { count - 1 }) % count;
-                self.cursor = 0;
+                Self::put(&self.cursor, 0);
             }
             Act::Group(_) => {}
             Act::Accept => self.accept(panel, cx),
             // Esc clears the search first, then closes (`esc clear search/close`).
-            Act::Close if self.searching || !self.query.is_empty() => {
+            Act::Close if self.searching || !self.query.text().is_empty() => {
                 self.searching = false;
-                self.query.clear();
-                self.cursor = 0;
+                self.last_query = Rc::from("");
+                self.query.set_text("");
+                Self::put(&self.cursor, 0);
             }
             Act::Close => close_dialog::<_, ()>(cx, None),
             Act::Search => self.searching = true,
-            Act::Backspace => {
-                self.query.pop();
-                self.cursor = 0;
-            }
-            Act::Type(ch) => {
-                self.query.push(ch);
-                self.cursor = 0;
-            }
         }
     }
 }
@@ -209,55 +212,55 @@ impl State for ConfigState {
     type Msg = Msg;
 
     fn init_state(&mut self, _: &ConfigSheet, cx: &mut Cx<'_, Self>) {
-        let send = cx.local_sender();
-        let keys = self.keys.clone();
-        let searching = Rc::new(std::cell::Cell::new(false));
-        let seen = searching.clone();
-        self.node.set_on_key_event(Some(Rc::new(move |_, key| {
-            match act_of(&keys.get(), &key, seen.get()) {
-                Some(act) => {
-                    if matches!(act, Act::Search) {
-                        seen.set(true);
-                    }
-                    send(Msg::Act(act));
-                    KeyEventResult::Handled
-                }
-                None => KeyEventResult::Ignored,
-            }
-        })));
-        // The callback keeps its own copy of "typing": Esc ends it in `update`.
-        drop(searching);
+        Self::put(&self.cursor, 0);
+        Self::put(&self.pick, 0);
+        self.query_listening = Some(Listening::new(cx, Rc::new(self.query.clone()), Msg::Query));
     }
 
     fn dispose(&mut self) {
-        self.node.set_on_key_event(None);
-    }
-
-    fn did_change_dependencies(&mut self, _: &ConfigSheet, cx: &mut Cx<'_, Self>) {
-        self.keys.refresh(cx);
+        if let Some(listening) = self.query_listening.take() {
+            listening.cancel();
+        }
+        self.node.dispose();
+        self.query.dispose();
+        self.cursor.dispose();
+        self.pick.dispose();
     }
 
     fn update(&mut self, msg: Msg, _: &ConfigSheet, cx: &mut Cx<'_, Self>) -> Rebuild {
-        let Some(panel) = offered(cx) else {
+        if matches!(msg, Msg::Query)
+            && let Some(listening) = &self.query_listening
+        {
+            listening.handled();
+        }
+        let Some(panel) = offered_from(&read::<FeatureStates, _>(cx)) else {
             return Rebuild::No;
         };
         match msg {
+            Msg::Query => {
+                let now = self.query.text();
+                if now == self.last_query {
+                    return Rebuild::No;
+                }
+                self.last_query = now;
+                Self::put(&self.cursor, 0);
+            }
             Msg::Act(act) => self.act(act, &panel, cx),
             Msg::Tab(index) if self.editor.is_none() && index < Section::ALL.len() => {
                 self.section = index;
-                self.cursor = 0;
+                Self::put(&self.cursor, 0);
             }
             Msg::Tab(_) => {}
             Msg::Row(row) => {
-                let at = if self.editor.is_some() {
-                    &mut self.pick
+                let controller = if self.editor.is_some() {
+                    self.pick.clone()
                 } else {
-                    &mut self.cursor
+                    self.cursor.clone()
                 };
-                if *at == row {
+                if controller.cursor() == Some(row) {
                     self.act(Act::Accept, &panel, cx);
                 } else {
-                    *at = row;
+                    Self::put(&controller, row);
                 }
             }
         }
@@ -267,17 +270,45 @@ impl State for ConfigState {
     fn build(&self, _: &ConfigSheet, cx: &mut Cx<'_, Self>) -> AnyWidget {
         let s = strings::of(cx);
         let tokens = Tokens::of(cx);
+        let keys = keymap(cx);
         let Some(panel) = offered(cx) else {
             return Dialog::bare(Text::new(String::new())).into();
         };
+        let searching = self.editor.is_none() && (self.searching || !self.query.text().is_empty());
         let body = match self.editor {
             Some(editor) => self.editor_body(editor, &panel, s, &tokens, cx),
-            None => self.list_body(&panel, s, &tokens, cx),
+            None => self.list_body(&panel, s, &tokens, &keys, searching, cx),
         };
         let surface = tokens.prompt_surface(cx, false);
-        Focus::new(Dialog::bare(BoxWidget::new().style(surface).child(body)))
-            .focus_node(self.node.clone())
-            .autofocus()
+        let dialog = Dialog::bare(BoxWidget::new().style(surface).child(body));
+        let focused: AnyWidget = if searching {
+            Focus::new(dialog).can_request_focus(false).into()
+        } else {
+            Focus::new(dialog)
+                .focus_node(self.node.clone())
+                .autofocus()
+                .into()
+        };
+        let mut shortcuts = SheetShortcuts::new();
+        shortcuts.push_oneshot(ctrl_c_combo(), ConfigIntent(Act::Close));
+        if self.editor.is_none() && !searching {
+            shortcuts.push_oneshot(KeyCombo::char('/'), ConfigIntent(Act::Search));
+        }
+        shortcuts.push_moves(&keys, searching, |mv| ConfigIntent(Act::Move(mv)));
+        if self.editor.is_none() {
+            shortcuts.push_sides(
+                &keys,
+                searching,
+                ConfigIntent(Act::Group(false)),
+                ConfigIntent(Act::Group(true)),
+            );
+        }
+        shortcuts.push_action(&keys, LIST_ACCEPT, ConfigIntent(Act::Accept));
+        shortcuts.push_action(&keys, LIST_CANCEL, ConfigIntent(Act::Close));
+        Actions::new(shortcuts.wrap(focused))
+            .action(CallbackAction::new(
+                cx.map(|ConfigIntent(act)| Msg::Act(act)),
+            ))
             .into()
     }
 }
@@ -309,14 +340,15 @@ impl ConfigState {
         panel: &ConfigPanel,
         s: &'static Strings,
         tokens: &Tokens,
+        keys: &Rc<Keymap>,
+        searching: bool,
         cx: &mut Cx<'_, Self>,
     ) -> AnyWidget {
         let seg = segmenter_of(cx);
         let marks = crate::widgets::picker::strings::of(cx);
         let gutter = EdgeInsets::symmetric(2, 0);
         let blank = || Text::new(String::new());
-        let rows = self.visible(panel);
-        let searching = self.searching || !self.query.is_empty();
+        let rows = Rc::new(self.visible(panel));
         // The columns are as wide as the widest of every group's rows.
         let name_wide = panel
             .rows
@@ -336,53 +368,75 @@ impl ConfigState {
                     .max()
                     .unwrap_or(0),
             );
-        let mut list = Column::new()
-            .main_axis_size(MainAxisSize::Min)
-            .cross_axis_alignment(CrossAxisAlignment::Stretch);
-        for (index, at) in rows.iter().enumerate() {
-            let row = &panel.rows[*at];
-            let on = index == self.cursor;
-            let (name_style, value_style, description_style) = if on {
-                (tokens.selected(), tokens.selected(), tokens.selected())
-            } else if matches!(row.value, Value::Unavailable) {
-                (tokens.dim(), tokens.dim(), tokens.dim())
-            } else {
-                (Style::new(), Style::new(), tokens.dim())
-            };
-            let marker = if on { s.cursor_marker } else { s.indent };
-            let description = if searching {
-                s.search_desc(
-                    s.config_groups[Section::ALL
-                        .iter()
-                        .position(|section| *section == row.section)
-                        .unwrap_or(0)],
-                    row.description.as_str(),
-                )
-                .to_string()
-            } else {
-                row.description.clone()
-            };
-            let tap: Handler<PointerEvent> = cx.map(move |_: PointerEvent| Msg::Row(index));
-            let line = Row::new()
-                .child(SizedBox::new(
-                    Some(i32::try_from(name_wide + 4).unwrap_or(0)),
-                    Some(1),
-                    Some(dots_end(format!("{marker}{}", row.label), name_style)),
-                ))
-                .child(SizedBox::new(
-                    Some(i32::try_from(value_wide + 2).unwrap_or(0)),
-                    Some(1),
-                    Some(dots_end(value_text(s, &row.value), value_style)),
-                ))
-                .child(Expanded::new(1, dots_end(description, description_style)));
-            list = list.child(GestureDetector::new().on_tap(tap).child(line));
-        }
-        if rows.is_empty() {
-            list = list.child(Text::line(format!("{}{}", s.indent, s.no_matches)).style(tokens.dim()));
-        }
+        let taps: Rc<Vec<Handler<PointerEvent>>> = Rc::new(
+            (0..rows.len())
+                .map(|index| cx.map(move |_: PointerEvent| Msg::Row(index)))
+                .collect(),
+        );
+        let panel_rc = Rc::new(panel.clone());
+        let list = {
+            let (panel, rows, cursor, tokens) = (
+                panel_rc.clone(),
+                rows.clone(),
+                self.cursor.clone(),
+                tokens.clone(),
+            );
+            ListenableBuilder::new(cursor.listenable(), move |_, _| {
+                let current = cursor.cursor().unwrap_or(0);
+                let mut col = Column::new()
+                    .main_axis_size(MainAxisSize::Min)
+                    .cross_axis_alignment(CrossAxisAlignment::Stretch);
+                for (index, at) in rows.iter().enumerate() {
+                    let row = &panel.rows[*at];
+                    let on = index == current;
+                    let (name_style, value_style, description_style) = if on {
+                        (tokens.selected(), tokens.selected(), tokens.selected())
+                    } else if matches!(row.value, Value::Unavailable) {
+                        (tokens.dim(), tokens.dim(), tokens.dim())
+                    } else {
+                        (Style::new(), Style::new(), tokens.dim())
+                    };
+                    let marker = if on { s.cursor_marker } else { s.indent };
+                    let description = if searching {
+                        s.search_desc(
+                            s.config_groups[Section::ALL
+                                .iter()
+                                .position(|section| *section == row.section)
+                                .unwrap_or(0)],
+                            row.description.as_str(),
+                        )
+                        .to_string()
+                    } else {
+                        row.description.clone()
+                    };
+                    let line = Row::new()
+                        .child(SizedBox::new(
+                            Some(i32::try_from(name_wide + 4).unwrap_or(0)),
+                            Some(1),
+                            Some(dots_end(format!("{marker}{}", row.label), name_style)),
+                        ))
+                        .child(SizedBox::new(
+                            Some(i32::try_from(value_wide + 2).unwrap_or(0)),
+                            Some(1),
+                            Some(dots_end(value_text(s, &row.value), value_style)),
+                        ))
+                        .child(Expanded::new(1, dots_end(description, description_style)));
+                    col = match taps.get(index) {
+                        Some(tap) => col.child(GestureDetector::new().on_tap(tap.clone()).child(line)),
+                        None => col.child(line),
+                    };
+                }
+                if rows.is_empty() {
+                    col = col.child(
+                        Text::line(format!("{}{}", s.indent, s.no_matches)).style(tokens.dim()),
+                    );
+                }
+                col.into()
+            })
+        };
 
         let labels: Rc<[String]> = s.config_groups.iter().map(|g| (*g).to_string()).collect();
-        let taps = (0..labels.len())
+        let tab_taps = (0..labels.len())
             .map(|index| cx.map(move |_: PointerEvent| Msg::Tab(index)))
             .collect();
         let tabs = Tabs {
@@ -390,9 +444,22 @@ impl ConfigState {
             active: if searching { usize::MAX } else { self.section },
             marks: (marks.tab_left, marks.tab_right),
             styles: (tokens.selected(), Style::new()),
-            taps,
+            taps: tab_taps,
         };
-        let hint = hint_of(s, panel, rows.get(self.cursor).map(|at| &panel.rows[*at]), searching);
+        let hint_widget = {
+            let (panel, rows, cursor, dim) = (panel_rc, rows, self.cursor.clone(), tokens.dim());
+            ListenableBuilder::new(cursor.listenable(), move |_, _| {
+                let at = cursor.cursor().unwrap_or(0);
+                let hint = hint_of(s, &panel, rows.get(at).map(|i| &panel.rows[*i]), searching);
+                Padding::new(
+                    gutter,
+                    Text::new(hint.to_string())
+                        .style(dim.clone())
+                        .wrap(TextWrap::Word),
+                )
+                .into()
+            })
+        };
         let mut column = Column::new()
             .main_axis_size(MainAxisSize::Min)
             .cross_axis_alignment(CrossAxisAlignment::Stretch)
@@ -413,18 +480,49 @@ impl ConfigState {
             .child(Padding::new(EdgeInsets::symmetric(2, 0), tabs.widget()))
             .child(blank());
         if searching {
+            let edit_keys = keys.clone();
+            let field = TextField::new()
+                .controller(self.query.clone())
+                .focus_node(self.node.clone())
+                .autofocus(true);
+            let guarded = EditingKeys::new(
+                move |controller, key, kcx| {
+                    let effective = normalized_press(key);
+                    if ctrl_c_combo().accepts_press(&effective) {
+                        kcx.invoke(ConfigIntent(Act::Close));
+                        return true;
+                    }
+                    if let Some(mv) = editing_move(&edit_keys, &effective) {
+                        kcx.invoke(ConfigIntent(Act::Move(mv)));
+                        return true;
+                    }
+                    if controller.text().is_empty()
+                        && let Some(right) = editing_side(&edit_keys, &effective)
+                    {
+                        kcx.invoke(ConfigIntent(Act::Group(right)));
+                        return true;
+                    }
+                    if pressed(&edit_keys, LIST_ACCEPT, &effective) {
+                        kcx.invoke(ConfigIntent(Act::Accept));
+                        return true;
+                    }
+                    if pressed(&edit_keys, LIST_CANCEL, &effective) {
+                        kcx.invoke(ConfigIntent(Act::Close));
+                        return true;
+                    }
+                    false
+                },
+                field,
+            );
             column = column
-                .child(Text::line(format!("{}{}", s.indent_search(), self.query)))
+                .child(
+                    Row::new()
+                        .child(Text::line(s.indent_search()))
+                        .child(Expanded::new(1, guarded)),
+                )
                 .child(blank());
         }
-        column
-            .child(Padding::new(EdgeInsets::symmetric(0, 0), list))
-            .child(blank())
-            .child(Padding::new(
-                gutter,
-                Text::new(hint.to_string()).style(tokens.dim()).wrap(TextWrap::Word),
-            ))
-            .into()
+        column.child(list).child(blank()).child(hint_widget).into()
     }
 }
 

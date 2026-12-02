@@ -4,17 +4,19 @@
 //! it is a bottom sheet whose content is a `Column(min)` of a header, a few
 //! tappable rows and a hint; the cursor of each list is a
 //! `SelectionController` (the sheet owns both, the confirmation's starts on
-//! its first row each time), the keys come from the `FocusNode.onKeyEvent` of
-//! a `Focus`. What the switches are before Save and whether the confirmation
-//! is up are the sheet's draft (`MemoriesDraft`); what Enter sends is the
-//! model's request (`Edit::MemoriesSaved`, `Edit::MemoriesReset`, ADR-013). The mouse (ADR-011, beyond the
-//! oracle): a tap puts the cursor on a row, a tap on the row the cursor is on
-//! does what Enter (a switch: Space) does.
+//! its first row each time), and keys route declaratively through
+//! `Shortcuts` + `Actions` above the sheet's `Focus`. What the switches are before Save
+//! and whether the confirmation is up are the sheet's draft (`MemoriesDraft`);
+//! what Enter sends is the model's request (`Edit::MemoriesSaved`,
+//! `Edit::MemoriesReset`, ADR-013). The mouse (ADR-011, beyond the oracle): a
+//! tap puts the cursor on a row, a tap on the row the cursor is on does what
+//! Enter (a switch: Space) does.
 
 use std::rc::Rc;
 
 use rtwk::controls::SelectionController;
-use rtwk::focus::{Focus, FocusNode, KeyEventResult, KeyPress};
+use rtwk::focus::{Actions, CallbackAction, Focus, FocusNode, Intent};
+use rtwk::foundation::ListenableBuilder;
 use rtwk::gestures::{GestureDetector, PointerEvent};
 use rtwk::layout::{
     BoxWidget, Column, CrossAxisAlignment, EdgeInsets, Expanded, MainAxisSize, Padding, Row,
@@ -28,12 +30,13 @@ use rtwk::{AnyWidget, Cx, Rebuild, State, StatefulWidget, impl_widget};
 
 use codex_tui_core::features::FeatureStates;
 use codex_tui_core::features::settings::{Memories, Offer, Which};
-use codex_tui_core::keymap::Keymap;
+use codex_tui_core::keymap::actions::{LIST_ACCEPT, LIST_CANCEL};
 
 use super::draft::MemoriesDraft;
-use super::keys::{Keys, ListKey, is_interrupt, is_space, list_key};
+use super::keys::{SheetShortcuts, ctrl_c_combo, space_combo};
 use super::strings::{self, Strings};
 use crate::app::theme::Tokens;
+use crate::keymap::keymap;
 use crate::widgets::session_list::{Move, target};
 
 /// The sheet of the memories dialog and its reset confirmation.
@@ -45,7 +48,6 @@ pub struct MemoriesSheet {
 
 /// Widget state: the controllers (R14).
 pub struct MemoriesState {
-    keys: Keys,
     draft: Option<MemoriesDraft>,
     node: FocusNode,
     /// The switches and the reset row.
@@ -68,6 +70,10 @@ pub enum Act {
     Close,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct MemoriesIntent(Act);
+impl Intent for MemoriesIntent {}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Msg {
     Act(Act),
@@ -75,28 +81,11 @@ pub enum Msg {
     Row(usize),
 }
 
-fn act_of(keys: &Keymap, key: &KeyPress) -> Option<Act> {
-    if is_space(key) {
-        return Some(Act::Toggle);
-    }
-    // Ctrl+C is the view's cancel too (`on_ctrl_c`).
-    if is_interrupt(key) {
-        return Some(Act::Close);
-    }
-    match list_key(keys, key, false)? {
-        ListKey::Move(mv) => Some(Act::Move(mv)),
-        ListKey::Accept => Some(Act::Accept),
-        ListKey::Cancel => Some(Act::Close),
-        ListKey::Left | ListKey::Right => None,
-    }
-}
-
 impl StatefulWidget for MemoriesSheet {
     type State = MemoriesState;
 
     fn create_state(&self) -> MemoriesState {
         MemoriesState {
-            keys: Keys::new(),
             draft: None,
             node: FocusNode::new(),
             main: SelectionController::new(),
@@ -196,30 +185,18 @@ impl State for MemoriesState {
     type Widget = MemoriesSheet;
     type Msg = Msg;
 
-    fn init_state(&mut self, _: &MemoriesSheet, cx: &mut Cx<'_, Self>) {
-        let send = cx.local_sender();
-        let keys = self.keys.clone();
-        self.node.set_on_key_event(Some(Rc::new(move |_, key| {
-            match act_of(&keys.get(), &key) {
-                Some(act) => {
-                    send(Msg::Act(act));
-                    KeyEventResult::Handled
-                }
-                None => KeyEventResult::Ignored,
-            }
-        })));
+    fn init_state(&mut self, _: &MemoriesSheet, _: &mut Cx<'_, Self>) {
         Self::put(&self.main, 0);
         Self::put(&self.confirm, 0);
     }
 
     fn dispose(&mut self) {
-        self.node.set_on_key_event(None);
+        self.node.dispose();
         self.main.dispose();
         self.confirm.dispose();
     }
 
     fn did_change_dependencies(&mut self, w: &MemoriesSheet, cx: &mut Cx<'_, Self>) {
-        self.keys.refresh(cx);
         if self.draft.is_none()
             && let Some(offered) = offered(cx)
         {
@@ -250,6 +227,7 @@ impl State for MemoriesState {
         let s = strings::of(cx);
         let tokens = Tokens::of(cx);
         let seg = segmenter_of(cx);
+        let keys = keymap(cx);
         let Some(offered) = offered(cx) else {
             return Dialog::bare(Text::new(String::new())).into();
         };
@@ -272,8 +250,7 @@ impl State for MemoriesState {
         let blank = || Text::new(String::new());
 
         let (cursor, _) = self.active(confirming);
-        let at = cursor.cursor();
-        let rows = rows_of(s, &dialog, confirming);
+        let rows = Rc::new(rows_of(s, &dialog, confirming));
         // The name column is as wide as the widest name with its marks (the
         // oracle measures the rows it shows: all of them, at most eight).
         let wide = rows
@@ -282,14 +259,29 @@ impl State for MemoriesState {
             .max()
             .unwrap_or(0);
         let wide = i32::try_from(wide).unwrap_or(0);
-        let mut list = Column::new()
-            .main_axis_size(MainAxisSize::Min)
-            .cross_axis_alignment(CrossAxisAlignment::Stretch);
-        for (index, row) in rows.iter().enumerate() {
-            let tap = cx.map(move |_: PointerEvent| Msg::Row(index));
-            let line = row_line(s, row, at == Some(index), wide, &tokens);
-            list = list.child(GestureDetector::new().on_tap(tap).child(line));
-        }
+        let taps: Rc<Vec<_>> = Rc::new(
+            (0..rows.len())
+                .map(|index| cx.map(move |_: PointerEvent| Msg::Row(index)))
+                .collect(),
+        );
+        let list = {
+            let cursor = cursor.clone();
+            let tokens = tokens.clone();
+            ListenableBuilder::new(cursor.listenable(), move |_, _| {
+                let at = cursor.cursor();
+                let mut col = Column::new()
+                    .main_axis_size(MainAxisSize::Min)
+                    .cross_axis_alignment(CrossAxisAlignment::Stretch);
+                for (index, row) in rows.iter().enumerate() {
+                    let line = row_line(s, row, at == Some(index), wide, &tokens);
+                    col = match taps.get(index) {
+                        Some(tap) => col.child(GestureDetector::new().on_tap(tap.clone()).child(line)),
+                        None => col.child(line),
+                    };
+                }
+                col.into()
+            })
+        };
 
         let (title, subtitle, hint) = if confirming {
             (s.reset_title, s.reset_subtitle, s.reset_hint)
@@ -327,9 +319,19 @@ impl State for MemoriesState {
         // The surface is the sheet's own (`user_message_style`): a bare dialog
         // leaves what it does not paint to the app under it.
         let surface = tokens.prompt_surface(cx, false);
-        Focus::new(Dialog::bare(BoxWidget::new().style(surface).child(column)))
+        let focused = Focus::new(Dialog::bare(BoxWidget::new().style(surface).child(column)))
             .focus_node(self.node.clone())
-            .autofocus()
+            .autofocus();
+        let mut shortcuts = SheetShortcuts::new();
+        shortcuts.push_oneshot(space_combo(), MemoriesIntent(Act::Toggle));
+        shortcuts.push_oneshot(ctrl_c_combo(), MemoriesIntent(Act::Close));
+        shortcuts.push_moves(&keys, false, |mv| MemoriesIntent(Act::Move(mv)));
+        shortcuts.push_action(&keys, LIST_ACCEPT, MemoriesIntent(Act::Accept));
+        shortcuts.push_action(&keys, LIST_CANCEL, MemoriesIntent(Act::Close));
+        Actions::new(shortcuts.wrap(focused))
+            .action(CallbackAction::new(
+                cx.map(|MemoriesIntent(act)| Msg::Act(act)),
+            ))
             .into()
     }
 }

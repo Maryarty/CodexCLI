@@ -3,7 +3,7 @@
 use rtwk::overlay::Dialog;
 use rtwk::provider::select;
 use rtwk::text::Text;
-use rtwk::{AnyWidget, Cx, State, StatefulWidget, impl_widget};
+use rtwk::{AnyWidget, BuildCx, StatelessWidget, impl_widget};
 
 use codex_tui_core::features::FeatureStates;
 use codex_tui_core::features::settings::{Enable, ID, Settings, Which};
@@ -56,49 +56,31 @@ pub struct Screen {
     pub live: bool,
 }
 
-/// Widget state: whether the feature offers the dialog yet.
-pub struct ScreenState {
-    offered: bool,
-}
-
-impl StatefulWidget for Screen {
-    type State = ScreenState;
-
-    fn create_state(&self) -> ScreenState {
-        ScreenState { offered: false }
-    }
-}
-
-impl_widget!(stateful eq Screen);
-
-impl State for ScreenState {
-    type Widget = Screen;
-    type Msg = ();
-
-    fn did_change_dependencies(&mut self, w: &Screen, cx: &mut Cx<'_, Self>) {
-        self.offered = w.which.is_some_and(|which| {
+impl StatelessWidget for Screen {
+    fn build(&self, cx: &mut BuildCx<'_>) -> AnyWidget {
+        let offered = self.which.is_some_and(|which| {
             select::<FeatureStates, bool, _>(cx, move |states| {
                 states.settings.offers.contains_key(&which)
             })
         });
-    }
-
-    fn build(&self, w: &Screen, cx: &mut Cx<'_, Self>) -> AnyWidget {
-        match w.which.filter(|_| self.offered).map(Shown::of) {
+        match self.which.filter(|_| offered).map(Shown::of) {
             Some(Shown::Setup(which)) => setup::SetupSheet {
                 which,
-                live: w.live,
+                live: self.live,
             }
             .into(),
             Some(Shown::Theme) => theme::ThemeSheet.into(),
             Some(Shown::Features) => features::FeaturesSheet.into(),
             Some(Shown::Memories) => memories::MemoriesSheet {
-                confirming: w.confirm_reset,
+                confirming: self.confirm_reset,
             }
             .into(),
             Some(Shown::Hooks) => hooks::HooksSheet.into(),
             Some(Shown::Config) => config_panel::ConfigSheet.into(),
-            Some(Shown::Keymap) => keymap_editor::KeymapSheet { inspect: w.inspect }.into(),
+            Some(Shown::Keymap) => keymap_editor::KeymapSheet {
+                inspect: self.inspect,
+            }
+            .into(),
             Some(Shown::SkillsMenu) => prompts::SkillsMenu.into(),
             Some(Shown::Enable(feature)) => prompts::EnableSheet { feature }.into(),
             // No dialog offered (the debug menu's row): the skeleton's empty-slot line.
@@ -114,3 +96,5 @@ impl State for ScreenState {
         }
     }
 }
+
+impl_widget!(stateless eq Screen);

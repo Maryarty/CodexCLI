@@ -3,6 +3,8 @@
 //! replace, and the conflict sheet. Pure functions of what the feature offers and the keymap
 //! in force; nothing here is drawn.
 
+use rtwk::render::TextSegmenter;
+
 use codex_tui_core::features::settings::keymap::{self, action_label};
 use codex_tui_core::features::settings::{ActionItem, KeymapPicker};
 use codex_tui_core::keymap::Keymap;
@@ -20,10 +22,6 @@ const PREFIX_WIDTH: usize = CONTEXT_WIDTH + 3;
 const MAX_ROWS: usize = 24;
 
 pub const DEBUG_ID: &str = "debug";
-
-fn width_of(text: &str) -> usize {
-    rtwk_core::unicode::string_width(text, rtwk_core::unicode::TextMode::Graphemes, 1)
-}
 
 /// An action's name as the pickers write it.
 pub fn label_of(action: &str) -> String {
@@ -103,6 +101,7 @@ pub fn picker(
     offer: &KeymapPicker,
     s: &Strings,
     frame: &Frame,
+    seg: TextSegmenter,
     tab: Option<&str>,
     selected: Option<&str>,
 ) -> (List, Extras) {
@@ -111,7 +110,7 @@ pub fn picker(
     let unbound = all.iter().filter(|item| item.binding == "unbound").count();
     let name_column_width = all
         .iter()
-        .map(|item| PREFIX_WIDTH + width_of(&item.name))
+        .map(|item| PREFIX_WIDTH + seg.width(&item.name))
         .max();
     let mut tabs = Vec::new();
     let mut notes = Vec::new();

@@ -4,25 +4,27 @@
 //! descriptions wrap under their own column, and a key hint. In Flutter it
 //! is a bottom sheet whose content is a `Column(min)` over a `ListView` with
 //! `shrinkWrap` and a `ListController`; the cursor is a
-//! `SelectionController` keyed by the feature, the keys come from the
-//! `FocusNode.onKeyEvent` of a `Focus`. What is checked before Save is the
-//! sheet's draft (`FeaturesDraft`, the keys flipped); what a write sends
-//! (`Edit::FeaturesSave`) and what its answer did (`Ev::FeaturesSaved`) are
-//! the model's (ADR-013), read back as the dialog's `saving`, `status` and
-//! `confirmed`. The mouse (ADR-011): a tap moves the cursor to a row,
-//! a tap on the row the cursor is on flips it; the wheel is the `ListView`'s.
+//! `SelectionController` keyed by the feature, and keys route declaratively
+//! through `Shortcuts` + `Actions` above the sheet's `Focus`. What is checked
+//! before Save is the sheet's draft (`FeaturesDraft`, the keys flipped); what
+//! a write sends (`Edit::FeaturesSave`) and what its answer did
+//! (`Ev::FeaturesSaved`) are the model's (ADR-013), read back as the dialog's
+//! `saving`, `status` and `confirmed`. The mouse (ADR-011): a tap moves the
+//! cursor to a row, a tap on the row the cursor is on flips it; the wheel is
+//! the `ListView`'s.
 
 use std::rc::Rc;
 
 use rtwk::controls::SelectionController;
-use rtwk::focus::{Focus, FocusNode, KeyEventResult, KeyPress};
+use rtwk::focus::{Actions, CallbackAction, Focus, FocusNode, Intent};
+use rtwk::foundation::ListenableBuilder;
 use rtwk::gestures::{GestureDetector, PointerEvent};
 use rtwk::layout::{
     BoxWidget, Column, CrossAxisAlignment, EdgeInsets, Expanded, Flexible, MainAxisSize, Padding,
     Row, SizedBox,
 };
 use rtwk::overlay::{Dialog, close_dialog};
-use rtwk::provider::select;
+use rtwk::provider::{read, select};
 use rtwk::scroll::{ListController, ListView};
 use rtwk::style::Style;
 use rtwk::text::{Text, TextWrap, segmenter_of};
@@ -30,12 +32,13 @@ use rtwk::{AnyWidget, Cx, Rebuild, State, StatefulWidget, impl_widget};
 
 use codex_tui_core::features::FeatureStates;
 use codex_tui_core::features::settings::{Experimental, FeaturesStatus, Offer, Which};
-use codex_tui_core::keymap::Keymap;
+use codex_tui_core::keymap::actions::{LIST_ACCEPT, LIST_CANCEL};
 
 use super::draft::{FeaturesDraft, Saving};
-use super::keys::{Keys, ListKey, is_interrupt, is_space, keyed, list_key};
+use super::keys::{SheetShortcuts, ctrl_c_combo, keyed, space_combo};
 use super::strings::{self, Strings};
 use crate::app::theme::Tokens;
+use crate::keymap::keymap;
 use crate::widgets::session_list::{Move, page_rows, target};
 
 /// The sheet of the experimental features.
@@ -44,7 +47,6 @@ pub struct FeaturesSheet;
 
 /// Widget state: the controllers (R14).
 pub struct FeaturesState {
-    keys: Keys,
     draft: Option<FeaturesDraft>,
     node: FocusNode,
     cursor: SelectionController<String>,
@@ -61,6 +63,10 @@ pub enum Act {
     Close,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct FeaturesIntent(Act);
+impl Intent for FeaturesIntent {}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Msg {
     Act(Act),
@@ -68,28 +74,11 @@ pub enum Msg {
     Row(usize),
 }
 
-fn act_of(keys: &Keymap, key: &KeyPress) -> Option<Act> {
-    if is_space(key) {
-        return Some(Act::Toggle);
-    }
-    // Ctrl+C is the view's cancel too (`on_ctrl_c`).
-    if is_interrupt(key) {
-        return Some(Act::Close);
-    }
-    match list_key(keys, key, false)? {
-        ListKey::Move(mv) => Some(Act::Move(mv)),
-        ListKey::Accept => Some(Act::Save),
-        ListKey::Cancel => Some(Act::Close),
-        ListKey::Left | ListKey::Right => None,
-    }
-}
-
 impl StatefulWidget for FeaturesSheet {
     type State = FeaturesState;
 
     fn create_state(&self) -> FeaturesState {
         FeaturesState {
-            keys: Keys::new(),
             draft: None,
             node: FocusNode::new(),
             cursor: SelectionController::new(),
@@ -100,14 +89,16 @@ impl StatefulWidget for FeaturesSheet {
 
 impl_widget!(stateful eq FeaturesSheet);
 
+fn offered_from(states: &FeatureStates) -> Option<Experimental> {
+    match states.settings.offers.get(&Which::Experimental) {
+        Some(Offer::Experimental(dialog)) => Some(dialog.clone()),
+        _ => None,
+    }
+}
+
 /// The catalogue the model offers.
 fn offered(cx: &mut Cx<'_, FeaturesState>) -> Option<Experimental> {
-    select::<FeatureStates, Option<Experimental>, _>(cx, |states| {
-        match states.settings.offers.get(&Which::Experimental) {
-            Some(Offer::Experimental(dialog)) => Some(dialog.clone()),
-            _ => None,
-        }
-    })
+    select::<FeatureStates, Option<Experimental>, _>(cx, offered_from)
 }
 
 impl FeaturesState {
@@ -173,27 +164,13 @@ impl State for FeaturesState {
     type Widget = FeaturesSheet;
     type Msg = Msg;
 
-    fn init_state(&mut self, _: &FeaturesSheet, cx: &mut Cx<'_, Self>) {
-        let send = cx.local_sender();
-        let keys = self.keys.clone();
-        self.node.set_on_key_event(Some(Rc::new(move |_, key| {
-            match act_of(&keys.get(), &key) {
-                Some(act) => {
-                    send(Msg::Act(act));
-                    KeyEventResult::Handled
-                }
-                None => KeyEventResult::Ignored,
-            }
-        })));
-    }
-
     fn dispose(&mut self) {
-        self.node.set_on_key_event(None);
+        self.node.dispose();
         self.cursor.dispose();
+        self.list.dispose();
     }
 
     fn did_change_dependencies(&mut self, _: &FeaturesSheet, cx: &mut Cx<'_, Self>) {
-        self.keys.refresh(cx);
         let Some(offered) = offered(cx) else {
             return;
         };
@@ -214,7 +191,7 @@ impl State for FeaturesState {
     }
 
     fn update(&mut self, msg: Msg, _: &FeaturesSheet, cx: &mut Cx<'_, Self>) -> Rebuild {
-        let Some(offered) = offered(cx) else {
+        let Some(offered) = offered_from(&read::<FeatureStates, _>(cx)) else {
             return Rebuild::No;
         };
         let dialog = self.effective(&offered);
@@ -235,6 +212,7 @@ impl State for FeaturesState {
         let s = strings::of(cx);
         let tokens = Tokens::of(cx);
         let seg = segmenter_of(cx);
+        let keys = keymap(cx);
         let Some(offered) = offered(cx) else {
             return Dialog::bare(Text::new(String::new())).into();
         };
@@ -252,7 +230,7 @@ impl State for FeaturesState {
         } else if !dialog.unconfirmed.is_empty() {
             s.features_hint_retained.to_owned()
         } else {
-            keyed(s.features_hint, &self.keys.get())
+            keyed(s.features_hint, &keys)
         };
         let gutter = EdgeInsets::symmetric(2, 0);
         let note = |text: &str| -> AnyWidget {
@@ -297,11 +275,22 @@ impl State for FeaturesState {
             Flexible::new(
                 1,
                 ListView::builder(dialog.features.len(), move |at: usize| -> AnyWidget {
-                    let row = feature_row(s, &dialog, at, wide, &cursor, &tokens);
-                    match taps.get(at) {
-                        Some(tap) => GestureDetector::new().on_tap(tap.clone()).child(row).into(),
-                        None => row,
-                    }
+                    let (dialog, cursor, tokens, tap) = (
+                        dialog.clone(),
+                        cursor.clone(),
+                        tokens.clone(),
+                        taps.get(at).cloned(),
+                    );
+                    ListenableBuilder::new(cursor.listenable(), move |_, _| {
+                        let row = feature_row(s, &dialog, at, wide, &cursor, &tokens);
+                        match &tap {
+                            Some(tap) => {
+                                GestureDetector::new().on_tap(tap.clone()).child(row).into()
+                            }
+                            None => row,
+                        }
+                    })
+                    .into()
                 })
                 .shrink_wrap(true)
                 .controller(self.list.clone()),
@@ -329,9 +318,19 @@ impl State for FeaturesState {
         // The surface is the sheet's own (`user_message_style`): a bare dialog
         // leaves what it does not paint to the app under it.
         let surface = tokens.prompt_surface(cx, false);
-        Focus::new(Dialog::bare(BoxWidget::new().style(surface).child(column)))
+        let focused = Focus::new(Dialog::bare(BoxWidget::new().style(surface).child(column)))
             .focus_node(self.node.clone())
-            .autofocus()
+            .autofocus();
+        let mut shortcuts = SheetShortcuts::new();
+        shortcuts.push_oneshot(space_combo(), FeaturesIntent(Act::Toggle));
+        shortcuts.push_oneshot(ctrl_c_combo(), FeaturesIntent(Act::Close));
+        shortcuts.push_moves(&keys, false, |mv| FeaturesIntent(Act::Move(mv)));
+        shortcuts.push_action(&keys, LIST_ACCEPT, FeaturesIntent(Act::Save));
+        shortcuts.push_action(&keys, LIST_CANCEL, FeaturesIntent(Act::Close));
+        Actions::new(shortcuts.wrap(focused))
+            .action(CallbackAction::new(
+                cx.map(|FeaturesIntent(act)| Msg::Act(act)),
+            ))
             .into()
     }
 }

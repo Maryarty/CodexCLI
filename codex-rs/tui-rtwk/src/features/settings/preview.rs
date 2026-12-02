@@ -51,13 +51,10 @@ pub(super) fn live<S: 'static>(cx: &mut Cx<'_, S>, mut setup: Setup) -> Setup {
 
 /// The colour of the active thread, which its name takes in the preview.
 pub(super) fn thread<S: 'static>(cx: &mut Cx<'_, S>) -> Option<Color> {
-    let session = rtwk::provider::read::<SessionSlice, _>(cx);
+    let active = select::<SessionSlice, _, _>(cx, |session| session.active.clone());
     thread_color(
         cx,
-        session
-            .active
-            .as_ref()
-            .map(codex_tui_core::ids::ThreadId::as_str),
+        active.as_ref().map(codex_tui_core::ids::ThreadId::as_str),
     )
 }
 

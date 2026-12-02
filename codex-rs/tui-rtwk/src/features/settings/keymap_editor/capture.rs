@@ -5,7 +5,7 @@
 //! oracle's `key_event_to_config_key_spec`; what to do with it is the opener's (`Done`).
 
 use rtwk::Handler;
-use rtwk::focus::{Focus, FocusNode, KeyEventResult, KeyPress};
+use rtwk::focus::{Focus, FocusNode, KeyHandler, KeyPress};
 use rtwk::layout::{BoxWidget, Column, CrossAxisAlignment, EdgeInsets, MainAxisSize, Padding};
 use rtwk::overlay::Dialog;
 use rtwk::style::{Span, Style};
@@ -107,21 +107,8 @@ impl State for CaptureState {
     type Widget = Capture;
     type Msg = Msg;
 
-    fn init_state(&mut self, _: &Capture, cx: &mut Cx<'_, Self>) {
-        let send = cx.local_sender();
-        self.node
-            .set_on_key_event(Some(std::rc::Rc::new(move |_, key| {
-                // Ctrl+Z is the terminal's job control, not a key to bind (`ctrl-z is reserved`)
-                if press::is_suspend(&key) {
-                    return KeyEventResult::Ignored;
-                }
-                send(Msg::Key(key));
-                KeyEventResult::Handled
-            })));
-    }
-
     fn dispose(&mut self) {
-        self.node.set_on_key_event(None);
+        self.node.dispose();
     }
 
     fn update(&mut self, msg: Msg, w: &Capture, cx: &mut Cx<'_, Self>) -> Rebuild {
@@ -198,6 +185,11 @@ impl State for CaptureState {
         ))
         .focus_node(self.node.clone())
         .autofocus()
+        .on_key(KeyHandler::filter_map(
+            // Ctrl+Z is the terminal's job control, not a key to bind (`ctrl-z is reserved`)
+            |key| (!press::is_suspend(&key)).then_some(key),
+            cx.map(Msg::Key),
+        ))
         .into()
     }
 }

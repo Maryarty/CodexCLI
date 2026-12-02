@@ -39,7 +39,7 @@ mod which;
 
 use open::request;
 pub use open::{debug_entries, open, open_empty};
-pub use shown::{Screen, ScreenState};
+pub use shown::Screen;
 pub use which::Args;
 
 impl FeatureView for Settings {

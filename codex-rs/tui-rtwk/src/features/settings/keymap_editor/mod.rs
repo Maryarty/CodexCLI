@@ -18,8 +18,8 @@ pub mod strings;
 use std::rc::Rc;
 
 use rtwk::overlay::{Dialog, close_dialog};
-use rtwk::provider::select;
-use rtwk::text::Text;
+use rtwk::provider::{read, select};
+use rtwk::text::{Text, segmenter_of};
 use rtwk::{AnyWidget, Cx, Rebuild, State, StatefulWidget, impl_widget};
 
 use codex_tui_core::features::FeatureStates;
@@ -81,7 +81,6 @@ pub struct KeymapState {
     /// A new picker (the keymap changed) is not the one before it.
     generation: u32,
     offer: Option<KeymapPicker>,
-    keymap: Rc<Keymap>,
 }
 
 #[derive(Clone, Debug)]
@@ -106,7 +105,6 @@ impl StatefulWidget for KeymapSheet {
             awaiting: None,
             generation: 0,
             offer: None,
-            keymap: Rc::new(Keymap::defaults()),
         }
     }
 }
@@ -147,11 +145,17 @@ impl KeymapState {
             .is_some_and(|item| item.custom)
     }
 
-    fn menu(&self, context: &str, action: &str, cx: &mut Cx<'_, Self>) -> crate::widgets::picker::list::List {
+    fn menu(
+        &self,
+        context: &str,
+        action: &str,
+        live: &Keymap,
+        cx: &mut Cx<'_, Self>,
+    ) -> crate::widgets::picker::list::List {
         lists::menu(
             context,
             action,
-            &self.keymap,
+            live,
             self.custom(context, action),
             strings::of(cx),
         )
@@ -206,7 +210,8 @@ impl KeymapState {
                 }
             }
             (Page::Menu { context, action }, Event::Choose(id)) => {
-                let list = self.menu(&context, &action, cx);
+                let live = read::<Keymap, _>(cx);
+                let list = self.menu(&context, &action, &live, cx);
                 let enabled = list
                     .items
                     .iter()
@@ -280,7 +285,6 @@ impl State for KeymapState {
 
     fn did_change_dependencies(&mut self, _: &KeymapSheet, cx: &mut Cx<'_, Self>) {
         let offer = offered(cx);
-        self.keymap = live_keymap(cx);
         // The keymap the edit made came back: the picker, on the action that was edited.
         if let Some(awaiting) = &self.awaiting
             && offer != awaiting.before
@@ -306,6 +310,8 @@ impl State for KeymapState {
     fn build(&self, _: &KeymapSheet, cx: &mut Cx<'_, Self>) -> AnyWidget {
         let s = strings::of(cx);
         let words = frame::of(cx);
+        let live = live_keymap(cx);
+        let seg = segmenter_of(cx);
         let Some(offer) = &self.offer else {
             return Dialog::bare(Text::new(String::new())).into();
         };
@@ -313,15 +319,21 @@ impl State for KeymapState {
         let picked = cx.map(Msg::Picked);
         let page: AnyWidget = match self.top() {
             Page::List => {
-                let (list, extras) =
-                    lists::picker(offer, s, words, self.tab.as_deref(), self.selected.as_deref());
+                let (list, extras) = lists::picker(
+                    offer,
+                    s,
+                    words,
+                    seg,
+                    self.tab.as_deref(),
+                    self.selected.as_deref(),
+                );
                 Picker::new(Rc::new(list), picked).extras(extras).into()
             }
             Page::Menu { context, action } => {
-                Picker::new(Rc::new(self.menu(context, action, cx)), picked).into()
+                Picker::new(Rc::new(self.menu(context, action, &live, cx)), picked).into()
             }
             Page::Replace { context, action } => Picker::new(
-                Rc::new(lists::replace_menu(context, action, &self.keymap, s)),
+                Rc::new(lists::replace_menu(context, action, &live, s)),
                 picked,
             )
             .into(),
@@ -333,7 +345,7 @@ impl State for KeymapState {
             } => Capture {
                 context: context.clone(),
                 action: action.clone(),
-                current: keymap::summary(&self.keymap, context, action),
+                current: keymap::summary(&live, context, action),
                 mode: *mode,
                 on_done: cx.map(Msg::Captured),
             }

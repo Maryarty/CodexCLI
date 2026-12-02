@@ -1,8 +1,11 @@
 //! The editors of the panel's rows (`config_panel/render.rs`): the choice lists and the effects
 //! switches, drawn in place of the rows in the same sheet.
 
+use std::rc::Rc;
+
+use rtwk::foundation::ListenableBuilder;
+use rtwk::gestures::{GestureDetector, PointerEvent};
 use rtwk::layout::{Column, CrossAxisAlignment, EdgeInsets, MainAxisSize, Padding};
-use rtwk::overlay::close_dialog;
 use rtwk::style::Style;
 use rtwk::text::{Text, TextWrap};
 use rtwk::{AnyWidget, Cx};
@@ -11,12 +14,10 @@ use codex_tui_core::features::settings::{
     ConfigPanel, Edit, SettingId, Value, Which, choice_label,
 };
 
+use super::super::strings::Strings;
 use super::{Act, ConfigState, Msg, strings::Choice};
 use crate::app::theme::Tokens;
 use crate::widgets::session_list::target;
-use rtwk::gestures::{GestureDetector, PointerEvent};
-
-use super::super::strings::Strings;
 
 /// What is editing in place of the rows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -88,16 +89,17 @@ impl ConfigState {
             Editor::Choice(id) => options(id).len(),
             Editor::Effects => 2,
         };
+        let pick = self.pick.cursor().unwrap_or(0);
         match act {
             Act::Move(mv) => {
-                if let Some(to) = target(len, Some(self.pick), &|_| true, mv, len) {
-                    self.pick = to;
+                if let Some(to) = target(len, Some(pick), &|_| true, mv, len) {
+                    Self::put(&self.pick, to);
                 }
             }
             Act::Close => self.editor = None,
             Act::Accept => match editor {
                 Editor::Choice(id) => {
-                    if let Some(choice) = options(id).get(self.pick) {
+                    if let Some(choice) = options(id).get(pick) {
                         super::super::request(
                             cx,
                             Edit::Chosen(id, choice.map(str::to_string)),
@@ -106,7 +108,7 @@ impl ConfigState {
                     self.editor = None;
                 }
                 Editor::Effects => {
-                    let (id, on) = if self.pick == 0 {
+                    let (id, on) = if pick == 0 {
                         (SettingId::Animations, panel.effects.animations)
                     } else if panel.effects.animations {
                         (SettingId::ComposerStars, panel.effects.composer_stars)
@@ -118,7 +120,6 @@ impl ConfigState {
             },
             _ => {}
         }
-        let _ = close_dialog::<(), ()>;
     }
 
     pub(super) fn editor_body(
@@ -162,7 +163,9 @@ impl ConfigState {
                     (
                         format!(
                             "{} {}",
-                            mark(panel.effects.animations).replace(" On", "").replace(" Off", ""),
+                            mark(panel.effects.animations)
+                                .replace(" On", "")
+                                .replace(" Off", ""),
                             s.effects_animations
                         ),
                         false,
@@ -179,26 +182,39 @@ impl ConfigState {
                 (s.effects_title, s.effects_subtitle, s.effects_hint, lines)
             }
         };
-        let mut list = Column::new()
-            .main_axis_size(MainAxisSize::Min)
-            .cross_axis_alignment(CrossAxisAlignment::Stretch);
-        for (index, (line, dim)) in lines.into_iter().enumerate() {
-            let on = index == self.pick;
-            let style = if on {
-                tokens.selected()
-            } else if dim {
-                tokens.dim()
-            } else {
-                Style::new()
-            };
-            let marker = if on { s.cursor_marker } else { s.indent };
-            let tap = cx.map(move |_: PointerEvent| Msg::Row(index));
-            list = list.child(
-                GestureDetector::new()
-                    .on_tap(tap)
-                    .child(Text::line(format!("{marker}{line}")).style(style)),
-            );
-        }
+        let lines = Rc::new(lines);
+        let taps: Rc<Vec<_>> = Rc::new(
+            (0..lines.len())
+                .map(|index| cx.map(move |_: PointerEvent| Msg::Row(index)))
+                .collect(),
+        );
+        let list = {
+            let pick = self.pick.clone();
+            let tokens = tokens.clone();
+            ListenableBuilder::new(pick.listenable(), move |_, _| {
+                let current = pick.cursor().unwrap_or(0);
+                let mut col = Column::new()
+                    .main_axis_size(MainAxisSize::Min)
+                    .cross_axis_alignment(CrossAxisAlignment::Stretch);
+                for (index, (line, dim)) in lines.iter().enumerate() {
+                    let on = index == current;
+                    let style = if on {
+                        tokens.selected()
+                    } else if *dim {
+                        tokens.dim()
+                    } else {
+                        Style::new()
+                    };
+                    let marker = if on { s.cursor_marker } else { s.indent };
+                    let text = Text::line(format!("{marker}{line}")).style(style);
+                    col = match taps.get(index) {
+                        Some(tap) => col.child(GestureDetector::new().on_tap(tap.clone()).child(text)),
+                        None => col.child(text),
+                    };
+                }
+                col.into()
+            })
+        };
         Column::new()
             .main_axis_size(MainAxisSize::Min)
             .cross_axis_alignment(CrossAxisAlignment::Stretch)
