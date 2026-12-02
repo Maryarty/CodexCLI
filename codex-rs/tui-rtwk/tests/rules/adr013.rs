@@ -1928,10 +1928,9 @@ fn keycode_outside_keymap(files: &Files) -> Vec<String> {
     )
 }
 
-/// The primitives of `src/widgets/` that read keys themselves: the picker's list keys, the key guard,
+/// The primitives of `src/widgets/` that read keys themselves: the picker's list keys and
 /// the page keys' labels. Every other widget file goes through the keymap like a page.
 const KEYCODE_PRIMITIVES: &[&str] = &[
-    "src/widgets/key_guard.rs",
     "src/widgets/picker/mod.rs",
     "src/widgets/page_keys.rs",
 ];

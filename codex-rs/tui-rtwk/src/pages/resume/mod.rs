@@ -16,7 +16,7 @@ use crate::widgets::measure::Measure;
 use rtwk::controls::{SelectionController, TabController};
 use rtwk::editing::{EditingKeys, TextEditingController, TextField};
 use rtwk::focus::{ExcludeFocus, FocusNode};
-use rtwk::foundation::{Listenable, ListenableBuilder, ValueListenableBuilder, ValueNotifier};
+use rtwk::foundation::{Listenable, ListenableBuilder};
 use rtwk::gestures::PointerEvent;
 use rtwk::layout::{
     BorderType, Column, CrossAxisAlignment, Divider, EdgeInsets, Expanded, MainAxisSize, Offstage,
@@ -42,7 +42,7 @@ use crate::app::debug::seeded::Seeded;
 use crate::app::theme;
 use crate::app::view::Hs;
 use crate::l10n::strings as shared;
-use crate::widgets::session_list::{Move, Scrolled, SessionList, target};
+use crate::widgets::session_list::{Move, Scrolled, SessionList, scrolled, target};
 
 mod chrome;
 mod density;
@@ -205,7 +205,9 @@ pub struct Screen {
 pub struct ScreenState {
     selection: SelectionController<usize>,
     list: ListController,
-    scroll: Rc<ValueNotifier<Scrolled>>,
+    /// Last observed scroll snapshot, so `Msg::Fit` only requests another page
+    /// when the scroll metrics actually change (matching the prior `ValueNotifier`).
+    last_scroll: Scrolled,
     /// The rows of the list's region, its `more` lines included, as the
     /// last layout gave them (the oracle's `view_rows`).
     region: Rc<Cell<i32>>,
@@ -255,7 +257,7 @@ impl StatefulWidget for Screen {
         ScreenState {
             selection: SelectionController::with(false, [0], Some(0)),
             list: ListController::new(),
-            scroll: Rc::new(ValueNotifier::new(Scrolled::default())),
+            last_scroll: Scrolled::default(),
             region: Rc::new(Cell::new(0)),
             query: TextEditingController::new(""),
             node: FocusNode::new(),
@@ -273,7 +275,6 @@ impl_widget!(stateful eq Screen);
 struct Controls {
     selection: SelectionController<usize>,
     list: ListController,
-    scroll: Rc<ValueNotifier<Scrolled>>,
     region: Rc<Cell<i32>>,
     taps: Rc<Vec<Handler<PointerEvent>>>,
 }
@@ -413,65 +414,61 @@ fn footer(frame: &Frame, seg: Measure, width: usize) -> AnyWidget {
         archive: !frame.shown.is_empty() && model.archive_available(),
     };
     let [first, second] = chrome::hint_rows(frame.strings, facts);
-    let (model, shown, selection, scroll) = (
+    let (model, shown, selection, list) = (
         frame.model.clone(),
         frame.shown.clone(),
         frame.controls.selection.clone(),
-        frame.controls.scroll.clone(),
+        frame.controls.list.clone(),
     );
     let rule = {
         let look = look.clone();
-        ListenableBuilder::new(selection.listenable(), move |_, _| {
-            let (look, model, shown, selection) = (
-                look.clone(),
-                model.clone(),
-                shown.clone(),
-                selection.clone(),
-            );
-            ValueListenableBuilder::new(scroll.clone(), move |_, at: &Scrolled, _| {
-                let rows = shown.len();
-                let position = if rows == 0 {
-                    0
-                } else {
-                    selection.cursor().map_or(1, |at| at + 1)
-                };
-                let total = if model.listing.is_loading() {
-                    format!("{rows}…")
-                } else {
-                    rows.to_string()
-                };
-                // The loading line under the last row is not part of the
-                // sessions the oracle's percent counts.
-                let max = at.max - i64::from(rows > 0 && model.listing.is_loading());
-                let percent = if max <= 0 {
-                    100
-                } else {
-                    ((at.pixels.min(max) as f64 / max as f64) * 100.0).round() as u8
-                };
-                let label = chrome::progress_label(seg, position, &total, percent, width);
-                Row::new()
-                    .child(Expanded::new(
-                        1,
+        let watched = Rc::new(<dyn Listenable>::merge([
+            Some(selection.listenable() as Rc<dyn Listenable>),
+            Some(Rc::new((*list).clone()) as Rc<dyn Listenable>),
+        ]));
+        ListenableBuilder::new(watched, move |_, _| {
+            let at = scrolled(&list);
+            let rows = shown.len();
+            let position = if rows == 0 {
+                0
+            } else {
+                selection.cursor().map_or(1, |at| at + 1)
+            };
+            let total = if model.listing.is_loading() {
+                format!("{rows}…")
+            } else {
+                rows.to_string()
+            };
+            // The loading line under the last row is not part of the
+            // sessions the oracle's percent counts.
+            let max = at.max - i64::from(rows > 0 && model.listing.is_loading());
+            let percent = if max <= 0 {
+                100
+            } else {
+                ((at.pixels.min(max) as f64 / max as f64) * 100.0).round() as u8
+            };
+            let label = chrome::progress_label(seg, position, &total, percent, width);
+            Row::new()
+                .child(Expanded::new(
+                    1,
+                    Divider::new()
+                        .kind(BorderType::Single)
+                        .style(look.dim.clone())
+                        .merge(false),
+                ))
+                .child(Text::line(label).style(look.dim.clone()))
+                .child(SizedBox::new(
+                    Some(1),
+                    Some(1),
+                    Some(
                         Divider::new()
                             .kind(BorderType::Single)
                             .style(look.dim.clone())
-                            .merge(false),
-                    ))
-                    .child(Text::line(label).style(look.dim.clone()))
-                    .child(SizedBox::new(
-                        Some(1),
-                        Some(1),
-                        Some(
-                            Divider::new()
-                                .kind(BorderType::Single)
-                                .style(look.dim.clone())
-                                .merge(false)
-                                .into(),
-                        ),
-                    ))
-                    .into()
-            })
-            .into()
+                            .merge(false)
+                            .into(),
+                    ),
+                ))
+                .into()
         })
     };
     let hint = |variants| {
@@ -523,7 +520,6 @@ fn list_of(frame: &Frame) -> AnyWidget {
             let Controls {
                 selection,
                 list,
-                scroll,
                 region,
                 taps,
             } = controls.clone();
@@ -545,8 +541,7 @@ fn list_of(frame: &Frame) -> AnyWidget {
                     }
                 }),
                 selection,
-                list,
-                scroll: scroll.clone(),
+                list: list.clone(),
                 focus: None,
                 extent: None,
                 taps: Some(taps),
@@ -558,10 +553,15 @@ fn list_of(frame: &Frame) -> AnyWidget {
             let none = || -> AnyWidget { SizedBox::new(Some(0), Some(0), None).into() };
             let has_more = model.has_more();
             let loading_more = model.listing.is_loading();
+            let scroll_watched = Rc::new((*list).clone());
             let up = {
-                let above = shown_line(strings.more_above);
-                ValueListenableBuilder::new(scroll.clone(), move |_, at: &Scrolled, _| {
-                    if at.above() { above.clone() } else { none() }
+                let (above, list) = (shown_line(strings.more_above), list.clone());
+                ListenableBuilder::new(scroll_watched.clone(), move |_, _| {
+                    if scrolled(&list).above() {
+                        above.clone()
+                    } else {
+                        none()
+                    }
                 })
             };
             let down = {
@@ -574,21 +574,21 @@ fn list_of(frame: &Frame) -> AnyWidget {
                 // depends on the cursor: the list's own extent cannot say, as the line
                 // takes a row of the room it measures.
                 let cursor = cursor_of;
-                ValueListenableBuilder::new(scroll, move |_, at: &Scrolled, _| {
-                    let (below, at) = (below.clone(), *at);
-                    let (cursor, region) = (cursor.clone(), region_of.clone());
-                    ListenableBuilder::new(cursor.listenable(), move |_, _| {
-                        let top = rows_above(at.pixels, density).min(len.saturating_sub(1));
-                        let view = usize::try_from(region.get()).unwrap_or(1);
-                        if has_more
-                            || more_below(top, cursor.cursor().unwrap_or(0), view, len, density)
-                        {
-                            below.clone()
-                        } else {
-                            SizedBox::new(Some(0), Some(0), None).into()
-                        }
-                    })
-                    .into()
+                let watched = Rc::new(<dyn Listenable>::merge([
+                    Some(scroll_watched as Rc<dyn Listenable>),
+                    Some(cursor.listenable() as Rc<dyn Listenable>),
+                ]));
+                ListenableBuilder::new(watched, move |_, _| {
+                    let at = scrolled(&list);
+                    let top = rows_above(at.pixels, density).min(len.saturating_sub(1));
+                    let view = usize::try_from(region_of.get()).unwrap_or(1);
+                    if has_more
+                        || more_below(top, cursor.cursor().unwrap_or(0), view, len, density)
+                    {
+                        below.clone()
+                    } else {
+                        SizedBox::new(Some(0), Some(0), None).into()
+                    }
                 })
             };
             ExcludeFocus::new(
@@ -794,22 +794,12 @@ impl State for ScreenState {
     type Msg = Msg;
 
     fn init_state(&mut self, w: &Screen, cx: &mut Cx<'_, Self>) {
-        let tell = cx.local_sender();
-        self.scroll.add_listener(Rc::new(move || tell(Msg::Fit)));
         // Flutter's `controller.addListener`: the controller tells when the
         // list's extents or offset change, at the first layout, a density
         // switch or a resize too, which the list's scroll notifications
         // (a user's scroll only) do not.
-        let (list, scroll) = (self.list.clone(), self.scroll.clone());
-        self.list.add_listener(Rc::new(move || {
-            // (two clients while a rebuilt list replaces the old one)
-            if let Ok(position) = list.try_position() {
-                scroll.set_value(Scrolled {
-                    pixels: position.pixels(),
-                    max: position.max_scroll_extent(),
-                });
-            }
-        }));
+        let tell = cx.local_sender();
+        self.list.add_listener(Rc::new(move || tell(Msg::Fit)));
         if w.live {
             self.tell(cx, ResumeIntent::Open);
         }
@@ -917,10 +907,19 @@ impl State for ScreenState {
                 }
             }
             Msg::Fit => {
-                let at = self.scroll.value();
-                let len = model.visible_indices().len();
-                if at.max <= 0 && len > 0 {
-                    self.tell(cx, ResumeIntent::LoadMore);
+                // (two clients while a rebuilt list replaces the old one)
+                if let Ok(position) = self.list.try_position() {
+                    let next = Scrolled {
+                        pixels: position.pixels(),
+                        max: position.max_scroll_extent(),
+                    };
+                    if next != self.last_scroll {
+                        self.last_scroll = next;
+                        let len = model.visible_indices().len();
+                        if next.max <= 0 && len > 0 {
+                            self.tell(cx, ResumeIntent::LoadMore);
+                        }
+                    }
                 }
             }
         }
@@ -1028,7 +1027,6 @@ impl State for ScreenState {
             controls: Controls {
                 selection: self.selection.clone(),
                 list: self.list.clone(),
-                scroll: self.scroll.clone(),
                 region: self.region.clone(),
                 taps,
             },

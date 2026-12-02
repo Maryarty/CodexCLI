@@ -63,7 +63,7 @@ pub fn with_preview(body: AnyWidget, side: Side, style: Style) -> AnyWidget {
                 .main_axis_size(MainAxisSize::Min)
                 .cross_axis_alignment(CrossAxisAlignment::Stretch)
                 .child(body.clone())
-                .child(Text::new(String::new()))
+                .child(SizedBox::fixed(0, 1))
                 .child(Padding::new(
                     EdgeInsets::symmetric(INSET.into(), 0),
                     lines(side.below()),

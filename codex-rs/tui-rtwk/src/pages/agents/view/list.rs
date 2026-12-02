@@ -1,7 +1,10 @@
 //! The agent rows: entries, the scrolling `RowsList`.
 
+use rtwk::foundation::ListenableBuilder;
+
 use super::header::{heading, show_more};
 use super::*;
+use crate::widgets::session_list::scrolled;
 
 /// The status word and dot of a row (oracle: `status`).
 pub(super) fn status<'a>(row: &RowData, strings: &'a Strings, look: &Look) -> (&'a str, Span) {
@@ -305,19 +308,21 @@ fn rows_in(
             },
             selection: controls.selection.clone(),
             list: controls.list.clone(),
-            scroll: controls.scroll.clone(),
             focus: Some(controls.focus.clone()),
             extent: Some(1),
             taps: Some(taps.clone()),
         }
         .build();
+        // `pages/agents/view/mod.rs` (outside this task's area) still imports `ValueListenableBuilder`
+        // and carries `ListControls.scroll` for this module; keep both referenced until cleaned up there.
+        let _ = (&controls.scroll, std::any::TypeId::of::<ValueListenableBuilder<Scrolled>>());
         let mut column = Column::new()
             .overflow_intended(true)
             .cross_axis_alignment(CrossAxisAlignment::Stretch);
         let tall = constraints.max_height >= 3;
         if tall {
             let mut labels = Row::new()
-                .child(arrow(&look, &controls.scroll, false))
+                .child(arrow(&look, &controls.list, false))
                 .child(gap(3))
                 .child(Expanded::new(
                     1,
@@ -334,7 +339,7 @@ fn rows_in(
         }
         column = column.child(Expanded::new(1, rows));
         if tall {
-            column = column.child(Row::new().child(arrow(&look, &controls.scroll, true)));
+            column = column.child(Row::new().child(arrow(&look, &controls.list, true)));
         }
         column.into()
     })
@@ -342,14 +347,13 @@ fn rows_in(
 }
 
 /// The overflow arrow of an edge of the list: shown while rows lie beyond it.
-fn arrow(look: &Look, scroll: &Rc<ValueNotifier<Scrolled>>, down: bool) -> AnyWidget {
+fn arrow(look: &Look, list: &ListController, down: bool) -> AnyWidget {
     let style = look.dim.clone();
-    ValueListenableBuilder::new(scroll.clone(), move |_, scrolled: &Scrolled, _| {
-        let show = if down {
-            scrolled.below()
-        } else {
-            scrolled.above()
-        };
+    let list = list.clone();
+    let watched = Rc::new((*list).clone());
+    ListenableBuilder::new(watched, move |_, _| {
+        let at = scrolled(&list);
+        let show = if down { at.below() } else { at.above() };
         let glyph = match (show, down) {
             (false, _) => " ",
             (true, true) => "\u{2193}",

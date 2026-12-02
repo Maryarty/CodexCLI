@@ -16,7 +16,7 @@
 use std::rc::Rc;
 
 use rtwk::controls::SelectionController;
-use rtwk::foundation::{ListenableBuilder, Listening};
+use rtwk::foundation::{ChangeNotifier, ListenableBuilder, Listening};
 use rtwk::gestures::{GestureDetector, PointerEvent};
 use rtwk::layout::{
     BoxWidget, Column, CrossAxisAlignment, EdgeInsets, Expanded, Flexible, MainAxisSize, Row,
@@ -29,6 +29,16 @@ use rtwk::text::{LineBreaks, Text, segmenter_of};
 use rtwk::{AnyWidget, Cx, Handler, LayoutBuilder, Rebuild, State, StatefulWidget, impl_widget};
 
 use super::measure;
+
+/// The horizontal gap between the label column and the description column.
+pub(crate) const COLUMN_GAP: usize = 2;
+
+/// Maximum label-column width for a two-column option/picker list at `room` cells:
+/// 70% of `room` minus [`COLUMN_GAP`] so the description column keeps at least 30%
+/// (oracle `compute_desc_col`).
+pub(crate) fn description_column_cap(room: usize) -> usize {
+    (room * 70 / 100).saturating_sub(COLUMN_GAP)
+}
 
 /// A row: the label (`1. name`) and the description beside it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -102,6 +112,9 @@ pub struct OptionStyles {
 pub struct Options {
     selection: SelectionController<usize>,
     scroll: ListController,
+    /// Signals [`OptionsScroll`] to bring the cursor row into view once without
+    /// double-scrolling via both `ensure_index_visible` and whole-item alignment.
+    reveal: Rc<ChangeNotifier>,
     /// Told the row a tap moved the cursor to.
     moved: Option<Handler<usize>>,
     /// Told the row a tap accepted (the cursor was on it) or a double tap.
@@ -129,6 +142,7 @@ impl Options {
         Self {
             selection,
             scroll: ListController::new(),
+            reveal: Rc::new(ChangeNotifier::new()),
             moved: None,
             accept: None,
         }
@@ -170,7 +184,7 @@ impl Options {
     /// The cursor goes to `row` and the list scrolls to show it.
     pub fn set(&self, row: usize) {
         self.selection.set_cursor(Some(row));
-        self.scroll.ensure_index_visible(row);
+        self.reveal.notify_listeners();
     }
 
     /// The cursor one row on (`delta` 1) or back, round the ends.
@@ -192,6 +206,7 @@ impl Options {
     pub fn dispose(&self) {
         self.selection.dispose();
         self.scroll.dispose();
+        self.reveal.dispose();
     }
 
     /// The rows: as tall as they are, scrolled by the room the dialog leaves
@@ -253,8 +268,12 @@ impl Options {
                     .sum();
                 let compact = full > i64::from(constraints.max_height);
                 let (rows, look, me) = (rows.clone(), look.clone(), me.clone());
-                let scroll = me.scroll.clone();
-                ListView::builder(rows.len(), move |index| {
+                let (scroll, selection, reveal) = (
+                    me.scroll.clone(),
+                    me.selection.clone(),
+                    me.reveal.clone(),
+                );
+                let list = ListView::builder(rows.len(), move |index| {
                     let row = rows[index].clone();
                     let enabled = row.enabled;
                     let (look, watch) = (look.clone(), me.selection.clone());
@@ -306,8 +325,15 @@ impl Options {
                     }
                 })
                 .shrink_wrap(true)
-                .controller(scroll)
-                .can_request_focus(false)
+                .controller(scroll.clone())
+                .can_request_focus(false);
+                OptionsScroll {
+                    scroll,
+                    selection,
+                    reveal,
+                    heights: None,
+                    child: list.into(),
+                }
                 .into()
             }),
         )
@@ -369,7 +395,7 @@ impl Options {
                         .is_some_and(|text| !text.is_empty())
                 });
                 let cap = if described {
-                    (room * 70 / 100).saturating_sub(2)
+                    description_column_cap(room)
                 } else {
                     room
                 }
@@ -378,7 +404,9 @@ impl Options {
                 let label_cols = items.iter().map(wide).max().unwrap_or(0).min(cap).max(1);
                 let label_width = i32::try_from(label_cols).unwrap_or(1);
                 let lead_cols = i32::try_from(lead_width).unwrap_or(0);
-                let description_width = room.saturating_sub(lead_width + label_cols + 2).max(1);
+                let description_width = room
+                    .saturating_sub(lead_width + label_cols + COLUMN_GAP)
+                    .max(1);
                 let heights: Vec<i64> = items
                     .iter()
                     .map(|item| {
@@ -410,7 +438,7 @@ impl Options {
                     0
                 };
 
-                let sel_for_scroll = selection.clone();
+                let (sel_for_scroll, reveal_for_scroll) = (selection.clone(), me.reveal.clone());
                 let (items, styles, selection, me) = (
                     items.clone(),
                     styles.clone(),
@@ -479,31 +507,30 @@ impl Options {
                 .padding(EdgeInsets::only(indent, 0, indent, tail))
                 .controller(scroll.clone())
                 .can_request_focus(false);
-                if total > max_height {
-                    OptionsScroll {
-                        scroll: scroll.clone(),
-                        selection: sel_for_scroll,
-                        heights,
-                        child: list.into(),
-                    }
-                    .into()
-                } else {
-                    list.into()
+                OptionsScroll {
+                    scroll: scroll.clone(),
+                    selection: sel_for_scroll,
+                    reveal: reveal_for_scroll,
+                    heights: (total > max_height).then_some(heights),
+                    child: list.into(),
                 }
+                .into()
             }),
         )
         .into()
     }
 }
 
-/// Aligns `ListController` to a whole item when selection changes on a wrapped
-/// overflowing list (the oracle's `is_selected_visible_in_wrapped_viewport`),
-/// driven strictly from `SelectionController` updates rather than during layout.
+/// Aligns `ListController` once per cursor change: to a whole-item window when
+/// `heights` is `Some` (overflowing wrapped list, oracle
+/// `is_selected_visible_in_wrapped_viewport`), or via `ensure_index_visible`
+/// otherwise. Driven strictly from `Options::set` notifications in `update()`.
 #[derive(Clone)]
 struct OptionsScroll {
     scroll: ListController,
     selection: SelectionController<usize>,
-    heights: Vec<i64>,
+    reveal: Rc<ChangeNotifier>,
+    heights: Option<Vec<i64>>,
     child: AnyWidget,
 }
 
@@ -511,6 +538,7 @@ impl PartialEq for OptionsScroll {
     fn eq(&self, other: &Self) -> bool {
         self.scroll == other.scroll
             && self.selection == other.selection
+            && Rc::ptr_eq(&self.reveal, &other.reveal)
             && self.heights == other.heights
             && self.child == other.child
     }
@@ -526,14 +554,18 @@ impl OptionsScrollState {
         let Some(row) = w.selection.cursor() else {
             return;
         };
-        if row >= w.heights.len() || !w.scroll.has_clients() {
+        let Some(heights) = &w.heights else {
+            w.scroll.ensure_index_visible(row);
+            return;
+        };
+        if row >= heights.len() || !w.scroll.has_clients() {
             return;
         }
         let position = w.scroll.position();
         let (pixels, view) = (position.pixels(), position.viewport_dimension());
-        let mut tops = Vec::with_capacity(w.heights.len());
+        let mut tops = Vec::with_capacity(heights.len());
         let mut top = 0;
-        for height in &w.heights {
+        for height in heights {
             tops.push(top);
             top += height;
         }
@@ -541,7 +573,7 @@ impl OptionsScrollState {
         if row < first {
             first = row;
         } else {
-            while first < row && !fits(&w.heights[first..], row - first, view) {
+            while first < row && !fits(&heights[first..], row - first, view) {
                 first += 1;
             }
         }
@@ -566,7 +598,10 @@ impl State for OptionsScrollState {
     type Msg = ();
 
     fn init_state(&mut self, w: &OptionsScroll, cx: &mut Cx<'_, Self>) {
-        self.listening = Some(Listening::new(cx, w.selection.listenable(), ()));
+        self.listening = Some(Listening::new(cx, w.reveal.clone(), ()));
+        if w.selection.cursor().is_some_and(|row| row > 0) {
+            cx.emit(&cx.send(()), ());
+        }
     }
 
     fn did_update_widget(
@@ -575,11 +610,11 @@ impl State for OptionsScrollState {
         w: &OptionsScroll,
         cx: &mut Cx<'_, Self>,
     ) {
-        if old.selection != w.selection {
+        if !Rc::ptr_eq(&old.reveal, &w.reveal) {
             if let Some(listening) = self.listening.take() {
                 listening.cancel();
             }
-            self.listening = Some(Listening::new(cx, w.selection.listenable(), ()));
+            self.listening = Some(Listening::new(cx, w.reveal.clone(), ()));
         }
     }
 

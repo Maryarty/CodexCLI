@@ -17,7 +17,7 @@ use std::time::Duration;
 use rtwk::AnyWidget;
 use rtwk::binding::AppBinding;
 use rtwk::editing::{TextEditingController, TextField};
-use rtwk::focus::{Focus, FocusNode, KeyEventResult, KeyPress};
+use rtwk::focus::{Focus, FocusNode, KeyBindings, KeyRepeat};
 use rtwk::gestures::{GestureDetector, PointerEvent};
 use rtwk::layout::{Column, CrossAxisAlignment, Expanded, Flexible, MainAxisSize, Row, SizedBox};
 use rtwk::prelude::HitTestBehavior;
@@ -33,19 +33,17 @@ use codex_tui_core::screens::onboarding::Intent;
 use codex_tui_core::screens::onboarding::auth::{self, provider};
 use provider::bedrock::{Bedrock, CredentialKind, Error, List, Method, Stage};
 
-use super::super::{Line, Look, guarded_keys, rows_of, width_of};
+use super::super::{Line, Look, fixed_pairs, rows_of, width_of};
 use super::{sized, strings};
 use crate::app::theme::Tokens;
 use crate::app::view::Hs;
-use crate::keymap::{fixed_presses, pressed_fixed, same_press};
-use crate::widgets::key_guard::KeyGuard;
+use crate::keymap::{first_of_each, fixed_names};
 use crate::widgets::options::Options;
 
 /// The wizard over its model.
 #[derive(Clone, PartialEq, Eq)]
 pub struct BedrockWizard {
     pub bedrock: Bedrock,
-    pub guard: KeyGuard,
 }
 
 /// The fields: the profile name, the API key, the region, the access key
@@ -69,6 +67,7 @@ pub struct BedrockState {
     marked: Rc<Cell<i64>>,
 }
 
+#[derive(Clone, PartialEq)]
 pub enum Msg {
     Up,
     Down,
@@ -86,7 +85,6 @@ pub enum Msg {
     Field(usize),
     /// An access key field took or lost the focus (a click).
     Focused(usize, bool),
-    Quit,
     /// The view's field takes the focus once the frame mounted it, and the
     /// marked row is scrolled into view.
     Settle,
@@ -189,67 +187,6 @@ impl BedrockState {
             Self::emit(cx, provider::bedrock::Intent::Authenticate(method));
         }
     }
-
-    /// The list's keys and the access keys' moves (`move_provider_field`);
-    /// the rest goes on to the field or up to the step.
-    fn keys(&self, w: &BedrockWizard, cx: &mut Cx<'_, Self>) {
-        let send = cx.local_sender();
-        let clock = AppBinding::maybe_of(cx).map(|binding| binding.clock());
-        let now: Rc<dyn Fn() -> Duration> =
-            Rc::new(move || clock.as_ref().map_or(Duration::ZERO, |clock| clock.now()));
-        let quit = {
-            let send = send.clone();
-            Rc::new(move || send(Msg::Quit))
-        };
-        for (index, node) in self.nodes.iter().enumerate() {
-            let typing = index != IDLE;
-            let guarded = guarded_keys(
-                w.guard.clone(),
-                now.clone(),
-                Rc::new(move || typing),
-                quit.clone(),
-            );
-            let send = send.clone();
-            node.set_on_key_event(Some(Rc::new(move |node, key: KeyPress| {
-                if guarded(node, key.clone()) == KeyEventResult::Handled {
-                    return KeyEventResult::Handled;
-                }
-                let is = |id| pressed_fixed(id, &key);
-                let msg = if index == IDLE {
-                    let digit = fixed_presses(fixed::PICK_NUMBERS)
-                        .iter()
-                        .position(|digit| same_press(digit, &key));
-                    if is(fixed::ONBOARD_PREVIOUS) {
-                        Some(Msg::Up)
-                    } else if is(fixed::ONBOARD_NEXT) {
-                        Some(Msg::Down)
-                    } else if is(fixed::ONBOARD_CONFIRM) {
-                        Some(Msg::Confirm)
-                    } else {
-                        digit.map(Msg::Digit)
-                    }
-                } else if index >= KEYS {
-                    let field = index - KEYS;
-                    if is(fixed::FORM_PREVIOUS) {
-                        Some(Msg::Field((field + 2) % 3))
-                    } else if is(fixed::FORM_NEXT) {
-                        Some(Msg::Field((field + 1) % 3))
-                    } else {
-                        None
-                    }
-                } else {
-                    None
-                };
-                match msg {
-                    Some(msg) => {
-                        send(msg);
-                        KeyEventResult::Handled
-                    }
-                    None => KeyEventResult::Ignored,
-                }
-            })));
-        }
-    }
 }
 
 impl State for BedrockState {
@@ -257,7 +194,6 @@ impl State for BedrockState {
     type Msg = Msg;
 
     fn init_state(&mut self, w: &BedrockWizard, cx: &mut Cx<'_, Self>) {
-        self.keys(w, cx);
         Self::after_frame(cx);
         if w.bedrock.stage == Stage::Start {
             Self::emit(cx, provider::bedrock::Intent::Discover);
@@ -307,6 +243,9 @@ impl State for BedrockState {
                 }
             }
             Msg::Submit => {
+                if cx.key_repeat() == KeyRepeat::Reported {
+                    return Rebuild::No;
+                }
                 let intent = match &w.bedrock.stage {
                     Stage::AccessKeyEntry { .. } => {
                         provider::bedrock::Intent::SubmitKeys(std::array::from_fn(|field| {
@@ -339,10 +278,6 @@ impl State for BedrockState {
                     let view = self.scroll.position().viewport_dimension();
                     self.scroll.jump_to((self.marked.get() + 2 - view).max(0));
                 }
-            }
-            Msg::Quit => {
-                let hs = read::<Hs, _>(cx);
-                cx.emit(&hs.screen, ScreenIntent::Onboarding(Intent::Exit));
             }
         }
         Rebuild::No
@@ -458,13 +393,27 @@ impl State for BedrockState {
                 .on_changed(cx.map(|_| Msg::Edited))
                 .on_submitted(cx.map(|_| Msg::Submit))
                 .into();
-            // A click on an access key field marks it (`Focus.onFocusChange`).
+            // A click on an access key field marks it (`Focus.onFocusChange`), and Up/Down/Tab
+            // step between the three fields (`move_provider_field`).
             let input: AnyWidget = if index >= KEYS {
-                Focus::new(input)
-                    .can_request_focus(false)
-                    .skip_traversal(true)
-                    .on_focus_change(cx.map(move |on: bool| Msg::Focused(index - KEYS, on)))
-                    .into()
+                let field = index - KEYS;
+                let mut moves = Vec::new();
+                moves.extend(fixed_pairs(
+                    fixed::FORM_PREVIOUS,
+                    cx.send(Msg::Field((field + 2) % 3)),
+                ));
+                moves.extend(fixed_pairs(
+                    fixed::FORM_NEXT,
+                    cx.send(Msg::Field((field + 1) % 3)),
+                ));
+                KeyBindings::new(
+                    first_of_each(moves),
+                    Focus::new(input)
+                        .can_request_focus(false)
+                        .skip_traversal(true)
+                        .on_focus_change(cx.map(move |on: bool| Msg::Focused(field, on))),
+                )
+                .into()
             } else {
                 input
             };
@@ -530,9 +479,20 @@ impl State for BedrockState {
             };
             footer.extend([Vec::new(), vec![Span::styled(message, look.red.clone())]]);
         }
-        let idle: AnyWidget = Focus::new(SizedBox::shrink())
-            .focus_node(self.nodes[IDLE].clone())
-            .into();
+        let idle_focus = Focus::new(SizedBox::shrink()).focus_node(self.nodes[IDLE].clone());
+        let mut list_repeat = Vec::new();
+        list_repeat.extend(fixed_pairs(fixed::ONBOARD_PREVIOUS, cx.send(Msg::Up)));
+        list_repeat.extend(fixed_pairs(fixed::ONBOARD_NEXT, cx.send(Msg::Down)));
+        let mut list_once = fixed_pairs(fixed::ONBOARD_CONFIRM, cx.send(Msg::Confirm));
+        for (digit, name) in fixed_names(fixed::PICK_NUMBERS).into_iter().enumerate() {
+            list_once.push((name, cx.send(Msg::Digit(digit))));
+        }
+        let idle: AnyWidget = KeyBindings::new(
+            first_of_each(list_once),
+            KeyBindings::new(first_of_each(list_repeat), idle_focus),
+        )
+        .include_repeats(false)
+        .into();
         let tap = |index: usize| -> Handler<PointerEvent> { cx.map(move |_| Msg::Tap(index)) };
         let taps: Vec<Handler<PointerEvent>> = (0..rows.len()).map(tap).collect();
         let marked = self.marked.clone();

@@ -11,12 +11,8 @@
 //! on the row acknowledges; the parent decides what that does (the
 //! `acknowledge` callback, `onPressed`).
 
-use std::rc::Rc;
-use std::time::Duration;
-
 use rtwk::AnyWidget;
-use rtwk::binding::{AppBinding, InputListener};
-use rtwk::focus::{Focus, FocusNode, KeyEventResult, KeyPress};
+use rtwk::focus::{Focus, FocusNode, KeyBindings};
 use rtwk::gestures::{GestureDetector, PointerEvent};
 use rtwk::layout::{Column, CrossAxisAlignment, Flexible, MainAxisSize};
 use rtwk::prelude::HitTestBehavior;
@@ -24,18 +20,16 @@ use rtwk::provider::read;
 use rtwk::scroll::{ScrollController, SingleChildScrollView};
 use rtwk::style::{Attrs, Span, Style};
 use rtwk::{Cx, Handler, LayoutBuilder, Rebuild, State, StatefulWidget, impl_widget};
-use rtwk_core::input::{InputEvent, KeyKind};
 
 use codex_tui_core::keymap::fixed;
 use codex_tui_core::screens::ScreenIntent;
 use codex_tui_core::screens::onboarding::Intent;
 
-use super::super::{Line, Look, column_of, guarded_keys, rows_of, width_of};
+use super::super::{Line, Look, column_of, fixed_pairs, rows_of, width_of};
 use super::{sized, strings};
 use crate::app::theme::Tokens;
 use crate::app::view::Hs;
-use crate::keymap::{event_is_fixed, pressed_fixed};
-use crate::widgets::key_guard::KeyGuard;
+use crate::keymap::first_of_each;
 
 /// The guidance; `acknowledge` runs on Enter or a tap on its row.
 #[derive(Clone, PartialEq)]
@@ -48,6 +42,7 @@ pub struct GovCloudState {
     node: FocusNode,
 }
 
+#[derive(Clone, PartialEq)]
 pub enum Msg {
     Up,
     Down,
@@ -71,37 +66,6 @@ impl_widget!(stateful eq GovCloudGuidance);
 impl State for GovCloudState {
     type Widget = GovCloudGuidance;
     type Msg = Msg;
-
-    fn init_state(&mut self, _: &GovCloudGuidance, cx: &mut Cx<'_, Self>) {
-        let send = cx.local_sender();
-        let clock = AppBinding::maybe_of(cx).map(|binding| binding.clock());
-        let now: Rc<dyn Fn() -> Duration> =
-            Rc::new(move || clock.as_ref().map_or(Duration::ZERO, |clock| clock.now()));
-        let quit = {
-            let send = send.clone();
-            Rc::new(move || send(Msg::Quit))
-        };
-        // The quit keys (Ctrl+C, Ctrl+D, q) meet the guidance's node first;
-        // nothing is held back, no key opened this screen.
-        let guarded = guarded_keys(KeyGuard::default(), now, Rc::new(|| false), quit);
-        self.node
-            .set_on_key_event(Some(Rc::new(move |node, key: KeyPress| {
-                if guarded(node, key.clone()) == KeyEventResult::Handled {
-                    return KeyEventResult::Handled;
-                }
-                let msg = if pressed_fixed(fixed::ONBOARD_PREVIOUS, &key) {
-                    Msg::Up
-                } else if pressed_fixed(fixed::ONBOARD_NEXT, &key) {
-                    Msg::Down
-                } else if pressed_fixed(fixed::ONBOARD_CONFIRM, &key) {
-                    Msg::Acknowledge
-                } else {
-                    return KeyEventResult::Ignored;
-                };
-                send(msg);
-                KeyEventResult::Handled
-            })));
-    }
 
     fn update(&mut self, msg: Msg, w: &GovCloudGuidance, cx: &mut Cx<'_, Self>) -> Rebuild {
         match msg {
@@ -198,16 +162,19 @@ impl State for GovCloudState {
                 .into()
         });
         let focused = Focus::new(body).focus_node(focus).autofocus();
-        // A held Enter does not acknowledge again (`KeyEventKind::Press`):
-        // repeats of the other keys are swallowed, the arrows scroll.
-        InputListener::with_raw_key_repeats(focused, move |event| {
-            let InputEvent::Key(key) = event else {
-                return false;
-            };
-            let arrow = event_is_fixed(fixed::ONBOARD_PREVIOUS, key)
-                || event_is_fixed(fixed::ONBOARD_NEXT, key);
-            key.kind == KeyKind::Repeat && !arrow
-        })
+        let mut repeating = Vec::new();
+        repeating.extend(fixed_pairs(fixed::ONBOARD_PREVIOUS, cx.send(Msg::Up)));
+        repeating.extend(fixed_pairs(fixed::ONBOARD_NEXT, cx.send(Msg::Down)));
+        let mut once = Vec::new();
+        once.extend(fixed_pairs(fixed::ONBOARD_CONFIRM, cx.send(Msg::Acknowledge)));
+        once.extend(fixed_pairs(fixed::PICK_QUIT, cx.send(Msg::Quit)));
+        once.extend(fixed_pairs(fixed::PICK_LEAVE, cx.send(Msg::Quit)));
+        // A held Enter does not acknowledge again (`KeyEventKind::Press`); the arrows scroll.
+        KeyBindings::new(
+            first_of_each(once),
+            KeyBindings::new(first_of_each(repeating), focused),
+        )
+        .include_repeats(false)
         .into()
     }
 }

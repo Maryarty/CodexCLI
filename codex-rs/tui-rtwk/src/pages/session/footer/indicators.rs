@@ -7,9 +7,8 @@
 
 use std::rc::Rc;
 
-use rtwk::controls::KeyHintsBar;
 use rtwk::foundation::{Listenable, ListenableBuilder};
-use rtwk::layout::{MainAxisSize, Row, SizedBox};
+use rtwk::layout::SizedBox;
 use rtwk::provider::{Provider, select};
 use rtwk::style::{Attrs, Span, Style};
 use rtwk::widgets::Text;
@@ -19,7 +18,7 @@ use codex_protocol::config_types::ModeKind;
 use codex_tui_core::app::{Session, SessionSlice};
 use codex_tui_core::features::FeatureStates;
 use codex_tui_core::format::format_tokens_compact;
-use codex_tui_core::keymap::actions::VOICE_TOGGLE_VOICE_MUTE;
+use codex_tui_core::keymap::actions::{GLOBAL_OPEN_WARNINGS, VOICE_TOGGLE_VOICE_MUTE};
 use codex_tui_core::kit::vim::VimMode;
 use codex_tui_core::screens::ScreenStates;
 use codex_tui_core::screens::chat::facts::{self as chat_facts, GoalIndicator};
@@ -32,7 +31,7 @@ use crate::pages::session::composer::strings as composer_strings;
 use crate::pages::session::thread_ui::ThreadUi;
 use crate::widgets::adaptive_row::{Adaptive, Give};
 use crate::widgets::page_keys;
-use crate::widgets::status_line::SEPARATOR;
+use crate::widgets::status_line::{SEPARATOR, warning_forms};
 
 use super::strings;
 
@@ -309,44 +308,24 @@ impl StatelessWidget for Warnings {
                 return none();
             }
             let (own, tokens) = (strings::of(cx), Tokens::of(cx));
-            let (dim, accent) = (tokens.dim(), tokens.warning());
-            let badge = own.warning_badge.trim_end();
-            let f2_label = own.warning_key;
-            let bare: AnyWidget = KeyHintsBar::from_pairs([("f2", count.to_string())])
-                .key_label(move |_| badge.to_owned())
-                .key_style(dim.clone())
-                .hint_style(accent.clone())
-                .pressable(true)
-                .into();
-            let full: AnyWidget = Row::new()
-                .main_axis_size(MainAxisSize::Min)
-                .child(
-                    KeyHintsBar::from_pairs([("f2", own.warnings(count))])
-                        .key_label(move |_| badge.to_owned())
-                        .key_style(dim.clone())
-                        .hint_style(accent)
-                        .pressable(true),
-                )
-                .child(Text::rich_line(vec![Span::styled(SEPARATOR, dim.clone())]))
-                .child(key_hint(
-                    (own.warning_key, own.warning_view.trim_start()),
-                    &tokens,
-                ))
-                .into();
-            let compact: AnyWidget = Row::new()
-                .main_axis_size(MainAxisSize::Min)
-                .child(bare.clone())
-                .child(Text::rich_line(vec![Span::styled(SEPARATOR, dim)]))
-                .child(
-                    KeyHintsBar::from_pairs([("f2", "")])
-                        .show_unhinted(true)
-                        .key_label(move |_| f2_label.to_owned())
-                        .key_style(tokens.bold())
-                        .pressable(true),
-                )
-                .into();
+            let km = crate::keymap::keymap(cx);
+            let key_combo = crate::keymap::names(&km, GLOBAL_OPEN_WARNINGS)
+                .into_iter()
+                .next();
+            let key_label = crate::keymap::label(&km, GLOBAL_OPEN_WARNINGS);
+            let forms = warning_forms(
+                own.warning_badge,
+                own.warnings(count),
+                count.to_string(),
+                key_combo.as_deref(),
+                key_label.as_deref().unwrap_or(own.warning_key),
+                own.warning_view,
+                tokens.warning(),
+                tokens.dim(),
+                tokens.bold(),
+            );
             Adaptive::new(
-                [full, compact, bare],
+                forms,
                 Give {
                     end: true,
                     keep: 60,

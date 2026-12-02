@@ -28,8 +28,6 @@ mod sheets_settings_draft;
 mod widgets_age;
 #[path = "widgets/composer_sparkle.rs"]
 mod widgets_composer_sparkle;
-#[path = "widgets/key_guard.rs"]
-mod widgets_key_guard;
 #[path = "widgets/measure.rs"]
 mod widgets_measure;
 #[path = "widgets/session_list.rs"]

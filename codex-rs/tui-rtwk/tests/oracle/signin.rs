@@ -167,23 +167,22 @@ fn mark_url_hyperlink_sanitizes_control_chars() {
 // ORACLE onboarding/auth/activation_key_tests.rs:9 held_enter_requires_a_fresh_confirmation_to_save_a_prefilled_api_key kind=ui owner=onboarding
 #[test]
 fn held_enter_requires_a_fresh_confirmation_to_save_a_prefilled_api_key() {
-    // Up wraps to "another way"; Enter opens it. The held Enter (a repeat,
-    // then a press within the guard) opens nothing more; Down ends the
-    // guard and a repeat does not activate.
+    // Up wraps to "another way"; Enter opens it. The held Enter (a rapid press
+    // within rtwk's repeat gap, and a reported repeat) opens nothing more; Down
+    // ends the run and a repeat does not activate.
     let mut s = open("sign_in_env_key", 80, 20);
-    s.keys("up enter");
+    s.keys("up enter enter");
     s.key_repeat("enter");
-    s.keys("enter down");
+    s.keys("down");
     s.key_repeat("enter");
     s.assert_contains("> 1. Use an OpenAI API key");
     s.assert_absent("Press enter to save");
     // A fresh Enter opens the entry, prefilled from the environment.
-    s.keys("enter");
+    // The Enter that opened it, held (guessed or reported repeat), saves nothing;
+    // nor a repeat after Left. The fresh Enter's save and its confirmation:
+    // tests/pages/signin.rs `a_held_enter_saves_the_prefilled_key_only_when_fresh`.
+    s.keys("enter enter");
     s.assert_contains("Detected OPENAI_API_KEY environment variable.");
-    // The Enter that opened it, held, saves nothing; nor a repeat after Left.
-    // The fresh Enter's save and its confirmation: tests/pages/signin.rs
-    // `a_held_enter_saves_the_prefilled_key_only_when_fresh`.
-    s.keys("enter");
     s.key_repeat("enter");
     s.keys("left");
     s.key_repeat("enter");

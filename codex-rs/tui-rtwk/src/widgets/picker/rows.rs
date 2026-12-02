@@ -20,15 +20,16 @@ use rtwk::gestures::{GestureDetector, PointerEvent};
 use rtwk::layout::{
     BoxConstraints, ConstrainedBox, CrossAxisAlignment, Expanded, Flexible, Row as Line, SizedBox,
 };
+use rtwk::render::grapheme_boundaries;
 use rtwk::scroll::{ListController, ListView};
 use rtwk::style::{Attrs, Span, Style};
 use rtwk::text::{LineBreaks, Text, TextOverflow, TextWrap, segmenter_of};
 use rtwk::{AnyWidget, Handler};
-use rtwk_core::unicode::grapheme_boundaries;
 
 use super::list::{Role, Row, Span as Run};
 
 use crate::widgets::measure::{self, Measure};
+use crate::widgets::options::{COLUMN_GAP, description_column_cap};
 use crate::widgets::url_text::{
     breakable_urls_text, linked_spans_from, linked_text, web_url_ranges,
 };
@@ -368,7 +369,7 @@ impl Rows {
         let label = described.then(|| {
             // The label column keeps 30% of the room (less the gap) for the
             // descriptions: a longer label wraps inside it.
-            let cap = (room * 70 / 100).saturating_sub(2).max(1);
+            let cap = description_column_cap(room).max(1);
             // The oracle's rule is a disabled row of its own (`SECTION_BREAK_ROW`
             // in multi_select_picker.rs): its width sizes the column too.
             let rule = self
@@ -391,7 +392,7 @@ impl Rows {
         // row has the whole room (`HideWhenNarrow`).
         let label = label.filter(|label| {
             self.hide_description_below
-                .is_none_or(|least| room.saturating_sub(label + 2) >= least)
+                .is_none_or(|least| room.saturating_sub(label + COLUMN_GAP) >= least)
         });
         let heights = self
             .rows

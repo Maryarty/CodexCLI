@@ -20,7 +20,7 @@ use std::time::Duration;
 use rtwk::AnyWidget;
 use rtwk::binding::AppBinding;
 use rtwk::editing::{TextEditingController, TextField};
-use rtwk::focus::{Focus, FocusNode, KeyEventResult, KeyPress};
+use rtwk::focus::{Focus, FocusNode, KeyBindings, KeyRepeat};
 use rtwk::foundation::{ListenableBuilder, ValueNotifier};
 use rtwk::gestures::{GestureDetector, PointerEvent};
 use rtwk::layout::{
@@ -40,19 +40,17 @@ use codex_tui_core::screens::onboarding::Intent;
 use codex_tui_core::screens::onboarding::auth::{self, provider};
 use provider::gateway::{FIELDS, Fields, Form, FormError, Gateway, Stage};
 
-use super::super::{Line, Look, Resting, guarded_keys, now, rows_of, width_of};
+use super::super::{Line, Look, Resting, fixed_pairs, rows_of, width_of};
 use super::{frame, frame_of, sized, strings};
 use crate::app::theme::Tokens;
 use crate::app::view::Hs;
-use crate::keymap::pressed_fixed;
-use crate::widgets::key_guard::{GuardKey, KeyGuard};
+use crate::keymap::first_of_each;
 use crate::widgets::options::{OptionRow, OptionStyles, Options, RichRow};
 
 /// The wizard over its model.
 #[derive(Clone, PartialEq, Eq)]
 pub struct GatewayWizard {
     pub gateway: Gateway,
-    pub guard: KeyGuard,
     /// Set while the form's mark is on Save (the logo of the step fades only while a field has
     /// the keys: the step reads it).
     pub resting: Resting,
@@ -80,6 +78,7 @@ pub struct GatewayState {
     rested: Rc<ValueNotifier<bool>>,
 }
 
+#[derive(Clone, PartialEq)]
 pub enum Msg {
     Up,
     Down,
@@ -105,7 +104,6 @@ pub enum Msg {
     TapSave,
     /// Ctrl+Space in the variable's field.
     Complete,
-    Quit,
     /// The view's node takes the focus once the frame mounted it, and the
     /// marked row is scrolled into view.
     Settle,
@@ -207,11 +205,7 @@ impl GatewayState {
 
     /// The row a list's Enter, tap or digit takes: a saved gateway is used,
     /// the last row creates one, "Back" leaves.
-    fn take(cx: &mut Cx<'_, Self>, w: &GatewayWizard, row: usize, guard: Option<GuardKey>) {
-        // The key that took the row does not act again on what it opens.
-        if let Some(key) = guard {
-            w.guard.arm(key, now(cx));
-        }
+    fn take(cx: &mut Cx<'_, Self>, w: &GatewayWizard, row: usize) {
         match &w.gateway.stage {
             // Past the saved gateways: the row that creates one.
             Stage::Picking(picker) if row < picker.list.create_row() => {
@@ -222,81 +216,13 @@ impl GatewayState {
             _ => {}
         }
     }
-
-    /// The list's keys and the form's moves (`move_provider_field`), the
-    /// rest goes on to the field or up to the step.
-    fn keys(&self, w: &GatewayWizard, cx: &mut Cx<'_, Self>) {
-        let send = cx.local_sender();
-        let clock = AppBinding::maybe_of(cx).map(|binding| binding.clock());
-        let time: Rc<dyn Fn() -> Duration> =
-            Rc::new(move || clock.as_ref().map_or(Duration::ZERO, |clock| clock.now()));
-        let quit = {
-            let send = send.clone();
-            Rc::new(move || send(Msg::Quit))
-        };
-        let count = FIELDS + 1;
-        for (index, node) in self.nodes.iter().enumerate() {
-            // Save and the list have no text: a `q` quits there.
-            let typing = index < FIELDS;
-            let guarded = guarded_keys(
-                w.guard.clone(),
-                time.clone(),
-                Rc::new(move || typing),
-                quit.clone(),
-            );
-            let send = send.clone();
-            node.set_on_key_event(Some(Rc::new(move |node, key: KeyPress| {
-                if guarded(node, key.clone()) == KeyEventResult::Handled {
-                    return KeyEventResult::Handled;
-                }
-                let is = |id| pressed_fixed(id, &key);
-                let msg = if index == LIST {
-                    if is(fixed::GATEWAY_PREVIOUS) {
-                        Some(Msg::Up)
-                    } else if is(fixed::GATEWAY_NEXT) {
-                        Some(Msg::Down)
-                    } else if is(fixed::GATEWAY_TOP) {
-                        Some(Msg::Top)
-                    } else if is(fixed::GATEWAY_BOTTOM) {
-                        Some(Msg::Bottom)
-                    } else if is(fixed::GATEWAY_PAGE_UP) {
-                        Some(Msg::Page(-1))
-                    } else if is(fixed::GATEWAY_PAGE_DOWN) {
-                        Some(Msg::Page(1))
-                    } else if is(fixed::GATEWAY_CHOOSE) {
-                        Some(Msg::Confirm)
-                    } else {
-                        None
-                    }
-                } else if is(fixed::FORM_PREVIOUS) {
-                    Some(Msg::Mark((index + count - 1) % count))
-                } else if is(fixed::FORM_NEXT) {
-                    Some(Msg::Mark((index + 1) % count))
-                } else if is(fixed::ONBOARD_CONFIRM) && index == SAVE {
-                    Some(Msg::Save)
-                } else if is(fixed::GATEWAY_COMPLETE) && index == VARIABLE {
-                    Some(Msg::Complete)
-                } else {
-                    None
-                };
-                match msg {
-                    Some(msg) => {
-                        send(msg);
-                        KeyEventResult::Handled
-                    }
-                    None => KeyEventResult::Ignored,
-                }
-            })));
-        }
-    }
 }
 
 impl State for GatewayState {
     type Widget = GatewayWizard;
     type Msg = Msg;
 
-    fn init_state(&mut self, w: &GatewayWizard, cx: &mut Cx<'_, Self>) {
-        self.keys(w, cx);
+    fn init_state(&mut self, _: &GatewayWizard, cx: &mut Cx<'_, Self>) {
         Self::after_frame(cx);
     }
 
@@ -321,12 +247,6 @@ impl State for GatewayState {
             (Stage::LoadError(_), Stage::LoadError(_)) => {}
             (_, Stage::LoadError(_)) => self.options.set(0),
             _ => {}
-        }
-        // Holding Enter on Save must not carry onto what a save opens.
-        if matches!(w.gateway.stage, Stage::Saving { .. })
-            && !matches!(old.gateway.stage, Stage::Saving { .. })
-        {
-            w.guard.arm(GuardKey::Enter, now(cx));
         }
         Self::after_frame(cx);
     }
@@ -369,22 +289,27 @@ impl State for GatewayState {
             }
             Msg::Up | Msg::Down | Msg::Top | Msg::Bottom | Msg::Page(_) => {}
             Msg::Confirm if len > 0 => {
-                Self::take(cx, w, self.options.cursor(), Some(GuardKey::Enter));
+                Self::take(cx, w, self.options.cursor());
             }
             Msg::Confirm => {}
-            Msg::Accept(row) => Self::take(cx, w, row, None),
+            Msg::Accept(row) => Self::take(cx, w, row),
             Msg::Moved => return Rebuild::Yes,
             Msg::Submit => {
-                // From the last field the mark goes to Save: a held Enter
-                // does not go on to save (`KeyEventKind::Press`).
+                if cx.key_repeat() == KeyRepeat::Reported {
+                    return Rebuild::No;
+                }
+                // Save's `KeyBindings` ignores repeats (`include_repeats(false)`), so a held
+                // Enter reaching Save from the last field does not submit it.
                 if matches!(w.gateway.stage, Stage::Editing { .. }) && self.at < SAVE {
-                    if self.at + 1 == SAVE {
-                        w.guard.arm(GuardKey::Enter, now(cx));
-                    }
                     self.nodes[self.at + 1].request_focus();
                 }
             }
-            Msg::Save => Self::emit_gateway(cx, provider::gateway::Intent::Save(self.texts())),
+            Msg::Save => {
+                if cx.key_repeat().is_repeat() {
+                    return Rebuild::No;
+                }
+                Self::emit_gateway(cx, provider::gateway::Intent::Save(self.texts()));
+            }
             Msg::TapSave => match form_of(&w.gateway.stage) {
                 Some(_) if self.at == SAVE => {
                     Self::emit_gateway(cx, provider::gateway::Intent::Save(self.texts()));
@@ -436,10 +361,6 @@ impl State for GatewayState {
             Msg::Reveal => {
                 self.reveal(w);
             }
-            Msg::Quit => {
-                let hs = read::<Hs, _>(cx);
-                cx.emit(&hs.screen, ScreenIntent::Onboarding(Intent::Exit));
-            }
         }
         Rebuild::No
     }
@@ -454,9 +375,25 @@ impl State for GatewayState {
             green: tokens.success(),
             red: tokens.error(),
         };
-        let idle: AnyWidget = Focus::new(SizedBox::shrink())
-            .focus_node(self.nodes[LIST].clone())
-            .into();
+        let list_focus = Focus::new(SizedBox::shrink()).focus_node(self.nodes[LIST].clone());
+        let mut list_repeat = Vec::new();
+        for (id, msg) in [
+            (fixed::GATEWAY_PREVIOUS, Msg::Up),
+            (fixed::GATEWAY_NEXT, Msg::Down),
+            (fixed::GATEWAY_TOP, Msg::Top),
+            (fixed::GATEWAY_BOTTOM, Msg::Bottom),
+            (fixed::GATEWAY_PAGE_UP, Msg::Page(-1)),
+            (fixed::GATEWAY_PAGE_DOWN, Msg::Page(1)),
+        ] {
+            list_repeat.extend(fixed_pairs(id, cx.send(msg)));
+        }
+        let list_once = fixed_pairs(fixed::GATEWAY_CHOOSE, cx.send(Msg::Confirm));
+        let idle: AnyWidget = KeyBindings::new(
+            first_of_each(list_once),
+            KeyBindings::new(first_of_each(list_repeat), list_focus),
+        )
+        .include_repeats(false)
+        .into();
         let bold = tokens.bold();
         match &w.gateway.stage {
             Stage::Loading { .. } | Stage::Saving { .. } | Stage::Selecting { .. } => {
@@ -623,6 +560,7 @@ impl GatewayState {
         let strings = strings::of(cx);
         let [marked_mark, plain_mark] = strings.gateway_marks;
         let selected = self.at;
+        let count = FIELDS + 1;
         // A field: its label (the mark, the name, a star for the required
         // ones) and the text; a click marks it (`Focus.onFocusChange`).
         let inputs: Vec<(String, AnyWidget)> = (0..FIELDS)
@@ -651,26 +589,56 @@ impl GatewayState {
                     .selection_style(Style::new())
                     .on_submitted(cx.map(|_| Msg::Submit))
                     .into();
-                let input: AnyWidget = Focus::new(input)
-                    .can_request_focus(false)
-                    .skip_traversal(true)
-                    .on_focus_change(cx.map(move |on: bool| Msg::Focused(index, on)))
-                    .into();
+                let mut moves = Vec::new();
+                moves.extend(fixed_pairs(
+                    fixed::FORM_PREVIOUS,
+                    cx.send(Msg::Mark((index + count - 1) % count)),
+                ));
+                moves.extend(fixed_pairs(
+                    fixed::FORM_NEXT,
+                    cx.send(Msg::Mark((index + 1) % count)),
+                ));
+                if index == VARIABLE {
+                    moves.extend(fixed_pairs(fixed::GATEWAY_COMPLETE, cx.send(Msg::Complete)));
+                }
+                let input: AnyWidget = KeyBindings::new(
+                    first_of_each(moves),
+                    Focus::new(input)
+                        .can_request_focus(false)
+                        .skip_traversal(true)
+                        .on_focus_change(cx.map(move |on: bool| Msg::Focused(index, on))),
+                )
+                .into();
                 (label, input)
             })
             .collect();
         let tap: Handler<PointerEvent> = cx.map(|_| Msg::TapSave);
+        let save_focus = Focus::new(Text::rich([if selected == SAVE {
+            Span::styled(strings.gateway_save[0], bold.clone())
+        } else {
+            Span::new(strings.gateway_save[1])
+        }]))
+        .focus_node(self.nodes[SAVE].clone())
+        .on_focus_change(cx.map(|on: bool| Msg::Focused(SAVE, on)));
+        let mut save_moves = Vec::new();
+        save_moves.extend(fixed_pairs(
+            fixed::FORM_PREVIOUS,
+            cx.send(Msg::Mark((SAVE + count - 1) % count)),
+        ));
+        save_moves.extend(fixed_pairs(
+            fixed::FORM_NEXT,
+            cx.send(Msg::Mark((SAVE + 1) % count)),
+        ));
+        let save_confirm = fixed_pairs(fixed::ONBOARD_CONFIRM, cx.send(Msg::Save));
         let save: AnyWidget = GestureDetector::new()
             .behavior(HitTestBehavior::Opaque)
             .on_tap(tap)
             .child(
-                Focus::new(Text::rich([if selected == SAVE {
-                    Span::styled(strings.gateway_save[0], bold.clone())
-                } else {
-                    Span::new(strings.gateway_save[1])
-                }]))
-                .focus_node(self.nodes[SAVE].clone())
-                .on_focus_change(cx.map(|on: bool| Msg::Focused(SAVE, on))),
+                KeyBindings::new(
+                    first_of_each(save_confirm),
+                    KeyBindings::new(first_of_each(save_moves), save_focus),
+                )
+                .include_repeats(false),
             )
             .into();
         // The suggestion follows the text and the caret of the variable's

@@ -6,6 +6,7 @@
 //! `StatusLineAccent::for_item`, `fallback_color`).
 
 use rtwk::controls::KeyHintsBar;
+use rtwk::focus::KeyCombo;
 use rtwk::layout::{
     BoxConstraints, ConstrainedBox, EdgeInsets, Expanded, MainAxisSize, Padding, Row,
 };
@@ -167,69 +168,104 @@ pub struct Notice<'a> {
     pub key_style: Style,
 }
 
+/// Builds the three warning-badge spellings (full, compact, count-only) as `KeyHintsBar` + `Row`
+/// widgets so `Adaptive` picks the widest fit by intrinsic width without hand cell measurement.
+/// `key_combo` is the keymap combo name pressed on click (e.g. from `keymap::names`), while
+/// `key_label` is the displayed key text.
+#[allow(clippy::too_many_arguments)]
+pub fn warning_forms(
+    badge: &str,
+    full_label: String,
+    count_label: String,
+    key_combo: Option<&str>,
+    key_label: &str,
+    view: &str,
+    accent: Style,
+    secondary: Style,
+    key_style: Style,
+) -> [AnyWidget; 3] {
+    let combo = key_combo.filter(|name| KeyCombo::parse(name).is_ok());
+    let sep = || Text::rich_line(vec![Span::styled(SEPARATOR, secondary.clone())]);
+    let badge_text = |text: String| -> AnyWidget {
+        if let (Some(trimmed), Some(combo)) = (badge.strip_suffix(' '), combo) {
+            let trimmed = trimmed.to_owned();
+            KeyHintsBar::from_pairs([(combo.to_owned(), text)])
+                .key_label(move |_| trimmed.clone())
+                .key_style(secondary.clone())
+                .hint_style(accent.clone())
+                .pressable(true)
+                .into()
+        } else {
+            Text::rich_line(vec![
+                Span::styled(badge.to_owned(), secondary.clone()),
+                Span::styled(text, accent.clone()),
+            ])
+            .into()
+        }
+    };
+    let key_view: AnyWidget = if let (Some(trimmed), Some(combo)) = (view.strip_prefix(' '), combo)
+    {
+        let label = key_label.to_owned();
+        KeyHintsBar::from_pairs([(combo.to_owned(), trimmed.to_owned())])
+            .key_label(move |_| label.clone())
+            .key_style(key_style.clone())
+            .hint_style(secondary.clone())
+            .pressable(true)
+            .into()
+    } else {
+        Text::rich_line(vec![
+            Span::styled(key_label.to_owned(), key_style.clone()),
+            Span::styled(view.to_owned(), secondary.clone()),
+        ])
+        .into()
+    };
+    let key_only: AnyWidget = if let Some(combo) = combo {
+        let label = key_label.to_owned();
+        KeyHintsBar::from_pairs([(combo.to_owned(), "")])
+            .show_unhinted(true)
+            .key_label(move |_| label.clone())
+            .key_style(key_style)
+            .pressable(true)
+            .into()
+    } else {
+        Text::rich_line(vec![Span::styled(key_label.to_owned(), key_style)]).into()
+    };
+    let only = badge_text(count_label);
+    let full: AnyWidget = Row::new()
+        .main_axis_size(MainAxisSize::Min)
+        .child(badge_text(full_label))
+        .child(sep())
+        .child(key_view)
+        .into();
+    let compact: AnyWidget = Row::new()
+        .main_axis_size(MainAxisSize::Min)
+        .child(only.clone())
+        .child(sep())
+        .child(key_only)
+        .into();
+    [full, compact, only]
+}
+
 impl Notice<'static> {
-    /// The three spellings of `warning_labels` (full, compact, count) built as
-    /// `KeyHintsBar` + `Row` widgets so `Adaptive` picks the widest fit by
-    /// intrinsic width without hand cell measurement.
+    /// The three spellings of `warning_labels` (full, compact, count) built via [`warning_forms`]
+    /// with a trailing 1-cell margin for right-edge placement.
     fn forms(&self, count: usize) -> [AnyWidget; 3] {
         let word = if count == 1 {
             self.singular
         } else {
             self.plural
         };
-        let badge = self.badge;
-        let key = self.key;
-        let view = self.view;
-        let sep = || Text::rich_line(vec![Span::styled(SEPARATOR, self.secondary.clone())]);
-        let badge_text = |text: String| -> AnyWidget {
-            if let Some(trimmed) = badge.strip_suffix(' ') {
-                KeyHintsBar::from_pairs([("f2", text)])
-                    .key_label(move |_| trimmed.to_owned())
-                    .key_style(self.secondary.clone())
-                    .hint_style(self.accent.clone())
-                    .pressable(true)
-                    .into()
-            } else {
-                Text::rich_line(vec![
-                    Span::styled(badge, self.secondary.clone()),
-                    Span::styled(text, self.accent.clone()),
-                ])
-                .into()
-            }
-        };
-        let key_view: AnyWidget = if let Some(trimmed) = view.strip_prefix(' ') {
-            KeyHintsBar::from_pairs([("f2", trimmed)])
-                .key_label(move |_| key.to_owned())
-                .key_style(self.key_style.clone())
-                .hint_style(self.secondary.clone())
-                .pressable(true)
-                .into()
-        } else {
-            Text::rich_line(vec![
-                Span::styled(key, self.key_style.clone()),
-                Span::styled(view, self.secondary.clone()),
-            ])
-            .into()
-        };
-        let key_only: AnyWidget = KeyHintsBar::from_pairs([("f2", "")])
-            .show_unhinted(true)
-            .key_label(move |_| key.to_owned())
-            .key_style(self.key_style.clone())
-            .pressable(true)
-            .into();
-        let only = badge_text(count.to_string());
-        let full: AnyWidget = Row::new()
-            .main_axis_size(MainAxisSize::Min)
-            .child(badge_text(format!("{count} {word}")))
-            .child(sep())
-            .child(key_view)
-            .into();
-        let compact: AnyWidget = Row::new()
-            .main_axis_size(MainAxisSize::Min)
-            .child(only.clone())
-            .child(sep())
-            .child(key_only)
-            .into();
+        let [full, compact, only] = warning_forms(
+            self.badge,
+            format!("{count} {word}"),
+            count.to_string(),
+            Some(self.key),
+            self.key,
+            self.view,
+            self.accent.clone(),
+            self.secondary.clone(),
+            self.key_style.clone(),
+        );
         let pad = |form: AnyWidget| -> AnyWidget {
             Padding::new(EdgeInsets::only(0, 0, 1, 0), form).into()
         };

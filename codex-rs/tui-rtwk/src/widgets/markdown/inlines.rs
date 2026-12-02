@@ -21,6 +21,7 @@
 
 use std::sync::Arc;
 
+use rtwk::render::{TextMode, string_width};
 use rtwk_rich::markdown::{
     Block, Definitions, MdBlock, MdCodeBlock, MdInline, MdList, MdListItem, MdTable, MdText,
     decode_entity, resolve_references,
@@ -28,6 +29,8 @@ use rtwk_rich::markdown::{
 
 use codex_tui_core::data::links::{LinkDisplay, web_destination};
 use codex_tui_core::threads::local_links;
+
+use crate::widgets::measure::Measure;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum LocalMode {
@@ -157,7 +160,6 @@ fn inlines(list: &[MdInline], cwd: Option<&str>, flow: bool, mode: LocalMode) ->
         let mut linked = false;
         match node {
             MdInline::SoftBreak if flow && after_link && colon_follows(list.get(index + 1)) => {}
-            MdInline::SoftBreak if !flow => out.push(MdInline::text(" ")),
             MdInline::Link {
                 destination,
                 children,
@@ -273,7 +275,7 @@ fn local_link(
     } else {
         path
     };
-    if !has_visible_label(label) {
+    if !has_visible_label(label, None) {
         return vec![target];
     }
     let mut out = inlines(
@@ -310,7 +312,7 @@ fn reader_link(
     let is_file = local_links::is_previewable_file(&decoded_dest);
     let is_web = web_destination(&decoded_dest).is_some();
     if is_file || is_web {
-        if has_visible_label(label) {
+        if has_visible_label(label, None) {
             let children: Arc<[MdInline]> = if matches!(label, [MdInline::Text(text)] if **text == **destination)
             {
                 Arc::from([MdInline::Text(MdText::new(Arc::clone(&decoded_dest)))])
@@ -345,7 +347,13 @@ fn reader_link(
     }
     let children: Arc<[MdInline]> = inlines(label, cwd, flow, LocalMode::Reader).into();
     (
-        expand_link_destination(&decoded_dest, &children, title, LinkDisplay::WithDestination),
+        expand_link_destination(
+            &decoded_dest,
+            &children,
+            title,
+            LinkDisplay::WithDestination,
+            None,
+        ),
         false,
     )
 }
@@ -353,32 +361,80 @@ fn reader_link(
 /// Expands link destinations on chat Markdown blocks so `MarkdownView` can run with
 /// `LinkDestinations::Hidden` without appending raw `file://` suffixes onto already-formatted
 /// local file links.
-pub(super) fn with_link_destinations(blocks: &[Block], display: LinkDisplay) -> Vec<Block> {
+pub(super) fn with_link_destinations(
+    blocks: &[Block],
+    display: LinkDisplay,
+    seg: Measure,
+) -> Vec<Block> {
     blocks
         .iter()
-        .map(|block| link_block(block, display))
+        .map(|block| link_block(block, display, seg))
         .collect()
 }
 
-fn link_block(block: &Block, display: LinkDisplay) -> Block {
+/// Whether `blocks` contain any `mailto:` link (or a Mermaid fence mentioning `mailto:`), which
+/// needs explicit `http`/`https`-only `hyperlink_schemes` so `mailto:` is not turned into an OSC 8
+/// hyperlink while all other documents reuse `MarkdownView`'s zero-alloc default.
+pub(super) fn contains_mailto(blocks: &[Block]) -> bool {
+    blocks.iter().any(|block| match &**block {
+        MdBlock::Paragraph(c) | MdBlock::Heading { children: c, .. } => inlines_have_mailto(c),
+        MdBlock::BlockQuote(c) | MdBlock::Alert { children: c, .. } => contains_mailto(c),
+        MdBlock::List(list) => list
+            .items
+            .iter()
+            .any(|item| contains_mailto(&item.children)),
+        MdBlock::Table(table) => {
+            table.header.iter().any(|c| inlines_have_mailto(c))
+                || table.rows.iter().flatten().any(|c| inlines_have_mailto(c))
+        }
+        MdBlock::CodeBlock(code) => {
+            code.fenced
+                && code.info.trim().eq_ignore_ascii_case("mermaid")
+                && code.code.to_ascii_lowercase().contains("mailto:")
+        }
+        _ => false,
+    })
+}
+
+fn inlines_have_mailto(list: &[MdInline]) -> bool {
+    list.iter().any(|node| match node {
+        MdInline::Link {
+            destination,
+            children,
+            ..
+        } => {
+            destination
+                .get(..7)
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case("mailto:"))
+                || inlines_have_mailto(children)
+        }
+        MdInline::Emphasis(c)
+        | MdInline::Strong(c)
+        | MdInline::Strikethrough(c)
+        | MdInline::Reference { children: c, .. } => inlines_have_mailto(c),
+        _ => false,
+    })
+}
+
+fn link_block(block: &Block, display: LinkDisplay, seg: Measure) -> Block {
     match &**block {
         MdBlock::Paragraph(children) => {
-            Arc::new(MdBlock::Paragraph(link_inlines(children, display)))
+            Arc::new(MdBlock::Paragraph(link_inlines(children, display, seg)))
         }
         MdBlock::Heading { level, children } => Arc::new(MdBlock::Heading {
             level: *level,
-            children: link_inlines(children, display),
+            children: link_inlines(children, display, seg),
         }),
-        MdBlock::BlockQuote(children) => {
-            Arc::new(MdBlock::BlockQuote(with_link_destinations(children, display)))
-        }
+        MdBlock::BlockQuote(children) => Arc::new(MdBlock::BlockQuote(with_link_destinations(
+            children, display, seg,
+        ))),
         MdBlock::List(list) => Arc::new(MdBlock::List(MdList {
             items: list
                 .items
                 .iter()
                 .map(|item| {
                     Arc::new(MdListItem {
-                        children: with_link_destinations(&item.children, display),
+                        children: with_link_destinations(&item.children, display, seg),
                         checked: item.checked,
                     })
                 })
@@ -389,7 +445,7 @@ fn link_block(block: &Block, display: LinkDisplay) -> Block {
             let cells = |cells: &[Vec<MdInline>]| -> Vec<Vec<MdInline>> {
                 cells
                     .iter()
-                    .map(|cell| link_inlines(cell, display))
+                    .map(|cell| link_inlines(cell, display, seg))
                     .collect()
             };
             Arc::new(MdBlock::Table(MdTable {
@@ -402,14 +458,20 @@ fn link_block(block: &Block, display: LinkDisplay) -> Block {
     }
 }
 
-fn link_inlines(list: &[MdInline], display: LinkDisplay) -> Vec<MdInline> {
+fn link_inlines(list: &[MdInline], display: LinkDisplay, seg: Measure) -> Vec<MdInline> {
     let mut out = Vec::with_capacity(list.len());
     for node in list {
         match node {
-            MdInline::Emphasis(c) => out.push(MdInline::Emphasis(link_inlines(c, display).into())),
-            MdInline::Strong(c) => out.push(MdInline::Strong(link_inlines(c, display).into())),
+            MdInline::Emphasis(c) => {
+                out.push(MdInline::Emphasis(link_inlines(c, display, seg).into()));
+            }
+            MdInline::Strong(c) => {
+                out.push(MdInline::Strong(link_inlines(c, display, seg).into()));
+            }
             MdInline::Strikethrough(c) => {
-                out.push(MdInline::Strikethrough(link_inlines(c, display).into()));
+                out.push(MdInline::Strikethrough(
+                    link_inlines(c, display, seg).into(),
+                ));
             }
             MdInline::Link {
                 destination,
@@ -420,12 +482,13 @@ fn link_inlines(list: &[MdInline], display: LinkDisplay) -> Vec<MdInline> {
                 if local_links::is_local_path_like(destination) {
                     out.push(node.clone());
                 } else {
-                    let children: Arc<[MdInline]> = link_inlines(children, display).into();
+                    let children: Arc<[MdInline]> = link_inlines(children, display, seg).into();
                     out.extend(expand_link_destination(
                         destination,
                         &children,
                         title,
                         display,
+                        Some(seg),
                     ));
                 }
             }
@@ -440,6 +503,7 @@ fn expand_link_destination(
     children: &Arc<[MdInline]>,
     title: &Option<Arc<str>>,
     display: LinkDisplay,
+    seg: Option<Measure>,
 ) -> Vec<MdInline> {
     if destination.is_empty() {
         return vec![MdInline::Link {
@@ -448,7 +512,7 @@ fn expand_link_destination(
             title: title.clone(),
         }];
     }
-    let visible = has_visible_label(children);
+    let visible = has_visible_label(children, seg);
     let is_web = web_destination(destination).is_some();
     if !visible {
         return vec![MdInline::Link {
@@ -491,9 +555,15 @@ fn expand_link_destination(
 
 /// Whether `nodes` have at least one visible non-whitespace character (oracle `has_visible_label`:
 /// excludes empty, whitespace-only, and zero-width labels such as `\u{200d}`).
-fn has_visible_label(nodes: &[MdInline]) -> bool {
+fn has_visible_label(nodes: &[MdInline], seg: Option<Measure>) -> bool {
     let text = plain(nodes);
-    !text.trim().is_empty() && crate::widgets::measure::Measure::default().width(&text) > 0
+    if text.trim().is_empty() {
+        return false;
+    }
+    match seg {
+        Some(seg) => seg.width(&text) > 0,
+        None => string_width(&text, TextMode::Graphemes, 1) > 0,
+    }
 }
 
 /// A hard or soft break in a label becomes a single space (`SoftBreaks::Line` would otherwise

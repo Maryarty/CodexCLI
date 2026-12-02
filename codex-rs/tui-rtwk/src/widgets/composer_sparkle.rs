@@ -16,7 +16,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 
-use rtwk::foundation::ValueNotifier;
+use rtwk::foundation::ChangeNotifier;
 
 use codex_tui_core::commands::{
     CommandFlags, ServiceTierCommand, find_slash_command, has_slash_command_prefix,
@@ -89,7 +89,7 @@ struct Inner {
 #[derive(Clone)]
 pub struct SparkleController {
     inner: Rc<RefCell<Inner>>,
-    ticks: Rc<ValueNotifier<u32>>,
+    notifier: Rc<ChangeNotifier>,
 }
 
 impl Default for SparkleController {
@@ -104,7 +104,7 @@ impl Default for SparkleController {
                 tiers: Vec::new(),
                 shell: false,
             })),
-            ticks: Rc::new(ValueNotifier::new(0)),
+            notifier: Rc::new(ChangeNotifier::new()),
         }
     }
 }
@@ -118,12 +118,12 @@ impl PartialEq for SparkleController {
 impl SparkleController {
     /// Notifies when the draft or the phase changes: whoever paints the dots
     /// listens.
-    pub fn listenable(&self) -> Rc<ValueNotifier<u32>> {
-        self.ticks.clone()
+    pub fn listenable(&self) -> Rc<ChangeNotifier> {
+        self.notifier.clone()
     }
 
     fn moved(&self) {
-        self.ticks.set_value(self.ticks.value().wrapping_add(1));
+        self.notifier.notify_listeners();
     }
 
     pub fn draft(&self) -> Draft {
@@ -233,7 +233,7 @@ impl SparkleController {
             return;
         }
         let command = self.draft() == Draft::Command;
-        let slash = key.plain_char == Some('/') && key.empty && self.slash_enabled();
+        let slash = key.plain_char == Some('/') && key.empty;
         if !command && !slash {
             self.stop_visible();
         }
@@ -356,10 +356,6 @@ impl SparkleController {
         if !command {
             self.dismiss();
         }
-    }
-
-    fn slash_enabled(&self) -> bool {
-        true
     }
 
     /// Whether `text` is a command the user is typing or has typed

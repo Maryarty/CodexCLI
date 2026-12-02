@@ -8,11 +8,10 @@
 //! In Flutter: a `StatefulWidget` over the model's sign-in (watched by the
 //! page), its `State` holding what is the view's alone: the highlighted
 //! option (setState), the API key's `TextEditingController` and
-//! `FocusNode`, and the guard that keeps a held Enter from activating the
-//! next menu. The keys are a `Focus` with bindings; the key repeats and
-//! releases, which the focus path does not tell apart from presses, an
-//! `InputListener::with_raw_key_repeats` around it. What the step does is
-//! an intent to core (`Intent::SignIn`); the logins run in the host.
+//! `FocusNode`. The keys are declarative `KeyBindings` (one-shot actions with
+//! `include_repeats(false)` so a held Enter never activates the next menu, and
+//! `EditingKeys` + `Actions` for quit chords in text fields). What the step
+//! does is an intent to core (`Intent::SignIn`); the logins run in the host.
 //!
 //! The menu is `Options::view_stacked` between the lines around it: its rows
 //! are what the oracle's wrapping paragraph shows (a number and a label, the
@@ -28,9 +27,9 @@ use std::time::Duration;
 
 use rtwk::foundation::ValueNotifier;
 
-use rtwk::binding::{AppBinding, InputListener};
-use rtwk::editing::{TextEditingController, TextField, copy_to_clipboard};
-use rtwk::focus::{Focus, FocusNode, FocusOnKeyEventCallback, KeyEventResult};
+use rtwk::binding::AppBinding;
+use rtwk::editing::{EditingKeys, TextEditingController, TextField, copy_to_clipboard};
+use rtwk::focus::{Actions, CallbackAction, Focus, FocusNode, Intent as FocusIntent, KeyBindings};
 use rtwk::gestures::{GestureDetector, PointerEvent};
 use rtwk::layout::{
     Alignment, Border, BorderTitle, BorderType, BoxWidget, Column, CrossAxisAlignment, FlexFit,
@@ -41,18 +40,16 @@ use rtwk::provider::read;
 use rtwk::style::{Attrs, Span, Style};
 use rtwk::text::{Text, TextWrap, segmenter_of};
 use rtwk::{AnyWidget, Cx, Handler, LayoutBuilder, Rebuild, State, StatefulWidget, impl_widget};
-use rtwk_core::input::{InputEvent, KeyKind};
 
-use codex_tui_core::keymap::fixed;
+use codex_tui_core::keymap::{ActionId, fixed};
 use codex_tui_core::screens::ScreenIntent;
 use codex_tui_core::screens::onboarding::Intent;
 use codex_tui_core::screens::onboarding::auth::{self, Method, Provider, SignIn};
 
 use crate::app::theme::Tokens;
 use crate::app::view::Hs;
-use crate::keymap::{bind_fixed, bind_fixed_with, event_is_fixed, fixed_presses, pressed_fixed};
+use crate::keymap::{first_of_each, fixed_names, pressed_fixed};
 use crate::l10n::strings as shared;
-use crate::widgets::key_guard::{GuardKey, KeyGuard};
 use crate::widgets::measure;
 use crate::widgets::options::{Options, Stacked, StackedRow};
 
@@ -164,17 +161,26 @@ fn first_reachable(rows: &[Row]) -> usize {
     reachable(rows).first().copied().unwrap_or(0)
 }
 
-/// The oracle's `.is_alternative()`: a row of "Sign in another way".
-fn is_alternative(row: MenuRow) -> bool {
-    matches!(row, MenuRow::ApiKey | MenuRow::Provider(_))
+/// Raised by `EditingKeys` inside any sign-in text field when a quit chord is pressed.
+#[derive(Clone, Debug, PartialEq)]
+struct QuitIntent;
+
+impl FocusIntent for QuitIntent {}
+
+/// Pairs each key name of `id` with `handler` for `KeyBindings`.
+pub(crate) fn fixed_pairs(id: ActionId, handler: Handler<()>) -> Vec<(String, Handler<()>)> {
+    fixed_names(id)
+        .into_iter()
+        .map(|name| (name, handler.clone()))
+        .collect()
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Msg {
     Up,
     Down,
-    /// A digit (or `y`/`n`): the option at the index, pressed as `key`.
-    Index(usize, char),
+    /// A digit (or `y`/`n`): the option at the index.
+    Index(usize),
     Confirm,
     /// A tap on the highlighted row, or a double tap: Enter at that row.
     Accept(usize),
@@ -189,8 +195,7 @@ pub enum Msg {
     Quit,
 }
 
-/// Widget state: the highlighted option, the API key's field and the
-/// activation guard (R14).
+/// Widget state: the highlighted option and the API key's field (R14).
 pub struct SignInState {
     menu: ShownMenu,
     /// The highlighted row of the menu: an index into the rows shown.
@@ -198,7 +203,6 @@ pub struct SignInState {
     field: TextEditingController,
     field_node: FocusNode,
     node: FocusNode,
-    guard: KeyGuard,
     /// "Copy requested; check your clipboard" under the link, until the
     /// browser login ends.
     copied: bool,
@@ -221,42 +225,12 @@ impl StatefulWidget for SignInStep {
             field: TextEditingController::default(),
             field_node: FocusNode::new(),
             node: FocusNode::new(),
-            guard: KeyGuard::default(),
             copied: false,
         }
     }
 }
 
 impl_widget!(stateful eq SignInStep);
-
-/// The time on the app's clock (a test's fake clock moves it).
-fn now<S: State>(cx: &Cx<'_, S>) -> Duration {
-    AppBinding::maybe_of(cx).map_or(Duration::ZERO, |binding| binding.clock().now())
-}
-
-/// What every key press meets first, on a node of the step or of a field in
-/// it: the activation guard (a held Enter acts once), then the quit keys
-/// (`fixed::PICK_QUIT`: Ctrl+C and Ctrl+D, and a `q` unless `typing` says it is
-/// text). The provider wizards' fields use it too.
-pub(crate) fn guarded_keys(
-    guard: KeyGuard,
-    now: Rc<dyn Fn() -> Duration>,
-    typing: Rc<dyn Fn() -> bool>,
-    quit: Rc<dyn Fn()>,
-) -> FocusOnKeyEventCallback {
-    Rc::new(move |_, key| {
-        if guard.press(GuardKey::of_press(&key), now()) {
-            return KeyEventResult::Handled;
-        }
-        let chord = pressed_fixed(fixed::PICK_QUIT, &key);
-        let q = pressed_fixed(fixed::PICK_LEAVE, &key);
-        if chord || (q && !typing()) {
-            quit();
-            return KeyEventResult::Handled;
-        }
-        KeyEventResult::Ignored
-    })
-}
 
 impl SignInState {
     fn emit(cx: &mut Cx<'_, Self>, intent: auth::Intent) {
@@ -309,21 +283,9 @@ impl SignInState {
         }
     }
 
-    /// `activate_highlighted_mode` and `handle_sign_in_option`; `key` is the
-    /// key that chose (a click has none: nothing is held to guard).
-    fn activate(
-        &mut self,
-        choice: MenuRow,
-        key: Option<GuardKey>,
-        w: &SignInStep,
-        cx: &mut Cx<'_, Self>,
-    ) {
+    /// `activate_highlighted_mode` and `handle_sign_in_option`.
+    fn activate(&mut self, choice: MenuRow, w: &SignInStep, cx: &mut Cx<'_, Self>) {
         self.highlight(choice, w);
-        if let Some(key) = key
-            && (choice == MenuRow::Other || is_alternative(choice))
-        {
-            self.guard.arm(key, now(cx));
-        }
         match choice {
             MenuRow::Other => {
                 self.menu = ShownMenu::Another;
@@ -387,31 +349,6 @@ impl State for SignInState {
     }
 
     fn init_state(&mut self, w: &SignInStep, cx: &mut Cx<'_, Self>) {
-        // Every key press meets the guard first, on the step's node and on
-        // the key entry's (whose field takes Enter and the arrows).
-        let clock = AppBinding::maybe_of(cx).map(|binding| binding.clock());
-        let now: Rc<dyn Fn() -> Duration> =
-            Rc::new(move || clock.as_ref().map_or(Duration::ZERO, |clock| clock.now()));
-        let send = cx.local_sender();
-        let on_key = |typing: Option<TextEditingController>| -> FocusOnKeyEventCallback {
-            // `suppress_quit_while_typing`: a `q` is text once the key
-            // entry holds some.
-            let typed: Rc<dyn Fn() -> bool> = Rc::new(move || {
-                typing
-                    .as_ref()
-                    .is_some_and(|field| !field.text().is_empty())
-            });
-            let send = send.clone();
-            guarded_keys(
-                self.guard.clone(),
-                now.clone(),
-                typed,
-                Rc::new(move || send(Msg::Quit)),
-            )
-        };
-        self.node.set_on_key_event(Some(on_key(None)));
-        self.field_node
-            .set_on_key_event(Some(on_key(Some(self.field.clone()))));
         if let auth::State::ApiKey { prefill } = &w.sign_in.state {
             self.open_field(prefill.as_deref());
             Self::focus_field_after_frame(cx);
@@ -431,14 +368,14 @@ impl State for SignInState {
                     self.step(if msg == Msg::Up { -1 } else { 1 }, w);
                 }
             }
-            Msg::Index(index, key) => {
+            Msg::Index(index) => {
                 if *state != auth::State::Pick {
                     return Rebuild::No;
                 }
                 if let Some(row) = rows(&w.sign_in.offer, self.menu).get(index).copied()
                     && row.enabled
                 {
-                    self.activate(row.choice, Some(GuardKey::Char(key)), w, cx);
+                    self.activate(row.choice, w, cx);
                 }
             }
             Msg::Accept(index) => {
@@ -446,13 +383,13 @@ impl State for SignInState {
                     && let Some(row) = rows(&w.sign_in.offer, self.menu).get(index).copied()
                     && row.enabled
                 {
-                    self.activate(row.choice, None, w, cx);
+                    self.activate(row.choice, w, cx);
                 }
             }
             Msg::Confirm => match state {
                 auth::State::Pick => {
                     if let Some(choice) = self.highlighted(w) {
-                        self.activate(choice, Some(GuardKey::Enter), w, cx);
+                        self.activate(choice, w, cx);
                     }
                 }
                 auth::State::SuccessMessage => Self::emit(cx, auth::Intent::Continue),
@@ -465,6 +402,9 @@ impl State for SignInState {
                 }
             }
             Msg::Submitted(text) => {
+                if cx.key_repeat().is_repeat() {
+                    return Rebuild::No;
+                }
                 Self::emit(cx, auth::Intent::SaveApiKey(text.to_string()));
             }
             Msg::Cancel => {
@@ -479,6 +419,9 @@ impl State for SignInState {
                 }
             }
             Msg::Quit => {
+                if cx.key_repeat().is_repeat() {
+                    return Rebuild::No;
+                }
                 let hs = read::<Hs, _>(cx);
                 cx.emit(&hs.screen, ScreenIntent::Onboarding(Intent::Exit));
                 return Rebuild::No;
@@ -511,9 +454,8 @@ impl State for SignInState {
             auth::Error::Unexpected(response) => strings.unexpected(response, &num),
             auth::Error::Server(message) => message.clone(),
         });
-        let mut focus = Focus::new(SizedBox::shrink())
-            .focus_node(self.node.clone())
-            .autofocus();
+        let browser = matches!(w.sign_in.state, auth::State::Browser { .. });
+        let api_key_entry_open = matches!(w.sign_in.state, auth::State::ApiKey { .. });
         let body: AnyWidget = match &w.sign_in.state {
             auth::State::Pick => pick(
                 &self.cursor.on_accept(cx.map(Msg::Accept)),
@@ -525,7 +467,6 @@ impl State for SignInState {
                 &num,
             ),
             auth::State::Browser { url, .. } => {
-                focus = bind_fixed(focus, fixed::COPY_LINK, cx.send(Msg::CopyLink));
                 let lines = browser_lines(strings, &look, url, self.copied);
                 paragraph(lines)
             }
@@ -573,7 +514,7 @@ impl State for SignInState {
             // The provider's wizard (S03); one whose wizard is not built
             // has an empty place, and Esc comes back to the menu.
             auth::State::Provider(_) => match &w.sign_in.wizard {
-                Some(wizard) => provider::body(wizard, &self.guard, &w.resting),
+                Some(wizard) => provider::body(wizard, &w.resting),
                 None => SizedBox::shrink().into(),
             },
             auth::State::ProviderConfigured(chosen) => {
@@ -594,63 +535,56 @@ impl State for SignInState {
                 cx.map(|_| Msg::Retry),
             ),
         };
-        focus.child = body;
-        for (id, msg) in [
-            (fixed::PICK_PREVIOUS, Msg::Up),
-            (fixed::PICK_NEXT, Msg::Down),
-            (fixed::ENTER, Msg::Confirm),
-            (fixed::DISMISS, Msg::Cancel),
-        ] {
-            focus = bind_fixed(focus, id, cx.send(msg));
+        // Quit chords (`Ctrl+C`, `Ctrl+D`) quit even inside a focused text field, and `q` quits
+        // on an empty API key entry (`suppress_quit_while_typing`).
+        let edited = EditingKeys::new(
+            move |c, key, kcx| {
+                if pressed_fixed(fixed::PICK_QUIT, key)
+                    || (api_key_entry_open
+                        && pressed_fixed(fixed::PICK_LEAVE, key)
+                        && c.text().is_empty())
+                {
+                    kcx.invoke(QuitIntent);
+                    return true;
+                }
+                false
+            },
+            body,
+        );
+        let focused = Focus::new(edited)
+            .focus_node(self.node.clone())
+            .autofocus();
+        let mut repeating = Vec::new();
+        repeating.extend(fixed_pairs(fixed::PICK_PREVIOUS, cx.send(Msg::Up)));
+        repeating.extend(fixed_pairs(fixed::PICK_NEXT, cx.send(Msg::Down)));
+        let mut once = Vec::new();
+        once.extend(fixed_pairs(fixed::ENTER, cx.send(Msg::Confirm)));
+        once.extend(fixed_pairs(fixed::DISMISS, cx.send(Msg::Cancel)));
+        once.extend(fixed_pairs(fixed::PICK_QUIT, cx.send(Msg::Quit)));
+        once.extend(fixed_pairs(fixed::PICK_LEAVE, cx.send(Msg::Quit)));
+        if browser {
+            once.extend(fixed_pairs(fixed::COPY_LINK, cx.send(Msg::CopyLink)));
         }
-        // The number keys and the `y`/`n` beside `1` and `2`: each key names its row and the
-        // character it typed.
-        for (id, row) in [(fixed::PICK_YES, 0), (fixed::PICK_NO, 1)] {
-            focus = bind_fixed_with(focus, id, |_, key| {
-                cx.send(Msg::Index(row, key.ch.unwrap_or('1')))
-            });
-        }
+        // The number keys and the `y`/`n` beside `1` and `2`.
+        once.extend(fixed_pairs(fixed::PICK_YES, cx.send(Msg::Index(0))));
+        once.extend(fixed_pairs(fixed::PICK_NO, cx.send(Msg::Index(1))));
         // Rows three and four have no other key.
-        for (row, key) in fixed_presses(fixed::PICK_NUMBERS)
+        for (row, name) in fixed_names(fixed::PICK_NUMBERS)
             .into_iter()
             .enumerate()
             .take(4)
             .skip(2)
         {
-            focus = focus.bind(key.clone(), cx.send(Msg::Index(row, key.ch.unwrap_or('1'))));
+            once.push((name, cx.send(Msg::Index(row))));
         }
-        // The repeats and releases the focus path cannot tell from presses:
-        // a held key moves the highlight and deletes, nothing else
-        // (`KeyEventKind::Press` checks of `handle_key_event`); a release
-        // ends the guard of its key.
-        let guard = self.guard.clone();
-        let clock = AppBinding::maybe_of(cx).map(|binding| binding.clock());
-        let pick = w.sign_in.state == auth::State::Pick;
-        let entry = matches!(w.sign_in.state, auth::State::ApiKey { .. });
-        InputListener::with_raw_key_repeats(focus, move |event| {
-            let InputEvent::Key(key) = event else {
-                return false;
-            };
-            let guard_key = GuardKey::of_event(key);
-            match key.kind {
-                KeyKind::Release => {
-                    guard.release(guard_key);
-                    false
-                }
-                KeyKind::Repeat => {
-                    let now = clock.as_ref().map_or(Duration::ZERO, |clock| clock.now());
-                    guard.held(guard_key, now);
-                    let is = |id| event_is_fixed(id, key);
-                    let moves = is(fixed::CONFIRM_PREVIOUS)
-                        || is(fixed::CONFIRM_NEXT)
-                        || (pick && matches!(guard_key, Some(GuardKey::Char('j' | 'k'))));
-                    let edits = entry && (is(fixed::FIELD_DELETE_BACKWARD) || is(fixed::DISMISS));
-                    !(moves || edits)
-                }
-                _ => false,
-            }
-        })
-        .into()
+        let layers = KeyBindings::new(
+            first_of_each(once),
+            KeyBindings::new(first_of_each(repeating), focused),
+        )
+        .include_repeats(false);
+        Actions::new(layers)
+            .action(CallbackAction::new(cx.map(|_: QuitIntent| Msg::Quit)))
+            .into()
     }
 }
 
@@ -710,7 +644,7 @@ pub(crate) fn rows_of<S>(cx: &mut Cx<'_, S>, lines: &[Line], width: usize) -> us
             if one_word(&text) {
                 seg.width(&text).div_ceil(width).max(1)
             } else {
-                measure::rows(seg, &text, width).len().max(1)
+                measure::line_count(seg, &text, width)
             }
         })
         .sum()

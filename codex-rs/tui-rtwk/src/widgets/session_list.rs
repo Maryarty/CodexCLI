@@ -12,10 +12,10 @@ use std::rc::Rc;
 use rtwk::controls::Pressable;
 use rtwk::controls::SelectionController;
 use rtwk::focus::FocusNode;
-use rtwk::foundation::{Listenable, ListenableBuilder, Listening, ValueNotifier};
+use rtwk::foundation::ListenableBuilder;
 use rtwk::gestures::{GestureDetector, PointerEvent};
 use rtwk::scroll::{ListController, ListView};
-use rtwk::{AnyWidget, Cx, Handler, Rebuild, State, StatefulWidget, impl_widget};
+use rtwk::{AnyWidget, Handler};
 
 /// Where the list is scrolled to: the pixels above the window and the
 /// extent that can be scrolled.
@@ -108,7 +108,6 @@ pub struct SessionList<K> {
     pub row: Rc<dyn Fn(usize, bool) -> AnyWidget>,
     pub selection: SelectionController<K>,
     pub list: ListController,
-    pub scroll: Rc<ValueNotifier<Scrolled>>,
     pub focus: Option<FocusNode>,
     /// The rows a row takes, when every row takes the same.
     pub extent: Option<i32>,
@@ -127,7 +126,6 @@ impl<K: Clone + Eq + std::hash::Hash + std::fmt::Debug + 'static> SessionList<K>
             row,
             selection,
             list,
-            scroll,
             focus,
             extent,
             taps,
@@ -150,19 +148,14 @@ impl<K: Clone + Eq + std::hash::Hash + std::fmt::Debug + 'static> SessionList<K>
             })
             .into()
         };
-        let mut view = ListView::builder(len, builder).controller(list.clone());
+        let mut view = ListView::builder(len, builder).controller(list);
         if let Some(rows) = extent {
             view = view.item_extent(rows);
         }
-        let mirrored: AnyWidget = ScrollMirror {
-            list,
-            scroll,
-            child: view.into(),
-        }
-        .into();
+        let view: AnyWidget = view.into();
         // The list is a focus stop (a click on a row focuses it) whose keys
         // are the page's: they bubble to its `KeyBindings`.
-        Pressable::new(move |_, _| mirrored.clone())
+        Pressable::new(move |_, _| view.clone())
             .focus_node(focus)
             .autofocus(true)
             .into()
@@ -178,96 +171,6 @@ pub fn scrolled(list: &ListController) -> Scrolled {
             max: at.max_scroll_extent(),
         },
     )
-}
-
-/// Observes `ListController` directly via `Listening` and mirrors its position
-/// into the caller's `ValueNotifier<Scrolled>` only in `update()` (deferred via
-/// `cx.emit` on mount/controller swap so mount/update never notifies external
-/// listeners). Retained until out-of-scope callers (`resume/mod.rs`,
-/// `agents/view/list.rs`) observe `ListController` directly via `ListenableBuilder`.
-#[derive(Clone)]
-struct ScrollMirror {
-    list: ListController,
-    scroll: Rc<ValueNotifier<Scrolled>>,
-    child: AnyWidget,
-}
-
-impl PartialEq for ScrollMirror {
-    fn eq(&self, other: &Self) -> bool {
-        self.list == other.list
-            && Rc::ptr_eq(&self.scroll, &other.scroll)
-            && self.child == other.child
-    }
-}
-
-#[derive(Default)]
-struct ScrollMirrorState {
-    listening: Option<Listening>,
-}
-
-impl ScrollMirrorState {
-    fn sync(w: &ScrollMirror) {
-        let next = scrolled(&w.list);
-        if w.scroll.value() != next {
-            w.scroll.set_value(next);
-        }
-    }
-}
-
-impl StatefulWidget for ScrollMirror {
-    type State = ScrollMirrorState;
-
-    fn create_state(&self) -> ScrollMirrorState {
-        ScrollMirrorState::default()
-    }
-}
-
-impl_widget!(stateful eq ScrollMirror);
-
-impl State for ScrollMirrorState {
-    type Widget = ScrollMirror;
-    type Msg = ();
-
-    fn init_state(&mut self, w: &ScrollMirror, cx: &mut Cx<'_, Self>) {
-        self.listening = Some(Listening::new(cx, Rc::new((*w.list).clone()), ()));
-        if w.scroll.value() != scrolled(&w.list) {
-            cx.emit(&cx.send(()), ());
-        }
-    }
-
-    fn did_update_widget(&mut self, old: &ScrollMirror, w: &ScrollMirror, cx: &mut Cx<'_, Self>) {
-        if old.list != w.list {
-            let next: Rc<dyn Listenable> = Rc::new((*w.list).clone());
-            if let Some(listening) = &mut self.listening {
-                listening.set(&next);
-            } else {
-                self.listening = Some(Listening::new(cx, next, ()));
-            }
-        }
-        if (old.list != w.list || !Rc::ptr_eq(&old.scroll, &w.scroll))
-            && w.scroll.value() != scrolled(&w.list)
-        {
-            cx.emit(&cx.send(()), ());
-        }
-    }
-
-    fn dispose(&mut self) {
-        if let Some(listening) = self.listening.take() {
-            listening.cancel();
-        }
-    }
-
-    fn update(&mut self, (): (), w: &ScrollMirror, _: &mut Cx<'_, Self>) -> Rebuild {
-        if let Some(listening) = &self.listening {
-            listening.handled();
-        }
-        Self::sync(w);
-        Rebuild::No
-    }
-
-    fn build(&self, w: &ScrollMirror, _: &mut Cx<'_, Self>) -> AnyWidget {
-        w.child.clone()
-    }
 }
 
 /// The rows a page of the list shows (one, before the list is laid out).

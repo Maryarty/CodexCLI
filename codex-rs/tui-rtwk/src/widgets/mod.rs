@@ -7,7 +7,6 @@ pub mod directives;
 pub mod dots;
 pub mod hud;
 pub mod interest;
-pub mod key_guard;
 pub mod markdown;
 pub mod measure;
 pub mod options;

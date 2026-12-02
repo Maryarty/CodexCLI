@@ -26,25 +26,15 @@ pub mod gov_cloud;
 pub mod strings;
 
 /// The wizard of the provider chosen; none while its wizard is not built.
-pub(super) fn body(
-    wizard: &Wizard,
-    guard: &crate::widgets::key_guard::KeyGuard,
-    resting: &super::Resting,
-) -> AnyWidget {
+pub(super) fn body(wizard: &Wizard, resting: &super::Resting) -> AnyWidget {
     match wizard {
         Wizard::Bedrock(model) => bedrock::BedrockWizard {
             bedrock: model.clone(),
-            guard: guard.clone(),
         }
         .into(),
-        Wizard::Gcp(model) => gcp::GcpWizard {
-            gcp: model.clone(),
-            guard: guard.clone(),
-        }
-        .into(),
+        Wizard::Gcp(model) => gcp::GcpWizard { gcp: model.clone() }.into(),
         Wizard::Gateway(model) => gateway::GatewayWizard {
             gateway: model.clone(),
-            guard: guard.clone(),
             resting: resting.clone(),
         }
         .into(),

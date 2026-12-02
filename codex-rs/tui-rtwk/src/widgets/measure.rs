@@ -4,9 +4,10 @@
 //! a text takes; no widget tells it. The breaking is rtwk-render's own
 //! `break_lines` (the engine `Text` uses).
 
+use rtwk::render::{TextSegmenter, break_lines};
+use rtwk::text::{LineBreaks, TextWrap};
 use rtwk_core::style::PenId;
-use rtwk_core::unicode::TextSegmenter;
-use rtwk_render::objects::text::{LineBreaks, TextPainter, TextWrap, break_lines, break_lines_by};
+use rtwk_render::objects::text::{TextPainter, break_lines_by};
 
 /// The segmenter the tree lays text out with (`segmenter_of`), carried to the
 /// measuring helpers of this directory (the gap files); the views name only
@@ -28,6 +29,22 @@ pub fn rows(seg: TextSegmenter, text: &str, width: usize) -> Vec<String> {
                 .collect()
         })
         .collect()
+}
+
+/// How many rows `text` takes at `width` cells when `Text` wraps it by word (`TextWrap::Word`),
+/// without allocating the broken lines.
+pub fn line_count(seg: TextSegmenter, text: &str, width: usize) -> usize {
+    let width = width.max(1);
+    text.split('\n')
+        .map(|part| {
+            if part.trim().is_empty() {
+                1
+            } else {
+                wrapped_lines(seg, part, width, LineBreaks::TWK, 0)
+            }
+        })
+        .sum::<usize>()
+        .max(1)
 }
 
 /// How many rows `text` takes at `width` cells when `Text` breaks it

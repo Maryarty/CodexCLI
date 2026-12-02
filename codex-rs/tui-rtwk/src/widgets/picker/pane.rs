@@ -84,7 +84,7 @@ impl Pane {
         height: u16,
     ) -> AnyWidget {
         let lines = |text: &str, room: usize| {
-            u16::try_from(measure::rows(seg, text, room.max(1)).len().max(1)).unwrap_or(u16::MAX)
+            u16::try_from(measure::line_count(seg, text, room.max(1))).unwrap_or(u16::MAX)
         };
         let inner = width.saturating_sub(INSET);
         let title = self

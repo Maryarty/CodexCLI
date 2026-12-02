@@ -25,14 +25,13 @@ use rtwk::editing::{EditingKeys, TextEditingController, TextField};
 use rtwk::focus::{
     Actions, AnyIntent, CallbackAction, Focus, FocusNode, Intent, KeyCombo, Shortcuts,
 };
-use rtwk::foundation::{ListenableBuilder, Listening};
+use rtwk::foundation::Listening;
 use rtwk::gestures::PointerEvent;
 use rtwk::layout::{BoxWidget, Expanded, Row, SizedBox};
 use rtwk::overlay::Dialog;
 use rtwk::prelude::{KeyCode, Mods};
 use rtwk::scroll::ListController;
 use rtwk::style::{Attrs, Style};
-use rtwk::text::Text;
 use rtwk::{AnyWidget, Cx, Handler, Rebuild, State, StatefulWidget, impl_widget};
 
 use crate::app::theme;
@@ -573,7 +572,7 @@ impl State for PickerState {
     }
 
     fn build(&self, w: &Picker, cx: &mut Cx<'_, Self>) -> AnyWidget {
-        let list = (*w.list).clone();
+        let list = &*w.list;
         let tokens = theme::Tokens::of(cx);
         let s = strings::of(cx);
         let keys = keymap(cx);
@@ -589,7 +588,7 @@ impl State for PickerState {
             .map(|hot| (hot.stroke, hot.name))
             .collect();
         let query = self.query.text();
-        let browse = self.browse(&list, &query);
+        let browse = self.browse(list, &query);
         let visible = browse.visible();
         let selected = self
             .cursor
@@ -607,7 +606,7 @@ impl State for PickerState {
 
         let search = list.searchable.then(|| {
             self.search_line(
-                &list,
+                list,
                 SearchKeyRules {
                     keys: keys.clone(),
                     hots: active_hots.clone(),
@@ -618,7 +617,7 @@ impl State for PickerState {
                 },
             )
         });
-        let tabs = has_tabs.then(|| self.tab_strip(&list, &tokens, s, cx));
+        let tabs = has_tabs.then(|| self.tab_strip(list, &tokens, s, cx));
         // Nothing listed (a search without a match): no list under the controller, no arrows.
         let listed = !visible.is_empty();
         let rows = listed.then(|| {
@@ -687,7 +686,7 @@ impl State for PickerState {
         let pane = Pane {
             surface: list.surface(),
             title: list.title.clone().map(|title| (title, title_style)),
-            paragraphs: paragraphs(&list, note, &tokens, banner.clone()),
+            paragraphs: paragraphs(list, note, &tokens, banner.clone()),
             tabs,
             search,
             rows,
@@ -696,8 +695,8 @@ impl State for PickerState {
             below: self.arrow(false, s.more_below, tokens.accent(), listed),
             side: list.side.clone().map(|side| (side, Style::new())),
             preview: list.preview_names().map(|names| names.join(s.preview_join)),
-            note: note_of(&list),
-            note_runs: note_runs(&list, &tokens),
+            note: note_of(list),
+            note_runs: note_runs(list, &tokens),
             hint: hint.map(|hint| (hint, tokens.dim())),
             reserved: w.extras.reserve.then(|| Reserved {
                 rows: list.max_rows(),
@@ -706,7 +705,7 @@ impl State for PickerState {
                     .notes
                     .iter()
                     .map(|note| {
-                        paragraphs(&list, Some(note), &tokens, banner.clone())
+                        paragraphs(list, Some(note), &tokens, banner.clone())
                             .into_iter()
                             .map(|runs| runs.into_iter().map(|(text, _)| text).collect())
                             .collect()
@@ -732,7 +731,7 @@ impl State for PickerState {
         };
 
         let combos = build_shortcuts(
-            &list,
+            list,
             &browse,
             &keys,
             &active_hots,
@@ -1223,28 +1222,9 @@ impl PickerState {
     /// below): the oracle's `↑` and `↓` of a picker, read from the list's
     /// position, so they follow its scroll.
     fn arrow(&self, above: bool, glyph: &'static str, style: Style, listed: bool) -> AnyWidget {
-        let scroll = self.scroll.clone();
-        let watched = Rc::new((*self.scroll).clone());
-        SizedBox::new(
-            None,
-            Some(1),
-            Some(
-                ListenableBuilder::new(watched, move |_, _| {
-                    let shown = listed
-                        && scroll.try_position().is_ok_and(|at| {
-                            if above {
-                                at.pixels() > 0
-                            } else {
-                                at.pixels() < at.max_scroll_extent()
-                            }
-                        });
-                    Text::line(if shown { glyph } else { "" })
-                        .style(style.clone())
-                        .into()
-                })
-                .into(),
-            ),
-        )
-        .into()
+        if !listed {
+            return SizedBox::fixed(0, 1).into();
+        }
+        crate::widgets::options::scroll_arrow(&self.scroll, above, glyph, style)
     }
 }

@@ -13,10 +13,10 @@ use rtwk::Handler;
 use rtwk::LayoutBuilder;
 use rtwk::gestures::{GestureDetector, PointerEvent};
 use rtwk::layout::{Expanded, Row, SizedBox};
+use rtwk::render::TextSegmenter;
 use rtwk::style::Style;
 use rtwk::text::Text;
 use rtwk::text::segmenter_of;
-use rtwk_core::unicode::TextSegmenter;
 
 use crate::widgets::dots::dots_end;
 

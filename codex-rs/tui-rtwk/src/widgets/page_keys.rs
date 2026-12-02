@@ -1,24 +1,17 @@
 //! What the pages share for their keys: the bottom menu (`footer`, rtwk's
 //! `KeyHintsBar` styled to the oracle; its entries are the `hints` of the
-//! page's `KeyBindings`, so every key shown is bound) and the popup a key
-//! whose action is not built yet opens (`not_yet`), never a silent no-op.
+//! page's `KeyBindings`, so every key shown is bound).
 
 use crate::widgets::measure::Measure;
+use rtwk::AnyWidget;
 use rtwk::LayoutBuilder;
 use rtwk::controls::KeyHintsBar;
-use rtwk::focus::{Focus, KeyCombo};
-use rtwk::layout::{Column, EdgeInsets, MainAxisSize, Padding, SizedBox};
-use rtwk::overlay::{Dialog, DialogOptions, DialogResult, close_dialog_handler, show_dialog};
+use rtwk::focus::KeyCombo;
+use rtwk::layout::{EdgeInsets, Padding, SizedBox};
 use rtwk::prelude::KeyCode;
 use rtwk::style::Glyphs;
 use rtwk::style::Style;
 use rtwk::text::segmenter_of;
-use rtwk::widgets::Text;
-use rtwk::{AnyWidget, Cx, State, StatefulWidget, impl_widget};
-
-use crate::keymap::bind_fixed;
-use crate::l10n::strings as l10n;
-use codex_tui_core::keymap::fixed;
 
 /// The bottom menu of a page: `keys` (key as the oracle writes it, hint), the
 /// same list the page binds with `KeyBindings`. The key text is the oracle's
@@ -125,25 +118,6 @@ pub fn footer_fit(
     .into()
 }
 
-/// A footer row of plain words (a status, no keys to name) that takes the first of `spellings`
-/// (the fullest first) that fits the width it is given, `pad` cells in; an empty row when none
-/// does. `footer_fit` is for key and hint entries, which rtwk's bar parses as keys.
-pub fn text_fit(spellings: Vec<String>, style: Style, pad: i32) -> AnyWidget {
-    LayoutBuilder::new(move |cx, constraints| {
-        let seg = segmenter_of(cx);
-        let fits = |text: &&String| seg.width(text) as i32 + pad <= constraints.max_width;
-        match spellings.iter().find(fits) {
-            Some(text) => Padding::new(
-                EdgeInsets::only(pad, 0, 0, 0),
-                Text::line(text.clone()).style(style.clone()),
-            )
-            .into(),
-            None => SizedBox::new(None, Some(1), None).into(),
-        }
-    })
-    .into()
-}
-
 /// The key names rtwk reads for a key as the oracle writes it.
 fn key_names(display: &str) -> Vec<String> {
     if display == "/" {
@@ -209,51 +183,5 @@ fn oracle_label(combo: &KeyCombo) -> String {
         KeyCode::Left | KeyCode::Right => "\u{2190}/\u{2192}".to_owned(),
         KeyCode::PageUp | KeyCode::PageDown => "pgup/pgdn".to_owned(),
         _ => KeyHintsBar::signs(combo, &Glyphs::UNICODE).replace('+', " + "),
-    }
-}
-
-/// Shows the popup "Not implemented yet: <action>" centred over the page;
-/// Esc and Enter close it. `action` is the name of what the key does, from
-/// the string tables.
-pub fn not_yet<S>(cx: &mut Cx<'_, S>, action: &'static str) -> DialogResult<()> {
-    let text = l10n::of(cx).not_yet(action).to_string();
-    show_dialog(
-        cx,
-        move |_| NotYet { text: text.clone() }.into(),
-        DialogOptions::default(),
-    )
-}
-
-/// The popup's body.
-#[derive(Clone, Debug, PartialEq)]
-pub struct NotYet {
-    pub text: String,
-}
-
-pub struct NotYetState;
-
-impl StatefulWidget for NotYet {
-    type State = NotYetState;
-
-    fn create_state(&self) -> NotYetState {
-        NotYetState
-    }
-}
-
-impl_widget!(stateful eq NotYet);
-
-impl State for NotYetState {
-    type Widget = NotYet;
-    type Msg = ();
-
-    fn build(&self, w: &NotYet, cx: &mut Cx<'_, Self>) -> AnyWidget {
-        // Esc closes the dialog itself (rtwk); Enter is bound here.
-        let focus = Focus::new(Dialog::new(
-            Column::new()
-                .main_axis_size(MainAxisSize::Min)
-                .child(Text::new(w.text.clone())),
-        ))
-        .autofocus();
-        bind_fixed(focus, fixed::ENTER, close_dialog_handler(cx, Some(()))).into()
     }
 }

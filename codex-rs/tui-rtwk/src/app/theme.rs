@@ -29,9 +29,18 @@ pub use syntax::SyntaxPalette;
 pub(crate) use syntax::readable_on;
 
 /// The theme of the app's root: the terminal's own colours, dark until the
-/// terminal says otherwise.
+/// terminal says otherwise, with the oracle's Markdown list bullets and
+/// task-box glyphs set once on the root theme.
 pub fn data() -> Rc<ThemeData> {
-    Rc::new(ThemeData::terminal(Brightness::Dark))
+    let mut data = ThemeData::terminal(Brightness::Dark);
+    data.glyphs = data.glyphs.copy_with(|g| {
+        g.bullet = rtwk::Str::Static("•");
+        g.task_pending = rtwk::Str::Static("•");
+        g.checkbox_off = rtwk::Str::Static("☐");
+        g.checkbox_on = rtwk::Str::Static("☑");
+        g.checkbox_brackets = (rtwk::Str::Static(""), rtwk::Str::Static(""));
+    });
+    Rc::new(data)
 }
 
 /// The scope of each heading level, before the one all levels share.

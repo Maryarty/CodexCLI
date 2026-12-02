@@ -4,13 +4,12 @@
 //! setup is asked of the host by the credentials' Enter and the step stays
 //! "configuring" until it answers.
 
-use std::rc::Rc;
 use std::time::Duration;
 
 use rtwk::AnyWidget;
 use rtwk::binding::AppBinding;
 use rtwk::editing::{TextEditingController, TextField};
-use rtwk::focus::{Focus, FocusNode};
+use rtwk::focus::{Focus, FocusNode, KeyRepeat};
 use rtwk::layout::{Column, CrossAxisAlignment, Expanded, MainAxisSize, Row, SizedBox};
 use rtwk::provider::read;
 use rtwk::style::{Span, Style};
@@ -22,17 +21,15 @@ use codex_tui_core::screens::onboarding::Intent;
 use codex_tui_core::screens::onboarding::auth::{self, provider};
 use provider::gcp::{Error, Fields, Gcp, Stage};
 
-use super::super::{Look, guarded_keys, width_of};
+use super::super::{Look, width_of};
 use super::{frame, hint, sized, strings};
 use crate::app::theme::Tokens;
 use crate::app::view::Hs;
-use crate::widgets::key_guard::KeyGuard;
 
 /// The wizard over its model.
 #[derive(Clone, PartialEq, Eq)]
 pub struct GcpWizard {
     pub gcp: Gcp,
-    pub guard: KeyGuard,
 }
 
 /// Widget state: the three fields' controllers and nodes (R14).
@@ -50,7 +47,6 @@ pub enum Msg {
     Submit,
     /// The text changed: any key handled clears the error.
     Edited,
-    Quit,
     /// The stage's field takes the focus once the frame mounted it.
     Focus,
 }
@@ -104,23 +100,8 @@ impl State for GcpState {
     type Widget = GcpWizard;
     type Msg = Msg;
 
-    fn init_state(&mut self, w: &GcpWizard, cx: &mut Cx<'_, Self>) {
-        // The wizard's fields take the quit chords and the guard like the
-        // step's own (a `q` is text here: `should_suppress_printable_quit`).
-        let clock = AppBinding::maybe_of(cx).map(|binding| binding.clock());
-        let now: Rc<dyn Fn() -> Duration> =
-            Rc::new(move || clock.as_ref().map_or(Duration::ZERO, |clock| clock.now()));
+    fn init_state(&mut self, _: &GcpWizard, cx: &mut Cx<'_, Self>) {
         Self::focus_after_frame(cx);
-        let send = cx.local_sender();
-        for node in &self.nodes {
-            let send = send.clone();
-            node.set_on_key_event(Some(guarded_keys(
-                w.guard.clone(),
-                now.clone(),
-                Rc::new(|| true),
-                Rc::new(move || send(Msg::Quit)),
-            )));
-        }
     }
 
     fn did_update_widget(&mut self, old: &GcpWizard, w: &GcpWizard, cx: &mut Cx<'_, Self>) {
@@ -137,10 +118,15 @@ impl State for GcpState {
 
     fn update(&mut self, msg: Msg, w: &GcpWizard, cx: &mut Cx<'_, Self>) -> Rebuild {
         match msg {
-            Msg::Submit => Self::emit(
-                cx,
-                provider::Intent::Gcp(provider::gcp::Intent::Next(self.fields())),
-            ),
+            Msg::Submit => {
+                if cx.key_repeat() == KeyRepeat::Reported {
+                    return Rebuild::No;
+                }
+                Self::emit(
+                    cx,
+                    provider::Intent::Gcp(provider::gcp::Intent::Next(self.fields())),
+                );
+            }
             Msg::Edited => {
                 if w.gcp.error.is_some() {
                     Self::emit(cx, provider::Intent::Edited);
@@ -156,10 +142,6 @@ impl State for GcpState {
                 if let Some(node) = node {
                     node.request_focus();
                 }
-            }
-            Msg::Quit => {
-                let hs = read::<Hs, _>(cx);
-                cx.emit(&hs.screen, ScreenIntent::Onboarding(Intent::Exit));
             }
         }
         Rebuild::No
