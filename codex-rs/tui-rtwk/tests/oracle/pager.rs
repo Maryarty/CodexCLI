@@ -179,10 +179,6 @@ fn pager_bindings_use_rendered_page_height_and_keep_control_f_navigation() {
 // ORACLE pager_overlay/transcript_tests.rs:248 focus_loss_stops_edge_drag_and_preserves_selection_after_focus_returns kind=snap owner=chat-live
 #[test]
 fn focus_loss_stops_edge_drag_and_preserves_selection_after_focus_returns() {
-    kit::pending(
-        Owner::ChatLive,
-        "Needs: G-new-sel-edge-zone / G-new-sel-focus: the inset bottom row leaves the timer inactive here. A native probe past that edge confirms CSI O leaves a running selection drag active",
-    );
     let mut s = Screen::build(Owner::ChatLive)
         .size(40, 12)
         .script(include_str!("fixtures/transcript_view_5/rows40.jsonl"))

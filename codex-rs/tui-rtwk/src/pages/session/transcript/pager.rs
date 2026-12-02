@@ -191,13 +191,21 @@ impl State for PagerState {
             ))
             .child(rule(self.scroll.clone(), table, dim.clone()))
             .child(hints(&keymap, action, table, dim));
-        let mut focus = Focus::new(column).autofocus();
-        for (key, msg) in bindings(&keymap, action.is_some()) {
-            focus = focus.bind(key, cx.send(msg));
-        }
-        let keys = chords(&keymap)
-            .map(|(name, msg)| (name, cx.send(msg)))
+        let focus = Focus::new(column).autofocus();
+        let mut keys: Vec<(String, Handler<()>)> = actions(false)
+            .flat_map(|(id, msg)| {
+                let handler = cx.send(msg);
+                crate::keymap::bindings(&keymap, id, &handler)
+            })
             .collect();
+        if action.is_some() {
+            let handler = cx.send(Msg::Action);
+            keys.extend(
+                crate::keymap::fixed_names(fixed::ENTER)
+                    .into_iter()
+                    .map(|name| (name, handler.clone())),
+            );
+        }
         KeyBindings::new(crate::keymap::first_of_each(keys), focus).into()
     }
 }
@@ -224,6 +232,18 @@ pub fn chords(keymap: &Keymap) -> impl Iterator<Item = (String, Msg)> + '_ {
             .into_iter()
             .filter(|(name, _)| name.contains(' '))
     })
+}
+
+/// Multi-key chord bindings for the pager's actions, with their [`ActionId`] (for chord guides).
+pub fn chord_actions(keymap: &Keymap) -> Vec<(ActionId, String, Msg)> {
+    actions(false)
+        .flat_map(|(id, msg)| {
+            crate::keymap::bindings(keymap, id, &msg)
+                .into_iter()
+                .filter(|(name, _)| name.contains(' '))
+                .map(move |(name, msg)| (id, name, msg))
+        })
+        .collect()
 }
 
 /// The pager's keys (`PagerKeymap`: the keymap's `pager` actions, the oracle's defaults unless

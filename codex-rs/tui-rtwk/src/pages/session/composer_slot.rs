@@ -146,12 +146,13 @@ struct Wired {
     owner: TakeKey,
 }
 
+#[derive(Default)]
 pub(super) struct ComposerSlotState {
     wired: Option<Wired>,
+    wired_ui: Option<Rc<ThreadUi>>,
+    wired_keys: Option<Rc<codex_tui_core::keymap::Keymap>>,
     text: Option<Listening>,
-    /// The connection was lost as of the last dependency change.
     offline: bool,
-    /// The thread was read-only (external writer or archived) as of the last dependency change.
     read_only: bool,
 }
 
@@ -171,8 +172,16 @@ fn offline<S: 'static>(cx: &mut Cx<'_, S>, thread: &ThreadId) -> bool {
 
 impl ComposerSlotState {
     fn wire(&mut self, ui: &Rc<ThreadUi>, cx: &mut Cx<'_, Self>) {
-        let on_outcome = ui.clone();
         let keys = crate::keymap::keymap(cx);
+        if self.wired.is_some()
+            && self.wired_ui.as_ref().is_some_and(|u| Rc::ptr_eq(u, ui))
+            && self.wired_keys.as_ref().is_some_and(|k| Rc::ptr_eq(k, &keys))
+        {
+            return;
+        }
+        self.wired_ui = Some(ui.clone());
+        self.wired_keys = Some(keys.clone());
+        let on_outcome = ui.clone();
         self.wired = Some(Wired {
             submit: cx.send(Msg::Submit),
             outcome: cx.callback_with(move |_, outcome: Outcome, cx| {
@@ -193,12 +202,7 @@ impl ComposerSlotState {
 impl StatefulWidget for ComposerSlot {
     type State = ComposerSlotState;
     fn create_state(&self) -> ComposerSlotState {
-        ComposerSlotState {
-            wired: None,
-            text: None,
-            offline: false,
-            read_only: false,
-        }
+        ComposerSlotState::default()
     }
 }
 
@@ -231,7 +235,13 @@ impl State for ComposerSlotState {
     fn did_update_widget(&mut self, old: &ComposerSlot, w: &ComposerSlot, cx: &mut Cx<'_, Self>) {
         if !Rc::ptr_eq(&old.ui, &w.ui) {
             self.wire(&w.ui, cx);
-            self.read_only = read::<ThreadModel, _>(cx).read_only();
+            let thread = read::<ThreadModel, _>(cx);
+            self.read_only = thread.read_only();
+            let backend = read::<ScreenStates, _>(cx).agents.owner_of(thread.id().as_str());
+            self.offline = matches!(
+                read::<SessionSlice, _>(cx).connections.get(&backend),
+                Some(ConnectionState::Reconnecting | ConnectionState::Disconnected)
+            );
         }
     }
 
@@ -454,12 +464,10 @@ fn composer(
         placeholder: protected,
         child: SizedBox::shrink().into(),
     };
-    ComposerBox {
-        chat,
-        voice: VoiceStrip.into(),
-        sparkle: Some(sparkle),
-    }
-    .slot()
+    let status_on = !drawn.status.items.as_ref().is_some_and(Vec::is_empty)
+        && (held.model.is_some() || drawn.facts.agent_label.is_some());
+    let slot = ComposerBox { chat, voice: VoiceStrip.into(), sparkle: Some(sparkle) }.slot();
+    super::reading::cap_popup(cx, ui, status_on, slot)
 }
 
 // ------------------------------------------------------------------- the footer --
@@ -494,11 +502,7 @@ fn footer(cx: &mut Cx<'_>, ui: &Rc<ThreadUi>, presentation: Presentation) -> Any
         Stand::Fork | Stand::Questions => replaced(SizedBox::shrink().into()),
         Stand::Lock => replaced(lock_notice(cx, ui, true)),
         Stand::ReadOnly => {
-            let base: AnyWidget = ReadOnlyNotice {
-                ui: ui.clone(),
-                footer: true,
-            }
-            .into();
+            let base: AnyWidget = ReadOnlyNotice { ui: ui.clone(), footer: true }.into();
             if ui.composer.history.searching() {
                 return replaced(base);
             }

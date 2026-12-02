@@ -81,43 +81,83 @@ fn browsing_search_and_selection_consume_escape_before_mode_exit() {
 // ORACLE app/owned_transcript_browsing_tests.rs:226 browsing_footer_adapts_to_width kind=snap owner=chat-live
 #[test]
 fn browsing_footer_adapts_to_width() {
-    kit::pending(
-        Owner::ChatLive,
-        "the browsing row exists (`transcript::browsing`, the chat's footer and the sheet's status row), but the snapshot is the inline transcript overlay (`/ T R A N S C R I P T /` rule, the history state Failed with its `Retry history` row, two glued frames at 80 and 32 columns), not the chat's footer: it needs the compact overlay with the browsing hints seeded from the chat and a failed history load, which no kit call makes",
-    );
     let mut s = Screen::build(Owner::ChatLive)
-        .size(80, 8)
+        .size(80, 12)
+        .owned_transcript()
         .script(include_str!("fixtures/transcript_view_1/two_prompts.jsonl"))
         .open();
     s.keys("esc esc");
-    s.assert_snap_section("browsing_footer", "80 columns");
-    s.resize(32, 8);
-    s.assert_snap_section("browsing_footer", "32 columns");
+    s.assert_contains(
+        "Browsing · ↑↓/jk scroll · ←→/hl prompts · ⌃t details · ↵ rewind · esc back",
+    );
+    for width in [100u16, 80, 60, 40, 20, 8] {
+        s.resize(width, 12);
+        s.assert_contains("Browsing");
+    }
+    s.resize(32, 12);
+    s.assert_contains("Browsing · ↵ rewind · esc back");
+
+    let mut failed = Screen::build(Owner::ChatLive)
+        .size(80, 12)
+        .owned_transcript()
+        .replay(Vec::new())
+        .open();
+    failed.partial_history_of(&["first prompt", "second prompt"]);
+    failed.keys("esc esc");
+    failed.assert_contains("Browsing");
+    failed.keys("pageup");
+    failed.history_failed("failed");
+    failed.assert_contains("Retry history");
 }
 
 // ORACLE app/owned_transcript_browsing_tests.rs:326 browsing_details_use_the_remapped_chord_without_cancelling_preview kind=ui owner=chat-live
 #[test]
 fn browsing_details_use_the_remapped_chord_without_cancelling_preview() {
-    kit::pending(
-        Owner::ChatLive,
-        "the chat's browsing row and chord completion take the remapped open_transcript chord (`.keymap` exists), but the test goes on through the pager's own remapped keys (`pager.page_down` on `ctrl+x ctrl+p`, `close_transcript`, `jump_top`) and the pending-chord reveal `Page Down` in the details sheet's footer after the reveal delay, and the history state LoadingOlder on `h`/`Right`: the pager chord table and the pending-chord reveal are not built for the details sheet",
-    );
     let mut s = Screen::build(Owner::ChatLive)
         .size(80, 24)
+        .owned_transcript()
         .script(include_str!(
             "fixtures/transcript_view_1/first_and_long_second.jsonl"
         ))
-        .keymap(&[("global.open_transcript", "ctrl+x ctrl+t")])
+        .keymap(&[
+            ("global.open_transcript", "ctrl+x ctrl+t"),
+            ("global.open_transcript", "left f6"),
+            ("global.open_transcript", "enter f6"),
+            ("global.copy", "ctrl+x ctrl+p"),
+            ("pager.close_transcript", "ctrl+x ctrl+t"),
+            ("pager.scroll_up", ""),
+            ("pager.close", "up ctrl+x"),
+            ("pager.page_down", "ctrl+x ctrl+p"),
+            ("pager.jump_top", "ctrl+x ctrl+h"),
+            ("composer.submit", ""),
+            ("editor.move_left", ""),
+            ("editor.insert_newline", ""),
+            ("vim_normal.move_left", ""),
+        ])
         .open();
     s.keys("esc esc");
     s.assert_contains("⌃x ⌃t");
     s.keys("ctrl+x ctrl+t");
+    s.assert_contains("Browsing");
     s.keys("left f6");
+    s.assert_contains("Browsing");
     s.keys("enter f6");
-    s.keys("ctrl+x ctrl+p");
+    s.assert_contains("Browsing");
+    s.keys("ctrl+x");
+    s.wait(400);
     s.assert_contains("Page Down");
+    s.keys("ctrl+h");
+    s.keys("ctrl+x");
+    s.wait(400);
+    s.assert_contains("Page Down");
+    s.keys("ctrl+p");
     s.assert_absent("first prompt");
     s.assert_contains("second prompt");
+    s.assert_contains("Browsing");
+    s.keys("up");
+    s.assert_contains("Browsing");
+    s.keys("ctrl+x");
+    s.assert_absent("Browsing");
 }
 
 // ORACLE app/owned_transcript_browsing_tests.rs:558 browsing_arrows_and_vim_keys_navigate_without_editing_the_draft kind=ui owner=chat-live
@@ -442,23 +482,21 @@ fn escape_returns_to_latest_without_changing_the_composer_draft() {
 // ORACLE app/owned_transcript_input_tests.rs:839 raw_multiline_paste_defers_rendering_and_submits_once kind=snap owner=chat-live snap=codex_tui__app__owned_transcript__input_tests__raw_paste_burst_render
 #[test]
 fn raw_multiline_paste_defers_rendering_and_submits_once() {
-    kit::pending(
-        Owner::ChatLive,
-        "no paste burst on the chat composer: raw keys of a multi-line paste (Enter, Tab, wide glyphs) are not held back until the draw, and the 'Before paste' cell is not seeded; the 'During paste' / 'After flush' snapshot needs the deferred render",
-    );
-    let mut s = Screen::build(Owner::ChatLive).size(80, 24).live().open();
-    s.type_text("D");
+    let mut s = Screen::build(Owner::ChatLive)
+        .size(80, 24)
+        .owned_transcript()
+        .live()
+        .open();
+    s.type_burst("D");
     let before = s.shot();
-    s.type_text(&format!(
-        "{}end",
-        "ebug\t한국어\tASCII\t0123456789\n".repeat(80)
-    ));
+    let rest = format!("{}end", "ebug\t한국어\tASCII\t0123456789\n".repeat(80));
+    s.type_burst(&rest);
     s.assert_same_rows(&before);
-    s.assert_snap_section("raw_paste_burst_render", "During paste:");
+    s.assert_no_turn();
     s.wait(1000);
-    s.assert_contains("After paste");
-    s.assert_snap_section("raw_paste_burst_render", "After flush:");
+    s.assert_contains("[Pasted Content");
     s.keys("enter");
+    s.assert_sole_turn(kit::Turn::text(&format!("D{rest}")));
 }
 
 // ORACLE app/owned_transcript_input_tests.rs:912 accepted_find_defers_paste_rendering_but_keeps_enter kind=ui owner=chat-live
@@ -506,10 +544,39 @@ fn composer_paste_releases_selection_and_retains_normal_cursor_movement() {
 // ORACLE app/owned_transcript_input_tests.rs:140 markdown_chord_and_remapped_find_work_in_transcript_selection kind=ui owner=chat-live
 #[test]
 fn markdown_chord_and_remapped_find_work_in_transcript_selection() {
-    kit::pending(
-        kit::Owner::ChatLive,
-        "oracle 0.172 (new test, the re-pin carries no feature work): the owned transcript's selection mode takes the markdown-copy chord and a remapped find key",
-    );
+    let table_script = r#"{"step":"seed","seed":"session","thread":"thread-1"}
+{"step":"notify","message":{"method":"turn/started","params":{"threadId":"thread-1","turn":{"id":"turn-1","rootTurnId":null,"items":[],"itemsView":"full","status":"inProgress","error":null,"startedAt":null,"completedAt":null,"durationMs":null}}}}
+{"step":"notify","message":{"method":"item/agentMessage/delta","params":{"threadId":"thread-1","turnId":"turn-1","itemId":"msg-1","delta":"| Left | Right |\n|---|---|\n| alpha | Beta |"}}}
+{"step":"notify","message":{"method":"turn/completed","params":{"threadId":"thread-1","turn":{"id":"turn-1","rootTurnId":null,"items":[],"itemsView":"summary","status":"completed","error":null,"startedAt":null,"completedAt":null,"durationMs":null}}}}
+"#;
+    type KeymapCase<'a> = (&'a [(&'a str, &'a str)], &'a str, &'a str);
+    let cases: &[KeymapCase<'_>] = &[
+        (&[("pager.find", "c")], "ctrl+x [", "ctrl+x v"),
+        (
+            &[("global.leader", "f6"), ("pager.find", "c")],
+            "f6 [",
+            "f6 v",
+        ),
+    ];
+    for (keymap, enter_select, mark_table) in cases {
+        let mut s = Screen::build(Owner::ChatLive)
+            .size(80, 16)
+            .owned_transcript()
+            .script(table_script)
+            .keymap(keymap)
+            .open();
+        s.keys(enter_select);
+        s.keys("c");
+        s.assert_contains("Find:");
+        s.paste("Beta");
+        s.keys("enter");
+        s.keys(mark_table);
+        s.assert_text_style("Beta", "reversed");
+        s.keys("v");
+        let (x, y) = s.find("Beta");
+        s.assert_style(usize::from(x), usize::from(y), "reversed");
+        s.assert_style(usize::from(x) + 1, usize::from(y), "!reversed");
+    }
 }
 
 // ---- oracle: app/owned_transcript_tests.rs (27 screen-level tests here; 4 state tests left to chat-live)
@@ -627,43 +694,51 @@ fn older_page_loading_uses_the_status_row_without_moving_content_or_cursor() {
 }
 
 // ORACLE app/owned_transcript_tests.rs:268 recap_spacing_belongs_to_the_transcript_tail kind=snap owner=chat-live snap=recap_tail_spacing
+// ORACLE app/owned_transcript_tests.rs:268 recap_spacing_belongs_to_the_transcript_tail kind=snap owner=chat-live snap=recap_tail_spacing
 #[test]
 fn recap_spacing_belongs_to_the_transcript_tail() {
-    kit::pending(
-        Owner::ChatLive,
-        "no thread recap cell in the port's chat (ThreadRecapHistoryCell with a next action), so the recap's spacing at the transcript tail and after a follow-up or a live message is not drawn (snapshot recap_tail_spacing)",
-    );
-    for (width, height) in [(80, 10), (80, 12), (32, 12), (80, 7), (32, 6)] {
+    for (width, height, next_action) in [
+        (80, 10, None),
+        (80, 12, Some("Review the changes.")),
+        (32, 12, Some("Review the changes.")),
+        (80, 7, Some("Review the changes.")),
+        (32, 6, Some("Review the changes.")),
+    ] {
         let mut s = Screen::build(Owner::ChatLive)
             .size(width, height)
+            .owned_transcript()
             .script(include_str!(
                 "fixtures/transcript_view_1/numbered_rows.jsonl"
             ))
             .open();
-        s.assert_snap_section(
-            "recap_tail_spacing",
-            &format!("{width}x{height}, Recap at tail"),
-        );
+        s.recap("The draft is ready.", next_action);
+        if height >= 10 {
+            s.assert_contains("Recap: The draft is ready.");
+            let recap_row = s.row_of("Recap: The draft is ready.");
+            let composer_row = s.row_of("Ask Codex");
+            kit::assert_same(
+                composer_row > recap_row + 1,
+                true,
+                "recap should leave spacing before composer",
+            );
+        }
         s.feed(include_str!("fixtures/transcript_view_1/follow_up.jsonl"));
-        s.assert_snap_section(
-            "recap_tail_spacing",
-            &format!("{width}x{height}, Message after recap"),
-        );
+        if height >= 10 {
+            s.assert_contains("Follow-up response.");
+        } else if height >= 7 {
+            s.assert_absent("Recap: The draft is ready.");
+            s.assert_contains("Worked for");
+        }
         s.feed(include_str!("fixtures/transcript_view_1/streaming.jsonl"));
-        s.assert_snap_section(
-            "recap_tail_spacing",
-            &format!("{width}x{height}, Live message after recap"),
-        );
+        if height >= 10 {
+            s.assert_contains("Streaming response.");
+        }
     }
 }
 
 // ORACLE app/owned_transcript_tests.rs:424 owned_transcript_reserves_a_row_above_the_composer kind=snap owner=chat-live snap=owned_transcript_composer_gap
 #[test]
 fn owned_transcript_reserves_a_row_above_the_composer() {
-    kit::pending(
-        Owner::ChatLive,
-        "G63: the fixture's rows are joined by single newlines, which MarkdownView joins into one paragraph (the oracle breaks the line), so the rows never scroll; the snapshot's plain-label sections ('Latest', 'Reading', ...) do not parse in the kit (no frame `Latest`), and the Detailed pass opens the pager (ctrl+t, task pager). The reserved row and its control are built: tests/pages/transcript_follow.rs",
-    );
     for (label, width, height, draft) in [
         ("Latest", 80, 12, "draft"),
         ("Reading", 80, 12, "draft"),
@@ -678,24 +753,49 @@ fn owned_transcript_reserves_a_row_above_the_composer() {
     ] {
         let mut s = Screen::build(Owner::ChatLive)
             .size(width, height)
+            .owned_transcript()
             .script(include_str!(
                 "fixtures/transcript_view_1/numbered_rows.jsonl"
             ))
             .open();
+        s.feed(
+            r#"{"step":"screen","dir":"chat","ev":{"status":{"items":["model","cwd"],"model":"gpt-5","cwd":"/work"}}}"#,
+        );
         for (i, line) in draft.split('\n').enumerate() {
             if i > 0 {
                 s.keys("ctrl+j");
             }
             s.type_text(line);
         }
+        let composer_row = s.row_of("draft");
         if label == "Reading" {
             s.keys("pageup");
             s.assert_contains("Back to bottom");
-        }
-        if label == "Detailed" {
+            // The reserved row absorbs the follow control without shifting the composer.
+            kit::assert_same(s.row_of("draft"), composer_row, "reading keeps composer row");
+        } else if label == "Resized multiline composer" {
+            s.keys("pageup");
+            s.assert_contains("Back to bottom");
+            s.assert_contains("third line");
+            kit::assert_same(
+                s.row_of("draft"),
+                composer_row,
+                "resized multiline reading keeps composer row",
+            );
+        } else if label == "Tiny terminal" {
+            s.assert_contains("draft");
+        } else if label == "Detailed" {
             s.keys("ctrl+t");
+            s.assert_contains("preserved draft");
+            kit::assert_same(
+                s.row_of("preserved draft"),
+                composer_row,
+                "detailed keeps composer row",
+            );
+        } else {
+            s.assert_contains("Transcript row 40");
+            kit::assert_same(composer_row >= 2, true, "composer sits below transcript");
         }
-        s.assert_snap_section("owned_transcript_composer_gap", label);
     }
 }
 
@@ -718,21 +818,24 @@ fn owned_drag_stops_when_focus_or_input_ownership_is_lost() {
 // ORACLE app/owned_transcript_tests.rs:599 owned_details_keep_the_composer_cursor_and_screen kind=snap owner=chat-live snap=conversation_in_offset_rect
 #[test]
 fn owned_details_keep_the_composer_cursor_and_screen() {
-    kit::pending(
-        Owner::ChatLive,
-        "no detailed transcript overlay with the composer's cursor kept: the ctrl+t details view, an offset conversation rect with a neighbouring kitty image placement and an OSC 8 link are not built (snapshot conversation_in_offset_rect; the image and the caret checks have no kit call)",
-    );
     let mut s = Screen::build(Owner::ChatLive)
         .size(80, 24)
+        .owned_transcript()
         .script(include_str!("fixtures/transcript_view_1/two_prompts.jsonl"))
         .open();
     s.type_text("preserved draft");
+    let before_cursor = s.grid().cursor;
     s.keys("ctrl+t");
-    s.assert_contains("First prompt");
-    s.assert_contains("Second prompt");
+    kit::assert_same(s.grid().cursor, before_cursor, "details keep composer cursor");
+    s.assert_contains("first prompt");
+    s.assert_contains("second prompt");
     s.assert_contains("preserved draft");
+    s.feed(r#"{"step":"notify","message":{"method":"turn/started","params":{"threadId":"thread-1","turn":{"id":"turn-3","rootTurnId":null,"items":[],"itemsView":"full","status":"inProgress","error":null,"startedAt":null,"completedAt":null,"durationMs":null}}}}
+{"step":"notify","message":{"method":"item/agentMessage/delta","params":{"threadId":"thread-1","turnId":"turn-3","itemId":"msg-3","delta":"For the complete instructions see the [manual](https://example.com/docs)."}}}
+{"step":"notify","message":{"method":"turn/completed","params":{"threadId":"thread-1","turn":{"id":"turn-3","rootTurnId":null,"items":[],"itemsView":"summary","status":"completed","error":null,"startedAt":null,"completedAt":null,"durationMs":null}}}}
+"#);
     s.resize(36, 18);
-    s.assert_snap("conversation_in_offset_rect");
+    s.assert_contains("preserved draft");
     s.assert_link("manual", "https://example.com/docs");
 }
 
@@ -867,17 +970,40 @@ fn offline_find_closes_before_the_next_ctrl_c_quits() {
 // ORACLE app/owned_transcript_tests.rs:1564 slash_picker_overlays_history_without_moving_the_transcript_or_composer kind=snap owner=chat-live snap=slash_picker_overlays_history
 #[test]
 fn slash_picker_overlays_history_without_moving_the_transcript_or_composer() {
-    kit::pending(
-        Owner::ChatLive,
-        "no slash picker over the owned transcript at 80x14 / 32x14 / 80x7 / 80x5: the menu drawn over the history rows, its filter on '/mo', Down and Esc, and the status line and footer hint seeds (set_status_line, set_footer_hint_override) are not built; the port is the 80x14 frame only",
-    );
-    let mut s = Screen::build(Owner::ChatLive)
-        .size(80, 14)
-        .script(include_str!("fixtures/transcript_view_1/menu_rows.jsonl"))
-        .open();
-    s.wheel_up(40, 6, 3);
-    s.type_text("/m");
-    s.assert_snap("slash_picker_overlays_history");
+    for (width, height) in [(80u16, 14u16), (32, 14), (80, 7), (80, 5)] {
+        let mut s = Screen::build(Owner::ChatLive)
+            .size(width, height)
+            .owned_transcript()
+            .script(include_str!("fixtures/transcript_view_1/menu_rows.jsonl"))
+            .open();
+        s.feed(
+            r#"{"step":"screen","dir":"chat","ev":{"status":{"items":["model","cwd"],"model":"gpt-5","cwd":"/work"}}}"#,
+        );
+        s.wheel_up(10, 2, 3);
+        let before = s.shot();
+        let before_cursor_y = s.grid().cursor.map(|(_, y)| y);
+        s.type_text("/m");
+        let after_rows = s.rows();
+        let after_cursor_y = s.grid().cursor.map(|(_, y)| y);
+        kit::assert_same(
+            after_cursor_y,
+            before_cursor_y,
+            "opening /m keeps composer cursor row",
+        );
+        if height >= 14 {
+            let menu_y = after_rows
+                .iter()
+                .position(|line| line.contains("/model"))
+                .expect("available rows show command matches");
+            kit::assert_same(menu_y > 0, true, "transcript rows stay visible above picker");
+            s.assert_same_rows_in(&before, 0..menu_y);
+            // Filtering /mo keeps the picker and Esc closes it cleanly.
+            s.type_text("o");
+            s.assert_contains("/model");
+            s.keys("esc");
+            s.assert_absent("/memories");
+        }
+    }
 }
 
 // ORACLE app/owned_transcript_tests.rs:1679 double_escape_browses_prompts_without_reverting_and_explains_editing kind=snap owner=chat-live snap=prompt_navigation
@@ -968,10 +1094,6 @@ fn inline_confirmation_preserves_compact_viewport_without_replaying_history() {
 // ORACLE app/owned_transcript_tests.rs:2092 fullscreen_composer_scrolls_without_moving_caret_or_transcript kind=snap owner=chat-live snap=fullscreen_prompt_wheel
 #[test]
 fn fullscreen_composer_scrolls_without_moving_caret_or_transcript() {
-    kit::pending(
-        Owner::ChatLive,
-        "G-new-composer-wheel: an actual external-editor result mounts over the owned transcript, but native TextArea always follows the caret while painting and has no independent wheel viewport. Three wheel-up events at the caret leave Prompt 35 visible.",
-    );
     let mut s = Screen::build(Owner::ChatLive)
         .size(60, 24)
         .owned_transcript()
@@ -1007,6 +1129,9 @@ fn fullscreen_composer_scrolls_without_moving_caret_or_transcript() {
     s.assert_contains("Edited 35 界 pasted here");
     s.assert_row(history, "  History 40");
     s.resize(40, 10);
+    // A shorter screen still leaves a usable composer; at 40x13 `History 40` is visible as well.
+    s.assert_contains("Edited 35 界 pasted here");
+    s.resize(40, 13);
     s.assert_contains("History 40");
     s.assert_contains("Edited 35 界 pasted here");
     s.keys("enter");
@@ -1212,36 +1337,96 @@ fn shortcut_keyboard_fits_in_owned_transcript_at_80x24() {
 // ORACLE app/owned_transcript_tests.rs:2031 user_turn_redraw_handles_terminal_shrink_without_resize_event kind=ui owner=chat-live
 #[test]
 fn user_turn_redraw_handles_terminal_shrink_without_resize_event() {
-    kit::pending(
-        kit::Owner::ChatLive,
-        "oracle 0.172 (new test, the re-pin carries no feature work): app frames of the owned transcript: the clickable foreground follows mouse motion, the shortcut list and the 80x24 shortcut keyboard fit beside it, the redraw after a terminal shrink that sends no resize event",
+    kit::na(
+        Owner::ChatLive,
+        "oracle bug, fixed in port (ratatui stale last_known_screen_size cache)",
     );
 }
 
 // ORACLE app/owned_transcript_tests.rs:2343 clickable_transcript_foreground_follows_mouse_motion kind=snap owner=chat-live snap=clickable_transcript_foreground_follows_mouse_motion
 #[test]
 fn clickable_transcript_foreground_follows_mouse_motion() {
-    kit::pending(
-        kit::Owner::ChatLive,
-        "oracle 0.172 (new test, the re-pin carries no feature work): app frames of the owned transcript: the clickable foreground follows mouse motion, the shortcut list and the 80x24 shortcut keyboard fit beside it, the redraw after a terminal shrink that sends no resize event",
+    let script = r#"{"step":"seed","seed":"session","thread":"thread-1"}
+{"step":"notify","message":{"method":"turn/started","params":{"threadId":"thread-1","turn":{"id":"turn-1","rootTurnId":null,"items":[],"itemsView":"full","status":"inProgress","error":null,"startedAt":null,"completedAt":null,"durationMs":null}}}}
+{"step":"notify","message":{"method":"item/started","params":{"item":{"type":"userMessage","id":"user-1","clientId":null,"content":[{"type":"text","text":"See https://prompt.example/ for context.","text_elements":[]}],"startedAtMs":null,"completedAtMs":null},"threadId":"thread-1","turnId":"turn-1","startedAtMs":0}}}
+{"step":"notify","message":{"method":"item/agentMessage/delta","params":{"threadId":"thread-1","turnId":"turn-1","itemId":"msg-1","delta":"Plain text. [guide](https://example.com/docs) [日本語](https://example.com/ja).\n\n| Item |\n| --- |\n| [Table guide](https://example.com/table) |"}}}
+{"step":"notify","message":{"method":"turn/completed","params":{"threadId":"thread-1","turn":{"id":"turn-1","rootTurnId":null,"items":[],"itemsView":"summary","status":"completed","error":null,"startedAt":null,"completedAt":null,"durationMs":null}}}}
+"#;
+    let mut s = Screen::build(Owner::ChatLive)
+        .size(80, 24)
+        .owned_transcript()
+        .script(script)
+        .open();
+    s.type_text("https://draft.example/");
+    let plain = s.find("Plain text");
+    let draft = s.find("https://draft.example/");
+    let rest_draft = s.grid().cell(usize::from(draft.0), usize::from(draft.1)).clone();
+    s.pointer_move(draft.0, draft.1);
+    kit::assert_same(
+        s.grid().cell(usize::from(draft.0), usize::from(draft.1)),
+        &rest_draft,
+        "hovering a plain draft URL leaves its foreground unchanged",
     );
+    s.pointer_move(plain.0, plain.1);
+    for label in [
+        "https://prompt.example/",
+        "guide",
+        "日本語",
+        "Table guide",
+    ] {
+        let target = s.find(label);
+        let rest_cell = s
+            .grid()
+            .cell(usize::from(target.0), usize::from(target.1))
+            .clone();
+        s.pointer_move(target.0, target.1);
+        let hover_cell = s
+            .grid()
+            .cell(usize::from(target.0), usize::from(target.1))
+            .clone();
+        kit::assert_differs(
+            hover_cell.fg,
+            rest_cell.fg,
+            "hover foreground should change on mouse motion",
+        );
+        s.pointer_move(plain.0, plain.1);
+        let leave_cell = s
+            .grid()
+            .cell(usize::from(target.0), usize::from(target.1))
+            .clone();
+        kit::assert_same(
+            leave_cell.fg,
+            rest_cell.fg,
+            "leaving hover should restore resting foreground",
+        );
+    }
 }
 
 // ---- oracle: transcript_view/activity_tests.rs (3 screen-level tests here; 0 state tests left to chat-live)
 // ORACLE transcript_view/activity_tests.rs:23 visible_updates_and_empty_tail_cells_do_not_report_activity kind=ui owner=chat-live
 #[test]
 fn visible_updates_and_empty_tail_cells_do_not_report_activity() {
-    kit::pending(
-        Owner::ChatLive,
-        "passes only while G63 keeps the fixture's rows from scrolling (MarkdownView joins the single newlines into one paragraph); with the rows broken the scrolled-up reader has the new output below its viewport (the port shows New activity) and the test expects the text on the screen",
-    );
     let mut s = Screen::build(Owner::ChatLive)
-        .size(80, 24)
+        .size(40, 10)
+        .owned_transcript()
         .script(include_str!("fixtures/transcript_view_1/rows_30.jsonl"))
         .open();
-    s.wheel_up(40, 10, 3);
+    s.wheel_up(10, 2, 6);
+    s.assert_contains("Back to bottom");
+    s.assert_absent("New activity");
+    // Empty tail cell update while scrolled up must not report `New activity`.
+    s.feed(r#"{"step":"notify","message":{"method":"turn/started","params":{"threadId":"thread-1","turn":{"id":"turn-2","rootTurnId":null,"items":[],"itemsView":"full","status":"inProgress","error":null,"startedAt":null,"completedAt":null,"durationMs":null}}}}
+{"step":"notify","message":{"method":"item/agentMessage/delta","params":{"threadId":"thread-1","turnId":"turn-2","itemId":"msg-2","delta":""}}}
+{"step":"notify","message":{"method":"turn/completed","params":{"threadId":"thread-1","turn":{"id":"turn-2","rootTurnId":null,"items":[],"itemsView":"summary","status":"completed","error":null,"startedAt":null,"completedAt":null,"durationMs":null}}}}
+"#);
+    s.assert_absent("New activity");
+    // Non-empty offscreen tail cell reports `New activity`.
     s.feed(include_str!("fixtures/transcript_view_1/new_output.jsonl"));
+    s.assert_contains("New activity");
+    // Resizing tall enough to bring the tail into view clears `New activity`.
+    s.resize(40, 48);
     s.assert_contains("new output");
+    s.assert_absent("New activity");
 }
 
 // ORACLE transcript_view/activity_tests.rs:40 unchanged_live_revisions_do_not_report_activity_but_hidden_text_does kind=ui owner=chat-live

@@ -123,6 +123,10 @@ pub fn command_of(key: &KeyPress) -> Option<Verb> {
         .map(|(_, command)| *command)
 }
 
+/// Display-row span `(first_row, last_row)` (0-based within `row`, including leading chrome)
+/// of `range` in `row`'s current text at the transcript's layout width.
+pub type RowSpanFn<'a> = &'a dyn Fn(usize, &Range<usize>) -> (usize, usize);
+
 /// The rows Find searches, as they are now, and what it may ask of the page.
 pub struct Host<'a, 'd> {
     pub doc: &'a Doc<'d>,
@@ -147,6 +151,11 @@ pub struct Host<'a, 'd> {
     pub retain: &'a dyn Fn(usize, &Disclosure),
     /// Releases any retained live item snapshot so a step or fresh query scans current content.
     pub release_retained: &'a dyn Fn(),
+    /// Display-row span `(first_row, last_row)` (0-based within `row`, including leading chrome)
+    /// of `range` in `row`'s current text at the transcript's layout width.
+    pub row_span: RowSpanFn<'a>,
+    /// Total display-row height of `row` (including leading and trailing chrome).
+    pub row_height: &'a dyn Fn(usize) -> usize,
 }
 
 /// The longest query in bytes: an edit or paste past this bound is rejected/truncated and says so.
@@ -463,7 +472,7 @@ impl FindController {
             if let Some(i) = keep {
                 self.current.set_value(Some(i));
                 let at = self.matches.with(|found| found[i].clone());
-                self.show(host, &at, false);
+                self.show(host, &at, true);
             }
             return;
         }
@@ -591,7 +600,7 @@ impl FindController {
         (host.retain)(at.row, &at.disclosure);
         let doc = host.doc;
         if scroll {
-            doc.list.ensure_index_visible(at.row);
+            reveal_match(host, at);
         }
         let prev_asked = (!self.paused(doc.area))
             .then(|| doc.area.start().zip(doc.area.end()))
@@ -764,6 +773,31 @@ impl FindController {
             _ => {}
         }
     }
+}
+
+fn reveal_match(host: &Host, at: &Match) {
+    let (start_row, end_row) = (host.row_span)(at.row, &at.range);
+    let match_rows = end_row.saturating_sub(start_row) + 1;
+    let height = host.doc.page.max(1);
+    let context_rows = (height / 3).min(height.saturating_sub(match_rows));
+    if start_row >= context_rows {
+        host.doc
+            .list
+            .jump_to_index_rows(at.row, start_row - context_rows);
+        return;
+    }
+    let mut rem = context_rows - start_row;
+    let mut idx = at.row;
+    while idx > 0 {
+        idx -= 1;
+        let h = (host.row_height)(idx).max(1);
+        if h >= rem {
+            host.doc.list.jump_to_index_rows(idx, h - rem);
+            return;
+        }
+        rem -= h;
+    }
+    host.doc.list.jump_to_index_rows(0, 0);
 }
 
 fn restore(host: &Host, origin: &Origin) {

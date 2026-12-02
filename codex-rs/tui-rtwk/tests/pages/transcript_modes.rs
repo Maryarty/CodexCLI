@@ -433,6 +433,7 @@ mod select {
                 rows: texts.len(),
                 page: 10,
                 text: &text,
+                chrome: &|_| (0, 0),
             })
         })
     }
@@ -558,6 +559,7 @@ mod select {
             press(&mut h, KeyPress::char('y')),
             Some(Step::Copy {
                 text: "the prompt\n\nalpha beta".to_owned(),
+                markdown: None,
                 latest: false,
             })
         );
@@ -1124,6 +1126,7 @@ mod find {
                 rows: rows.len(),
                 page: 10,
                 text: &text,
+                chrome: &|_| (0, 0),
             };
             f(&Host {
                 doc: &doc,
@@ -1138,6 +1141,15 @@ mod find {
                 disclose: &|_| {},
                 retain: &|_, _| {},
                 release_retained: &|| {},
+                row_span: &|row, range| {
+                    let s = &rows[row].0;
+                    let start = s[..range.start.min(s.len())].matches('\n').count();
+                    let end = s[..range.end.saturating_sub(1).max(range.start).min(s.len())]
+                        .matches('\n')
+                        .count();
+                    (start, end)
+                },
+                row_height: &|row| rows[row].0.split('\n').count().max(1),
             })
         })
     }

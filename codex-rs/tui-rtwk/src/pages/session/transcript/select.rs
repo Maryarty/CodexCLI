@@ -4,7 +4,7 @@
 //! `set_caret`); this controller maps [`KEYS`] verbs onto the area controller and mirrors the
 //! mark/caret state for the footer and callers through `add_caret_listener`.
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -13,10 +13,9 @@ use rtwk::foundation::{Listenable, ValueNotifier, VoidCallback};
 use rtwk::gestures::{
     CaretMove, CaretSelection, SelectionAreaController, SelectionDecoration, SelectionPoint,
 };
-use rtwk::render::{Pen, break_lines};
+use rtwk::render::Pen;
 use rtwk::scroll::ListController;
 use rtwk::style::Attrs;
-use rtwk::text::TextWrap;
 
 use super::markdown_copy;
 use super::markdown_text;
@@ -107,8 +106,13 @@ pub struct Mark {
 pub enum Step {
     /// The caret or the mark moved (or the command changed nothing).
     Moved,
-    /// Copy `text`; `latest` (Enter) then follows the transcript's tail when the copy is confirmed.
-    Copy { text: String, latest: bool },
+    /// Copy `text` (and optional rich `markdown`); `latest` (Enter) then follows the transcript's
+    /// tail when the copy is confirmed.
+    Copy {
+        text: String,
+        markdown: Option<String>,
+        latest: bool,
+    },
     /// The mode ended (already cleaned): back to reading.
     Leave,
     /// `/`: begin Find; the caret and the mark stay held.
@@ -125,6 +129,9 @@ pub struct Doc<'a> {
     pub rows: usize,
     pub page: usize,
     pub text: &'a dyn Fn(usize) -> String,
+    /// Non-text rows before (leading separator) and after (e.g. closing `Worked for` footer) a
+    /// row's selectable text.
+    pub chrome: &'a dyn Fn(usize) -> (usize, usize),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -248,6 +255,36 @@ struct FindReturn {
     in_cell_active: usize,
 }
 
+/// Non-reactive internal state of [`SelectController`], encapsulated behind a single `RefCell`.
+#[derive(Default)]
+struct SelectInner {
+    /// Byte right after the mark anchor's grapheme cluster (for backward Shift+click extension).
+    anchor_end: usize,
+    /// Parsed table grid for the row the caret or table mark currently sits in.
+    table_grid: Option<TableGrid>,
+    /// Fixed anchor and active byte offsets (in `doc.text(row)`) for `TableMarkKind::Text`.
+    in_cell_anchor: usize,
+    in_cell_active: usize,
+    /// Preserved visual display column for `Up`/`Down` inside a wrapped table cell.
+    in_cell_goal: Option<usize>,
+    /// Set by `swap_ends` so the caret listener mirrors the exchanged anchor back into `mark`.
+    swapped: bool,
+    /// Deferred `TextStart`/`TextEnd` listener waiting for an off-screen edge row to be laid out.
+    pending_end: PendingEnd,
+    /// In-flight vertical motion step/probe state driven by the caret listener.
+    vertical: Option<VerticalState>,
+    /// Saved select state while Find was opened from select mode (`/`).
+    find_return: Option<FindReturn>,
+    /// Deferred target for `land()` when the target row was outside the currently built lazy window.
+    pending_land: Option<Caret>,
+    /// Last query accepted from Find inside select mode (for `n`/`N` and empty `/ enter`).
+    last_query: String,
+    /// The list controller used by the caret listener to map `SelectionPoint` back to `(row, byte)`.
+    list: Option<ListController>,
+    /// Whether the caret listener has been attached to the area controller.
+    attached: bool,
+}
+
 #[derive(Clone)]
 pub struct SelectController {
     pub caret: Rc<ValueNotifier<Caret>>,
@@ -262,35 +299,7 @@ pub struct SelectController {
     /// Preserved display column for vertical arrow extension of a mouse selection across short
     /// lines (since `ListView` rehome resets rtwk's internal caret goal each frame).
     pub arrow_goal: Rc<ValueNotifier<Option<usize>>>,
-    /// Current mark mode: `None` unmarked, `Some(false)` inclusive (`v`), `Some(true)` lines (`V`).
-    marked: Rc<Cell<Option<bool>>>,
-    /// Byte right after the mark anchor's grapheme cluster (for backward Shift+click extension).
-    anchor_end: Rc<Cell<usize>>,
-    /// Parsed table grid for the row the caret or table mark currently sits in.
-    table_grid: Rc<RefCell<Option<TableGrid>>>,
-    /// Fixed anchor and active byte offsets (in `doc.text(row)`) for `TableMarkKind::Text`.
-    in_cell_anchor: Rc<Cell<usize>>,
-    in_cell_active: Rc<Cell<usize>>,
-    /// Preserved visual display column for `Up`/`Down` inside a wrapped table cell.
-    in_cell_goal: Rc<Cell<Option<usize>>>,
-    /// Rich Markdown payload for the most recent in-cell `Copy` step, consumed by `reading.rs`.
-    copy_markdown: Rc<RefCell<Option<String>>>,
-    /// Set by `swap_ends` so the caret listener mirrors the exchanged anchor back into `mark`.
-    swapped: Rc<Cell<bool>>,
-    /// Deferred `TextStart`/`TextEnd` listener waiting for an off-screen edge row to be laid out.
-    pending_end: Rc<RefCell<PendingEnd>>,
-    /// In-flight vertical motion step/probe state driven by the caret listener.
-    vertical: Rc<RefCell<Option<VerticalState>>>,
-    /// Saved select state while Find was opened from select mode (`/`).
-    find_return: Rc<RefCell<Option<FindReturn>>>,
-    /// Deferred target for `land()` when the target row was outside the currently built lazy window.
-    pending_land: Rc<Cell<Option<Caret>>>,
-    /// Last query accepted from Find inside select mode (for `n`/`N` and empty `/ enter`).
-    last_query: Rc<RefCell<String>>,
-    /// The list controller used by the caret listener to map `SelectionPoint` back to `(row, byte)`.
-    list: Rc<RefCell<Option<ListController>>>,
-    /// Whether the caret listener has been attached to the area controller.
-    attached: Rc<Cell<bool>>,
+    inner: Rc<RefCell<SelectInner>>,
 }
 
 impl Default for SelectController {
@@ -302,21 +311,7 @@ impl Default for SelectController {
             on_table: Rc::new(ValueNotifier::new(false)),
             mouse_unit: Rc::new(ValueNotifier::new(1)),
             arrow_goal: Rc::new(ValueNotifier::new(None)),
-            marked: Rc::new(Cell::new(None)),
-            anchor_end: Rc::new(Cell::new(0)),
-            table_grid: Rc::new(RefCell::new(None)),
-            in_cell_anchor: Rc::new(Cell::new(0)),
-            in_cell_active: Rc::new(Cell::new(0)),
-            in_cell_goal: Rc::new(Cell::new(None)),
-            copy_markdown: Rc::new(RefCell::new(None)),
-            swapped: Rc::new(Cell::new(false)),
-            pending_end: Rc::new(RefCell::new(PendingEnd::default())),
-            vertical: Rc::new(RefCell::new(None)),
-            find_return: Rc::new(RefCell::new(None)),
-            pending_land: Rc::new(Cell::new(None)),
-            last_query: Rc::new(RefCell::new(String::new())),
-            list: Rc::new(RefCell::new(None)),
-            attached: Rc::new(Cell::new(false)),
+            inner: Rc::new(RefCell::new(SelectInner::default())),
         }
     }
 }
@@ -325,9 +320,9 @@ impl SelectController {
     /// Removes any active deferred `Motion::First`/`Last` listener on `visible_items_listenable`.
     fn cancel_pending_end(&self) {
         let removed = {
-            let mut pending = self.pending_end.borrow_mut();
-            pending.generation = pending.generation.wrapping_add(1);
-            pending.listener.take()
+            let mut inner = self.inner.borrow_mut();
+            inner.pending_end.generation = inner.pending_end.generation.wrapping_add(1);
+            inner.pending_end.listener.take()
         };
         if let Some((listenable, cb)) = removed {
             listenable.remove_listener(&cb);
@@ -337,54 +332,42 @@ impl SelectController {
     /// Attaches a caret listener once to `area` so `caret` and `mark` mirror the area's keyboard
     /// caret and anchor.
     fn attach(&self, area: &SelectionAreaController, list: &ListController) {
-        *self.list.borrow_mut() = Some(list.clone());
-        if self.attached.replace(true) {
-            return;
+        {
+            let mut inner = self.inner.borrow_mut();
+            inner.list = Some(list.clone());
+            if inner.attached {
+                return;
+            }
+            inner.attached = true;
         }
-        let (
-            area_watch,
-            list_ref,
-            caret,
-            mark,
-            marked,
-            swapped,
-            vertical,
-            table_mark,
-            table_grid,
-            in_cell_anchor,
-            in_cell_active,
-            on_table,
-        ) = (
+        let (area_watch, inner, caret, mark, table_mark, on_table) = (
             area.clone(),
-            self.list.clone(),
+            self.inner.clone(),
             self.caret.clone(),
             self.mark.clone(),
-            self.marked.clone(),
-            self.swapped.clone(),
-            self.vertical.clone(),
             self.table_mark.clone(),
-            self.table_grid.clone(),
-            self.in_cell_anchor.clone(),
-            self.in_cell_active.clone(),
             self.on_table.clone(),
         );
         area.add_caret_listener(Rc::new(move || {
             let Some(caret_pt) = area_watch.caret() else {
-                marked.set(None);
                 mark.set_value(None);
                 table_mark.set_value(None);
-                swapped.set(false);
-                *vertical.borrow_mut() = None;
+                let mut st = inner.borrow_mut();
+                st.swapped = false;
+                st.vertical = None;
+                st.in_cell_goal = None;
                 return;
             };
-            let list = list_ref.borrow().clone();
+            let list = inner.borrow().list.clone();
             let Some(list) = list else {
                 return;
             };
             let pos = list.item_of(caret_pt);
-            if let Some(tm) = table_mark.value()
-                && tm.kind == TableMarkKind::Text
-                && let Some(grid) = table_grid.borrow().clone()
+            let active_grid = table_mark
+                .value()
+                .filter(|tm| tm.kind == TableMarkKind::Text)
+                .and_then(|tm| Some((tm, inner.borrow().table_grid.clone()?)));
+            if let Some((tm, grid)) = active_grid
                 && let Some(cell) = grid.cell(tm.active_cell)
             {
                 let in_bounds = pos.is_some_and(|(r, b)| {
@@ -397,48 +380,56 @@ impl SelectController {
                         let max_start = cell.range.start + last_cluster_start(&cell.text);
                         b.clamp(cell.range.start, max_start)
                     };
-                    in_cell_active.set(clamped);
+                    inner.borrow_mut().in_cell_active = clamped;
                     caret.set_value(Caret {
                         row: tm.row,
                         byte: clamped,
                     });
                 } else {
+                    let (anchor_byte, active_byte) = {
+                        let st = inner.borrow();
+                        (st.in_cell_anchor, st.in_cell_active)
+                    };
                     apply_in_cell_selection(
                         &area_watch,
                         &list,
                         tm.row,
                         cell,
-                        in_cell_anchor.get(),
-                        in_cell_active.get(),
+                        anchor_byte,
+                        active_byte,
                     );
                 }
                 return;
             }
             if let Some((row, byte)) = pos {
                 caret.set_value(Caret { row, byte });
-                let is_table = table_grid
+                let is_table = inner
                     .borrow()
+                    .table_grid
                     .as_ref()
                     .is_some_and(|g| g.row == row && g.cell_at(byte).is_some());
                 on_table.set_value(is_table);
             }
-            if swapped.replace(false)
-                && let Some(lines) = marked.get()
-            {
+            let was_swapped = {
+                let mut st = inner.borrow_mut();
+                std::mem::take(&mut st.swapped)
+            };
+            if was_swapped && let Some(current_mark) = mark.value() {
                 let anchor_pt = area_watch.anchor().unwrap_or(caret_pt);
                 if let Some((row, byte)) = list.item_of(anchor_pt) {
                     mark.set_value(Some(Mark {
                         anchor: Caret { row, byte },
-                        lines,
+                        lines: current_mark.lines,
                     }));
                 }
             }
-            on_vertical_caret(&vertical, &area_watch, &list, caret_pt, pos);
+            on_vertical_caret(&inner, &area_watch, &list, caret_pt, pos);
         }));
     }
 
     /// Starts the mode: adopts an existing selection via `enter_caret`, or places the caret at the
-    /// start of the last line of the thread; false when nothing in it can be selected.
+    /// start of the last selectable visible line (falling back to the last grapheme of the
+    /// transcript when no visible line is selectable); false when nothing can be selected.
     pub fn begin(&self, doc: &Doc) -> bool {
         self.begin_with_unit(doc, 1)
     }
@@ -448,8 +439,11 @@ impl SelectController {
     pub fn begin_with_unit(&self, doc: &Doc, unit: u8) -> bool {
         self.attach(doc.area, doc.list);
         self.cancel_pending_end();
-        *self.vertical.borrow_mut() = None;
-        let Some(last_row) = (0..doc.rows).rev().find(|&r| !(doc.text)(r).is_empty()) else {
+        self.inner.borrow_mut().vertical = None;
+        let Some(last_row) = (0..doc.rows)
+            .rev()
+            .find(|&r| !(doc.text)(r).trim_matches('\n').is_empty())
+        else {
             return false;
         };
         if doc.area.has_selection() {
@@ -464,10 +458,9 @@ impl SelectController {
                 .end()
                 .and_then(|p| doc.list.item_of(p))
                 .map_or(anchor, |(row, byte)| Caret { row, byte });
-            self.marked.set(Some(lines));
             self.caret.set_value(caret);
-            self.anchor_end
-                .set(next_cluster_byte(&(doc.text)(anchor.row), anchor.byte));
+            self.inner.borrow_mut().anchor_end =
+                next_cluster_byte(&(doc.text)(anchor.row), anchor.byte);
             self.mark.set_value(Some(Mark { anchor, lines }));
             doc.area.set_caret_selection(if lines {
                 CaretSelection::Lines
@@ -477,19 +470,21 @@ impl SelectController {
             doc.area.enter_caret();
             return true;
         }
-        let last_text = (doc.text)(last_row);
-        let byte = last_text
-            .trim_end_matches('\n')
-            .rfind('\n')
-            .map_or(0, |i| i + 1);
-        let (caret_byte, point) = match doc.list.selection_point(last_row, byte) {
-            Some(point) => (byte, Some(point)),
-            None => (0, doc.list.selection_point(last_row, 0)),
+        let (target_row, byte, fallback_scroll) = match visible_start_caret(doc) {
+            Some((row, byte)) => (row, byte, false),
+            None => {
+                let last_text = (doc.text)(last_row);
+                let trimmed = last_text.trim_end_matches('\n');
+                (last_row, last_cluster_start(trimmed), true)
+            }
         };
-        self.marked.set(None);
+        let (caret_byte, point) = match doc.list.selection_point(target_row, byte) {
+            Some(point) => (byte, Some(point)),
+            None => (0, doc.list.selection_point(target_row, 0)),
+        };
         self.mark.set_value(None);
         self.caret.set_value(Caret {
-            row: last_row,
+            row: target_row,
             byte: caret_byte,
         });
         doc.area.set_caret_selection(CaretSelection::Exclusive);
@@ -498,23 +493,59 @@ impl SelectController {
         } else {
             doc.area.enter_caret();
         }
+        if fallback_scroll {
+            doc.list.ensure_index_visible(target_row);
+        } else {
+            let generation = self.inner.borrow().pending_end.generation;
+            let inner_weak = Rc::downgrade(&self.inner);
+            let area = doc.area.clone();
+            let list = doc.list.clone();
+            let mark = self.mark.clone();
+            let table_mark = self.table_mark.clone();
+            let listenable = list.visible_items_listenable();
+            let cb: VoidCallback = Rc::new(move || {
+                let removed = {
+                    let Some(inner) = inner_weak.upgrade() else {
+                        return;
+                    };
+                    let mut st = inner.borrow_mut();
+                    if st.pending_end.generation != generation {
+                        return;
+                    }
+                    st.pending_end.listener.take()
+                };
+                if let Some((listenable, me)) = removed {
+                    listenable.remove_listener(&me);
+                }
+                if mark.value().is_none()
+                    && table_mark.value().is_none()
+                    && let Some(point) = list.selection_point(target_row, caret_byte)
+                {
+                    area.set_caret(point);
+                }
+            });
+            listenable.add_listener(cb.clone());
+            self.inner.borrow_mut().pending_end.listener = Some((listenable, cb));
+        }
         true
     }
 
     /// Ends the mode: no mark, no caret on the screen, nothing selected.
     pub fn end(&self, area: &SelectionAreaController) {
         self.cancel_pending_end();
-        self.pending_land.set(None);
-        *self.vertical.borrow_mut() = None;
-        *self.find_return.borrow_mut() = None;
-        self.last_query.borrow_mut().clear();
-        self.marked.set(None);
+        {
+            let mut inner = self.inner.borrow_mut();
+            inner.pending_land = None;
+            inner.vertical = None;
+            inner.find_return = None;
+            inner.last_query.clear();
+            inner.table_grid = None;
+            inner.swapped = false;
+            inner.in_cell_goal = None;
+        }
         self.mark.set_value(None);
         self.table_mark.set_value(None);
         self.on_table.set_value(false);
-        *self.table_grid.borrow_mut() = None;
-        *self.copy_markdown.borrow_mut() = None;
-        self.swapped.set(false);
         area.clear_decorations();
         area.clear();
     }
@@ -527,45 +558,38 @@ impl SelectController {
             .as_ref()
             .is_some_and(|g| g.row == cur.row && g.cell_at(cur.byte).is_some());
         if self.table_mark.value().is_none() {
-            *self.table_grid.borrow_mut() = grid;
+            self.inner.borrow_mut().table_grid = grid;
         }
         self.on_table.set_value(is_table);
-    }
-
-    /// Takes any rich Markdown payload prepared by the last in-cell `Copy` step.
-    pub fn take_copy_markdown(&self) -> Option<String> {
-        self.copy_markdown.borrow_mut().take()
     }
 
     /// Saves the current caret and mark before opening Find from select mode, and decorates the
     /// saved caret position so it remains visibly rendered while Find highlights matches.
     pub fn enter_find(&self, doc: &Doc) {
         self.cancel_pending_end();
-        self.pending_land.set(None);
-        *self.vertical.borrow_mut() = None;
         let caret = self.current_caret(doc);
         let mark = self.mark.value();
         let table_mark = self.table_mark.value();
-        let table_grid = self.table_grid.borrow().clone();
-        *self.find_return.borrow_mut() = Some(FindReturn {
-            caret,
-            mark,
-            table_mark,
-            table_grid,
-            in_cell_anchor: self.in_cell_anchor.get(),
-            in_cell_active: self.in_cell_active.get(),
-        });
+        {
+            let mut inner = self.inner.borrow_mut();
+            inner.pending_land = None;
+            inner.vertical = None;
+            let table_grid = inner.table_grid.clone();
+            let in_cell_anchor = inner.in_cell_anchor;
+            let in_cell_active = inner.in_cell_active;
+            inner.find_return = Some(FindReturn {
+                caret,
+                mark,
+                table_mark,
+                table_grid,
+                in_cell_anchor,
+                in_cell_active,
+            });
+        }
         if let Some(start) = doc.list.selection_point(caret.row, caret.byte) {
-            let text = (doc.text)(caret.row);
-            let end_byte = next_cluster_byte(&text, caret.byte);
-            let end = doc
-                .list
-                .selection_point(caret.row, end_byte)
-                .filter(|p| p.object == start.object)
-                .map_or(start.offset.saturating_add(1), |p| p.offset.max(start.offset + 1));
-            doc.area.set_decorations(vec![SelectionDecoration::new(
+            doc.area.set_decorations(vec![SelectionDecoration::caret(
                 start.object,
-                start.offset..end,
+                start.offset,
                 Pen::new().attrs(Attrs::BOLD | Attrs::UNDERLINE | Attrs::REVERSE),
             )]);
         }
@@ -573,19 +597,20 @@ impl SelectController {
 
     /// True while a deferred `land()` is waiting for its target row to lay out.
     pub fn needs_land(&self) -> bool {
-        self.pending_land.get().is_some()
+        self.inner.borrow().pending_land.is_some()
     }
 
     /// Retries a deferred `land()` after the list viewport finishes laying out.
     pub fn retry_land(&self, doc: &Doc) {
-        if let Some(at) = self.pending_land.get()
+        let pending = self.inner.borrow().pending_land;
+        if let Some(at) = pending
             && doc
                 .list
                 .visible_items()
                 .is_some_and(|seen| (seen.first..=seen.last).contains(&at.row))
             && let Some(point) = doc.list.selection_point(at.row, at.byte)
         {
-            self.pending_land.set(None);
+            self.inner.borrow_mut().pending_land = None;
             self.cancel_pending_end();
             let mark = self.mark.value();
             let row_text = (doc.text)(at.row);
@@ -609,7 +634,10 @@ impl SelectController {
     /// - Under a normal keyboard mark: restores the fixed inclusive anchor when extending backward.
     pub fn fix_shift_click(&self, area: &SelectionAreaController, list: &ListController) {
         if let Some(tm) = self.table_mark.value() {
-            let grid = self.table_grid.borrow().clone();
+            let (grid, anchor_byte) = {
+                let inner = self.inner.borrow();
+                (inner.table_grid.clone(), inner.in_cell_anchor)
+            };
             self.table_mark.set_value(None);
             area.clear_decorations();
             if tm.kind == TableMarkKind::Cells {
@@ -638,7 +666,6 @@ impl SelectController {
                 && let Some(caret_pt) = area.caret()
                 && let Some((row, byte)) = list.item_of(caret_pt)
             {
-                let anchor_byte = self.in_cell_anchor.get();
                 let anchor = Caret {
                     row: tm.row,
                     byte: anchor_byte,
@@ -667,8 +694,9 @@ impl SelectController {
             return;
         };
         let clicked = Caret { row, byte };
+        let anchor_end = self.inner.borrow().anchor_end;
         if clicked < mark.anchor
-            && let Some(end) = list.selection_point(mark.anchor.row, self.anchor_end.get())
+            && let Some(end) = list.selection_point(mark.anchor.row, anchor_end)
         {
             area.select_between(end, caret_pt);
         }
@@ -676,26 +704,27 @@ impl SelectController {
 
     /// True while Find is open on behalf of select mode.
     pub fn in_find(&self) -> bool {
-        self.find_return.borrow().is_some()
+        self.inner.borrow().find_return.is_some()
     }
 
     /// Last query accepted inside select mode, if any.
     pub fn last_query(&self) -> Option<String> {
-        let q = self.last_query.borrow();
-        (!q.is_empty()).then(|| q.clone())
+        let inner = self.inner.borrow();
+        (!inner.last_query.is_empty()).then(|| inner.last_query.clone())
     }
 
     /// Remembers `query` for `n`/`N` and empty `/ enter` repeats in select mode.
     pub fn set_last_query(&self, query: String) {
-        *self.last_query.borrow_mut() = query;
+        self.inner.borrow_mut().last_query = query;
     }
 
     /// Finishes Find opened from select mode by landing on `at` (keeping any saved mark).
     pub fn accept_find(&self, doc: &Doc, at: Caret) {
         doc.area.clear_decorations();
         self.table_mark.set_value(None);
-        if let Some(saved) = self.find_return.borrow_mut().take() {
-            self.restore_mark_state(saved.mark);
+        let saved = self.inner.borrow_mut().find_return.take();
+        if let Some(saved) = saved {
+            self.mark.set_value(saved.mark);
         }
         self.land(doc, at);
     }
@@ -703,13 +732,16 @@ impl SelectController {
     /// Cancels Find opened from select mode, restoring the saved caret, mark, and any table mark.
     pub fn cancel_find(&self, doc: &Doc) {
         doc.area.clear_decorations();
-        let Some(saved) = self.find_return.borrow_mut().take() else {
+        let Some(saved) = self.inner.borrow_mut().find_return.take() else {
             return;
         };
-        self.restore_mark_state(saved.mark);
-        *self.table_grid.borrow_mut() = saved.table_grid;
-        self.in_cell_anchor.set(saved.in_cell_anchor);
-        self.in_cell_active.set(saved.in_cell_active);
+        self.mark.set_value(saved.mark);
+        {
+            let mut inner = self.inner.borrow_mut();
+            inner.table_grid = saved.table_grid;
+            inner.in_cell_anchor = saved.in_cell_anchor;
+            inner.in_cell_active = saved.in_cell_active;
+        }
         if let Some(tm) = saved.table_mark {
             self.table_mark.set_value(Some(tm));
             if tm.kind == TableMarkKind::Cells {
@@ -723,16 +755,13 @@ impl SelectController {
         self.land(doc, saved.caret);
     }
 
-    fn restore_mark_state(&self, mark: Option<Mark>) {
-        self.marked.set(mark.map(|m| m.lines));
-        self.mark.set_value(mark);
-    }
-
     /// Clears the active mark while staying in keyboard mode at the current caret.
     pub fn clear_mark(&self, area: &SelectionAreaController) {
-        *self.vertical.borrow_mut() = None;
-        self.in_cell_goal.set(None);
-        self.marked.set(None);
+        {
+            let mut inner = self.inner.borrow_mut();
+            inner.vertical = None;
+            inner.in_cell_goal = None;
+        }
         self.mark.set_value(None);
         self.table_mark.set_value(None);
         area.clear_decorations();
@@ -748,7 +777,7 @@ impl SelectController {
     pub fn land(&self, doc: &Doc, at: Caret) {
         self.attach(doc.area, doc.list);
         self.cancel_pending_end();
-        *self.vertical.borrow_mut() = None;
+        self.inner.borrow_mut().vertical = None;
         self.caret.set_value(at);
         let mark = self.mark.value();
         let row_text = (doc.text)(at.row);
@@ -761,10 +790,12 @@ impl SelectController {
             .then(|| doc.list.selection_point(at.row, at.byte))
             .flatten();
         let Some(point) = point else {
-            self.pending_land.set(Some(at));
-            let pending_land = self.pending_land.clone();
-            let generation = self.pending_end.borrow().generation;
-            let pending_weak = Rc::downgrade(&self.pending_end);
+            let generation = {
+                let mut inner = self.inner.borrow_mut();
+                inner.pending_land = Some(at);
+                inner.pending_end.generation
+            };
+            let inner_weak = Rc::downgrade(&self.inner);
             let area = doc.area.clone();
             let list = doc.list.clone();
             let listenable = list.visible_items_listenable();
@@ -778,28 +809,28 @@ impl SelectController {
                 let Some(point) = list.selection_point(at.row, at.byte) else {
                     return;
                 };
-                pending_land.set(None);
                 let removed = {
-                    let Some(pending) = pending_weak.upgrade() else {
+                    let Some(inner) = inner_weak.upgrade() else {
                         return;
                     };
-                    let mut pending = pending.borrow_mut();
-                    if pending.generation != generation {
+                    let mut st = inner.borrow_mut();
+                    st.pending_land = None;
+                    if st.pending_end.generation != generation {
                         return;
                     }
-                    pending.listener.take()
+                    st.pending_end.listener.take()
                 };
                 if let Some((listenable, me)) = removed {
                     listenable.remove_listener(&me);
                 }
                 apply_land(&area, &list, at, point, mark, &row_text, anchor_text.as_deref());
             });
-            self.pending_end.borrow_mut().listener = Some((listenable.clone(), cb.clone()));
+            self.inner.borrow_mut().pending_end.listener = Some((listenable.clone(), cb.clone()));
             listenable.add_listener(cb);
             doc.list.ensure_index_visible(at.row);
             return;
         };
-        self.pending_land.set(None);
+        self.inner.borrow_mut().pending_land = None;
         apply_land(
             doc.area,
             doc.list,
@@ -809,7 +840,6 @@ impl SelectController {
             &row_text,
             anchor_text.as_deref(),
         );
-        doc.list.ensure_index_visible(at.row);
     }
 
     /// Runs a command of [`KEYS`].
@@ -818,7 +848,7 @@ impl SelectController {
         match command {
             Verb::Go(motion, extend) => self.go(doc, motion, extend),
             Verb::Copy(latest) => return self.copy(doc, latest),
-            Verb::Escape if self.marked.get().is_some() || self.table_mark.value().is_some() => {
+            Verb::Escape if self.mark.value().is_some() || self.table_mark.value().is_some() => {
                 self.clear_mark(doc.area)
             }
             Verb::Escape | Verb::Quit => {
@@ -844,23 +874,25 @@ impl SelectController {
             return;
         }
         let cur = self.current_caret(doc);
-        let grid = self.table_grid.borrow().clone();
+        let grid = self.inner.borrow().table_grid.clone();
         let Some(grid) = grid.filter(|g| g.row == cur.row) else {
             return;
         };
         let Some(cell_pos) = grid.cell_at(cur.byte) else {
             return;
         };
-        *self.vertical.borrow_mut() = None;
+        {
+            let mut inner = self.inner.borrow_mut();
+            inner.vertical = None;
+            inner.in_cell_anchor = cur.byte;
+            inner.in_cell_active = cur.byte;
+        }
         let tm = TableMark {
             row: cur.row,
             anchor_cell: cell_pos,
             active_cell: cell_pos,
             kind: TableMarkKind::Cells,
         };
-        self.in_cell_anchor.set(cur.byte);
-        self.in_cell_active.set(cur.byte);
-        self.marked.set(Some(false));
         self.mark.set_value(Some(Mark {
             anchor: cur,
             lines: false,
@@ -875,7 +907,7 @@ impl SelectController {
             self.clear_mark(doc.area);
             return;
         }
-        let Some(grid) = self.table_grid.borrow().clone() else {
+        let Some(grid) = self.inner.borrow().table_grid.clone() else {
             return;
         };
         let Some(cell) = grid.cell(tm.active_cell) else {
@@ -898,10 +930,12 @@ impl SelectController {
             active_cell: tm.active_cell,
             kind: TableMarkKind::Text,
         };
-        self.in_cell_anchor.set(start_byte);
-        self.in_cell_active.set(start_byte);
-        self.in_cell_goal.set(None);
-        self.marked.set(Some(false));
+        {
+            let mut inner = self.inner.borrow_mut();
+            inner.in_cell_anchor = start_byte;
+            inner.in_cell_active = start_byte;
+            inner.in_cell_goal = None;
+        }
         self.mark.set_value(Some(Mark {
             anchor: Caret {
                 row: tm.row,
@@ -914,7 +948,11 @@ impl SelectController {
     }
 
     fn sync_table_cells(&self, doc: &Doc, tm: TableMark) {
-        let Some(grid) = self.table_grid.borrow().clone() else {
+        let (grid, in_cell_anchor) = {
+            let inner = self.inner.borrow();
+            (inner.table_grid.clone(), inner.in_cell_anchor)
+        };
+        let Some(grid) = grid else {
             return;
         };
         let min_r = tm.anchor_cell.0.min(tm.active_cell.0);
@@ -940,10 +978,10 @@ impl SelectController {
         if let Some(active) = grid.cell(tm.active_cell) {
             let caret_byte = if tm.active_cell == tm.anchor_cell
                 && !active.range.is_empty()
-                && self.in_cell_anchor.get() >= active.range.start
-                && self.in_cell_anchor.get() < active.range.end
+                && in_cell_anchor >= active.range.start
+                && in_cell_anchor < active.range.end
             {
-                self.in_cell_anchor.get()
+                in_cell_anchor
             } else {
                 active.range.start
             };
@@ -959,28 +997,29 @@ impl SelectController {
     }
 
     fn sync_in_cell(&self, doc: &Doc, tm: TableMark) {
-        let Some(grid) = self.table_grid.borrow().clone() else {
+        let (grid, anchor, active) = {
+            let inner = self.inner.borrow();
+            (
+                inner.table_grid.clone(),
+                inner.in_cell_anchor,
+                inner.in_cell_active,
+            )
+        };
+        let Some(grid) = grid else {
             return;
         };
         let Some(cell) = grid.cell(tm.active_cell) else {
             return;
         };
-        apply_in_cell_selection(
-            doc.area,
-            doc.list,
-            tm.row,
-            cell,
-            self.in_cell_anchor.get(),
-            self.in_cell_active.get(),
-        );
+        apply_in_cell_selection(doc.area, doc.list, tm.row, cell, anchor, active);
         self.caret.set_value(Caret {
             row: tm.row,
-            byte: self.in_cell_active.get(),
+            byte: active,
         });
     }
 
     fn move_table_cells(&self, doc: &Doc, tm: TableMark, motion: Motion) {
-        let Some(grid) = self.table_grid.borrow().clone() else {
+        let Some(grid) = self.inner.borrow().table_grid.clone() else {
             return;
         };
         let (r, c) = tm.active_cell;
@@ -1000,7 +1039,15 @@ impl SelectController {
     }
 
     fn move_cell_text(&self, doc: &Doc, tm: TableMark, motion: Motion) {
-        let Some(grid) = self.table_grid.borrow().clone() else {
+        let (grid, active_byte, saved_goal) = {
+            let inner = self.inner.borrow();
+            (
+                inner.table_grid.clone(),
+                inner.in_cell_active,
+                inner.in_cell_goal,
+            )
+        };
+        let Some(grid) = grid else {
             return;
         };
         let Some(cell) = grid.cell(tm.active_cell) else {
@@ -1009,12 +1056,10 @@ impl SelectController {
         if cell.text.is_empty() {
             return;
         }
-        let local = self
-            .in_cell_active
-            .get()
-            .saturating_sub(cell.range.start)
-            .min(last_cluster_start(&cell.text));
         let max_start = last_cluster_start(&cell.text);
+        let local = active_byte
+            .saturating_sub(cell.range.start)
+            .min(max_start);
         if matches!(motion, Motion::Up | Motion::Down) {
             let col_width = grid
                 .col_widths
@@ -1022,12 +1067,7 @@ impl SelectController {
                 .copied()
                 .unwrap_or(16)
                 .max(1);
-            let lines = break_lines(
-                &grid.seg,
-                &cell.text,
-                i32::try_from(col_width).unwrap_or(i32::MAX),
-                TextWrap::Word,
-            );
+            let lines = cell_row_ranges(grid.seg, &cell.text, col_width);
             if lines.len() <= 1 {
                 return;
             }
@@ -1037,8 +1077,8 @@ impl SelectController {
                 .unwrap_or(0);
             let (l_start, _) = lines[line_idx];
             let cur_col = grid.seg.width(&cell.text[l_start..local]);
-            let goal = self.in_cell_goal.get().unwrap_or(cur_col);
-            self.in_cell_goal.set(Some(goal));
+            let goal = saved_goal.unwrap_or(cur_col);
+            self.inner.borrow_mut().in_cell_goal = Some(goal);
             let target_idx = if motion == Motion::Up {
                 let Some(prev) = line_idx.checked_sub(1) else {
                     return;
@@ -1052,48 +1092,13 @@ impl SelectController {
             let (t_start, t_end) = lines[target_idx];
             let next_local =
                 t_start + byte_at_display_col(&cell.text[t_start..t_end], goal, grid.seg);
-            self.in_cell_active
-                .set(cell.range.start + next_local.min(max_start));
+            self.inner.borrow_mut().in_cell_active = cell.range.start + next_local.min(max_start);
             self.sync_in_cell(doc, tm);
             return;
         }
-        self.in_cell_goal.set(None);
-        let buf = TextBuffer::new(&cell.text);
-        let next_local = match motion {
-            Motion::Left => Some(buf.character_start_before(local)),
-            Motion::Right => {
-                let end = buf.character_end_after(local);
-                Some(if end >= cell.text.len() { max_start } else { end })
-            }
-            Motion::LineStart => Some(0),
-            Motion::LineEnd => Some(max_start),
-            Motion::Word | Motion::WordBack | Motion::WordEnd => {
-                let words = selectable_words(&cell.text);
-                match motion {
-                    Motion::Word => words
-                        .iter()
-                        .map(|&(start, _)| start)
-                        .find(|&start| start > local),
-                    Motion::WordBack => words
-                        .iter()
-                        .map(|&(start, _)| start)
-                        .rev()
-                        .find(|&start| start < local),
-                    Motion::WordEnd => words
-                        .iter()
-                        .filter_map(|&(start, word)| {
-                            let end = start + last_cluster_start(word);
-                            (end > local).then_some(end)
-                        })
-                        .next(),
-                    _ => None,
-                }
-            }
-            _ => None,
-        };
-        if let Some(next_local) = next_local {
-            self.in_cell_active
-                .set(cell.range.start + next_local.min(max_start));
+        self.inner.borrow_mut().in_cell_goal = None;
+        if let Some(next_active) = step_cell_text(cell, active_byte, motion) {
+            self.inner.borrow_mut().in_cell_active = next_active;
             self.sync_in_cell(doc, tm);
         }
     }
@@ -1110,18 +1115,17 @@ impl SelectController {
             }
             return;
         }
-        if extend && self.marked.get().is_none() {
+        if extend && self.mark.value().is_none() {
             let anchor = self.current_caret(doc);
-            self.anchor_end
-                .set(next_cluster_byte(&(doc.text)(anchor.row), anchor.byte));
-            self.marked.set(Some(false));
+            self.inner.borrow_mut().anchor_end =
+                next_cluster_byte(&(doc.text)(anchor.row), anchor.byte);
             self.mark.set_value(Some(Mark {
                 anchor,
                 lines: false,
             }));
             doc.area.set_caret_selection(CaretSelection::Inclusive);
         }
-        let active_mark = self.marked.get().is_some();
+        let active_mark = self.mark.value().is_some();
         let move_extend = extend || active_mark;
         // On a lazy-window list, jumping to the first or last row when it is outside the built
         // window first scrolls the list so that row is built, then applies `TextStart`/`TextEnd`
@@ -1137,10 +1141,13 @@ impl SelectController {
                 .visible_items()
                 .is_some_and(|v| !v.contains(target_row))
         {
-            *self.vertical.borrow_mut() = None;
+            let generation = {
+                let mut inner = self.inner.borrow_mut();
+                inner.vertical = None;
+                inner.pending_end.generation
+            };
             let cm = caret_move(motion);
-            let generation = self.pending_end.borrow().generation;
-            let pending_weak = Rc::downgrade(&self.pending_end);
+            let inner_weak = Rc::downgrade(&self.inner);
             let area = doc.area.clone();
             let list = doc.list.clone();
             let anchor_caret = self.mark.value().map(|m| m.anchor);
@@ -1150,14 +1157,14 @@ impl SelectController {
                     return;
                 }
                 let removed = {
-                    let Some(pending) = pending_weak.upgrade() else {
+                    let Some(inner) = inner_weak.upgrade() else {
                         return;
                     };
-                    let mut pending = pending.borrow_mut();
-                    if pending.generation != generation {
+                    let mut st = inner.borrow_mut();
+                    if st.pending_end.generation != generation {
                         return;
                     }
-                    pending.listener.take()
+                    st.pending_end.listener.take()
                 };
                 if let Some((listenable, me)) = removed {
                     listenable.remove_listener(&me);
@@ -1186,7 +1193,7 @@ impl SelectController {
                     }
                 }
             });
-            self.pending_end.borrow_mut().listener = Some((listenable.clone(), cb.clone()));
+            self.inner.borrow_mut().pending_end.listener = Some((listenable.clone(), cb.clone()));
             listenable.add_listener(cb);
             doc.list.ensure_index_visible(target_row);
             return;
@@ -1206,7 +1213,7 @@ impl SelectController {
             self.go_vertical(doc, motion, move_extend, active_mark);
             return;
         }
-        *self.vertical.borrow_mut() = None;
+        self.inner.borrow_mut().vertical = None;
         // While unmarked the settled shape is `Exclusive` (nothing selected), but vim motions
         // settle on clusters (never past a line's last cluster, and `$` on the last cluster rather
         // than the hard break). Toggle the shape around the move in the same queue.
@@ -1235,7 +1242,7 @@ impl SelectController {
             Motion::HalfUp | Motion::HalfDown => doc.page.div_ceil(2).max(1),
             _ => 1,
         };
-        if let Some(state) = self.vertical.borrow_mut().as_mut()
+        if let Some(state) = self.inner.borrow_mut().vertical.as_mut()
             && state.dir == dir
             && state.extend == move_extend
             && state.restore_exclusive == !active_mark
@@ -1263,7 +1270,7 @@ impl SelectController {
             VerticalDir::Down => cur.row == edge_row && cur.byte >= edge_min_byte,
         };
         if already_at_edge {
-            *self.vertical.borrow_mut() = None;
+            self.inner.borrow_mut().vertical = None;
             return;
         }
         let anchor = doc.area.anchor();
@@ -1279,7 +1286,7 @@ impl SelectController {
         } else {
             None
         };
-        *self.vertical.borrow_mut() = Some(VerticalState {
+        self.inner.borrow_mut().vertical = Some(VerticalState {
             dir,
             remaining: steps,
             prev: doc.area.caret(),
@@ -1302,9 +1309,8 @@ impl SelectController {
     /// The marked text goes to the clipboard; `latest` (Enter) then follows the tail. With nothing
     /// marked Enter ends the mode and the others do nothing.
     fn copy(&self, doc: &Doc, latest: bool) -> Step {
-        *self.copy_markdown.borrow_mut() = None;
         if let Some(tm) = self.table_mark.value()
-            && let Some(grid) = self.table_grid.borrow().clone()
+            && let Some(grid) = self.inner.borrow().table_grid.clone()
         {
             match tm.kind {
                 TableMarkKind::Cells => {
@@ -1317,25 +1323,36 @@ impl SelectController {
                             Step::Moved
                         };
                     }
-                    return Step::Copy { text, latest };
+                    return Step::Copy {
+                        text,
+                        markdown: None,
+                        latest,
+                    };
                 }
                 TableMarkKind::Text => {
                     if let Some(cell) = grid.cell(tm.active_cell) {
-                        let a = self.in_cell_anchor.get().saturating_sub(cell.range.start);
-                        let b = self.in_cell_active.get().saturating_sub(cell.range.start);
+                        let (in_anchor, in_active) = {
+                            let inner = self.inner.borrow();
+                            (inner.in_cell_anchor, inner.in_cell_active)
+                        };
+                        let a = in_anchor.saturating_sub(cell.range.start);
+                        let b = in_active.saturating_sub(cell.range.start);
                         let start = a.min(b).min(cell.text.len());
                         let end = next_cluster_byte(&cell.text, a.max(b)).min(cell.text.len());
                         let text = cell.text[start..end].to_owned();
                         if !text.is_empty() {
                             let mut cloned = cell.node.clone();
                             cloned.copy.table = false;
-                            let md = markdown_copy::selection(&[markdown_copy::Selected {
+                            let markdown = markdown_copy::selection(&[markdown_copy::Selected {
                                 node: &cloned,
                                 range: (start, end),
                             }])
                             .filter(|s| *s != text);
-                            *self.copy_markdown.borrow_mut() = md;
-                            return Step::Copy { text, latest };
+                            return Step::Copy {
+                                text,
+                                markdown,
+                                latest,
+                            };
                         }
                     }
                 }
@@ -1348,13 +1365,17 @@ impl SelectController {
                 Step::Leave
             }
             (true, false) => Step::Moved,
-            _ => Step::Copy { text, latest },
+            _ => Step::Copy {
+                text,
+                markdown: None,
+                latest,
+            },
         }
     }
 
     /// `v` / `V`: marks from the caret; the same again clears it; the other kind changes the kind.
     fn marked(&self, doc: &Doc, lines: bool) {
-        *self.vertical.borrow_mut() = None;
+        self.inner.borrow_mut().vertical = None;
         if !lines && let Some(tm) = self.table_mark.value() {
             self.start_cell_text(doc, tm);
             return;
@@ -1363,13 +1384,12 @@ impl SelectController {
             self.table_mark.set_value(None);
             doc.area.clear_decorations();
         }
-        match self.marked.get() {
+        match self.mark.value().map(|m| m.lines) {
             Some(same) if same == lines => self.clear_mark(doc.area),
             Some(_) => {
-                self.marked.set(Some(lines));
                 let anchor = self.current_anchor(doc);
-                self.anchor_end
-                    .set(next_cluster_byte(&(doc.text)(anchor.row), anchor.byte));
+                self.inner.borrow_mut().anchor_end =
+                    next_cluster_byte(&(doc.text)(anchor.row), anchor.byte);
                 self.mark.set_value(Some(Mark { anchor, lines }));
                 doc.area.set_caret_selection(if lines {
                     CaretSelection::Lines
@@ -1378,10 +1398,9 @@ impl SelectController {
                 });
             }
             None => {
-                self.marked.set(Some(lines));
                 let anchor = self.current_caret(doc);
-                self.anchor_end
-                    .set(next_cluster_byte(&(doc.text)(anchor.row), anchor.byte));
+                self.inner.borrow_mut().anchor_end =
+                    next_cluster_byte(&(doc.text)(anchor.row), anchor.byte);
                 self.mark.set_value(Some(Mark { anchor, lines }));
                 if lines {
                     // Anchor the line selection at line start so lazy-region `rehomed` sees
@@ -1397,7 +1416,7 @@ impl SelectController {
 
     /// `o`: the caret and the mark's fixed end change places.
     fn swap(&self, doc: &Doc) {
-        *self.vertical.borrow_mut() = None;
+        self.inner.borrow_mut().vertical = None;
         if let Some(tm) = self.table_mark.value() {
             match tm.kind {
                 TableMarkKind::Cells => {
@@ -1410,20 +1429,20 @@ impl SelectController {
                     self.sync_table_cells(doc, swapped);
                 }
                 TableMarkKind::Text => {
-                    let a = self.in_cell_anchor.get();
-                    let b = self.in_cell_active.get();
-                    self.in_cell_goal.set(None);
-                    self.in_cell_anchor.set(b);
-                    self.in_cell_active.set(a);
+                    {
+                        let inner = &mut *self.inner.borrow_mut();
+                        std::mem::swap(&mut inner.in_cell_anchor, &mut inner.in_cell_active);
+                        inner.in_cell_goal = None;
+                    }
                     self.sync_in_cell(doc, tm);
                 }
             }
             return;
         }
-        if self.marked.get().is_none() {
+        if self.mark.value().is_none() {
             return;
         }
-        self.swapped.set(true);
+        self.inner.borrow_mut().swapped = true;
         doc.area.swap_ends();
     }
 
@@ -1443,6 +1462,91 @@ impl SelectController {
                 |(row, byte)| Caret { row, byte },
             )
     }
+}
+
+fn cell_row_ranges(seg: Measure, text: &str, width: usize) -> Vec<(usize, usize)> {
+    let lines = crate::widgets::measure::rows(seg, text, width);
+    let mut out = Vec::with_capacity(lines.len());
+    let mut cursor = 0usize;
+    for line in lines {
+        if let Some(rel) = text[cursor..].find(&line) {
+            let start = cursor + rel;
+            let end = start + line.len();
+            out.push((start, end));
+            cursor = end;
+        }
+    }
+    out
+}
+
+fn byte_at_display_col(line: &str, goal: usize, seg: Measure) -> usize {
+    if line.is_empty() {
+        return 0;
+    }
+    let buf = TextBuffer::new(line);
+    let mut offset = 0usize;
+    let mut col = 0usize;
+    let max_start = last_cluster_start(line);
+    while offset < line.len() {
+        if col >= goal {
+            return offset.min(max_start);
+        }
+        let next = buf.character_end_after(offset);
+        if next <= offset {
+            break;
+        }
+        let cw = seg.width(&line[offset..next]);
+        if col + cw > goal {
+            return offset.min(max_start);
+        }
+        col += cw;
+        offset = next;
+    }
+    max_start
+}
+
+fn step_cell_text(cell: &TableCellInfo, active_byte: usize, motion: Motion) -> Option<usize> {
+    if cell.text.is_empty() {
+        return None;
+    }
+    let max_start = last_cluster_start(&cell.text);
+    let local = active_byte
+        .saturating_sub(cell.range.start)
+        .min(max_start);
+    let buf = TextBuffer::new(&cell.text);
+    let next_local = match motion {
+        Motion::Left => Some(buf.character_start_before(local)),
+        Motion::Right => {
+            let end = buf.character_end_after(local);
+            Some(if end >= cell.text.len() { max_start } else { end })
+        }
+        Motion::LineStart => Some(0),
+        Motion::LineEnd => Some(max_start),
+        Motion::Word | Motion::WordBack | Motion::WordEnd => {
+            let words = selectable_words(&cell.text);
+            match motion {
+                Motion::Word => words
+                    .iter()
+                    .map(|&(start, _)| start)
+                    .find(|&start| start > local),
+                Motion::WordBack => words
+                    .iter()
+                    .map(|&(start, _)| start)
+                    .rev()
+                    .find(|&start| start < local),
+                Motion::WordEnd => words
+                    .iter()
+                    .filter_map(|&(start, word)| {
+                        let end = start + last_cluster_start(word);
+                        (end > local).then_some(end)
+                    })
+                    .next(),
+                _ => None,
+            }
+        }
+        _ => None,
+    }?;
+    Some(cell.range.start + next_local.min(max_start))
 }
 
 fn apply_in_cell_selection(
@@ -1590,8 +1694,61 @@ fn queue_step(
     }
 }
 
+fn visible_start_caret(doc: &Doc) -> Option<(usize, usize)> {
+    let seen = doc.list.visible_items()?;
+    let last = seen.last.min(doc.rows.saturating_sub(1));
+    let first = seen.first.min(last);
+    for row in (first..=last).rev() {
+        let text = (doc.text)(row);
+        if text.is_empty() {
+            continue;
+        }
+        let mut lines = Vec::new();
+        let mut offset = 0usize;
+        for part in text.split('\n') {
+            lines.push((offset, part));
+            offset += part.len() + 1;
+        }
+        let (lead, tail) = (doc.chrome)(row);
+        let skip_above = if row == seen.first {
+            usize::try_from(seen.first_rows_above)
+                .unwrap_or(0)
+                .saturating_sub(lead)
+        } else {
+            0
+        };
+        let end = if row == seen.last {
+            if seen.first == seen.last {
+                let above = usize::try_from(seen.first_rows_above).unwrap_or(0);
+                above
+                    .saturating_add(doc.page)
+                    .saturating_sub(lead)
+                    .min(lines.len())
+            } else {
+                let below = usize::try_from(seen.last_rows_below)
+                    .unwrap_or(0)
+                    .saturating_sub(tail);
+                lines.len().saturating_sub(below)
+            }
+        } else {
+            lines.len()
+        };
+        if skip_above >= end {
+            continue;
+        }
+        if let Some(&(byte, _)) = lines[skip_above..end]
+            .iter()
+            .rev()
+            .find(|(_, line)| !line.is_empty())
+        {
+            return Some((row, byte));
+        }
+    }
+    None
+}
+
 fn on_vertical_caret(
-    vertical: &RefCell<Option<VerticalState>>,
+    inner: &RefCell<SelectInner>,
     area: &SelectionAreaController,
     list: &ListController,
     now: SelectionPoint,
@@ -1613,7 +1770,8 @@ fn on_vertical_caret(
         },
     }
     let action = {
-        let mut slot = vertical.borrow_mut();
+        let mut st = inner.borrow_mut();
+        let slot = &mut st.vertical;
         let Some(state) = slot.as_mut() else {
             return;
         };
@@ -1793,33 +1951,6 @@ fn next_cluster_byte(text: &str, byte: usize) -> usize {
     } else {
         TextBuffer::new(text).character_end_after(byte)
     }
-}
-
-/// Byte offset of the grapheme in `line` at display column `goal` (clamped to the last cluster).
-fn byte_at_display_col(line: &str, goal: usize, seg: Measure) -> usize {
-    if line.is_empty() {
-        return 0;
-    }
-    let buf = TextBuffer::new(line);
-    let mut offset = 0usize;
-    let mut col = 0usize;
-    let max_start = last_cluster_start(line);
-    while offset < line.len() {
-        if col >= goal {
-            return offset.min(max_start);
-        }
-        let next = buf.character_end_after(offset);
-        if next <= offset {
-            break;
-        }
-        let cw = seg.width(&line[offset..next]);
-        if col + cw > goal {
-            return offset.min(max_start);
-        }
-        col += cw;
-        offset = next;
-    }
-    max_start
 }
 
 fn caret_move(motion: Motion) -> CaretMove {

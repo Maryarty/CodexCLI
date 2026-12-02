@@ -84,6 +84,7 @@ struct Reader {
     chat: &'static Chat,
     fold: &'static FoldStrings,
     clock: crate::pages::session::cells::separator::Viewer,
+    seg: crate::widgets::measure::Measure,
 }
 
 impl Reader {
@@ -100,6 +101,7 @@ impl Reader {
                 codex_tui_core::screens::ScreenStates,
                 _,
             >(cx)),
+            seg: rtwk::text::segmenter_of(cx),
         }
     }
 
@@ -123,6 +125,7 @@ impl Reader {
                 codex_tui_core::screens::ScreenStates,
                 _,
             >(cx)),
+            seg: rtwk::text::segmenter_of(cx),
         }
     }
 
@@ -149,6 +152,70 @@ impl Reader {
             .unwrap_or_default()
     }
 
+    fn chrome(&self, thread: &ThreadModel, row: usize) -> (usize, usize) {
+        match self.plan.rows.get(row) {
+            Some(Row::Cell {
+                joins, first, end, ..
+            }) => {
+                let lead = usize::from(!first && !joins);
+                let tail = if end.and_then(|e| thread.transcript().timing_after(e)).is_some() {
+                    2
+                } else {
+                    0
+                };
+                (lead, tail)
+            }
+            _ => (0, 0),
+        }
+    }
+
+    fn row_content_width(&self, thread: &ThreadModel, row: usize) -> usize {
+        let width = usize::try_from(self.modes.width.value())
+            .unwrap_or(80)
+            .max(1);
+        let inset = match self.plan.rows.get(row) {
+            Some(Row::Cell { at, .. }) => at
+                .first()
+                .and_then(|a| thread.transcript().get(a.index))
+                .map_or(2, |(_, item)| match item {
+                    codex_tui_core::threads::Item::Agent { .. } => 3,
+                    codex_tui_core::threads::Item::Tool(_) => 4,
+                    _ => 2,
+                }),
+            _ => 2,
+        };
+        width.saturating_sub(inset).max(1)
+    }
+
+    fn row_layout(
+        &self,
+        thread: &ThreadModel,
+        row: usize,
+    ) -> (usize, usize, Vec<std::ops::RangeInclusive<usize>>) {
+        let text = self.text(thread, row);
+        let (lead, tail) = self.chrome(thread, row);
+        let width = self.row_content_width(thread, row);
+        let mut spans = Vec::new();
+        let mut cur_byte = 0usize;
+        for part in text.split('\n') {
+            if part.trim().is_empty() {
+                spans.push(cur_byte..=(cur_byte + part.len()));
+            } else {
+                let wrapped = crate::widgets::measure::rows(self.seg, part, width);
+                let mut pos = 0usize;
+                for line in wrapped {
+                    let rel = part[pos..].find(&line).unwrap_or(0);
+                    let start = pos + rel;
+                    let end = start + line.len();
+                    spans.push((cur_byte + start)..=(cur_byte + end));
+                    pos = end;
+                }
+            }
+            cur_byte = cur_byte.saturating_add(part.len() + 1);
+        }
+        (lead, tail, spans)
+    }
+
     /// Runs `f` over the rows of `thread`.
     fn doc<R>(&self, thread: &ThreadModel, f: impl FnOnce(&select::Doc) -> R) -> R {
         let list = self.ui.follow.list();
@@ -159,12 +226,14 @@ impl Reader {
             .try_position()
             .map_or(20, |position| position.viewport_dimension().max(1));
         let text = |row| self.text(thread, row);
+        let chrome = |row: usize| self.chrome(thread, row);
         f(&select::Doc {
             area: &self.modes.area,
             list: &list,
             rows: self.plan.rows.len(),
             page: usize::try_from(page).unwrap_or(20),
             text: &text,
+            chrome: &chrome,
         })
     }
 
@@ -208,6 +277,22 @@ impl Reader {
             self.modes.clear_retained();
             self.ui.follow.release();
         };
+        let row_span = |row: usize, range: &std::ops::Range<usize>| {
+            let (lead, _, spans) = self.row_layout(thread, row);
+            let row_of = |byte: usize| {
+                spans
+                    .iter()
+                    .position(|r| byte <= *r.end())
+                    .unwrap_or_else(|| spans.len().saturating_sub(1))
+            };
+            let start = lead + row_of(range.start);
+            let end = lead + row_of(range.end.saturating_sub(1).max(range.start));
+            (start, end)
+        };
+        let row_height = |row: usize| {
+            let (lead, tail, spans) = self.row_layout(thread, row);
+            lead + spans.len().max(1) + tail
+        };
         let result = self.doc(thread, |doc| {
             f(&find::Host {
                 doc,
@@ -222,6 +307,8 @@ impl Reader {
                 disclose: &disclose,
                 retain: &retain,
                 release_retained: &release_retained,
+                row_span: &row_span,
+                row_height: &row_height,
             })
         });
         (result, asked.get())
@@ -260,6 +347,8 @@ pub enum Heard {
     Resized,
     /// Disclosures, folded-run reveals, or retained snapshots finished layout.
     TextLaid,
+    /// `Follow` changed (e.g. `note_activity`); suppress `New activity` for empty or visible tails.
+    Follow,
 }
 
 /// The listening on Find's query.
@@ -271,9 +360,18 @@ pub struct ModeActionsState {
     laid: Option<Listening>,
     resized: Option<Listening>,
     text_laid: Option<Listening>,
+    follow: Option<Listening>,
     /// The prompt marked, the nth, that the list was asked to show: a tick of the mode that
     /// moves nothing (the details, Esc) asks nothing more of the list.
     shown: Option<usize>,
+    /// Last non-empty tail item `(thread, key, revision)` observed for `New activity` filtering.
+    non_empty_tail: Option<(
+        codex_tui_core::ids::ThreadId,
+        codex_tui_core::threads::ItemKey,
+        u64,
+    )>,
+    /// Whether `ui.follow.unseen()` was already true before the latest `Heard::Follow` tick.
+    was_unseen: bool,
     /// A plan with a different row count is waiting for the list below to finish updating its
     /// items before Find/mark queries `ListController` (`selection_point` / `ensure_index_visible`).
     plan_dirty: bool,
@@ -386,7 +484,10 @@ impl StatefulWidget for ModeActions {
             laid: None,
             resized: None,
             text_laid: None,
+            follow: None,
             shown: None,
+            non_empty_tail: None,
+            was_unseen: false,
             plan_dirty: false,
             select_beginning: false,
             cells: None,
@@ -422,6 +523,10 @@ impl State for ModeActionsState {
             self.resized = Some(Listening::new(cx, resized, Heard::Resized));
             let text_laid: Rc<dyn Listenable> = reader.modes.text_laid.clone();
             self.text_laid = Some(Listening::new(cx, text_laid, Heard::TextLaid));
+            self.follow = Some(Listening::new(cx, w.ui.follow.listenable(), Heard::Follow));
+            let thread = read::<ThreadModel, _>(cx);
+            self.non_empty_tail = last_non_empty_tail(&thread);
+            self.was_unseen = w.ui.follow.unseen();
         }
         // the plan the mark is in moved (browsing began over the details, which it closes): the
         // prompt is shown again, in its new row
@@ -464,6 +569,11 @@ impl State for ModeActionsState {
             if let Some(laid) = &mut self.laid {
                 laid.set(&w.ui.follow.list().visible_items_listenable());
             }
+            if let Some(follow) = &mut self.follow {
+                follow.set(&w.ui.follow.listenable());
+            }
+            self.non_empty_tail = None;
+            self.was_unseen = w.ui.follow.unseen();
         }
     }
 
@@ -478,6 +588,7 @@ impl State for ModeActionsState {
             &self.laid,
             &self.resized,
             &self.text_laid,
+            &self.follow,
         ]
         .into_iter()
         .flatten()
@@ -552,6 +663,46 @@ impl State for ModeActionsState {
                         reader.modes.find.reapply(host, false, true)
                     });
                 }
+            }
+            Heard::Follow => {
+                if let Some(follow) = &self.follow {
+                    follow.handled();
+                }
+                let unseen_now = w.ui.follow.unseen();
+                let became_unseen = unseen_now && !self.was_unseen;
+                let thread = read::<ThreadModel, _>(cx);
+                let now = last_non_empty_tail(&thread);
+                if became_unseen && w.ui.follow.held().is_none() {
+                    let items = thread.transcript();
+                    let tail_is_empty = items
+                        .len()
+                        .checked_sub(1)
+                        .and_then(|idx| items.get(idx))
+                        .is_some_and(|(_, item)| {
+                            matches!(item, codex_tui_core::threads::Item::Agent { text, .. } if text.trim().is_empty())
+                        });
+                    let same_non_empty = self
+                        .non_empty_tail
+                        .as_ref()
+                        .is_some_and(|before| now.as_ref().is_some_and(|now| before == now));
+                    let visible_tail = now.as_ref().is_some_and(|(_, key, _)| {
+                        reader
+                            .plan
+                            .position(&rtwk::Key::value(key.clone()))
+                            .is_some_and(|row| {
+                                w.ui
+                                    .follow
+                                    .list()
+                                    .visible_items()
+                                    .is_some_and(|seen| seen.contains(row) && seen.last_rows_below == 0)
+                            })
+                    });
+                    if (tail_is_empty && same_non_empty) || visible_tail {
+                        w.ui.follow.clear_unseen();
+                    }
+                }
+                self.was_unseen = w.ui.follow.unseen();
+                self.non_empty_tail = now;
             }
         }
         Rebuild::No
@@ -867,11 +1018,15 @@ fn run_select<S: 'static>(reader: &Reader, cx: &mut Cx<'_, S>, verb: select::Ver
         select::Step::Moved => {
             sync_select_table(reader, &thread, cx);
         }
-        select::Step::Copy { text, latest } => {
+        select::Step::Copy {
+            text,
+            markdown,
+            latest,
+        } => {
             let held = reader.modes.area.has_selection();
             let settings = read::<TuiSettings, _>(cx);
             let mut job = CopyJob::selected(text, true, &settings, held);
-            if let Some(md) = reader.modes.select.take_copy_markdown() {
+            if let Some(md) = markdown {
                 job = job.markdown(md);
             }
             copy(
@@ -1139,14 +1294,18 @@ impl PartialEq for ModeKeys {
 
 impl_widget!(stateful eq ModeKeys);
 
-/// Stateless beyond needing `Cx<'_, impl State>` for `MouseTracker::of(cx)`.
-pub struct ModeKeysState;
+/// Holds pending field-key browse-chord prefix state (`ValueNotifier`, no `Cell`).
+pub struct ModeKeysState {
+    pending_browse_chord: Rc<rtwk::foundation::ValueNotifier<Option<KeyPress>>>,
+}
 
 impl StatefulWidget for ModeKeys {
     type State = ModeKeysState;
 
     fn create_state(&self) -> ModeKeysState {
-        ModeKeysState
+        ModeKeysState {
+            pending_browse_chord: Rc::new(rtwk::foundation::ValueNotifier::new(None)),
+        }
     }
 }
 
@@ -1161,6 +1320,7 @@ struct Env {
     focus: FocusManager,
     mouse: Option<MouseTracker>,
     offline: bool,
+    pending_browse_chord: Rc<rtwk::foundation::ValueNotifier<Option<KeyPress>>>,
 }
 
 /// One mode's layer: mounted while `on`, it answers `take`.
@@ -1272,6 +1432,7 @@ impl State for ModeKeysState {
             focus: cx.focus_manager(),
             mouse: MouseTracker::of(cx),
             offline,
+            pending_browse_chord: self.pending_browse_chord.clone(),
         };
         let at = w.at;
         let layers = match at {
@@ -1309,15 +1470,19 @@ impl State for ModeKeysState {
             if at == At::Query {
                 return layered;
             }
-            let chords = if env.modes.mode.value() == Mode::Select {
-                select_chords(&env.keymap)
+            let (chords, hints, label) = if env.modes.mode.value() == Mode::Select {
+                (select_chords(&env.keymap), Vec::new(), "select-leader-chords")
+            } else if env.ui.modes.browsing() {
+                let (c, h) = browse_chords(&env.keymap);
+                (c, h, "browse-leader-chords")
             } else {
-                Vec::new()
+                (Vec::new(), Vec::new(), "select-leader-chords")
             };
             let shortcuts = Shortcuts::new(chords, layered)
+                .hints(hints)
                 .sequence_timeout(None)
                 .unmatched(UnmatchedKeys::Drop)
-                .debug_label("select-leader-chords");
+                .debug_label(label);
             Actions::new(shortcuts)
                 .action(crate::pages::session::composer::chords::Cancel)
                 .into()
@@ -1464,7 +1629,10 @@ impl Intent for FindPageIntent {}
 
 /// PageUp / PageDown while Find's query is being edited: scrolls the transcript and releases any
 /// retained live revision without restarting or closing Find.
-fn take_find_page(_: &Env, key: &KeyPress, kcx: KeyCx<'_>) -> bool {
+fn take_find_page(env: &Env, key: &KeyPress, kcx: KeyCx<'_>) -> bool {
+    if pressed(&env.keymap, GLOBAL_OPEN_TRANSCRIPT, key) {
+        return true;
+    }
     let dir = if pressed_fixed(TRANSCRIPT_PAGE_UP, key) {
         -1
     } else if pressed_fixed(TRANSCRIPT_PAGE_DOWN, key) {
@@ -1570,9 +1738,35 @@ fn take_presets(env: &Env, key: &KeyPress, kcx: KeyCx<'_>) -> bool {
 
 /// Esc Esc: the prompts are browsed; another key ends browsing and goes on to the composer.
 fn take_browse(env: &Env, key: &KeyPress, kcx: KeyCx<'_>) -> bool {
-    // a prefix of `open_transcript` goes on to the leader layer
-    let opens = chords_of(&env.keymap, GLOBAL_OPEN_TRANSCRIPT);
-    if opens.iter().any(|(prefix, _)| prefix.accepts_press(key)) {
+    if let Some(prefix) = env.pending_browse_chord.value() {
+        env.pending_browse_chord.set_value(None);
+        if let Some(step) = match_browse_chord(&env.keymap, &prefix, key) {
+            if !env.focus.key_repeat().is_repeat() {
+                kcx.invoke(BrowseIntent(step));
+            }
+            return true;
+        }
+        if is_escape(key) || *key == prefix {
+            return true;
+        }
+    }
+    if env
+        .focus
+        .key_path()
+        .first()
+        .is_some_and(rtwk::focus::FocusNode::holds_keys)
+    {
+        return false;
+    }
+    // prefixes of browsing/pager chords go on to `browse-leader-chords` without cancelling preview
+    if browse_chord_prefixes(&env.keymap)
+        .iter()
+        .any(|prefix| prefix.accepts_press(key))
+    {
+        if is_field_chord_prefix(key) {
+            env.pending_browse_chord.set_value(Some(key.clone()));
+            return true;
+        }
         return false;
     }
     match browse::key(&env.keymap, key) {
@@ -1743,9 +1937,183 @@ fn select_chords(keymap: &Keymap) -> Vec<(String, AnyIntent)> {
     pairs
 }
 
+type BrowseChords = (Vec<(String, AnyIntent)>, Vec<(String, String)>);
+
+/// Multi-key chords active while browsing prompts (`open_transcript`, `close_transcript`, and all
+/// `pager.*` chords) with guide labels so holding a prefix reveals the pending completions.
+fn browse_chords(keymap: &Keymap) -> BrowseChords {
+    use crate::keymap::first_of_each;
+    use crate::pages::session::composer::chords::{CancelChord, title};
+    let mut pairs: Vec<(String, AnyIntent)> = Vec::new();
+    let mut hints: Vec<(String, String)> = Vec::new();
+    let mut prefixes: Vec<(String, String)> = Vec::new();
+    let mut record_prefix = |binding: &codex_tui_core::keymap::Binding| {
+        let codex_tui_core::keymap::Binding::Chord { prefix, .. } = *binding else {
+            return;
+        };
+        let Some(prefix_name) =
+            crate::keymap::name_of_binding(&codex_tui_core::keymap::Binding::Single(prefix))
+        else {
+            return;
+        };
+        if prefixes.iter().all(|(name, _)| *name != prefix_name) {
+            prefixes.push((prefix_name, crate::keymap::stroke_label(&prefix)));
+        }
+    };
+    for id in [GLOBAL_OPEN_TRANSCRIPT, PAGER_CLOSE_TRANSCRIPT] {
+        for binding in keymap.bindings(id) {
+            let codex_tui_core::keymap::Binding::Chord { .. } = binding else {
+                continue;
+            };
+            let Some(seq) = crate::keymap::name_of_binding(&binding) else {
+                continue;
+            };
+            record_prefix(&binding);
+            hints.push((seq.clone(), title(id)));
+            pairs.push((seq, AnyIntent::new(BrowseIntent(browse::Browse::Details))));
+        }
+    }
+    for (id, seq, msg) in pager::chord_actions(keymap) {
+        for binding in keymap.bindings(id) {
+            record_prefix(&binding);
+        }
+        hints.push((seq.clone(), title(id)));
+        pairs.push((seq, AnyIntent::new(BrowseIntent(browse::Browse::Pager(msg)))));
+    }
+    for (prefix_name, label) in prefixes {
+        pairs.push((
+            [prefix_name.as_str(), "escape"].join(" "),
+            AnyIntent::new(CancelChord {
+                prefix_label: label.clone(),
+            }),
+        ));
+        pairs.push((
+            [prefix_name.as_str(), prefix_name.as_str()].join(" "),
+            AnyIntent::new(CancelChord {
+                prefix_label: label,
+            }),
+        ));
+    }
+    (first_of_each(pairs), first_of_each(hints))
+}
+
+fn browse_chord_prefixes(keymap: &Keymap) -> Vec<rtwk::focus::KeyCombo> {
+    let mut out = Vec::new();
+    let mut add = |id: codex_tui_core::keymap::ActionId| {
+        for (prefix, _) in chords_of(keymap, id) {
+            if !out.contains(&prefix) {
+                out.push(prefix);
+            }
+        }
+    };
+    add(GLOBAL_OPEN_TRANSCRIPT);
+    add(PAGER_CLOSE_TRANSCRIPT);
+    for (id, _, _) in pager::chord_actions(keymap) {
+        add(id);
+    }
+    out
+}
+
+fn is_field_chord_prefix(key: &KeyPress) -> bool {
+    !crate::keymap::holds_ctrl_or_alt(key) && !crate::keymap::holds_command_mod(key)
+}
+
+/// Owned fullscreen page height provided by `bottom_pane/page.rs`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::pages::session) struct PageHeight(pub i32);
+
+/// Caps an open composer popup (`slash`/`mentions`) in an owned fullscreen transcript to the rows
+/// left above the composer and bottom line so opening `/m` never shifts the composer caret.
+pub(in crate::pages::session) fn cap_popup<S: 'static>(
+    cx: &mut Cx<'_, S>,
+    ui: &Rc<ThreadUi>,
+    status_on: bool,
+    slot: AnyWidget,
+) -> AnyWidget {
+    use codex_tui_core::app::facts::TuiSettings;
+    use codex_tui_core::app::{Session, SessionSlice};
+    use rtwk::layout::{BoxConstraints, ConstrainedBox, UNBOUNDED};
+    let Some(page_height) = Provider::<PageHeight>::maybe_of(cx, true) else {
+        return slot;
+    };
+    let owned = select::<TuiSettings, bool, _>(cx, |s| s.transcript_owned);
+    let starting = select::<SessionSlice, bool, _>(cx, |s| s.status == Session::Starting);
+    let has_status =
+        !starting && (status_on || read::<ThreadModel, _>(cx).screen_slots().chat.cwd.is_some());
+    let popup_cap = (page_height.0 - 1 - i32::from(has_status)).max(3);
+    let slash = ui.composer.slash.clone();
+    let mentions = ui.composer.mentions.clone();
+    let listen = Rc::new(<dyn Listenable>::merge([
+        Some(slash.shown().clone() as Rc<dyn Listenable>),
+        Some(mentions.session().clone() as Rc<dyn Listenable>),
+    ]));
+    ListenableBuilder::new(listen, move |_, child| {
+        let Some(child) = child else {
+            return SizedBox::shrink().into();
+        };
+        let max_height = if owned && (slash.is_open() || mentions.is_open()) {
+            popup_cap
+        } else {
+            UNBOUNDED
+        };
+        ConstrainedBox::new(BoxConstraints::new(0, UNBOUNDED, 0, max_height), child.clone()).into()
+    })
+    .child(slot)
+    .into()
+}
+
+fn match_browse_chord(
+    keymap: &Keymap,
+    prefix: &KeyPress,
+    second: &KeyPress,
+) -> Option<browse::Browse> {
+    let matches_action = |id: codex_tui_core::keymap::ActionId| {
+        chords_of(keymap, id)
+            .into_iter()
+            .any(|(p, c)| p.accepts_press(prefix) && c.accepts_press(second))
+    };
+    if matches_action(GLOBAL_OPEN_TRANSCRIPT) || matches_action(PAGER_CLOSE_TRANSCRIPT) {
+        return Some(browse::Browse::Details);
+    }
+    for (id, _, msg) in pager::chord_actions(keymap) {
+        if matches_action(id) {
+            return Some(browse::Browse::Pager(msg));
+        }
+    }
+    None
+}
+
+fn last_non_empty_tail(
+    thread: &ThreadModel,
+) -> Option<(
+    codex_tui_core::ids::ThreadId,
+    codex_tui_core::threads::ItemKey,
+    u64,
+)> {
+    let items = thread.transcript();
+    items
+        .item_keys()
+        .iter()
+        .enumerate()
+        .rev()
+        .find_map(|(idx, key)| {
+            let (_, item) = items.get(idx)?;
+            if matches!(item, codex_tui_core::threads::Item::Agent { text, .. } if text.trim().is_empty())
+            {
+                return None;
+            }
+            Some((thread.id().clone(), key.clone(), items.item_revision(key)?))
+        })
+}
+
 /// `leader [`: the caret over the transcript; a key of the mode ends here.
 fn take_select(env: &Env, key: &KeyPress, kcx: KeyCx<'_>) -> bool {
+    if pressed(&env.keymap, PAGER_FIND, key) {
+        kcx.invoke(SelectVerbIntent(select::Verb::Find));
+        return true;
+    }
     let verb = meaning(select::KEYS, key)
+        .filter(|v| *v != select::Verb::Find)
         .or_else(|| meaning(REPEAT_FIND, key))
         .or_else(|| pager_select_verb(&env.keymap, key));
     let Some(verb) = verb else {

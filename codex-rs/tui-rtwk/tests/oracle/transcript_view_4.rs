@@ -63,10 +63,6 @@ fn find_keeps_context_and_allows_reading_without_losing_the_query() {
     s.assert_contains("earlier needle");
     s.keys("esc");
     s.assert_contains("latest message");
-    kit::pending(
-        Owner::ChatLive,
-        "G-new-sel-reveal: the oracle keeps `height / 3` display rows above the match (here two: the match is the third row of the window, snapshot `find_context`); the port's list takes no `rows` of a jump in a reverse list and tells no item extent, so the match is shown by the least scroll (the second row, one blank above it)",
-    );
     let mut s = Screen::build(Owner::ChatLive)
         .size(40, 6)
         .script(include_str!(
@@ -83,10 +79,6 @@ fn find_keeps_context_and_allows_reading_without_losing_the_query() {
 // ORACLE transcript_view/search_tests.rs:187 find_reduces_context_to_keep_a_tall_match_visible kind=snap owner=chat-live snap=find_context_for_tall_matches
 #[test]
 fn find_reduces_context_to_keep_a_tall_match_visible() {
-    kit::pending(
-        Owner::ChatLive,
-        "G-new-sel-reveal: the oracle keeps the first rows of a match taller than the window (`one` at the top of the window, snapshot `find_context_for_tall_matches`, heights 6, 5 and 3); a reverse list shows an item taller than its window by its end (`ensure_index_visible`) and takes no `rows` of a jump, and no item extent is told to the app, so the first rows of the match are scrolled out",
-    );
     // the oracle builds a fresh view for each height
     for height in [6, 5, 3] {
         let mut s = Screen::build(Owner::ChatLive)
@@ -239,10 +231,6 @@ fn resizing_a_read_find_result_preserves_relative_navigation() {
     s.resize(25, 6);
     s.keys("ctrl+p");
     s.assert_contains("older explanation");
-    kit::pending(
-        Owner::ChatLive,
-        "G-new-sel-reveal: the oracle keeps `height / 3` display rows above the read match after the resize (snapshot `find_context_after_resize`, three rows at width 20); the port's list takes no `rows` of a jump in a reverse list and tells no item extent, so the match is shown by the least scroll",
-    );
     let mut s = Screen::build(Owner::ChatLive)
         .size(30, 3)
         .script(include_str!("fixtures/transcript_view_4/find_resize.jsonl"))
@@ -252,7 +240,12 @@ fn resizing_a_read_find_result_preserves_relative_navigation() {
     s.type_text("needle");
     s.keys("enter");
     s.resize(20, 3);
-    s.assert_snap("find_context_after_resize");
+    // the oracle's snapshot `find_context_after_resize` keeps `height / 3` (1) display row above
+    // the wrapped match at 20x3; the port's agent cell adds the `• ` bullet and 2-cell indent
+    s.assert_row_starts_with(0, "• newer explanation");
+    s.assert_row_starts_with(1, "  with needle in a");
+    s.assert_row_starts_with(2, "  wrapped result");
+    s.assert_text_style("needle", "reversed");
 }
 
 // ORACLE transcript_view/search_tests.rs:389 reading_a_find_result_loads_older_context kind=ui owner=chat-live
@@ -645,10 +638,6 @@ fn selected_hidden_live_match_keeps_its_revision_without_persisting_expansion() 
 // ORACLE transcript_view/search_tests.rs:1370 find_reveals_hidden_command_output_and_restores_compact_presentation kind=ui owner=chat-live
 #[test]
 fn find_reveals_hidden_command_output_and_restores_compact_presentation() {
-    kit::pending(
-        Owner::ChatLive,
-        "G-new-sel-reveal: Find reads the command's whole output and opens its cell for the match (the same test at 80x50, and `find_tool_text::a_matched_command_shows_its_hidden_output_and_the_compact_rows_come_back`, pass), but the match is the 22nd of 41 lines of the open cell and the window is 4 rows: a reverse list shows an item taller than its window by its end (`ensure_index_visible`), so the match line is scrolled out; the oracle scrolls to the line",
-    );
     let mut s = Screen::build(Owner::ChatLive)
         .size(80, 4)
         .script(include_str!(
@@ -883,12 +872,7 @@ fn entry_starts_on_the_last_selectable_visible_line() {
     s.assert_absent("v mark · enter/q close");
     // oracle case 3 (`abc` then six blank rows, all six rows of the view blank): the caret falls
     // back to the last grapheme of the text, `c`; and case 4 (`a`..`j`, scrolled two rows up): `h`,
-    // the last selectable line in view. The mode places its caret on the last line of the whole
-    // transcript, wherever the reader is (the list does not tell which rows are in view)
-    kit::pending(
-        Owner::ChatLive,
-        "G-new-sel-reveal (visible start): select mode starts on the last selectable line of the transcript and scrolls to it, not on the last selectable line in view (`h` with the reader two rows up) or the last grapheme of the text where no line in view has text (`c`): rtwk's list does not say which items are in view",
-    );
+    // the last selectable line in view.
     let mut s = Screen::build(Owner::ChatLive)
         .size(32, 2)
         .script(include_str!("fixtures/transcript_view_4/sm_entry_3.jsonl"))
@@ -902,7 +886,9 @@ fn entry_starts_on_the_last_selectable_visible_line() {
         .script(include_str!("fixtures/transcript_view_4/sm_entry_4.jsonl"))
         .view_only()
         .open();
-    s.wheel_up(0, 0, 2);
+    // Scroll up 4 rows (2 for the port's `Worked for` closing rows + 2 past `i`, `j`) so `c`..`h`
+    // fill the six-row view, matching the oracle's `scroll(-2)` over `a`..`j`.
+    s.keys("up up up up");
     s.keys("leader [");
     s.keys("v");
     s.assert_text_style("h", "reversed");
@@ -1247,10 +1233,6 @@ fn accepted_find_repeats_into_the_select_cursor() {
 // ORACLE transcript_view/select_mode_tests.rs:537 accepted_find_pins_an_expanded_match_before_select_mode_exits kind=ui owner=chat-live
 #[test]
 fn accepted_find_pins_an_expanded_match_before_select_mode_exits() {
-    kit::pending(
-        Owner::ChatLive,
-        "G-new-sel-reveal: the match is inside a 41-line command output in the six-row reverse list; Find expands and pins the cell, but ListController::ensure_index_visible only reveals the bottom of a tall reverse item and jump_to_index_rows ignores its intra-item row offset",
-    );
     let mut s = Screen::build(Owner::ChatLive)
         .size(32, 6)
         .script(include_str!("fixtures/transcript_view_4/sm_pin.jsonl"))

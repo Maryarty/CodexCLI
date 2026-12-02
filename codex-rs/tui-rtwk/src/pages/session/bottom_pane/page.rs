@@ -4,16 +4,24 @@
 use std::rc::Rc;
 
 use rtwk::binding::{AppBinding, ScreenMode};
-use rtwk::gestures::IgnorePointer;
+use rtwk::gestures::{IgnorePointer, Listener, MouseRegion, PointerEvent};
 use rtwk::layout::{
-    BoxWidget, Column, CrossAxisAlignment, Expanded, Flexible, MainAxisSize, SizedBox, Stack,
-    StackFit,
+    BoxWidget, CellPainter, Column, CrossAxisAlignment, CustomPaint, Expanded, Flexible,
+    MainAxisSize, SizedBox, Stack, StackFit,
 };
-use rtwk::style::Style;
-use rtwk::{AnyWidget, Cx, LayoutBuilder, StatelessWidget, impl_widget};
+use rtwk::provider::Provider;
+use rtwk::style::{Attrs, Color, Style};
+use rtwk::{
+    AnyWidget, Cx, LayoutBuilder, Rebuild, State, StatefulWidget, StatelessWidget, impl_widget,
+    map_static,
+};
+use rtwk_core::canvas::Canvas;
+use rtwk_core::input::Mods;
 
+use crate::app::theme::Tokens;
 use crate::pages::session::composer::chord_guide::ChordReveal;
 use crate::pages::session::composer::images::page_room;
+use crate::pages::session::reading::PageHeight;
 use crate::pages::session::thread_ui::ThreadUi;
 use crate::sheets::pets::ambient;
 
@@ -37,10 +45,18 @@ pub(in crate::pages::session) fn page(
         body: Bottom { child: body },
         inline_draft,
     };
+    let column: AnyWidget = if presentation != Presentation::Reader {
+        HoverLinkForeground {
+            child: column.into(),
+        }
+        .into()
+    } else {
+        column.into()
+    };
     // the composer under it shows what the page's rows allow (image rows, thumbnails)
     let mut sheet = Stack::new()
         .fit(StackFit::Expand)
-        .child(page_room(column.into()))
+        .child(page_room(column))
         .child(ChordReveal);
     // the reader is the transcript view alone: it draws its rows at any height
     if presentation != Presentation::Reader {
@@ -82,13 +98,23 @@ impl StatelessWidget for ChatColumn {
         } else {
             MainAxisSize::Max
         };
-        Column::new()
+        let column: AnyWidget = Column::new()
             .main_axis_size(main_axis)
             .cross_axis_alignment(CrossAxisAlignment::Start)
             .overflow_intended(true)
             .child(transcript)
             .child(self.body.clone())
-            .into()
+            .into();
+        if inline || self.inline_draft {
+            return column;
+        }
+        LayoutBuilder::new(move |_, constraints| {
+            Provider::value(PageHeight(constraints.max_height))
+                .update_should_notify(|old, new| old != new)
+                .child(column.clone())
+                .into()
+        })
+        .into()
     }
 }
 
@@ -109,5 +135,144 @@ impl StatelessWidget for Bottom {
             .ignoring(covered)
             .child(self.child.clone())
             .into()
+    }
+}
+
+/// Follows mouse motion over the owned screen and updates the foreground color of any OSC 8
+/// hyperlink run under the pointer (oracle `link_hover::paint_hover_foreground`), restoring the
+/// resting foreground when the pointer moves away.
+#[derive(Clone, PartialEq)]
+struct HoverLinkForeground {
+    child: AnyWidget,
+}
+
+#[derive(Default)]
+struct HoverLinkState {
+    hover: Option<(i32, i32)>,
+}
+
+enum HoverLinkMsg {
+    Hover(PointerEvent),
+    Exit,
+}
+
+impl StatefulWidget for HoverLinkForeground {
+    type State = HoverLinkState;
+
+    fn create_state(&self) -> HoverLinkState {
+        HoverLinkState::default()
+    }
+}
+
+impl_widget!(stateful eq HoverLinkForeground);
+
+impl State for HoverLinkState {
+    type Widget = HoverLinkForeground;
+    type Msg = HoverLinkMsg;
+
+    fn update(&mut self, msg: HoverLinkMsg, _: &HoverLinkForeground, _: &mut Cx<'_, Self>) -> Rebuild {
+        let next = match msg {
+            HoverLinkMsg::Hover(event)
+                if event.modifiers.is_empty()
+                    || event.modifiers.contains(Mods::CTRL)
+                    || event.modifiers.contains(Mods::SUPER) =>
+            {
+                Some((event.x, event.y))
+            }
+            HoverLinkMsg::Hover(_) | HoverLinkMsg::Exit => None,
+        };
+        if self.hover == next {
+            Rebuild::No
+        } else {
+            self.hover = next;
+            Rebuild::Yes
+        }
+    }
+
+    fn build(&self, w: &HoverLinkForeground, cx: &mut Cx<'_, Self>) -> AnyWidget {
+        let accent = Tokens::of(cx).accent().fg;
+        let painted = CustomPaint::new()
+            .foreground_painter(LinkHoverPainter {
+                hover: self.hover,
+                accent,
+            })
+            .child(w.child.clone());
+        let listener = Listener::new()
+            .on_pointer_hover(map_static!(cx, PointerEvent => HoverLinkMsg, HoverLinkMsg::Hover))
+            .child(painted);
+        MouseRegion::new()
+            .on_exit(map_static!(cx, PointerEvent => HoverLinkMsg, |_| HoverLinkMsg::Exit))
+            .child(listener)
+            .into()
+    }
+}
+
+#[derive(Debug, PartialEq)]
+struct LinkHoverPainter {
+    hover: Option<(i32, i32)>,
+    accent: Option<Color>,
+}
+
+impl CellPainter for LinkHoverPainter {
+    fn paint(&self, canvas: &mut Canvas<'_>, width: i32, height: i32) {
+        let (Some((lx, ly)), Some(accent)) = (self.hover, self.accent) else {
+            return;
+        };
+        if lx < 0 || ly < 0 || lx >= width || ly >= height {
+            return;
+        }
+        let sx = canvas.origin_x().saturating_add(lx);
+        let sy = canvas.origin_y().saturating_add(ly);
+        if sx < 0 || sy < 0 {
+            return;
+        }
+        let (x, y) = (sx as usize, sy as usize);
+        let (sw, sh) = (canvas.surface().width(), canvas.surface().height());
+        if x >= sw || y >= sh {
+            return;
+        }
+        let sid = canvas.surface().style(x, y);
+        let link_id = canvas.styles().link_id_of(sid);
+        if link_id == 0 {
+            return;
+        }
+        let mut start = x;
+        while start > 0 && canvas.styles().link_id_of(canvas.surface().style(start - 1, y)) == link_id
+        {
+            start -= 1;
+        }
+        let mut end = x + 1;
+        while end < sw && canvas.styles().link_id_of(canvas.surface().style(end, y)) == link_id {
+            end += 1;
+        }
+        let uri = canvas.styles().link_uri(link_id).to_owned();
+        let row_base = y * sw;
+        for col in start..end {
+            let sid = canvas.surface().style(col, y);
+            let attrs = canvas.styles().attrs_of(sid);
+            if attrs.intersects(Attrs::REVERSE) {
+                continue;
+            }
+            let fg = canvas.styles().fg_of(sid);
+            let new_fg = if fg == accent {
+                Default::default()
+            } else {
+                accent
+            };
+            let bg = canvas.styles().bg_of(sid);
+            let ul = canvas.styles().underline_color_of(sid);
+            let new_sid = canvas
+                .styles_mut()
+                .style(new_fg, bg, attrs, ul, Some(&uri));
+            let (_, styles) = canvas.surface_mut().cells_styles_mut();
+            styles[row_base + col] = new_sid.0;
+        }
+        canvas.surface_mut().mark_dirty(y, start, end);
+    }
+
+    fn should_repaint(&self, old: &dyn CellPainter) -> bool {
+        (old as &dyn std::any::Any)
+            .downcast_ref::<Self>()
+            .is_none_or(|o| o != self)
     }
 }

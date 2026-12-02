@@ -94,6 +94,7 @@ pub fn row(
         let chosen = candidates
             .iter()
             .find(|spans| fits(spans))
+            .or_else(|| candidates.last())
             .cloned()
             .unwrap_or_default();
         Text::rich_line(chosen).overflow(TextOverflow::Clip).into()
@@ -111,25 +112,34 @@ pub fn footer<S: 'static>(cx: &mut Cx<'_, S>, modes: Modes, passive: AnyWidget) 
     let tokens = Tokens::of(cx);
     let (key, accent, dim) = (tokens.bold(), tokens.accent(), super::history::plain_dim());
     let details = details_label(&crate::keymap::keymap(cx));
-    let state = select::<ThreadModel, _, _>(cx, ThreadModel::history_state);
     let listenable = modes.listenable();
-    ListenableBuilder::new(listenable, move |_, _| {
+    ListenableBuilder::new(listenable, move |cx, _| {
+        let state = select::<ThreadModel, _, _>(cx, ThreadModel::history_state);
         if !modes.browsing() || state == HistoryState::Failed {
             return passive.clone();
         }
-        Row::new()
-            .child(SizedBox::new(Some(MARGIN), None, None))
-            .child(Expanded::new(
-                1,
-                row(
-                    table,
-                    details.clone(),
-                    key.clone(),
-                    accent.clone(),
-                    dim.clone(),
-                ),
-            ))
-            .into()
+        let line = row(
+            table,
+            details.clone(),
+            key.clone(),
+            accent.clone(),
+            dim.clone(),
+        );
+        LayoutBuilder::new(move |_, constraints| {
+            let margin = if constraints.max_width < 10 {
+                0
+            } else {
+                MARGIN
+            };
+            if margin == 0 {
+                return line.clone();
+            }
+            Row::new()
+                .child(SizedBox::new(Some(margin), None, None))
+                .child(Expanded::new(1, line.clone()))
+                .into()
+        })
+        .into()
     })
     .into()
 }
