@@ -18,17 +18,17 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use rtwk::binding::InputListener;
-use rtwk::editing::{EditingKeys, KeyCx, TextArea, TextEditingController};
+use rtwk::editing::{EditingKeys, TextEditingController};
 use rtwk::focus::{
-    Actions, AnyIntent, CallbackAction, Focus, FocusManager, FocusNode, Intent, KeyPress,
-    KeyRepeat, Shortcuts, UnmatchedKeys,
+    Actions, AnyIntent, CallbackAction, Focus, FocusManager, FocusNode, Intent, KeyCombo,
+    KeyHandler, KeyPress, KeyRepeat, Shortcuts, UnmatchedKeys,
 };
 use rtwk::foundation::{Listenable, ListenableBuilder, Listening};
 use rtwk::gestures::{CaretMove, CaretSelection, MouseTracker};
 use rtwk::input::InputEvent;
 use rtwk::layout::{Column, CrossAxisAlignment, MainAxisSize, SizedBox};
 use rtwk::provider::{Provider, read, select, watch};
-use rtwk::{AnyWidget, Cx, Rebuild, State, StatefulWidget, StatelessWidget, impl_widget};
+use rtwk::{AnyWidget, Cx, Rebuild, Sender, State, StatefulWidget, StatelessWidget, impl_widget};
 
 use codex_tui_core::app::effects::{CopyDestination, CopyFormat};
 use codex_tui_core::app::facts::TuiSettings;
@@ -45,7 +45,9 @@ use codex_tui_core::threads::{HistoryState, ThreadModel};
 
 use crate::app::copy::CopyJob;
 use crate::keymap::press::{is_escape, yielding};
-use crate::keymap::{COPY_KEYS, chords_of, meaning, pressed, pressed_fixed};
+use crate::keymap::{
+    COPY_KEYS, chords_of, fixed_presses, meaning, pressed, pressed_fixed, presses,
+};
 use crate::pages::session::action_table::{composer_free, when};
 use crate::pages::session::cells::strings::Strings as CellStrings;
 use crate::pages::session::intents::{
@@ -647,12 +649,22 @@ impl State for ModeActionsState {
     fn build(&self, w: &ModeActions, cx: &mut Cx<'_, Self>) -> AnyWidget {
         let reader = Reader::of(&w.ui, cx);
         let free = composer_free(cx, &w.ui, &reader.modes);
+        let overlay = OverlayController::of(cx);
+        let mouse = MouseTracker::of(cx);
+        let paused_modes = reader.modes.clone();
+        let paused_swallow_modes = reader.modes.clone();
+        let held_range_modes = reader.modes.clone();
+        let held_range_swallow = reader.modes.clone();
+        let held_any_modes = reader.modes.clone();
+        let held_any_mouse = mouse.clone();
+        let held_any_swallow_modes = reader.modes.clone();
+        let held_any_swallow_mouse = mouse.clone();
+        let arrow_modes = reader.modes.clone();
+        let arrow_mouse = mouse;
         Actions::new(w.child.clone())
             .action(CallbackAction::new(cx.callback_with::<FindIntent>(
                 |s: &mut Self, _, cx| {
-                    if !cx.key_repeat().is_repeat()
-                        && let Some(reader) = s.reader(cx)
-                    {
+                    if let Some(reader) = s.reader(cx) {
                         begin_find(&reader, cx, true);
                         if reader.modes.find.needs_reapply() {
                             s.schedule_reapply(cx, false);
@@ -663,9 +675,7 @@ impl State for ModeActionsState {
             )))
             .action(CallbackAction::new(cx.callback_with::<BareFindIntent>(
                 |s: &mut Self, _, cx| {
-                    if !cx.key_repeat().is_repeat()
-                        && let Some(reader) = s.reader(cx)
-                    {
+                    if let Some(reader) = s.reader(cx) {
                         begin_find(&reader, cx, false);
                         if reader.modes.find.needs_reapply() {
                             s.schedule_reapply(cx, false);
@@ -676,10 +686,7 @@ impl State for ModeActionsState {
             )))
             .action(CallbackAction::new(cx.callback_with::<FindVerbIntent>(
                 |s: &mut Self, intent, cx| {
-                    let once = matches!(intent.0, find::Verb::Accept | find::Verb::Cancel);
-                    if (!once || !cx.key_repeat().is_repeat())
-                        && let Some(reader) = s.reader(cx)
-                    {
+                    if let Some(reader) = s.reader(cx) {
                         run_find(&reader, cx, intent.0);
                         if reader.modes.find.needs_reapply() {
                             s.schedule_reapply(cx, false);
@@ -691,14 +698,17 @@ impl State for ModeActionsState {
                     Rebuild::No
                 },
             )))
-            .action(CallbackAction::new(cx.callback_with::<ArrowExtendIntent>(
-                |s: &mut Self, intent, cx| {
-                    if let Some(reader) = s.reader(cx) {
-                        extend_selection_arrow(&reader, cx, intent.0);
-                    }
-                    Rebuild::No
-                },
-            )))
+            .action(when(
+                CallbackAction::new(cx.callback_with::<ArrowExtendIntent>(
+                    |s: &mut Self, intent, cx| {
+                        if let Some(reader) = s.reader(cx) {
+                            extend_selection_arrow(&reader, cx, intent.0);
+                        }
+                        Rebuild::No
+                    },
+                )),
+                move || selection_live(&arrow_modes, arrow_mouse.as_ref()),
+            ))
             .action(CallbackAction::new(cx.callback_with::<FindPageIntent>(
                 |s: &mut Self, intent, cx| {
                     if let Some(reader) = s.reader(cx) {
@@ -730,9 +740,7 @@ impl State for ModeActionsState {
             .action(when(
                 CallbackAction::new(cx.callback_with::<SelectTranscriptIntent>(
                     |s: &mut Self, _, cx| {
-                        if !cx.key_repeat().is_repeat()
-                            && let Some(reader) = s.reader(cx)
-                        {
+                        if let Some(reader) = s.reader(cx) {
                             begin_select(&reader, cx);
                         }
                         Rebuild::No
@@ -742,10 +750,7 @@ impl State for ModeActionsState {
             ))
             .action(CallbackAction::new(cx.callback_with::<SelectVerbIntent>(
                 |s: &mut Self, intent, cx| {
-                    let once = !matches!(intent.0, select::Verb::Go(..) | select::Verb::RepeatFind(_));
-                    if (!once || !cx.key_repeat().is_repeat())
-                        && let Some(reader) = s.reader(cx)
-                    {
+                    if let Some(reader) = s.reader(cx) {
                         s.select_beginning = run_select(&reader, cx, intent.0);
                     }
                     Rebuild::No
@@ -753,10 +758,7 @@ impl State for ModeActionsState {
             )))
             .action(CallbackAction::new(cx.callback_with::<CopyStepIntent>(
                 |s: &mut Self, intent, cx| {
-                    let once = matches!(intent.0, copy::Step::Copy | copy::Step::Leave);
-                    if (!once || !cx.key_repeat().is_repeat())
-                        && let Some(reader) = s.reader(cx)
-                    {
+                    if let Some(reader) = s.reader(cx) {
                         run_copy(&reader, cx, intent.0);
                     }
                     Rebuild::No
@@ -764,15 +766,99 @@ impl State for ModeActionsState {
             )))
             .action(CallbackAction::new(
                 cx.callback_with::<FocusActivityIntent>(|s: &mut Self, _, cx| {
-                    if !cx.key_repeat().is_repeat()
-                        && let Some(reader) = s.reader(cx)
-                    {
+                    if let Some(reader) = s.reader(cx) {
                         focus_activity(&reader);
                     }
                     Rebuild::No
                 }),
             ))
+            .action(CallbackAction::new(
+                cx.callback_with::<InterruptPrimeIntent>(|s: &mut Self, _, _| {
+                    s.ui.modes.interrupt();
+                    Rebuild::No
+                }),
+            ))
+            .action(CallbackAction::new(
+                cx.callback_with::<DismissPresetsIntent>(move |_, _, _| {
+                    dismiss_presets(&overlay);
+                    Rebuild::No
+                }),
+            ))
+            .action(CallbackAction::new(
+                cx.callback_with::<LeaveBrowsingIntent>(|s: &mut Self, _, _| {
+                    s.ui.modes.leave_browsing();
+                    Rebuild::No
+                }),
+            ))
+            .action(when(
+                CallbackAction::new(cx.callback_with::<PausedSelectionIntent>(
+                    |s: &mut Self, intent, cx| {
+                        if let Some(reader) = s.reader(cx) {
+                            selection(&reader.modes, cx, intent.0);
+                        }
+                        Rebuild::No
+                    },
+                )),
+                move || paused_modes.find.paused(&paused_modes.area),
+            ))
+            .action(when(
+                CallbackAction::new(cx.callback_with::<PausedSwallowIntent>(|_, _, _| Rebuild::No)),
+                move || paused_swallow_modes.find.paused(&paused_swallow_modes.area),
+            ))
+            .action(when(
+                CallbackAction::new(cx.callback_with::<HeldCopyIntent>(|s: &mut Self, _, cx| {
+                    if let Some(reader) = s.reader(cx) {
+                        selection(&reader.modes, cx, Held::Copy);
+                    }
+                    Rebuild::No
+                })),
+                move || held_range_modes.area.has_selection(),
+            ))
+            .action(when(
+                CallbackAction::new(cx.callback_with::<HeldRangeSwallowIntent>(|_, _, _| {
+                    Rebuild::No
+                })),
+                move || held_range_swallow.area.has_selection(),
+            ))
+            .action(when(
+                CallbackAction::new(cx.callback_with::<HeldPointIntent>(
+                    |s: &mut Self, intent, cx| {
+                        if let Some(reader) = s.reader(cx) {
+                            selection(&reader.modes, cx, intent.0);
+                        }
+                        Rebuild::No
+                    },
+                )),
+                move || selection_live(&held_any_modes, held_any_mouse.as_ref()),
+            ))
+            .action(when(
+                CallbackAction::new(cx.callback_with::<HeldAnySwallowIntent>(|_, _, _| {
+                    Rebuild::No
+                })),
+                move || selection_live(&held_any_swallow_modes, held_any_swallow_mouse.as_ref()),
+            ))
+            .action(CallbackAction::new(cx.callback_with::<CloseDetailsIntent>(
+                |_, _, cx| {
+                    if cx.key_repeat() != KeyRepeat::Reported {
+                        let _ = Actions::maybe_invoke(
+                            cx,
+                            &AnyIntent::new(crate::pages::session::intents::CloseTranscriptIntent),
+                        );
+                    }
+                    Rebuild::No
+                },
+            )))
+            .action(CallbackAction::new(
+                cx.callback_with::<SwallowRepeatIntent>(|_, _, _| Rebuild::No),
+            ))
             .into()
+    }
+}
+
+/// Closes the presets overlay if it is currently open.
+fn dismiss_presets(overlay: &OverlayController) {
+    if overlay.value() == Overlay::Presets {
+        overlay.set_value(Overlay::None);
     }
 }
 
@@ -1196,20 +1282,20 @@ fn focus_activity(reader: &Reader) {
 
 // -------------------------------------------------------------------------- the keys --
 
-/// Which field a layer stands over.
+/// Which surface a layer stands over.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum At {
     /// The composer's field: every mode that takes keys over it.
     Composer,
     /// Find's query while it is typed: Find's keys.
     Query,
-    /// The field of a page that only reads (`ReaderBody`): the composer's layers, and the
-    /// transcript's ends, which the field would take for its caret.
+    /// A page that only reads (`ReaderBody`): native `Focus` + `Shortcuts` layers, no text field.
     Reader,
 }
 
-/// The keys of the modes over a field: each layer is an `EditingKeys` that raises its intent with
-/// `KeyCx::invoke` when it takes a key.
+/// The keys of the modes over a field or bare reader: native `Focus` + `Shortcuts` layers for
+/// [`At::Reader`], and pure intent-raising `EditingKeys` layers over [`At::Composer`] /
+/// [`At::Query`] where a text field would otherwise consume plain characters.
 #[derive(Clone)]
 pub struct ModeKeys {
     pub ui: Rc<ThreadUi>,
@@ -1230,15 +1316,27 @@ impl PartialEq for ModeKeys {
 
 impl_widget!(stateful eq ModeKeys);
 
-/// Holds the focus node and listener used when prompt browsing routes keys through `Shortcuts`.
-pub struct ModeKeysState {
-    browse_focus: FocusNode,
-    browse_watch: Option<Listening>,
+/// A side-effect requested by a fallthrough key, executed via `ModeActions` intents rather than
+/// mutating state inside `EditingKeys`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fallthrough {
+    InterruptPrime,
+    DismissPresets,
+    LeaveBrowsing,
+    ClearSelection,
 }
 
-/// Messages for [`ModeKeysState`].
-#[derive(Clone, Debug, PartialEq)]
-pub enum ModeKeysMsg {
+/// Messages delivered to [`ModeKeysState`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ModeKeyMsg {
+    /// Passing focus hook: flushes any queued [`Fallthrough`] before a key reaches ancestors.
+    Drain,
+    /// Runs a fallthrough intent on `ModeActions`.
+    Fallthrough(Fallthrough),
+    /// Unmatched key while the presets overlay is open on a bare reader.
+    PresetsOther,
+    /// Unmatched key while browsing prompts on a bare reader.
+    BrowseOther,
     /// Browsing, reader mode, overlay, or selection changed: sync focus between browsing and field.
     BrowseSync,
     /// Unmatched plain text while browsing: exit browsing, return focus to composer, and insert it.
@@ -1247,11 +1345,21 @@ pub enum ModeKeysMsg {
     LeaveEditing,
 }
 
+/// Holds the channel used by `EditingKeys` fallthrough layers so state mutations always go
+/// through `ModeActions` intents, plus the focus node and listener used when prompt browsing
+/// routes keys through `Shortcuts`.
+pub struct ModeKeysState {
+    fallthrough: Option<Sender<Fallthrough>>,
+    browse_focus: FocusNode,
+    browse_watch: Option<Listening>,
+}
+
 impl StatefulWidget for ModeKeys {
     type State = ModeKeysState;
 
     fn create_state(&self) -> ModeKeysState {
         ModeKeysState {
+            fallthrough: None,
             browse_focus: FocusNode::new(),
             browse_watch: None,
         }
@@ -1269,6 +1377,7 @@ struct Env {
     focus: FocusManager,
     mouse: Option<MouseTracker>,
     offline: bool,
+    fallthrough: Option<Sender<Fallthrough>>,
 }
 
 /// Whether prompt browsing owns keyboard routing (`Shortcuts` + `Actions`) above the composer.
@@ -1280,10 +1389,27 @@ fn browse_active(ui: &ThreadUi, modes: &TranscriptModes, overlay: &OverlayContro
         && modes.point.value().is_none()
 }
 
-/// One mode's layer: mounted while `on`, it answers `take`.
+/// Repeat policy for an `EditingKeys` key match (centralized in `mount`).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Repeat {
+    Allow,
+    Once,
+    /// Suppress only terminal-reported repeats so rapid `Ctrl+T` double-presses still toggle.
+    IgnoreReported,
+}
+
+/// Pure outcome of inspecting a key in an `EditingKeys` layer.
+enum KeyOutcome {
+    Pass,
+    PassWith { msg: Fallthrough, repeat: Repeat },
+    Swallow,
+    Invoke { intent: AnyIntent, repeat: Repeat },
+}
+
+/// One mode's `EditingKeys` layer: mounted while `on`, it returns a pure [`KeyOutcome`].
 struct Layer {
     on: fn(&Env) -> bool,
-    take: fn(&Env, &KeyPress, KeyCx<'_>) -> bool,
+    take: fn(&Env, &KeyPress) -> KeyOutcome,
 }
 
 /// The layers over the composer's field, nearest first.
@@ -1353,6 +1479,23 @@ const QUERY: [Layer; 3] = [
     },
 ];
 
+fn dispatch_fallthrough<S: 'static>(cx: &mut Cx<'_, S>, msg: Fallthrough) {
+    match msg {
+        Fallthrough::InterruptPrime => {
+            let _ = Actions::maybe_invoke(cx, &AnyIntent::new(InterruptPrimeIntent));
+        }
+        Fallthrough::DismissPresets => {
+            let _ = Actions::maybe_invoke(cx, &AnyIntent::new(DismissPresetsIntent));
+        }
+        Fallthrough::LeaveBrowsing => {
+            let _ = Actions::maybe_invoke(cx, &AnyIntent::new(LeaveBrowsingIntent));
+        }
+        Fallthrough::ClearSelection => {
+            let _ = Actions::maybe_invoke(cx, &AnyIntent::new(SelectionIntent(Held::Clear)));
+        }
+    }
+}
+
 impl ModeKeysState {
     fn browse_listenable<S: 'static>(ui: &Rc<ThreadUi>, cx: &mut Cx<'_, S>) -> Rc<dyn Listenable> {
         let modes = read::<TranscriptModes, _>(cx);
@@ -1369,7 +1512,7 @@ impl ModeKeysState {
     }
 
     fn sync_browse_focus(&self, w: &ModeKeys, cx: &mut Cx<'_, Self>) {
-        if w.at == At::Query {
+        if w.at != At::Composer {
             return;
         }
         let modes = read::<TranscriptModes, _>(cx);
@@ -1384,14 +1527,31 @@ impl ModeKeysState {
     }
 }
 
+/// Passing / swallowing key handlers constructed in `ModeKeysState::build` for `At::Reader`.
+#[derive(Clone)]
+struct ReaderHandlers {
+    interrupt_prime: KeyHandler,
+    presets_other: KeyHandler,
+    browse_other: KeyHandler,
+    selection_other: KeyHandler,
+    copy_swallow: KeyHandler,
+}
+
 impl State for ModeKeysState {
     type Widget = ModeKeys;
-    type Msg = ModeKeysMsg;
+    type Msg = ModeKeyMsg;
+
+    fn init_state(&mut self, _: &ModeKeys, cx: &mut Cx<'_, Self>) {
+        self.fallthrough = Some(cx.channel_with(|_, _, msg: Fallthrough, cx| {
+            dispatch_fallthrough(cx, msg);
+            Rebuild::No
+        }));
+    }
 
     fn did_change_dependencies(&mut self, w: &ModeKeys, cx: &mut Cx<'_, Self>) {
-        if w.at != At::Query && self.browse_watch.is_none() {
+        if w.at == At::Composer && self.browse_watch.is_none() {
             let listen = Self::browse_listenable(&w.ui, cx);
-            self.browse_watch = Some(Listening::new(cx, listen, ModeKeysMsg::BrowseSync));
+            self.browse_watch = Some(Listening::new(cx, listen, ModeKeyMsg::BrowseSync));
         }
         self.sync_browse_focus(w, cx);
     }
@@ -1410,26 +1570,39 @@ impl State for ModeKeysState {
         if let Some(watch) = self.browse_watch.take() {
             watch.cancel();
         }
+        self.browse_focus.dispose();
     }
 
-    fn update(&mut self, msg: ModeKeysMsg, w: &ModeKeys, cx: &mut Cx<'_, Self>) -> Rebuild {
+    fn update(&mut self, msg: ModeKeyMsg, w: &ModeKeys, cx: &mut Cx<'_, Self>) -> Rebuild {
         match msg {
-            ModeKeysMsg::BrowseSync => {
+            ModeKeyMsg::Drain => {}
+            ModeKeyMsg::Fallthrough(f) => dispatch_fallthrough(cx, f),
+            ModeKeyMsg::PresetsOther => {
+                if !cx.key_repeat().is_repeat() {
+                    dispatch_fallthrough(cx, Fallthrough::DismissPresets);
+                }
+            }
+            ModeKeyMsg::BrowseOther => {
+                if !cx.key_repeat().is_repeat() {
+                    dispatch_fallthrough(cx, Fallthrough::LeaveBrowsing);
+                }
+            }
+            ModeKeyMsg::BrowseSync => {
                 if let Some(watch) = &self.browse_watch {
                     watch.handled();
                 }
                 self.sync_browse_focus(w, cx);
             }
-            ModeKeysMsg::LeaveAndType(text) => {
+            ModeKeyMsg::LeaveAndType(text) => {
                 if !cx.key_repeat().is_repeat() {
-                    w.ui.modes.leave_browsing();
+                    dispatch_fallthrough(cx, Fallthrough::LeaveBrowsing);
                     w.ui.composer.node.request_focus();
                     w.ui.composer.text.insert(&text);
                 }
             }
-            ModeKeysMsg::LeaveEditing => {
+            ModeKeyMsg::LeaveEditing => {
                 if !cx.key_repeat().is_repeat() {
-                    w.ui.modes.leave_browsing();
+                    dispatch_fallthrough(cx, Fallthrough::LeaveBrowsing);
                     w.ui.composer.node.request_focus();
                 }
             }
@@ -1456,24 +1629,55 @@ impl State for ModeKeysState {
         } else {
             false
         };
+        let keymap = crate::keymap::keymap(cx);
         let env = Env {
             at: w.at,
             ui: w.ui.clone(),
             modes: modes.as_ref().clone(),
             overlay: OverlayController::of(cx),
-            keymap: crate::keymap::keymap(cx),
+            keymap: keymap.clone(),
             focus: cx.focus_manager(),
             mouse: MouseTracker::of(cx),
             offline,
+            fallthrough: self.fallthrough.clone(),
         };
         let at = w.at;
-        let layers = match at {
-            At::Composer | At::Reader => &COMPOSER[..],
-            At::Query => &QUERY[..],
-        };
+        let drain_key = cx.keys(|_| Some(ModeKeyMsg::Drain)).passing();
+        let reader_handlers = (at == At::Reader).then(|| {
+            let browse_km = keymap.clone();
+            let sel_km = keymap.clone();
+            let sel_text = w.ui.composer.text.clone();
+            ReaderHandlers {
+                interrupt_prime: cx
+                    .keys(|k| {
+                        (!is_escape(&k))
+                            .then_some(ModeKeyMsg::Fallthrough(Fallthrough::InterruptPrime))
+                    })
+                    .passing(),
+                presets_other: cx.keys(|_| Some(ModeKeyMsg::PresetsOther)).passing(),
+                browse_other: cx
+                    .keys(move |k| {
+                        (!is_browse_chord_prefix(&browse_km, &k)).then_some(ModeKeyMsg::BrowseOther)
+                    })
+                    .passing(),
+                selection_other: cx
+                    .keys(move |k| {
+                        let select_prefix = chords_of(&sel_km, GLOBAL_SELECT_TRANSCRIPT)
+                            .iter()
+                            .any(|(prefix, _)| prefix.accepts_press(&k));
+                        (!select_prefix
+                            && jump_of(&k).is_none()
+                            && pager_key(&k, &sel_text).is_none())
+                        .then_some(ModeKeyMsg::Fallthrough(Fallthrough::ClearSelection))
+                    })
+                    .passing(),
+                copy_swallow: KeyHandler::all(cx.map(|_: KeyPress| ModeKeyMsg::Drain)),
+            }
+        });
         let listen = merged([
             modes.mode.clone(),
             modes.find.phase.clone(),
+            modes.find.manual_selection.clone(),
             Rc::new(crate::pages::session::transcript::modes::Held(
                 modes.area.clone(),
             )),
@@ -1492,31 +1696,49 @@ impl State for ModeKeysState {
                 && !crate::keymap::holds_command_mod(&key)
                 && let Some(text) = key.text()
             {
-                return Some(ModeKeysMsg::LeaveAndType(text.to_owned()));
+                return Some(ModeKeyMsg::LeaveAndType(text.to_owned()));
             }
             if pressed_fixed(FIELD_DELETE_BACKWARD, &key)
                 || pressed_fixed(FIELD_DELETE_FORWARD, &key)
             {
-                return Some(ModeKeysMsg::LeaveEditing);
+                return Some(ModeKeyMsg::LeaveEditing);
             }
             None
         });
         let stack = ListenableBuilder::new(listen, move |_, field| {
             let field = field.cloned().unwrap_or_else(|| field_of(&env));
+            if let Some(handlers) = &reader_handlers {
+                let layered = reader_layers(&env, handlers, field);
+                return mount_chords(&env, layered);
+            }
+            let layers = match at {
+                At::Composer => &COMPOSER[..],
+                At::Query => &QUERY[..],
+                At::Reader => unreachable!(),
+            };
             let inside = match at {
-                At::Composer | At::Reader => mount(&env, first, field),
+                At::Composer => mount(&env, first, field),
                 At::Query => field,
+                At::Reader => unreachable!(),
             };
             let layered = layers
                 .iter()
                 .filter(|layer| (layer.on)(&env))
                 .fold(inside, |inner, layer| mount(&env, layer.take, inner));
-            let layered = match at {
-                // a page that only reads: the pager's own keys come after every mode's (a held
-                // selection copies on Ctrl+C, which closes a pager)
-                At::Reader => mount(&env, take_reader, layered),
-                At::Composer if workspace => mount(&env, take_workspace, layered),
-                At::Composer | At::Query => layered,
+            let layered = if at == At::Composer && workspace {
+                mount(&env, take_workspace, layered)
+            } else {
+                layered
+            };
+            // Flush any queued fallthrough intent before an unconsumed key reaches ancestor
+            // Shortcuts (`chat_keys` / `leader` / `session-page`).
+            let layered: AnyWidget = if at == At::Composer {
+                Focus::new(layered)
+                    .skip_traversal(true)
+                    .on_key(drain_key.clone())
+                    .into()
+            } else {
+                layered
             };
             if at == At::Query {
                 return layered;
@@ -1527,40 +1749,25 @@ impl State for ModeKeysState {
                 .can_request_focus(true)
                 .into();
             let browsing = browse_active(&env.ui, &env.modes, &env.overlay);
-            let (chords, hints, label) = if env.modes.mode.value() == Mode::Select {
-                (select_chords(&env.keymap), Vec::new(), "select-leader-chords")
-            } else if browsing {
-                let (c, h) = browse_chords(&env.keymap);
-                (c, h, "browse-leader-chords")
-            } else {
-                (Vec::new(), Vec::new(), "select-leader-chords")
-            };
             let (once_singles, repeat_singles) = if browsing {
                 browse_singles(&env.keymap)
             } else {
                 (Vec::new(), Vec::new())
             };
-            let with_chords = Shortcuts::new(chords, focused)
-                .hints(hints)
-                .sequence_timeout(None)
-                .unmatched(UnmatchedKeys::Drop)
-                .include_repeats(false)
-                .debug_label(label);
+            let with_chords = mount_chords(&env, focused);
             let with_once = Shortcuts::new(once_singles, with_chords)
                 .include_repeats(false)
                 .debug_label("browse-once");
             let with_scroll =
                 Shortcuts::new(repeat_singles, with_once).debug_label("browse-scroll");
-            let with_actions = Actions::new(with_scroll)
-                .action(crate::pages::session::composer::chords::Cancel);
-            Focus::new(with_actions)
+            Focus::new(with_scroll)
                 .skip_traversal(true)
                 .can_request_focus(false)
                 .on_key(browse_exit.clone())
                 .into()
         })
         .child(field);
-        if at == At::Query {
+        if at != At::Composer {
             return stack.into();
         }
         let paste_ui = w.ui.clone();
@@ -1582,15 +1789,41 @@ impl State for ModeKeysState {
     }
 }
 
+fn mount_chords(env: &Env, child: AnyWidget) -> AnyWidget {
+    let browsing = browse_active(&env.ui, &env.modes, &env.overlay);
+    let (chords, hints, label) = if env.modes.mode.value() == Mode::Select {
+        (
+            select_chords(&env.keymap),
+            Vec::new(),
+            "select-leader-chords",
+        )
+    } else if browsing {
+        let (c, h) = browse_chords(&env.keymap);
+        (c, h, "browse-leader-chords")
+    } else {
+        (Vec::new(), Vec::new(), "select-leader-chords")
+    };
+    let shortcuts = Shortcuts::new(chords, child)
+        .hints(hints)
+        .sequence_timeout(None)
+        .unmatched(UnmatchedKeys::Drop)
+        .include_repeats(false)
+        .debug_label(label);
+    Actions::new(shortcuts)
+        .action(crate::pages::session::composer::chords::Cancel)
+        .into()
+}
+
 /// Never reached: the builder always has its child.
 fn field_of(_: &Env) -> AnyWidget {
     rtwk::layout::SizedBox::shrink().into()
 }
 
-/// `take` as a door of the field (not in a read-only field).
+/// `take` as a door of the field (not in a read-only field): enforces the layer's [`Repeat`]
+/// policy in one place and routes fallthroughs through `ModeKeysState`'s channel.
 fn mount(
     env: &Env,
-    take: fn(&Env, &KeyPress, KeyCx<'_>) -> bool,
+    take: fn(&Env, &KeyPress) -> KeyOutcome,
     child: AnyWidget,
 ) -> AnyWidget {
     let controller = match env.at {
@@ -1600,7 +1833,34 @@ fn mount(
     let env = env.clone();
     EditingKeys::new(
         yielding(move |_: &TextEditingController, key: &KeyPress, kcx| {
-            !kcx.read_only && take(&env, key, kcx)
+            if kcx.read_only {
+                return false;
+            }
+            let repeat_state = env.focus.key_repeat();
+            let allowed = |policy: Repeat| match policy {
+                Repeat::Allow => true,
+                Repeat::Once => !repeat_state.is_repeat(),
+                Repeat::IgnoreReported => repeat_state != KeyRepeat::Reported,
+            };
+            match take(&env, key) {
+                KeyOutcome::Pass => false,
+                KeyOutcome::PassWith { msg, repeat } => {
+                    if !allowed(repeat) {
+                        return true;
+                    }
+                    if let Some(tx) = &env.fallthrough {
+                        let _ = tx.send(msg);
+                    }
+                    false
+                }
+                KeyOutcome::Swallow => true,
+                KeyOutcome::Invoke { intent, repeat } => {
+                    if allowed(repeat) {
+                        kcx.invoke(intent);
+                    }
+                    true
+                }
+            }
         }),
         child,
     )
@@ -1608,12 +1868,403 @@ fn mount(
     .into()
 }
 
-/// The first layer: any other key between the two Escs ends the pair; never takes the key.
-fn first(env: &Env, key: &KeyPress, _: KeyCx<'_>) -> bool {
-    if !is_escape(key) {
-        env.ui.modes.interrupt();
+type ComboBindings = Vec<(KeyCombo, AnyIntent)>;
+
+/// Deduplicates `(KeyCombo, AnyIntent, once)` preserving first-seen priority, then splits into
+/// `(repeating, once)` for native `Shortcuts` + `Shortcuts::include_repeats(false)` layers.
+fn split_combos(entries: Vec<(KeyCombo, AnyIntent, bool)>) -> (ComboBindings, ComboBindings) {
+    let mut seen = Vec::new();
+    let mut repeating = Vec::new();
+    let mut once = Vec::new();
+    for (combo, intent, is_once) in entries {
+        if !seen.contains(&combo) {
+            seen.push(combo);
+            if is_once {
+                once.push((combo, intent));
+            } else {
+                repeating.push((combo, intent));
+            }
+        }
     }
-    false
+    (repeating, once)
+}
+
+/// Wraps `child` with repeating `Shortcuts`, non-repeating `Shortcuts::include_repeats(false)`,
+/// and an outer repeat-absorbing `Shortcuts` so held repeats of one-shot keys never bubble past
+/// the mode to outer repeating layers (`session-page`).
+fn mount_reader_shortcuts(
+    repeating: Vec<(KeyCombo, AnyIntent)>,
+    once: Vec<(KeyCombo, AnyIntent)>,
+    swallow_intent: AnyIntent,
+    label_rep: &'static str,
+    label_once: &'static str,
+    mut child: AnyWidget,
+) -> AnyWidget {
+    if !repeating.is_empty() {
+        child = Shortcuts::combos(repeating, child)
+            .debug_label(label_rep)
+            .into();
+    }
+    if !once.is_empty() {
+        let swallow: Vec<(KeyCombo, AnyIntent)> = once
+            .iter()
+            .map(|(combo, _)| (*combo, swallow_intent.clone()))
+            .collect();
+        child = Shortcuts::combos(once, child)
+            .include_repeats(false)
+            .debug_label(label_once)
+            .into();
+        child = Shortcuts::combos(swallow, child)
+            .debug_label(label_once)
+            .into();
+    }
+    child
+}
+
+fn parsed_combos(names: &[&str]) -> Vec<KeyCombo> {
+    names
+        .iter()
+        .filter_map(|name| KeyCombo::parse(name).ok())
+        .collect()
+}
+
+fn reader_presets_bindings() -> Vec<(KeyCombo, AnyIntent, bool)> {
+    use codex_tui_core::keymap::fixed;
+    let mut out = Vec::new();
+    for (id, step) in [
+        (fixed::DISMISS, hud::Step::Close),
+        (fixed::ENTER, hud::Step::Hold),
+        (fixed::QUICK_NEW, hud::Step::New),
+        (fixed::QUICK_SETTINGS, hud::Step::Settings),
+        (fixed::QUICK_EDIT, hud::Step::Edit),
+        (fixed::QUICK_DELETE, hud::Step::Delete),
+    ] {
+        for press in fixed_presses(id) {
+            out.push((KeyCombo::of(press), AnyIntent::new(PresetsIntent(step)), true));
+        }
+    }
+    for (slot, press) in fixed_presses(fixed::QUICK_SLOT).into_iter().enumerate() {
+        if let Ok(slot) = u8::try_from(slot) {
+            out.push((
+                KeyCombo::of(press),
+                AnyIntent::new(PresetsIntent(hud::Step::Slot(slot))),
+                true,
+            ));
+        }
+    }
+    out
+}
+
+fn reader_browse_bindings(keymap: &Keymap) -> Vec<(KeyCombo, AnyIntent, bool)> {
+    use codex_tui_core::keymap::fixed;
+    let is_prefix = |press: &KeyPress| is_browse_chord_prefix(keymap, press);
+    let mut out = Vec::new();
+    for (id, step, once) in [
+        (fixed::DISMISS, browse::Browse::Cancel, true),
+        (fixed::ENTER, browse::Browse::Confirm, true),
+        (fixed::BROWSE_OLDER, browse::Browse::Older, false),
+        (fixed::BROWSE_OLDER_VIM, browse::Browse::Older, false),
+        (fixed::BROWSE_NEWER, browse::Browse::Newer, false),
+        (fixed::BROWSE_NEWER_VIM, browse::Browse::Newer, false),
+    ] {
+        for press in presses(keymap, id) {
+            if !is_prefix(&press) {
+                out.push((
+                    KeyCombo::of(press),
+                    AnyIntent::new(BrowseIntent(step.clone())),
+                    once,
+                ));
+            }
+        }
+    }
+    for (press, msg) in pager::bindings(keymap, false) {
+        if !is_prefix(&press) {
+            let once = matches!(msg, pager::Msg::Close | pager::Msg::Action);
+            out.push((
+                KeyCombo::of(press),
+                AnyIntent::new(BrowseIntent(browse::Browse::Pager(msg))),
+                once,
+            ));
+        }
+    }
+    for press in presses(keymap, GLOBAL_OPEN_TRANSCRIPT) {
+        if !is_prefix(&press) {
+            out.push((
+                KeyCombo::of(press),
+                AnyIntent::new(BrowseIntent(browse::Browse::Details)),
+                true,
+            ));
+        }
+    }
+    out
+}
+
+/// Native `Focus` + `Shortcuts::include_repeats(false)` layers for `At::Reader` (no dummy
+/// `TextArea` or `EditingKeys`).
+fn reader_layers(env: &Env, handlers: &ReaderHandlers, child: AnyWidget) -> AnyWidget {
+    let mut layer: AnyWidget = Focus::new(child)
+        .skip_traversal(true)
+        .on_key(handlers.interrupt_prime.clone())
+        .into();
+
+    if env.overlay.value() == Overlay::Presets {
+        let (rep, once) = split_combos(reader_presets_bindings());
+        layer = mount_reader_shortcuts(
+            rep,
+            once,
+            AnyIntent::new(SwallowRepeatIntent),
+            "reader-presets",
+            "reader-presets-once",
+            layer,
+        );
+        layer = Focus::new(layer)
+            .skip_traversal(true)
+            .on_key(handlers.presets_other.clone())
+            .into();
+    }
+
+    if env.modes.mode.value() == Mode::Find {
+        let mut paused = Vec::new();
+        for &(names, held) in PAUSED_HELD {
+            for combo in parsed_combos(names) {
+                paused.push((combo, AnyIntent::new(PausedSelectionIntent(held)), true));
+            }
+        }
+        let (rep, once) = split_combos(paused);
+        layer = mount_reader_shortcuts(
+            rep,
+            once,
+            AnyIntent::new(PausedSwallowIntent),
+            "reader-paused",
+            "reader-paused-once",
+            layer,
+        );
+    }
+
+    if env.modes.mode.value() == Mode::Find
+        && env.modes.find.phase.value() == find::Phase::Reading
+    {
+        let mut entries = Vec::new();
+        for &(id, verb) in find::KEYS {
+            let once = matches!(verb, find::Verb::Accept | find::Verb::Cancel);
+            for press in fixed_presses(id) {
+                entries.push((KeyCombo::of(press), AnyIntent::new(FindVerbIntent(verb)), once));
+            }
+        }
+        let (rep, once) = split_combos(entries);
+        layer = mount_reader_shortcuts(
+            rep,
+            once,
+            AnyIntent::new(SwallowRepeatIntent),
+            "reader-find",
+            "reader-find-once",
+            layer,
+        );
+    }
+
+    if env.modes.mode.value() == Mode::Copy {
+        let mut entries = Vec::new();
+        for &(names, step) in copy::KEYS {
+            if step == copy::Step::Page {
+                for (name, dir) in [("pageup", -1), ("pagedown", 1)] {
+                    if let Ok(combo) = KeyCombo::parse(name) {
+                        entries.push((
+                            combo,
+                            AnyIntent::new(ScrollIntent(Scroll::Page(dir))),
+                            false,
+                        ));
+                    }
+                }
+            } else {
+                let once = matches!(step, copy::Step::Copy | copy::Step::Leave);
+                for combo in parsed_combos(names) {
+                    entries.push((combo, AnyIntent::new(CopyStepIntent(step)), once));
+                }
+            }
+        }
+        let (rep, once) = split_combos(entries);
+        layer = mount_reader_shortcuts(
+            rep,
+            once,
+            AnyIntent::new(SwallowRepeatIntent),
+            "reader-copy",
+            "reader-copy-once",
+            layer,
+        );
+        layer = Focus::new(layer)
+            .skip_traversal(true)
+            .on_key(handlers.copy_swallow.clone())
+            .into();
+    }
+
+    if env.modes.mode.value() == Mode::Select {
+        let mut entries = Vec::new();
+        for press in presses(&env.keymap, PAGER_FIND) {
+            entries.push((
+                KeyCombo::of(press),
+                AnyIntent::new(SelectVerbIntent(select::Verb::Find)),
+                true,
+            ));
+        }
+        for &(names, verb) in select::KEYS.iter().chain(REPEAT_FIND.iter()) {
+            if verb == select::Verb::Find {
+                continue;
+            }
+            let once = !matches!(verb, select::Verb::Go(..) | select::Verb::RepeatFind(_));
+            for combo in parsed_combos(names) {
+                entries.push((combo, AnyIntent::new(SelectVerbIntent(verb)), once));
+            }
+        }
+        for (press, msg) in pager::bindings(&env.keymap, false) {
+            if let Some(verb) = pager_msg_to_select_verb(&msg) {
+                entries.push((KeyCombo::of(press), AnyIntent::new(SelectVerbIntent(verb)), false));
+            }
+        }
+        let (rep, once) = split_combos(entries);
+        layer = mount_reader_shortcuts(
+            rep,
+            once,
+            AnyIntent::new(SwallowRepeatIntent),
+            "reader-select",
+            "reader-select-once",
+            layer,
+        );
+    }
+
+    if env.ui.modes.browsing() {
+        let (rep, once) = split_combos(reader_browse_bindings(&env.keymap));
+        layer = mount_reader_shortcuts(
+            rep,
+            once,
+            AnyIntent::new(SwallowRepeatIntent),
+            "reader-browse",
+            "reader-browse-once",
+            layer,
+        );
+        layer = Focus::new(layer)
+            .skip_traversal(true)
+            .on_key(handlers.browse_other.clone())
+            .into();
+    }
+
+    if env.modes.mode.value() == Mode::Reading
+        && (env.modes.area.has_selection() || env.modes.point.value().is_some())
+    {
+        let mut arrows = Vec::new();
+        for &(names, dir) in SELECTION_ARROWS {
+            for combo in parsed_combos(names) {
+                arrows.push((combo, AnyIntent::new(ArrowExtendIntent(dir))));
+            }
+        }
+        let copy_once: Vec<(KeyCombo, AnyIntent)> = parsed_combos(COPY_KEYS)
+            .into_iter()
+            .map(|combo| (combo, AnyIntent::new(HeldCopyIntent)))
+            .collect();
+        let point_once: Vec<(KeyCombo, AnyIntent)> = [
+            ("enter", Held::CopyAndFollow),
+            ("escape", Held::Clear),
+        ]
+        .into_iter()
+        .filter_map(|(name, held)| {
+            Some((KeyCombo::parse(name).ok()?, AnyIntent::new(HeldPointIntent(held))))
+        })
+        .collect();
+        layer = mount_reader_shortcuts(
+            Vec::new(),
+            copy_once,
+            AnyIntent::new(HeldRangeSwallowIntent),
+            "reader-sel-copy",
+            "reader-sel-copy-once",
+            layer,
+        );
+        layer = mount_reader_shortcuts(
+            arrows,
+            point_once,
+            AnyIntent::new(HeldAnySwallowIntent),
+            "reader-sel-arrows",
+            "reader-sel-point-once",
+            layer,
+        );
+        layer = Focus::new(layer)
+            .skip_traversal(true)
+            .on_key(handlers.selection_other.clone())
+            .into();
+    }
+
+    if env.ui.modes.detailed() {
+        let close: Vec<(KeyCombo, AnyIntent)> = presses(&env.keymap, PAGER_CLOSE_TRANSCRIPT)
+            .into_iter()
+            .filter(|press| !is_escape(press))
+            .map(|press| (KeyCombo::of(press), AnyIntent::new(CloseDetailsIntent)))
+            .collect();
+        if !close.is_empty() {
+            layer = Shortcuts::combos(close, layer)
+                .debug_label("reader-close-details")
+                .into();
+        }
+    }
+
+    // Reader's own bindings (Find, jumps, pager navigation).
+    let mut own = Vec::new();
+    for press in presses(&env.keymap, GLOBAL_FIND_TRANSCRIPT) {
+        own.push((KeyCombo::of(press), AnyIntent::new(FindIntent), true));
+    }
+    for press in presses(&env.keymap, PAGER_FIND) {
+        own.push((KeyCombo::of(press), AnyIntent::new(BareFindIntent), true));
+    }
+    for (id, to) in [
+        (TRANSCRIPT_TOP, Scroll::Top),
+        (TRANSCRIPT_TOP_ALT, Scroll::Top),
+        (TRANSCRIPT_LATEST, Scroll::Latest),
+        (TRANSCRIPT_LATEST_ALT, Scroll::Latest),
+    ] {
+        for press in fixed_presses(id) {
+            own.push((KeyCombo::of(press), AnyIntent::new(ScrollIntent(to)), false));
+        }
+    }
+    let in_find = env.modes.mode.value() == Mode::Find;
+    for (press, msg) in pager::bindings(&env.keymap, false) {
+        if in_find && let pager::Msg::Pages(pages) = msg {
+            own.push((
+                KeyCombo::of(press),
+                AnyIntent::new(FindPageIntent(i32::try_from(pages).unwrap_or(0))),
+                false,
+            ));
+        } else {
+            let once = matches!(msg, pager::Msg::Close | pager::Msg::Action);
+            own.push((KeyCombo::of(press), AnyIntent::new(PagerIntent(msg)), once));
+        }
+    }
+    let (rep, once) = split_combos(own);
+    mount_reader_shortcuts(
+        rep,
+        once,
+        AnyIntent::new(SwallowRepeatIntent),
+        "reader-own",
+        "reader-own-once",
+        layer,
+    )
+}
+
+/// Whether the reader currently holds a selection range or a live clicked point.
+fn selection_live(modes: &TranscriptModes, mouse: Option<&MouseTracker>) -> bool {
+    modes.area.has_selection()
+        || modes
+            .point
+            .value()
+            .is_some_and(|press| mouse.map(MouseTracker::presses) == Some(press))
+}
+
+/// The first layer: any other key between the two Escs ends the pair; never takes the key.
+fn first(_: &Env, key: &KeyPress) -> KeyOutcome {
+    if !is_escape(key) {
+        KeyOutcome::PassWith {
+            msg: Fallthrough::InterruptPrime,
+            repeat: Repeat::Allow,
+        }
+    } else {
+        KeyOutcome::Pass
+    }
 }
 
 /// Local intent for bare pager `/` Find (keeps the unseen query bar in `ReaderBody`).
@@ -1625,6 +2276,50 @@ impl Intent for BareFindIntent {}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct ArrowExtendIntent(CaretMove);
 impl Intent for ArrowExtendIntent {}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct InterruptPrimeIntent;
+impl Intent for InterruptPrimeIntent {}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct DismissPresetsIntent;
+impl Intent for DismissPresetsIntent {}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct LeaveBrowsingIntent;
+impl Intent for LeaveBrowsingIntent {}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PausedSelectionIntent(Held);
+impl Intent for PausedSelectionIntent {}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PausedSwallowIntent;
+impl Intent for PausedSwallowIntent {}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct HeldCopyIntent;
+impl Intent for HeldCopyIntent {}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct HeldRangeSwallowIntent;
+impl Intent for HeldRangeSwallowIntent {}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct HeldPointIntent(Held);
+impl Intent for HeldPointIntent {}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct HeldAnySwallowIntent;
+impl Intent for HeldAnySwallowIntent {}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct CloseDetailsIntent;
+impl Intent for CloseDetailsIntent {}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct SwallowRepeatIntent;
+impl Intent for SwallowRepeatIntent {}
 
 /// Extends a held mouse selection or clicked transcript point by one arrow step, preserving the
 /// display goal column across short lines.
@@ -1719,59 +2414,21 @@ impl Intent for FindPageIntent {}
 
 /// PageUp / PageDown while Find's query is being edited: scrolls the transcript and releases any
 /// retained live revision without restarting or closing Find.
-fn take_find_page(env: &Env, key: &KeyPress, kcx: KeyCx<'_>) -> bool {
+fn take_find_page(env: &Env, key: &KeyPress) -> KeyOutcome {
     if pressed(&env.keymap, GLOBAL_OPEN_TRANSCRIPT, key) {
-        return true;
+        return KeyOutcome::Swallow;
     }
     let dir = if pressed_fixed(TRANSCRIPT_PAGE_UP, key) {
         -1
     } else if pressed_fixed(TRANSCRIPT_PAGE_DOWN, key) {
         1
     } else {
-        return false;
+        return KeyOutcome::Pass;
     };
-    kcx.invoke(FindPageIntent(dir));
-    true
-}
-
-/// The keys of a page that only reads: the transcript's ends, Ctrl+Home and Ctrl+End (the
-/// composer's own keys do this where there is a composer), the pager's own keys (a composer
-/// types them) and its Find key (`/`).
-fn take_reader(env: &Env, key: &KeyPress, kcx: KeyCx<'_>) -> bool {
-    if pressed(&env.keymap, GLOBAL_FIND_TRANSCRIPT, key) {
-        if !env.focus.key_repeat().is_repeat() {
-            kcx.invoke(FindIntent);
-        }
-        return true;
+    KeyOutcome::Invoke {
+        intent: AnyIntent::new(FindPageIntent(dir)),
+        repeat: Repeat::Allow,
     }
-    if pressed(&env.keymap, PAGER_FIND, key) {
-        if !env.focus.key_repeat().is_repeat() {
-            kcx.invoke(BareFindIntent);
-        }
-        return true;
-    }
-    if let Some(to) = jump_of(key) {
-        kcx.invoke(ScrollIntent(to));
-        return true;
-    }
-    // the pager's own keys: the page has no composer to take them
-    let Some((_, msg)) = pager::bindings(&env.keymap, false)
-        .into_iter()
-        .find(|(bound, _)| bound == key)
-    else {
-        return false;
-    };
-    if env.modes.mode.value() == Mode::Find
-        && let pager::Msg::Pages(pages) = msg
-    {
-        kcx.invoke(FindPageIntent(i32::try_from(pages).unwrap_or(0)));
-        return true;
-    }
-    let once = matches!(msg, pager::Msg::Close | pager::Msg::Action);
-    if !once || !env.focus.key_repeat().is_repeat() {
-        kcx.invoke(PagerIntent(msg));
-    }
-    true
 }
 
 /// The jump keys of the transcript: its beginning and its latest row.
@@ -1787,92 +2444,99 @@ fn jump_of(key: &KeyPress) -> Option<Scroll> {
 }
 
 /// A workspace pane's single key, after every mode's.
-fn take_workspace(env: &Env, key: &KeyPress, kcx: KeyCx<'_>) -> bool {
+fn take_workspace(env: &Env, key: &KeyPress) -> KeyOutcome {
     let Some(msg) = side_pane::single(&env.keymap, key) else {
-        return false;
+        return KeyOutcome::Pass;
     };
-    if !env.focus.key_repeat().is_repeat() {
-        kcx.invoke(WorkspaceIntent(msg));
+    KeyOutcome::Invoke {
+        intent: AnyIntent::new(WorkspaceIntent(msg)),
+        repeat: Repeat::Once,
     }
-    true
 }
 
 /// The detailed transcript (Ctrl+T) closes on its close key, Esc aside (Esc is the page's ladder).
-fn take_close_details(env: &Env, key: &KeyPress, kcx: KeyCx<'_>) -> bool {
+fn take_close_details(env: &Env, key: &KeyPress) -> KeyOutcome {
     if is_escape(key) || !pressed(&env.keymap, PAGER_CLOSE_TRANSCRIPT, key) {
-        return false;
+        return KeyOutcome::Pass;
     }
     // Only suppress terminal-reported repeats here: two Ctrl+T presses within one frame
     // (`pager_nav::two_ctrl_t_presses_before_the_next_frame_keep_the_compact_position`) arrive
     // 1 ms apart as `KeyRepeat::Guessed` and must still toggle back to compact mode.
-    if env.focus.key_repeat() != KeyRepeat::Reported {
-        kcx.invoke(crate::pages::session::intents::CloseTranscriptIntent);
+    KeyOutcome::Invoke {
+        intent: AnyIntent::new(crate::pages::session::intents::CloseTranscriptIntent),
+        repeat: Repeat::IgnoreReported,
     }
-    true
 }
 
 /// The presets menu takes its keys; any other closes it and goes on (`hud::Step::Other`).
-fn take_presets(env: &Env, key: &KeyPress, kcx: KeyCx<'_>) -> bool {
-    if env.focus.key_repeat().is_repeat() {
-        return true;
-    }
+fn take_presets(_: &Env, key: &KeyPress) -> KeyOutcome {
     let step = hud::Step::of(key);
     if step.is_taken() {
-        kcx.invoke(PresetsIntent(step));
-        true
+        KeyOutcome::Invoke {
+            intent: AnyIntent::new(PresetsIntent(step)),
+            repeat: Repeat::Once,
+        }
     } else {
-        env.overlay.set_value(Overlay::None);
-        false
+        KeyOutcome::PassWith {
+            msg: Fallthrough::DismissPresets,
+            repeat: Repeat::Once,
+        }
     }
+}
+
+fn is_browse_chord_prefix(keymap: &Keymap, key: &KeyPress) -> bool {
+    [GLOBAL_OPEN_TRANSCRIPT, PAGER_CLOSE_TRANSCRIPT]
+        .into_iter()
+        .chain(pager::chord_actions(keymap).into_iter().map(|(id, _, _)| id))
+        .any(|id| {
+            chords_of(keymap, id)
+                .iter()
+                .any(|(prefix, _)| prefix.accepts_press(key))
+        })
 }
 
 /// Same-frame fallback while focus is still moving from the composer field to `browse_focus`
 /// (e.g. `esc esc left` arriving in one burst): yields chord prefixes to `Shortcuts` and runs
 /// single browse keys via `BrowseIntent`.
-fn take_browse_before_focus(env: &Env, key: &KeyPress, kcx: KeyCx<'_>) -> bool {
-    let chord_prefix = [GLOBAL_OPEN_TRANSCRIPT, PAGER_CLOSE_TRANSCRIPT]
-        .into_iter()
-        .chain(pager::chord_actions(&env.keymap).into_iter().map(|(id, _, _)| id))
-        .any(|id| {
-            chords_of(&env.keymap, id)
-                .iter()
-                .any(|(prefix, _)| prefix.accepts_press(key))
-        });
-    if chord_prefix {
-        return false;
+fn take_browse_before_focus(env: &Env, key: &KeyPress) -> KeyOutcome {
+    if is_browse_chord_prefix(&env.keymap, key) {
+        return KeyOutcome::Pass;
     }
     for (name, step) in browse::singles(&env.keymap) {
-        if rtwk::focus::KeyCombo::parse(&name).is_ok_and(|combo| combo.accepts_press(key)) {
-            let once = matches!(
+        if KeyCombo::parse(&name).is_ok_and(|combo| combo.accepts_press(key)) {
+            let repeat = if matches!(
                 step,
                 browse::Browse::Confirm
                     | browse::Browse::Cancel
                     | browse::Browse::Details
                     | browse::Browse::Pager(pager::Msg::Close | pager::Msg::Action)
-            );
-            if !once || !env.focus.key_repeat().is_repeat() {
-                kcx.invoke(BrowseIntent(step));
-            }
-            return true;
+            ) {
+                Repeat::Once
+            } else {
+                Repeat::Allow
+            };
+            return KeyOutcome::Invoke {
+                intent: AnyIntent::new(BrowseIntent(step)),
+                repeat,
+            };
         }
     }
-    if env.focus.key_repeat().is_repeat() {
-        return true;
+    KeyOutcome::PassWith {
+        msg: Fallthrough::LeaveBrowsing,
+        repeat: Repeat::Once,
     }
-    env.ui.modes.leave_browsing();
-    false
 }
 
 /// While offline with no active modal/selection, Ctrl+C quits/interrupts directly instead of
 /// clearing the saved composer draft (`offline_find_closes_before_the_next_ctrl_c_quits`).
-fn take_offline_interrupt(env: &Env, key: &KeyPress, kcx: KeyCx<'_>) -> bool {
+fn take_offline_interrupt(env: &Env, key: &KeyPress) -> KeyOutcome {
     if !pressed(&env.keymap, INTERRUPT_OR_QUIT, key) {
-        return false;
+        return KeyOutcome::Pass;
     }
-    if !env.focus.key_repeat().is_repeat() {
-        kcx.invoke(InterruptIntent);
+    KeyOutcome::Invoke {
+        intent: AnyIntent::new(InterruptIntent),
+        repeat: Repeat::Once,
     }
-    true
 }
 
 /// What a key does to the selection the reader holds.
@@ -1892,17 +2556,17 @@ const PAUSED_HELD: &[(&[&str], Held)] = &[
 /// The reader's own range over Find's match (`FindController::paused`): its copy keys come before
 /// Find's. Asked when the key comes: the area applies what it was asked for after the build that
 /// mounted this layer, so the layers cannot say it when they are built.
-fn take_paused(env: &Env, key: &KeyPress, kcx: KeyCx<'_>) -> bool {
+fn take_paused(env: &Env, key: &KeyPress) -> KeyOutcome {
     if !env.modes.find.paused(&env.modes.area) {
-        return false;
+        return KeyOutcome::Pass;
     }
     let Some(held) = meaning(PAUSED_HELD, key) else {
-        return false;
+        return KeyOutcome::Pass;
     };
-    if !env.focus.key_repeat().is_repeat() {
-        kcx.invoke(SelectionIntent(held));
+    KeyOutcome::Invoke {
+        intent: AnyIntent::new(SelectionIntent(held)),
+        repeat: Repeat::Once,
     }
-    true
 }
 
 /// Plain or shifted arrow keys extend a held mouse selection or clicked transcript point.
@@ -1917,27 +2581,25 @@ const SELECTION_ARROWS: &[(&[&str], CaretMove)] = &[
 /// (a point has nothing to copy: Ctrl+C goes on, Enter stays here, neither copied nor sent); plain
 /// or shifted arrows extend it; a key that turns the transcript keeps it, any other lets it go and
 /// goes on to the field (oracle `handle_selection_key`, `take_point`).
-fn take_selection(env: &Env, key: &KeyPress, kcx: KeyCx<'_>) -> bool {
+fn take_selection(env: &Env, key: &KeyPress) -> KeyOutcome {
     let range = env.modes.area.has_selection();
-    let point = env
-        .modes
-        .point
-        .value()
-        .is_some_and(|press| env.mouse.as_ref().map(MouseTracker::presses) == Some(press));
-    if range || point {
+    let live = range || selection_live(&env.modes, env.mouse.as_ref());
+    if live {
         match meaning(HELD, key) {
             Some(Held::Copy) if !range => {}
             Some(held) => {
-                if !env.focus.key_repeat().is_repeat() {
-                    kcx.invoke(SelectionIntent(held));
-                }
-                return true;
+                return KeyOutcome::Invoke {
+                    intent: AnyIntent::new(SelectionIntent(held)),
+                    repeat: Repeat::Once,
+                };
             }
             None => {}
         }
         if let Some(dir) = meaning(SELECTION_ARROWS, key) {
-            kcx.invoke(ArrowExtendIntent(dir));
-            return true;
+            return KeyOutcome::Invoke {
+                intent: AnyIntent::new(ArrowExtendIntent(dir)),
+                repeat: Repeat::Allow,
+            };
         }
     }
     let select_prefix = chords_of(&env.keymap, GLOBAL_SELECT_TRANSCRIPT)
@@ -1947,18 +2609,28 @@ fn take_selection(env: &Env, key: &KeyPress, kcx: KeyCx<'_>) -> bool {
         && jump_of(key).is_none()
         && pager_key(key, &env.ui.composer.text).is_none()
     {
-        env.modes.let_go();
+        return KeyOutcome::PassWith {
+            msg: Fallthrough::ClearSelection,
+            repeat: Repeat::Allow,
+        };
     }
-    false
+    KeyOutcome::Pass
 }
 
 /// F3 once a match is read, or while the query is typed.
-fn take_find(_: &Env, key: &KeyPress, kcx: KeyCx<'_>) -> bool {
+fn take_find(_: &Env, key: &KeyPress) -> KeyOutcome {
     let Some(verb) = find::command_of(key) else {
-        return false;
+        return KeyOutcome::Pass;
     };
-    kcx.invoke(FindVerbIntent(verb));
-    true
+    let repeat = if matches!(verb, find::Verb::Accept | find::Verb::Cancel) {
+        Repeat::Once
+    } else {
+        Repeat::Allow
+    };
+    KeyOutcome::Invoke {
+        intent: AnyIntent::new(FindVerbIntent(verb)),
+        repeat,
+    }
 }
 
 /// `n` / `N` in select mode: repeats the last search accepted from Find inside select mode.
@@ -2093,28 +2765,33 @@ fn browse_singles(keymap: &Keymap) -> (ShortcutList, ShortcutList) {
 }
 
 /// `leader [`: the caret over the transcript; a key of the mode ends here.
-fn take_select(env: &Env, key: &KeyPress, kcx: KeyCx<'_>) -> bool {
+fn take_select(env: &Env, key: &KeyPress) -> KeyOutcome {
     if pressed(&env.keymap, PAGER_FIND, key) {
-        kcx.invoke(SelectVerbIntent(select::Verb::Find));
-        return true;
+        return KeyOutcome::Invoke {
+            intent: AnyIntent::new(SelectVerbIntent(select::Verb::Find)),
+            repeat: Repeat::Once,
+        };
     }
     let verb = meaning(select::KEYS, key)
         .filter(|v| *v != select::Verb::Find)
         .or_else(|| meaning(REPEAT_FIND, key))
         .or_else(|| pager_select_verb(&env.keymap, key));
     let Some(verb) = verb else {
-        return false;
+        return KeyOutcome::Pass;
     };
-    kcx.invoke(SelectVerbIntent(verb));
-    true
+    let repeat = if matches!(verb, select::Verb::Go(..) | select::Verb::RepeatFind(_)) {
+        Repeat::Allow
+    } else {
+        Repeat::Once
+    };
+    KeyOutcome::Invoke {
+        intent: AnyIntent::new(SelectVerbIntent(verb)),
+        repeat,
+    }
 }
 
-/// Maps configured `pager.*` navigation keys to select-mode caret motions.
-fn pager_select_verb(keymap: &Keymap, key: &KeyPress) -> Option<select::Verb> {
-    let (_, msg) = pager::bindings(keymap, false)
-        .into_iter()
-        .find(|(bound, _)| bound == key)?;
-    let motion = match msg {
+fn pager_msg_to_select_verb(msg: &pager::Msg) -> Option<select::Verb> {
+    let motion = match *msg {
         pager::Msg::Pages(n) if n < 0 => select::Motion::PageUp,
         pager::Msg::Pages(n) if n > 0 => select::Motion::PageDown,
         pager::Msg::HalfPages(n) if n < 0 => select::Motion::HalfUp,
@@ -2128,28 +2805,45 @@ fn pager_select_verb(keymap: &Keymap, key: &KeyPress) -> Option<select::Verb> {
     Some(select::Verb::Go(motion, false))
 }
 
+/// Maps configured `pager.*` navigation keys to select-mode caret motions.
+fn pager_select_verb(keymap: &Keymap, key: &KeyPress) -> Option<select::Verb> {
+    let (_, msg) = pager::bindings(keymap, false)
+        .into_iter()
+        .find(|(bound, _)| bound == key)?;
+    pager_msg_to_select_verb(&msg)
+}
+
 /// `/copy`: the mode's keys while it is on; PageUp and PageDown turn the transcript. Every other
 /// key is the mode's and does nothing, so no text reaches the composer.
-fn take_copy(env: &Env, key: &KeyPress, kcx: KeyCx<'_>) -> bool {
+fn take_copy(env: &Env, key: &KeyPress) -> KeyOutcome {
     let Some(step) = meaning(copy::KEYS, key) else {
-        return true;
+        return KeyOutcome::Swallow;
     };
     if step == copy::Step::Page {
         let Some(pages) = pager_key(key, &env.ui.composer.text) else {
-            return false;
+            return KeyOutcome::Pass;
         };
-        kcx.invoke(ScrollIntent(Scroll::Page(pages)));
-        return true;
+        return KeyOutcome::Invoke {
+            intent: AnyIntent::new(ScrollIntent(Scroll::Page(pages))),
+            repeat: Repeat::Allow,
+        };
     }
-    kcx.invoke(CopyStepIntent(step));
-    true
+    let repeat = if matches!(step, copy::Step::Copy | copy::Step::Leave) {
+        Repeat::Once
+    } else {
+        Repeat::Allow
+    };
+    KeyOutcome::Invoke {
+        intent: AnyIntent::new(CopyStepIntent(step)),
+        repeat,
+    }
 }
 
 // ------------------------------------------------------------------------- the reader --
 
 /// What stands where the bottom pane does when the page only reads (`Presentation::Reader`: the
-/// transcript alone, as the oracle's `transcript_view` tests drive it): the modes' footers, and a
-/// field of no height that holds the focus, so the modes' keys have the field they are layers of.
+/// transcript alone, as the oracle's `transcript_view` tests drive it): the modes' footers and a
+/// native `Focus` node wrapped by [`ModeKeys`] `Shortcuts` layers (no dummy text field).
 #[derive(Clone)]
 pub struct ReaderBody {
     pub ui: Rc<ThreadUi>,
@@ -2165,15 +2859,14 @@ impl_widget!(stateless eq ReaderBody);
 
 impl StatelessWidget for ReaderBody {
     fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
-        let field = TextArea::new()
-            .controller(self.ui.composer.text.clone())
+        let focus = Focus::new(SizedBox::shrink())
             .focus_node(self.ui.composer.node.clone())
-            .autofocus(true);
+            .autofocus();
         let host = ModeKeys {
             ui: self.ui.clone(),
             at: At::Reader,
             workspace: false,
-            child: field.into(),
+            child: focus.into(),
         };
         let unseen: AnyWidget = crate::pages::session::transcript::footers::UnseenFindQuery {
             ui: Some(self.ui.clone()),
@@ -2218,7 +2911,7 @@ impl StatelessWidget for ReaderBody {
         Column::new()
             .main_axis_size(MainAxisSize::Min)
             .cross_axis_alignment(CrossAxisAlignment::Stretch)
-            .child(SizedBox::new(None, Some(0), Some(host.into())))
+            .child(host)
             .child(bottom)
             .into()
     }

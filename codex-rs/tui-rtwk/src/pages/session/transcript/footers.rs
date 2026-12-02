@@ -6,7 +6,9 @@ use std::rc::Rc;
 use rtwk::editing::{EditingKeys, TextEditingController, TextField};
 use rtwk::focus::{FocusScope, KeyPress};
 use rtwk::foundation::{Listenable, ListenableBuilder};
-use rtwk::layout::{Column, CrossAxisAlignment, Expanded, MainAxisSize, Row, SizedBox};
+use rtwk::layout::{
+    Column, CrossAxisAlignment, EdgeInsets, Expanded, MainAxisSize, Padding, Row, SizedBox,
+};
 use rtwk::provider::{Provider, read, select};
 use rtwk::style::{Attrs, Span, Style};
 use rtwk::text::{Text, TextOverflow, segmenter_of};
@@ -29,96 +31,222 @@ use crate::pages::session::reading::{At, ModeKeys};
 use crate::pages::session::thread_ui::ThreadUi;
 use crate::pages::session::transcript::strings::{self, Strings};
 
-/// What the status row says: in full and compact, by where the search is.
-fn status(
+/// Left indent of transcript footer rows (matches the composer's margin).
+const MARGIN: i32 = 2;
+
+/// One segment of a footer hint row: either plain dim prose or a bold key label with a dim action.
+#[derive(Clone, Copy)]
+enum Hint {
+    Text(&'static str),
+    Key(&'static str, &'static str),
+}
+
+fn indented(child: impl Into<AnyWidget>) -> AnyWidget {
+    Padding::new(EdgeInsets::only(MARGIN, 0, 0, 0), child).into()
+}
+
+fn spans_width(segmenter: crate::widgets::measure::Measure, spans: &[Span]) -> i32 {
+    let cells: usize = spans.iter().map(|span| segmenter.width(&span.text)).sum();
+    i32::try_from(cells).unwrap_or(i32::MAX)
+}
+
+/// First candidate whose display width fits `constraints.max_width` (else the last, clipped).
+fn fitting_spans(candidates: Vec<Vec<Span>>) -> AnyWidget {
+    LayoutBuilder::new(move |cx, constraints| {
+        let segmenter = segmenter_of(cx);
+        let chosen = candidates
+            .iter()
+            .find(|spans| spans_width(segmenter, spans) <= constraints.max_width)
+            .or(candidates.last())
+            .cloned()
+            .unwrap_or_default();
+        Text::rich_line(chosen).overflow(TextOverflow::Clip).into()
+    })
+    .into()
+}
+
+fn render_hints_spans(table: &Strings, hints: &[Hint], key: &Style, dim: &Style) -> Vec<Span> {
+    let mut spans = Vec::new();
+    for (index, hint) in hints.iter().enumerate() {
+        if index > 0 {
+            spans.push(Span::styled(table.hint_joiner, dim.clone()));
+        }
+        match *hint {
+            Hint::Text(text) => spans.push(Span::styled(text, dim.clone())),
+            Hint::Key(keys, action) => {
+                spans.push(Span::styled(keys, key.clone()));
+                if !action.is_empty() {
+                    spans.push(Span::styled(table.hint_gap, dim.clone()));
+                    spans.push(Span::styled(action, dim.clone()));
+                }
+            }
+        }
+    }
+    spans
+}
+
+fn render_hints_text(table: &Strings, hints: &[Hint]) -> String {
+    let mut out = String::new();
+    for (index, hint) in hints.iter().enumerate() {
+        if index > 0 {
+            out.push_str(table.hint_joiner);
+        }
+        match *hint {
+            Hint::Text(text) => out.push_str(text),
+            Hint::Key(keys, action) => {
+                out.push_str(keys);
+                if !action.is_empty() {
+                    out.push_str(table.hint_gap);
+                    out.push_str(action);
+                }
+            }
+        }
+    }
+    out
+}
+
+fn hint_row(table: &'static Strings, candidates: &[&[Hint]], key: Style, dim: Style) -> AnyWidget {
+    let spans = candidates
+        .iter()
+        .map(|hints| render_hints_spans(table, hints, &key, &dim))
+        .collect();
+    indented(fitting_spans(spans))
+}
+
+fn owned_hint_row(
+    table: &'static Strings,
+    candidates: Vec<Vec<Hint>>,
+    key: Style,
+    dim: Style,
+) -> AnyWidget {
+    let spans = candidates
+        .iter()
+        .map(|hints| render_hints_spans(table, hints, &key, &dim))
+        .collect();
+    indented(fitting_spans(spans))
+}
+
+fn action_word<'a>(pair: &'a str, key: &str) -> &'a str {
+    pair.strip_prefix(key).map_or(pair, str::trim_start)
+}
+
+/// Structured status segments for Find: full and compact, by where the search is.
+fn status_hints(
     keys: &Strings,
     phase: Phase,
     progress: Progress,
     typed: bool,
     shown: bool,
     history: HistoryState,
-) -> (String, String) {
+) -> (Vec<Hint>, Vec<Hint>) {
     let (previous, next) = (keys.find_key_older, keys.find_key_newer);
-    let retry = words::SEARCH_FOOTER_RETRY.replace("{previous}", previous);
-    let accept = words::SEARCH_FOOTER_ENTER_ACCEPT_OLDER_NEWER
-        .replace("{previous}", previous)
-        .replace("{next}", next);
+    let accept_word = action_word(keys.find_accept, keys.key_enter);
+    let retry = vec![Hint::Key(previous, keys.find_retry)];
+    let accept = vec![
+        Hint::Key(keys.key_enter, accept_word),
+        Hint::Key(previous, keys.find_older),
+        Hint::Key(next, keys.find_newer),
+    ];
+    let accept_short = vec![Hint::Key(keys.key_enter, accept_word)];
+    let reading_nav = vec![
+        Hint::Key(keys.find_plain_older, keys.find_older),
+        Hint::Key(keys.find_plain_newer, keys.find_newer),
+    ];
+    let reading_short = vec![Hint::Key(keys.find_plain_older, keys.find_older)];
     let reading = phase == Phase::Reading;
-    let say = |full: &str, compact: &str| (full.to_owned(), compact.to_owned());
     match progress {
-        Progress::Idle | Progress::Found if reading => say(
-            words::SEARCH_FOOTER_CTRL_P_OLDER_CTRL_N_NEWER,
-            words::SEARCH_FOOTER_CTRL_P_OLDER,
-        ),
-        Progress::Idle if typed => say(&accept, words::SEARCH_FOOTER_ENTER_ACCEPT),
-        Progress::Idle => say(
-            words::SEARCH_FOOTER_TYPE_TO_FIND,
-            words::SEARCH_FOOTER_TYPE_TO_FIND,
+        Progress::Idle | Progress::Found if reading => (reading_nav, reading_short),
+        Progress::Idle if typed => (accept, accept_short),
+        Progress::Idle => (
+            vec![Hint::Text(keys.find_type)],
+            vec![Hint::Text(keys.find_type)],
         ),
         Progress::Awaiting if history == HistoryState::Failed => (
-            words::SEARCH_FOOTER_HISTORY_UNAVAILABLE.replace("{retry_hint}", &retry),
+            vec![
+                Hint::Text(keys.find_history_unavailable),
+                Hint::Key(previous, keys.find_retry),
+            ],
             retry,
         ),
-        Progress::Awaiting => say(
-            words::SEARCH_FOOTER_SEARCHING_EARLIER_HISTORY,
-            keys.find_loading,
+        Progress::Awaiting => (
+            vec![Hint::Text(keys.find_searching_history)],
+            vec![Hint::Text(keys.find_loading)],
         ),
-        Progress::Found => say(&accept, words::SEARCH_FOOTER_ENTER_ACCEPT),
-        Progress::Exhausted if reading && shown => say(
-            words::SEARCH_FOOTER_NO_MORE_MATCHES_CTRL_P_OLDER,
-            words::SEARCH_FOOTER_CTRL_P_OLDER,
-        ),
-        Progress::Exhausted if shown => (
-            words::SEARCH_FOOTER_NO_MORE_MATCHES.replace("{next_hint}", &accept),
-            words::SEARCH_FOOTER_ENTER_ACCEPT.to_owned(),
-        ),
-        Progress::Exhausted => say(
-            words::SEARCH_FOOTER_NO_MATCHES,
-            words::SEARCH_FOOTER_NO_MATCHES,
+        Progress::Found => (accept, accept_short),
+        Progress::Exhausted if reading && shown => {
+            let mut full = vec![Hint::Text(keys.find_no_more)];
+            full.extend(reading_nav);
+            (full, reading_short)
+        }
+        Progress::Exhausted if shown => {
+            let mut full = vec![Hint::Text(keys.find_no_more)];
+            full.extend(accept);
+            (full, accept_short)
+        }
+        Progress::Exhausted => (
+            vec![Hint::Text(keys.find_no_matches)],
+            vec![Hint::Text(keys.find_no_matches)],
         ),
     }
 }
 
-/// The spellings of the status row, the fullest first; each fits or the next is tried.
-fn spellings(phase: Phase, (full, compact): (String, String), limited: bool) -> Vec<String> {
-    let limit = if limited {
-        words::SEARCH_FOOTER_QUERY_LIMITED_TO_4_KIB
-    } else {
-        ""
-    };
+/// Structured spellings of Find's status row, the fullest first; each fits or the next is tried.
+fn find_hint_candidates(
+    keys: &Strings,
+    find: &FindController,
+    history: HistoryState,
+) -> Vec<Vec<Hint>> {
+    let phase = find.phase.value();
+    let (full, compact) = status_hints(
+        keys,
+        phase,
+        find.progress.value(),
+        !find.query.text().is_empty(),
+        find.current.value().is_some(),
+        history,
+    );
     if phase == Phase::Reading {
-        return vec![
-            words::SEARCH_FOOTER_FIND_ESC_LATEST.replace("{status}", &full),
-            words::SEARCH_FOOTER_FIND_ESC_LATEST_2.replace("{compact}", &compact),
-            words::SEARCH_FOOTER_ESC_LATEST.to_owned(),
-        ];
+        let latest = Hint::Key(keys.key_esc, action_word(keys.find_latest, keys.key_esc));
+        let mut wide = vec![Hint::Text(keys.find_label)];
+        wide.extend(full);
+        wide.push(latest);
+        let mut mid = vec![Hint::Text(keys.find_label)];
+        mid.extend(compact);
+        mid.push(latest);
+        return vec![wide, mid, vec![latest]];
     }
-    vec![
-        words::SEARCH_FOOTER_FULL_TRANSCRIPT_ESC_CANCEL
-            .replace("{status}", &full)
-            .replace("{limit}", limit),
-        words::SEARCH_FOOTER_ESC_CANCEL
-            .replace("{status}", &full)
-            .replace("{limit}", limit),
-        words::SEARCH_FOOTER_ESC_CANCEL_2.replace("{compact}", &compact),
-        words::SEARCH_FOOTER_ESC.replace("{compact}", &compact),
-        words::SEARCH_FOOTER_ESC_CANCEL_3.to_owned(),
-    ]
+    let cancel = Hint::Key(keys.key_esc, action_word(keys.find_cancel, keys.key_esc));
+    let limit = find.limited.value().then_some(Hint::Text(keys.find_limited));
+
+    let mut s1 = full.clone();
+    s1.push(Hint::Text(keys.find_full_transcript));
+    s1.push(cancel);
+    if let Some(lim) = limit {
+        s1.push(lim);
+    }
+
+    let mut s2 = full;
+    s2.push(cancel);
+    if let Some(lim) = limit {
+        s2.push(lim);
+    }
+
+    let mut s3 = compact.clone();
+    s3.push(cancel);
+
+    let mut s4 = compact;
+    s4.push(Hint::Text(keys.key_esc));
+
+    vec![s1, s2, s3, s4, vec![cancel]]
 }
 
 /// What Find's status row can say as it is now, the fullest spelling first (the footer shows
 /// the first that fits its width).
 pub fn find_spellings(keys: &Strings, find: &FindController, history: HistoryState) -> Vec<String> {
-    let query = find.query.text();
-    let said = status(
-        keys,
-        find.phase.value(),
-        find.progress.value(),
-        !query.is_empty(),
-        find.current.value().is_some(),
-        history,
-    );
-    spellings(find.phase.value(), said, find.limited.value())
+    find_hint_candidates(keys, find, history)
+        .iter()
+        .map(|hints| render_hints_text(keys, hints))
+        .collect()
 }
 
 const FIND_EDITOR_ACTIONS: &[ActionId] = &[
@@ -203,53 +331,6 @@ fn query_field<S: 'static>(
     FocusScope::new(field).into()
 }
 
-/// Renders a Find footer status line with bold key labels and plain-dim prose/separators.
-fn find_hint_spans(table: &Strings, line: &str, key: &Style, dim: &Style) -> Vec<Span> {
-    let actions = ["accept", "older", "newer", "cancel", "latest", "retry"];
-    let mut spans = Vec::new();
-    for (index, hint) in line.split(table.hint_joiner).enumerate() {
-        if index > 0 {
-            spans.push(Span::styled(table.hint_joiner, dim.clone()));
-        }
-        let action = actions.iter().find(|action| {
-            hint.len() > action.len() + 1
-                && hint.ends_with(**action)
-                && hint[..hint.len() - action.len()].ends_with(' ')
-        });
-        match action {
-            Some(action) => {
-                let split = hint.len() - action.len() - 1;
-                spans.push(Span::styled(hint[..split].to_owned(), key.clone()));
-                spans.push(Span::styled(hint[split..].to_owned(), dim.clone()));
-            }
-            None => spans.push(Span::styled(hint.to_owned(), dim.clone())),
-        }
-    }
-    spans
-}
-
-fn find_hint_row(table: &'static Strings, lines: Vec<String>, key: Style, dim: Style) -> AnyWidget {
-    let fitted = LayoutBuilder::new(move |cx, constraints| {
-        let segmenter = segmenter_of(cx);
-        let spans: Vec<Vec<Span>> = lines
-            .iter()
-            .map(|line| find_hint_spans(table, line, &key, &dim))
-            .collect();
-        let fits = |spans: &&Vec<Span>| {
-            let cells: usize = spans.iter().map(|span| segmenter.width(&span.text)).sum();
-            i32::try_from(cells).unwrap_or(i32::MAX) <= constraints.max_width
-        };
-        let chosen = spans.iter().find(fits).or(spans.last()).cloned();
-        Text::rich_line(chosen.unwrap_or_default())
-            .overflow(TextOverflow::Clip)
-            .into()
-    });
-    Row::new()
-        .child(SizedBox::new(Some(2), None, None))
-        .child(Expanded::new(1, fitted))
-        .into()
-}
-
 /// Find's two rows (query field, status); reading a match, the status alone. The field is the
 /// query's own `TextField` and takes the focus when it appears.
 #[derive(Clone)]
@@ -330,19 +411,20 @@ impl StatelessWidget for FindBar {
             let status_row = if paused && let Some(row) = &paused_row {
                 row.clone()
             } else {
-                let variants = find_spellings(keys, &find, history);
-                find_hint_row(keys, variants, bold.clone(), dim.clone())
+                let variants = find_hint_candidates(keys, &find, history);
+                owned_hint_row(keys, variants, bold.clone(), dim.clone())
             };
             let mut rows = Column::new()
                 .main_axis_size(MainAxisSize::Min)
                 .cross_axis_alignment(CrossAxisAlignment::Stretch);
             if phase == Phase::Editing {
                 let field = query_field(cx, &find, &ui);
-                let line = Row::new()
-                    .child(SizedBox::new(Some(2), None, None))
-                    .child(Text::line(words::SEARCH_FOOTER_FIND).style(dim.clone()))
-                    .child(Expanded::new(1, field));
-                rows = rows.child(SizedBox::new(None, Some(1), Some(line.into())));
+                let line = indented(
+                    Row::new()
+                        .child(Text::line(words::SEARCH_FOOTER_FIND).style(dim.clone()))
+                        .child(Expanded::new(1, field)),
+                );
+                rows = rows.child(SizedBox::new(None, Some(1), Some(line)));
             }
             rows.child(status_row).into()
         })
@@ -370,10 +452,7 @@ pub fn find_reading_history_row<S: 'static>(
             Span::styled(table.latest_keys, key_style.clone()),
             Span::styled(table.latest_action, dim.clone()),
         ];
-        let fits = |spans: &[Span]| {
-            let cells: usize = spans.iter().map(|span| segmenter.width(&span.text)).sum();
-            i32::try_from(cells).unwrap_or(i32::MAX) <= constraints.max_width
-        };
+        let fits = |spans: &[Span]| spans_width(segmenter, spans) <= constraints.max_width;
         let candidates = history::candidates(
             table,
             &look,
@@ -396,17 +475,7 @@ pub fn find_reading_history_row<S: 'static>(
             .into()
     })
     .into();
-    SizedBox::new(
-        None,
-        Some(1),
-        Some(
-            Row::new()
-                .child(SizedBox::new(Some(2), None, None))
-                .child(Expanded::new(1, fitted))
-                .into(),
-        ),
-    )
-    .into()
+    SizedBox::new(None, Some(1), Some(indented(fitted))).into()
 }
 
 /// Find's query field mounted at zero height for a bare reader view (`Presentation::Reader`): holds
@@ -445,74 +514,126 @@ impl StatelessWidget for UnseenFindQuery {
 
 // ------------------------------------------------------------------- select and copy --
 
-/// What the hint rows of select and copy mode say a key does: the key of a hint in bold and
-/// its action dim, the plain words dim (`navigation_line`).
-fn navigation_spans(table: &Strings, line: &str, key: &Style, dim: &Style) -> Vec<Span> {
-    // select mode's words come first where one ends in another (`copy & latest`)
-    let actions = [
-        "copy & latest",
-        "extend cells",
-        "move in cell",
-        "mark lines",
-        "mark cell",
-        "mark text",
-        "select",
-        "move",
-        "ends",
-        "page",
-        "mark",
-        "find",
-        "swap",
-        "copy",
-        "clear",
-        "next",
-        "close",
-    ];
-    let mut spans = Vec::new();
-    for (index, hint) in line.split(table.hint_joiner).enumerate() {
-        if index > 0 {
-            spans.push(Span::styled(table.hint_joiner, dim.clone()));
-        }
-        let action = actions.iter().find(|action| {
-            hint.len() > action.len() + 1
-                && hint.ends_with(**action)
-                && hint[..hint.len() - action.len()].ends_with(' ')
-        });
-        match action {
-            Some(action) => {
-                let split = hint.len() - action.len() - 1;
-                spans.push(Span::styled(hint[..split].to_owned(), key.clone()));
-                spans.push(Span::styled(hint[split..].to_owned(), dim.clone()));
-            }
-            None => spans.push(Span::styled(hint.to_owned(), dim.clone())),
-        }
-    }
-    spans
-}
+const SELECT_DEFAULT: &[&[Hint]] = &[
+    &[
+        Hint::Key("arrows/hjkl/w/b/e", "move"),
+        Hint::Key("home/end/0/$/g/G/⌃home/⌃end", "ends"),
+        Hint::Key("pgup/pgdn/⌃b/⌃f/⌃u/⌃d", "page"),
+        Hint::Key("v/space/V/shift+arrows", "mark"),
+        Hint::Key("/", "find"),
+        Hint::Key("n/N", "next"),
+        Hint::Key("enter/q/esc", "close"),
+    ],
+    &[
+        Hint::Key("arrows/hjkl/w/b/e", "move"),
+        Hint::Key("0/$/g/G", "ends"),
+        Hint::Key("v/space/V", "mark"),
+        Hint::Key("/", "find"),
+        Hint::Key("enter/q/esc", "close"),
+    ],
+    &[
+        Hint::Key("arrows/hjkl", "move"),
+        Hint::Key("v/space/V", "mark"),
+        Hint::Key("/", "find"),
+        Hint::Key("enter/q/esc", "close"),
+    ],
+    &[Hint::Key("v", "mark"), Hint::Key("enter/q", "close")],
+];
 
-/// A row two cells in that takes the first of `lines` that fits its width (the last, clipped,
-/// when none does).
-fn hint_row(table: &'static Strings, lines: Vec<String>, key: Style, dim: Style) -> AnyWidget {
-    let fitted = LayoutBuilder::new(move |cx, constraints| {
-        let segmenter = segmenter_of(cx);
-        let spans: Vec<Vec<Span>> = lines
-            .iter()
-            .map(|line| navigation_spans(table, line, &key, &dim))
-            .collect();
-        let fits = |spans: &&Vec<Span>| {
-            let cells: usize = spans.iter().map(|span| segmenter.width(&span.text)).sum();
-            i32::try_from(cells).unwrap_or(i32::MAX) <= constraints.max_width
-        };
-        let chosen = spans.iter().find(fits).or(spans.last()).cloned();
-        Text::rich_line(chosen.unwrap_or_default())
-            .overflow(TextOverflow::Clip)
-            .into()
-    });
-    Row::new()
-        .child(SizedBox::new(Some(2), None, None))
-        .child(Expanded::new(1, fitted))
-        .into()
-}
+const SELECT_MARKED: &[&[Hint]] = &[
+    &[
+        Hint::Key("arrows/hjkl/w/b/e/shift+arrows", "move"),
+        Hint::Key("home/end/0/$/g/G/⌃home/⌃end", "ends"),
+        Hint::Key("pgup/pgdn/⌃b/⌃f/⌃u/⌃d", "page"),
+        Hint::Key("v/space/V", "mark"),
+        Hint::Key("o", "swap"),
+        Hint::Key("/", "find"),
+        Hint::Key("y/⌃c", "copy"),
+        Hint::Key("enter", "copy & latest"),
+        Hint::Key("esc", "clear"),
+        Hint::Key("q", "close"),
+    ],
+    &[
+        Hint::Key("arrows/hjkl", "move"),
+        Hint::Key("o", "swap"),
+        Hint::Key("y/⌃c", "copy"),
+        Hint::Key("enter", "copy & latest"),
+        Hint::Key("esc", "clear"),
+        Hint::Key("q", "close"),
+    ],
+    &[
+        Hint::Key("y/⌃c", "copy"),
+        Hint::Key("enter", "copy & latest"),
+        Hint::Key("esc", "clear"),
+        Hint::Key("q", "close"),
+    ],
+    &[Hint::Key("enter", "copy"), Hint::Key("q", "close")],
+];
+
+const SELECT_TABLE_CELL: &[&[Hint]] = &[
+    &[
+        Hint::Key("arrows/hjkl", "move"),
+        Hint::Key("v", "mark text"),
+        Hint::Key("V", "mark lines"),
+        Hint::Key("⌃x v", "mark cell"),
+        Hint::Key("/", "find"),
+        Hint::Key("q", "close"),
+    ],
+    &[
+        Hint::Key("arrows", "move"),
+        Hint::Key("⌃x v", "mark cell"),
+        Hint::Key("v", "mark text"),
+    ],
+    &[Hint::Key("⌃x v", "mark cell"), Hint::Key("q", "close")],
+    &[Hint::Key("⌃x v", "mark cell")],
+];
+
+const SELECT_TABLE_CELLS_MARKED: &[&[Hint]] = &[
+    &[
+        Hint::Key("arrows/hjkl", "extend cells"),
+        Hint::Key("v", "mark text"),
+        Hint::Key("o", "swap"),
+        Hint::Key("y", "copy"),
+        Hint::Key("esc", "clear"),
+    ],
+    &[
+        Hint::Key("arrows", "move"),
+        Hint::Key("v", "mark text"),
+        Hint::Key("y", "copy"),
+    ],
+    &[Hint::Key("v", "mark text"), Hint::Key("y", "copy")],
+    &[Hint::Key("esc", "clear")],
+];
+
+const SELECT_TABLE_TEXT_MARKED: &[&[Hint]] = &[
+    &[
+        Hint::Key("arrows/hjkl", "move in cell"),
+        Hint::Key("o", "swap"),
+        Hint::Key("y", "copy"),
+        Hint::Key("v/esc", "clear"),
+    ],
+    &[
+        Hint::Key("arrows", "move"),
+        Hint::Key("y", "copy"),
+        Hint::Key("esc", "clear"),
+    ],
+    &[Hint::Key("y", "copy"), Hint::Key("esc", "clear")],
+    &[Hint::Key("esc", "clear")],
+];
+
+const COPY_ROWS: &[&[Hint]] = &[
+    &[
+        Hint::Key("↑/↓/j/k", "select"),
+        Hint::Key("g/G", "ends"),
+        Hint::Key("enter", "copy"),
+        Hint::Key("esc", "close"),
+    ],
+    &[
+        Hint::Key("↑/↓", "select"),
+        Hint::Key("enter", "copy"),
+        Hint::Key("esc", "close"),
+    ],
+];
 
 /// Select mode's hint row: the keys with nothing marked, with a table mark, or with a range marked
 /// (the copy chord is spelled `⌃c`).
@@ -528,18 +649,14 @@ impl_widget!(stateless eq SelectFooter);
 impl StatelessWidget for SelectFooter {
     fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
         let (table, tokens) = (strings::of(cx), Tokens::of(cx));
-        let spellings: &[&str] = match self.table_mark {
-            Some(super::select::TableMarkKind::Cells) => &table.select_table_cells_marked_hints,
-            Some(super::select::TableMarkKind::Text) => &table.select_table_text_marked_hints,
-            None if self.marked => &table.select_marked_hints,
-            None if self.on_table => &table.select_table_cell_hints,
-            None => &table.select_hints,
+        let spellings = match self.table_mark {
+            Some(super::select::TableMarkKind::Cells) => SELECT_TABLE_CELLS_MARKED,
+            Some(super::select::TableMarkKind::Text) => SELECT_TABLE_TEXT_MARKED,
+            None if self.marked => SELECT_MARKED,
+            None if self.on_table => SELECT_TABLE_CELL,
+            None => SELECT_DEFAULT,
         };
-        let lines = spellings
-            .iter()
-            .map(|line| line.replace("{copy}", "⌃c"))
-            .collect();
-        hint_row(table, lines, tokens.bold(), tokens.dim())
+        hint_row(table, spellings, tokens.bold(), tokens.dim())
     }
 }
 
@@ -558,23 +675,10 @@ impl StatelessWidget for CopyFooter {
             .label
             .map_or(table.copy_whole, |label| label.words(table));
         let title = table.copy_title.replace("{target}", words);
-        let keys = hint_row(
-            table,
-            table
-                .copy_hints
-                .iter()
-                .map(|line| (*line).to_owned())
-                .collect(),
-            tokens.bold(),
-            tokens.dim(),
+        let keys = hint_row(table, COPY_ROWS, tokens.bold(), tokens.dim());
+        let title = indented(
+            Text::rich_line(vec![Span::styled(title, tokens.bold())]).overflow(TextOverflow::Clip),
         );
-        let title = Row::new()
-            .child(SizedBox::new(Some(2), None, None))
-            .child(Expanded::new(
-                1,
-                Text::rich_line(vec![Span::styled(title, tokens.bold())])
-                    .overflow(TextOverflow::Clip),
-            ));
         Column::new()
             .main_axis_size(MainAxisSize::Min)
             .cross_axis_alignment(CrossAxisAlignment::Stretch)

@@ -6,16 +6,17 @@ use codex_tui_core::ids::ThreadId;
 use codex_tui_core::threads::{Item, ThreadModel};
 use rtwk::controls::{Button, Pressable};
 use rtwk::focus::{AnyIntent, Focus, FocusNode, Shortcuts};
+use rtwk::foundation::ListenableBuilder;
 use rtwk::gestures::{Listener, PointerEvent};
 use rtwk::input::MouseKind;
 use rtwk::l10n::{Arg, Fmt};
 use rtwk::layout::{Axis, BoxWidget, EdgeInsets, Expanded, MainAxisSize, Row};
 use rtwk::prelude::HitTestBehavior;
-use rtwk::provider::{Provider, select};
+use rtwk::provider::{Provider, read, select};
 use rtwk::scroll::SingleChildScrollView;
 use rtwk::style::Theme;
 use rtwk::widgets::Text;
-use rtwk::{AnyWidget, Cx, Handler, Key, Rebuild, State, StatefulWidget, Str, impl_widget};
+use rtwk::{AnyWidget, Cx, Handler, Key, State, StatelessWidget, Str, impl_widget};
 
 use crate::pages::session::thread_ui::ThreadUi;
 
@@ -37,18 +38,15 @@ fn first_user_prompt(thread: &ThreadModel) -> Option<Str> {
 
 /// Records the first non-empty user prompt on `ui.first_prompt` once, from a lifecycle hook.
 pub(super) fn record_first_prompt(thread: &ThreadModel, ui: &ThreadUi) {
-    if ui.first_prompt.0.borrow().is_some() {
-        return;
-    }
     if let Some(prompt) = first_user_prompt(thread) {
-        *ui.first_prompt.0.borrow_mut() = Some(prompt);
+        ui.first_prompt.record_once(prompt);
     }
 }
 
 /// Pure tab name for `thread`: explicit name, else the cached first prompt from `ui`, else the
 /// first user prompt in the transcript.
 pub(super) fn tab_name(thread: &ThreadModel, ui: &ThreadUi) -> Option<Str> {
-    let cached = ui.first_prompt.0.borrow().clone();
+    let cached = ui.first_prompt.get();
     tab_name_with_cached(thread, cached.as_ref())
 }
 
@@ -62,49 +60,23 @@ fn tab_name_with_cached(thread: &ThreadModel, cached: Option<&Str>) -> Option<St
     first_user_prompt(thread)
 }
 
+/// Shared closable tab chip for both side chats and document tabs.
 #[derive(Clone, PartialEq)]
-struct ChatTab {
-    child: ThreadId,
-    index: usize,
-    total: usize,
+struct ClosableTab {
+    label: Str,
     selected: bool,
-    on_msg: Handler<Msg>,
+    on_select: Handler<PointerEvent>,
+    on_close: Handler<()>,
+    on_pointer_down: Handler<PointerEvent>,
 }
 
-struct ChatTabState;
+impl_widget!(stateless eq ClosableTab);
 
-impl StatefulWidget for ChatTab {
-    type State = ChatTabState;
-
-    fn create_state(&self) -> Self::State {
-        ChatTabState
-    }
-}
-
-impl_widget!(stateful eq ChatTab);
-
-impl State for ChatTabState {
-    type Widget = ChatTab;
-    type Msg = ();
-
-    fn build(&self, w: &ChatTab, cx: &mut Cx<'_, Self>) -> AnyWidget {
+impl StatelessWidget for ClosableTab {
+    fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
         let words = super::strings::of(cx);
-        let cached = select::<ThreadUi, Option<Str>, _>(cx, |ui| ui.first_prompt.0.borrow().clone());
-        let name = select::<ThreadModel, Option<Str>, _>(cx, move |thread| {
-            tab_name_with_cached(thread, cached.as_ref())
-        });
-        let label = name.unwrap_or_else(|| {
-            if w.total == 1 {
-                Str::Static(words.side_chat.trim())
-            } else {
-                Fmt::new(words.side_tab, [Arg::Int(w.index as u64 + 1)], &words.num)
-                    .to_string()
-                    .into()
-            }
-        });
-        let selected = w.selected;
-        let on_select = w.on_msg.clone();
-        let select_child = w.child.clone();
+        let label = self.label.clone();
+        let selected = self.selected;
         let select = Pressable::new(move |cx, _| {
             let theme = Theme::of(cx);
             let style = if selected {
@@ -119,28 +91,13 @@ impl State for ChatTabState {
         })
         .can_request_focus(false)
         .behavior(HitTestBehavior::Opaque)
-        .on_tap(cx.callback_with(move |_, _: PointerEvent, cx| {
-            cx.emit(&on_select, Msg::SelectTab(select_child.clone()));
-            Rebuild::No
-        }));
-        let on_close = w.on_msg.clone();
-        let close_child = w.child.clone();
+        .on_tap(self.on_select.clone());
         let close = Button::new(words.side_close_tab_symbol)
             .can_request_focus(false)
-            .on_pressed(cx.callback_with(move |_, (), cx| {
-                cx.emit(&on_close, Msg::CloseTab(close_child.clone()));
-                Rebuild::No
-            }));
-        let on_middle = w.on_msg.clone();
-        let middle = w.child.clone();
+            .on_pressed(self.on_close.clone());
         Listener::new()
             .behavior(HitTestBehavior::Translucent)
-            .on_pointer_down(cx.callback_with(move |_, event: PointerEvent, cx| {
-                if event.button == 1 {
-                    cx.emit(&on_middle, Msg::CloseTab(middle.clone()));
-                }
-                Rebuild::No
-            }))
+            .on_pointer_down(self.on_pointer_down.clone())
             .child(
                 Row::new()
                     .main_axis_size(MainAxisSize::Min)
@@ -148,6 +105,56 @@ impl State for ChatTabState {
                     .child(close),
             )
             .into()
+    }
+}
+
+#[derive(Clone, PartialEq)]
+struct ChatTab {
+    index: usize,
+    total: usize,
+    selected: bool,
+    on_select: Handler<PointerEvent>,
+    on_close: Handler<()>,
+    on_pointer_down: Handler<PointerEvent>,
+}
+
+impl_widget!(stateless eq ChatTab);
+
+impl StatelessWidget for ChatTab {
+    fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
+        let words = super::strings::of(cx);
+        let explicit = select::<ThreadModel, Option<Str>, _>(cx, |t| t.name().and_then(first_line));
+        let model_prompt = select::<ThreadModel, Option<Str>, _>(cx, first_user_prompt);
+        let first_prompt = read::<ThreadUi, _>(cx).first_prompt.clone();
+        let fallback = if self.total == 1 {
+            Str::Static(words.side_chat.trim())
+        } else {
+            Fmt::new(words.side_tab, [Arg::Int(self.index as u64 + 1)], &words.num)
+                .to_string()
+                .into()
+        };
+        let (selected, on_select, on_close, on_pointer_down) = (
+            self.selected,
+            self.on_select.clone(),
+            self.on_close.clone(),
+            self.on_pointer_down.clone(),
+        );
+        ListenableBuilder::new(Rc::new(first_prompt.listenable()), move |_, _| {
+            let label = explicit
+                .clone()
+                .or_else(|| first_prompt.get())
+                .or_else(|| model_prompt.clone())
+                .unwrap_or_else(|| fallback.clone());
+            ClosableTab {
+                label,
+                selected,
+                on_select: on_select.clone(),
+                on_close: on_close.clone(),
+                on_pointer_down: on_pointer_down.clone(),
+            }
+            .into()
+        })
+        .into()
     }
 }
 
@@ -161,58 +168,45 @@ pub(super) fn view<S: State<Msg = Msg>>(
 ) -> AnyWidget {
     let words = super::strings::of(cx);
     let mut items = Row::new().main_axis_size(MainAxisSize::Min);
-    let on_msg = cx.map(|msg: Msg| msg);
     let total = open.len();
     for (index, pane) in open.iter().enumerate() {
         let child = pane.model.id().clone();
+        let select_child = child.clone();
+        let close_child = child.clone();
+        let middle_child = child.clone();
         let tab = Provider::value_shared(pane.model.clone()).child(
             Provider::value_shared(pane.ui.clone()).child(ChatTab {
-                child: child.clone(),
                 index,
                 total,
                 selected: selected == Some(&child),
-                on_msg: on_msg.clone(),
+                on_select: cx.map(move |_: PointerEvent| Msg::SelectTab(select_child.clone())),
+                on_close: cx.map(move |()| Msg::CloseTab(close_child.clone())),
+                on_pointer_down: cx.map(move |event: PointerEvent| {
+                    if event.button == 1 {
+                        Msg::CloseTab(middle_child.clone())
+                    } else {
+                        Msg::Ignore
+                    }
+                }),
             }),
         );
         items = items.child(AnyWidget::from(tab).with_key(Key::value(child)));
     }
     for (id, name) in docs {
         let id = *id;
-        let label = name.clone();
-        let selected = viewing == Some(id);
-        let select = Pressable::new(move |cx, _| {
-            let theme = Theme::of(cx);
-            let style = if selected {
-                &theme.selection
-            } else {
-                &theme.primary
-            };
-            BoxWidget::new()
-                .padding(EdgeInsets::x(1))
-                .child(Text::line(label.clone()).style(style.clone()))
-                .into()
-        })
-        .can_request_focus(false)
-        .behavior(HitTestBehavior::Opaque)
-        .on_tap(cx.map(move |_| Msg::SelectDocument(id)));
-        let close = Button::new(words.side_close_tab_symbol)
-            .can_request_focus(false)
-            .on_pressed(cx.map(move |()| Msg::CloseDocument(id)));
-        let item = Listener::new()
-            .behavior(HitTestBehavior::Translucent)
-            .on_pointer_down(cx.map(move |event: PointerEvent| {
+        let item = ClosableTab {
+            label: name.clone(),
+            selected: viewing == Some(id),
+            on_select: cx.map(move |_: PointerEvent| Msg::SelectDocument(id)),
+            on_close: cx.map(move |()| Msg::CloseDocument(id)),
+            on_pointer_down: cx.map(move |event: PointerEvent| {
                 if event.button == 1 {
                     Msg::CloseDocument(id)
                 } else {
                     Msg::Ignore
                 }
-            }))
-            .child(
-                Row::new()
-                    .main_axis_size(MainAxisSize::Min)
-                    .child(select)
-                    .child(close),
-            );
+            }),
+        };
         items = items.child(AnyWidget::from(item).with_key(Key::value(("document", id))));
     }
     let list = SingleChildScrollView::new(items)

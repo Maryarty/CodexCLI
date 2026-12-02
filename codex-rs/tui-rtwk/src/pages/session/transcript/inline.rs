@@ -13,13 +13,12 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use rtwk::binding::Static;
-use rtwk::foundation::{ListenableBuilder, ValueNotifier};
+use rtwk::foundation::ValueNotifier;
 use rtwk::graphics::GraphicsScope;
 use rtwk::layout::{
-    Align, Alignment, BoxConstraints, Column, CrossAxisAlignment, MainAxisSize, SizedBox,
-    UNBOUNDED,
+    Align, Alignment, BoxConstraints, Column, CrossAxisAlignment, MainAxisSize, SizedBox, UNBOUNDED,
 };
-use rtwk::provider::{Provider, select};
+use rtwk::provider::{Provider, read, select};
 use rtwk::render::{
     Change, ChildModel, IntrinsicCx, LayoutCx, PaintCx, RenderError, RenderObject, RenderTree, Size,
 };
@@ -28,7 +27,7 @@ use rtwk::style::Theme;
 use rtwk::text::segmenter_of;
 use rtwk::{
     AnyWidget, Children, Cx, Key, LayoutBuilder, RenderObjectWidget, State, StatefulWidget,
-    StatelessWidget, WidgetTree, impl_widget,
+    WidgetTree, impl_widget,
 };
 use rtwk_core::graphics::GraphicsCaps;
 
@@ -70,6 +69,10 @@ impl Presented {
     fn last(&self) -> Option<Key> {
         self.0.value()
     }
+
+    fn advance(&self, row: Key) {
+        self.0.set_value(Some(row));
+    }
 }
 
 /// How many rows of `plan` are at or before `row` (none when it is no row of it).
@@ -96,9 +99,12 @@ impl PartialEq for Inline {
 
 impl_widget!(stateful eq Inline);
 
-/// Where the history was when this transcript came: what it writes goes after it.
+/// Where the history was when this transcript came, and how far it has advanced: what it writes
+/// goes after `base`, tracked in lifecycle hooks so `build` stays pure.
 pub struct InlineState {
     base: Option<Key>,
+    cut: usize,
+    reading: Vec<(usize, ArtifactInterest)>,
     /// The live rows are a window on the end of what is still changing: a long one shows its tail.
     scroll: ScrollController,
 }
@@ -109,7 +115,39 @@ impl StatefulWidget for Inline {
     fn create_state(&self) -> InlineState {
         InlineState {
             base: self.presented.last(),
+            cut: 0,
+            reading: Vec::new(),
             scroll: ScrollController::with(0, true),
+        }
+    }
+}
+
+impl InlineState {
+    /// Computes the committed horizon and pending artifact reads from the current providers and
+    /// advances `w.presented` outside `build`.
+    fn sync(&mut self, w: &Inline, cx: &mut Cx<'_, Self>) {
+        let sent = through(&w.plan, w.presented.last().as_ref());
+        let raw = read::<ScreenStates, _>(cx).chat.raw_output;
+        let graphics = GraphicsScope::of(cx);
+        let (final_, reading) = {
+            let thread = read::<ThreadModel, _>(cx);
+            let end = final_rows(&w.plan, &thread);
+            (end, reads(&w.plan, &thread, sent..end, raw, graphics))
+        };
+        let ready = {
+            let features = read::<FeatureStates, _>(cx);
+            reading
+                .iter()
+                .find(|(_, interest)| artifact_pending(&features, interest))
+                .map_or(final_, |(row, _)| *row)
+        };
+        let cut = ready.max(sent);
+        self.cut = cut;
+        self.reading = reading;
+        if cut > sent
+            && let Some(last) = w.plan.rows.get(cut - 1)
+        {
+            w.presented.advance(last.key());
         }
     }
 }
@@ -118,157 +156,92 @@ impl State for InlineState {
     type Widget = Inline;
     type Msg = ();
 
+    fn did_change_dependencies(&mut self, w: &Inline, cx: &mut Cx<'_, Self>) {
+        self.sync(w, cx);
+    }
+
+    fn did_update_widget(&mut self, old: &Inline, w: &Inline, cx: &mut Cx<'_, Self>) {
+        if old.presented != w.presented {
+            self.base = w.presented.last();
+        }
+        self.sync(w, cx);
+    }
+
     fn build(&self, w: &Inline, cx: &mut Cx<'_, Self>) -> AnyWidget {
-        let segmenter = segmenter_of(cx);
-        let (plan, open, presented, base, scroll) = (
-            w.plan.clone(),
-            w.open.clone(),
-            w.presented.clone(),
-            self.base.clone(),
-            self.scroll.clone(),
-        );
-        LayoutBuilder::new(move |_, bounds| {
-            Region {
-                plan: plan.clone(),
-                open: open.clone(),
-                presented: presented.clone(),
-                base: base.clone(),
-                scroll: scroll.clone(),
-                room: Room {
-                    width: bounds.max_width,
-                    segmenter,
-                },
-            }
-            .into()
-        })
-        .into()
-    }
-}
-
-#[derive(Clone)]
-struct Region {
-    plan: Rc<Plan>,
-    open: OpenSet,
-    presented: Presented,
-    base: Option<Key>,
-    scroll: ScrollController,
-    room: Room,
-}
-
-impl PartialEq for Region {
-    fn eq(&self, other: &Self) -> bool {
-        Rc::ptr_eq(&self.plan, &other.plan)
-            && Rc::ptr_eq(&self.open, &other.open)
-            && self.presented == other.presented
-            && self.base == other.base
-            && self.scroll == other.scroll
-            && self.room == other.room
-    }
-}
-
-impl_widget!(stateless eq Region);
-
-impl StatelessWidget for Region {
-    fn build(&self, _: &mut Cx<'_>) -> AnyWidget {
-        let region = self.clone();
-        ListenableBuilder::new(self.presented.0.clone(), move |cx, _| region.rows(cx)).into()
-    }
-}
-
-impl Region {
-    fn rows<S: 'static>(&self, cx: &mut Cx<'_, S>) -> AnyWidget {
-        let plan = &self.plan;
-        // the rows written so far, and how far the thread allows: the rows of finished turns,
-        // and of those the artifacts being read, which hold the rows after them back
-        let sent = through(plan, self.presented.last().as_ref());
+        // Register narrow dependencies so changes wake `did_change_dependencies` and advance the
+        // horizon before the next build.
+        let sent = through(&w.plan, w.presented.last().as_ref());
         let raw = select::<ScreenStates, bool, _>(cx, |s| s.chat.raw_output);
         let graphics = GraphicsScope::of(cx);
         let (final_, reading) = {
-            let plan = plan.clone();
+            let plan = w.plan.clone();
             select::<ThreadModel, (usize, Vec<(usize, ArtifactInterest)>), _>(cx, move |thread| {
                 let end = final_rows(&plan, thread);
                 (end, reads(&plan, thread, sent..end, raw, graphics))
             })
         };
-        let waiting = reading.clone();
-        let ready = select::<FeatureStates, usize, _>(cx, move |features| {
+        let waiting = reading;
+        let _ready = select::<FeatureStates, usize, _>(cx, move |features| {
             waiting
                 .iter()
                 .find(|(_, interest)| artifact_pending(features, interest))
                 .map_or(final_, |(row, _)| *row)
         });
-        let cut = ready.max(sent);
 
-        let first = through(plan, self.base.as_ref()).min(cut);
-        let (open, room, presented) = (self.open.clone(), self.room, self.presented.clone());
-        let view = move |row: &Row| RowView {
-            row: row.clone(),
-            open: open.clone(),
-            detailed: false,
-            room: Some(room),
-        };
-        let committed = view.clone();
+        let segmenter = segmenter_of(cx);
+        let plan = w.plan.clone();
+        let open = w.open.clone();
+        let scroll = self.scroll.clone();
+        let cut = self.cut.min(plan.rows.len());
+        let first = through(&plan, self.base.as_ref()).min(cut);
         let history: Rc<[Row]> = plan.rows[first..cut].into();
-        let live = plan.rows[cut..].iter().fold(
-            Column::new()
-                .main_axis_size(MainAxisSize::Min)
-                .cross_axis_alignment(CrossAxisAlignment::Stretch),
-            |column, row| column.child(AnyWidget::from(view(row)).with_key(row.key())),
-        );
-        let live = SingleChildScrollView::new(live).controller(self.scroll.clone());
-        // a row stays read until it is written: its artifact's snapshot goes with it
-        let column = reading.into_iter().fold(
-            Column::new()
-                .main_axis_size(MainAxisSize::Min)
-                .cross_axis_alignment(CrossAxisAlignment::Stretch)
-                .child(Static::new(history, move |_, row: &Row| {
-                    Written {
-                        row: row.key(),
-                        presented: presented.clone(),
-                        child: committed(row).into(),
-                    }
-                    .into()
-                }))
-                .child(live),
-            |column, (row, interest)| {
-                let watch = Interest::new(interest, SizedBox::shrink());
-                column.child(AnyWidget::from(watch).with_key(plan.rows[row].key()))
-            },
-        );
-        column.into()
-    }
-}
-
-/// A row in the terminal's history says so: the next transcript of the thread goes on after it.
-#[derive(Clone, Debug, PartialEq)]
-struct Written {
-    row: Key,
-    presented: Presented,
-    child: AnyWidget,
-}
-
-impl_widget!(stateful eq Written);
-
-struct WrittenState;
-
-impl StatefulWidget for Written {
-    type State = WrittenState;
-
-    fn create_state(&self) -> WrittenState {
-        WrittenState
-    }
-}
-
-impl State for WrittenState {
-    type Widget = Written;
-    type Msg = ();
-
-    fn init_state(&mut self, w: &Written, _: &mut Cx<'_, Self>) {
-        w.presented.0.set_value(Some(w.row.clone()));
-    }
-
-    fn build(&self, w: &Written, _: &mut Cx<'_, Self>) -> AnyWidget {
-        w.child.clone()
+        let watches: Rc<[(Key, ArtifactInterest)]> = self
+            .reading
+            .iter()
+            .filter_map(|(row, interest)| {
+                plan.rows
+                    .get(*row)
+                    .map(|r| (r.key(), interest.clone()))
+            })
+            .collect();
+        LayoutBuilder::new(move |_, bounds| {
+            let room = Room {
+                width: bounds.max_width,
+                segmenter,
+            };
+            let open_row = open.clone();
+            let view = move |row: &Row| RowView {
+                row: row.clone(),
+                open: open_row.clone(),
+                detailed: false,
+                room: Some(room),
+            };
+            let committed = view.clone();
+            let live = plan.rows[cut..].iter().fold(
+                Column::new()
+                    .main_axis_size(MainAxisSize::Min)
+                    .cross_axis_alignment(CrossAxisAlignment::Stretch),
+                |column, row| column.child(AnyWidget::from(view(row)).with_key(row.key())),
+            );
+            let live = SingleChildScrollView::new(live).controller(scroll.clone());
+            // A row stays watched until it is committed: its artifact's snapshot goes with it.
+            let column = watches.iter().fold(
+                Column::new()
+                    .main_axis_size(MainAxisSize::Min)
+                    .cross_axis_alignment(CrossAxisAlignment::Stretch)
+                    .child(Static::new(history.clone(), move |_, row: &Row| {
+                        committed(row).into()
+                    }))
+                    .child(live),
+                |column, (key, interest)| {
+                    let watch = Interest::new(interest.clone(), SizedBox::shrink());
+                    column.child(AnyWidget::from(watch).with_key(key.clone()))
+                },
+            );
+            // Provide `Room` so cells and image previews skip `LayoutBuilder` during inline commit.
+            Provider::value(room).child(column).into()
+        })
+        .into()
     }
 }
 
@@ -357,20 +330,26 @@ fn reads(
         .collect()
 }
 
-/// A committed table or image can contain a `LayoutBuilder`. The inline terminal sink asks the
-/// mounted branch for `max_intrinsic_height` before that builder has run; lay out the same cell in
-/// a data tree at the requested width so the commit reserves its true height.
+/// `rtwk::app::inline::branch_height` queries `max_intrinsic_height` on a `Static` branch before
+/// `perform_layout`, while `rtwk-rich`'s `MarkdownView` wraps tables, containers and display math
+/// in internal `LayoutBuilder`s whose `max_intrinsic_height` is 0. Lay out `child` at the
+/// requested width (forwarding the live `ScreenStates`, `TuiSettings`, `FeatureStates`, `Room`
+/// and `GraphicsScope` providers) so inline commit reserves its true height without overflow.
 pub(super) fn measure_for_inline<S: 'static>(cx: &mut Cx<'_, S>, child: AnyWidget) -> AnyWidget {
-    let mut screens = ScreenStates::default();
-    screens.cells.link_display = crate::app::theme::Tokens::link_display(cx);
+    let screens = Provider::<ScreenStates>::maybe_of(cx, false)
+        .unwrap_or_else(|| Rc::new(ScreenStates::default()));
     let settings = Provider::<TuiSettings>::maybe_of(cx, false)
         .map_or_else(TuiSettings::default, |settings| *settings);
     let features = Provider::<FeatureStates>::maybe_of(cx, false)
         .unwrap_or_else(|| Rc::new(FeatureStates::default()));
+    let inner = match Provider::<Room>::maybe_of(cx, false) {
+        Some(room) => Provider::value(*room).child(child.clone()).into(),
+        None => child.clone(),
+    };
     let measure = Theme::new(
         Theme::of(cx),
         Provider::value(settings).child(
-            Provider::value_shared(features).child(Provider::value(screens).child(child.clone())),
+            Provider::value_shared(features).child(Provider::value_shared(screens).child(inner)),
         ),
     );
     let measure = crate::app::run::localized(measure, crate::l10n::lang(cx));

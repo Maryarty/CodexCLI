@@ -23,7 +23,8 @@ use rtwk::provider::{read, select};
 use rtwk::style::{Attrs, Theme};
 use rtwk::text::{Text, TextOverflow};
 use rtwk::{
-    AnyWidget, Cx, Handler, Rebuild, State, StatefulWidget, StatelessWidget, Str, impl_widget,
+    AnyWidget, Cx, Handler, LayoutBuilder, Rebuild, State, StatefulWidget, StatelessWidget, Str,
+    impl_widget,
 };
 
 use codex_tui_core::screens::ScreenStates;
@@ -237,47 +238,58 @@ impl State for FoldState {
             Tokens::of(cx).accent().attrs(Attrs::BOLD),
         );
         let (controller, room, kind) = (self.controller.clone(), w.room, w.kind);
-        let width_notifier = read::<TranscriptModes, _>(cx).width.clone();
         let tile_listen = Rc::new(<dyn Listenable>::merge([
             Some(Rc::new(node.clone()) as Rc<dyn Listenable>),
             Some(w.open.clone() as Rc<dyn Listenable>),
-            Some(width_notifier.clone() as Rc<dyn Listenable>),
         ]));
-        let tile = ListenableBuilder::new(tile_listen, move |_, _| {
+        let make = move |width: i32| -> AnyWidget {
             let (title, body) = (title.clone(), body.clone());
             let (controller, node, accent) = (controller.clone(), node.clone(), accent.clone());
             let changed = changed.clone();
-            let width = room.map_or_else(|| width_notifier.value(), |r| r.width);
-            // the calls' control stands a quarter of the width in, at most four columns; an
-            // open run's lines are six columns in, a prompt's fold is under a blank row
-            let (left, top) = match kind {
-                FoldKind::Calls => ((width / 4).min(4), 0),
-                FoldKind::Details => (0, 1),
-            };
-            // the header is one row, cut at the edge
-            let header = Text::new(title)
-                .max_lines(Some(1))
-                .overflow(TextOverflow::Clip);
-            let tile = ExpansionTile::new(header, body)
-                .controller(controller)
-                .focus_node(node.clone())
-                .duration(Duration::ZERO)
-                .indent(match kind {
-                    FoldKind::Calls => CALL_INDENT - left,
-                    FoldKind::Details => 2,
-                })
-                .on_expansion_changed(changed);
-            let tile: AnyWidget = if node.has_primary_focus() {
-                tile.header_style(accent).into()
-            } else {
-                tile.into()
-            };
-            Padding::new(EdgeInsets::only(left, top, 0, 0), tile).into()
-        });
+            ListenableBuilder::new(tile_listen.clone(), move |_, _| {
+                let (title, body) = (title.clone(), body.clone());
+                let (controller, node, accent) =
+                    (controller.clone(), node.clone(), accent.clone());
+                let changed = changed.clone();
+                // the calls' control stands a quarter of the width in, at most four columns; an
+                // open run's lines are six columns in, a prompt's fold is under a blank row
+                let (left, top) = match kind {
+                    FoldKind::Calls => ((width / 4).min(4), 0),
+                    FoldKind::Details => (0, 1),
+                };
+                // the header is one row, cut at the edge
+                let header = Text::new(title)
+                    .max_lines(Some(1))
+                    .overflow(TextOverflow::Clip);
+                let tile = ExpansionTile::new(header, body)
+                    .controller(controller)
+                    .focus_node(node.clone())
+                    .duration(Duration::ZERO)
+                    .indent(match kind {
+                        FoldKind::Calls => CALL_INDENT - left,
+                        FoldKind::Details => 2,
+                    })
+                    .on_expansion_changed(changed);
+                let tile: AnyWidget = if node.has_primary_focus() {
+                    tile.header_style(accent).into()
+                } else {
+                    tile.into()
+                };
+                Padding::new(EdgeInsets::only(left, top, 0, 0), tile).into()
+            })
+            .into()
+        };
+        let tile: AnyWidget = match (kind, room) {
+            (FoldKind::Details, _) => make(0),
+            (FoldKind::Calls, Some(r)) => make(r.width),
+            (FoldKind::Calls, None) => {
+                LayoutBuilder::new(move |_, bounds| make(bounds.max_width)).into()
+            }
+        };
         let tile: AnyWidget = if search {
-            SearchMark { child: tile.into() }.into()
+            SearchMark { child: tile }.into()
         } else {
-            tile.into()
+            tile
         };
         walk_keys(cx, tile)
     }

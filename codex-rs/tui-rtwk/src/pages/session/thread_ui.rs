@@ -5,7 +5,7 @@
 //! `transcript::TranscriptModes`, the thread's too (`reader`): the page gives them to its tree
 //! by a `Provider`.
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
@@ -201,24 +201,53 @@ pub struct Parked {
 #[derive(Clone)]
 pub struct Modes(Rc<ModesInner>);
 
-struct ModesInner {
-    machine: RefCell<Backtrack>,
+#[derive(Default)]
+struct ModesData {
+    machine: Backtrack,
     /// The transcript shows its details (Ctrl+T).
-    detailed: Cell<bool>,
+    detailed: bool,
     /// Whether it showed them when browsing began: browsing shows the plain transcript, and
     /// ending it puts the presentation back.
-    origin: Cell<Option<bool>>,
-    /// The reader of the transcript whose presentations these are.
-    follow: Follow,
+    origin: Option<bool>,
     /// Where the reader stood in each presentation, the plain one and the details, when it left
     /// it (none: at the last row): the oracle's overlay is a view of its own over a chat that
     /// stays where it was. The reader's rows own the entries (`park`).
-    parked: RefCell<[Option<Parked>; 2]>,
+    parked: [Option<Parked>; 2],
     /// Where the reader stood before the first Esc: browsing ends where it began.
-    before: Cell<Option<Reading>>,
+    before: Option<Reading>,
     /// Saved reading origin to apply once `Rows` switches back from browsing to the origin
     /// presentation (so `switched` does not overwrite it with a parked position).
-    restored: Cell<Option<Reading>>,
+    restored: Option<Reading>,
+}
+
+impl ModesData {
+    /// Browsing shows the plain transcript, and remembers how it looked.
+    fn begin_browsing(&mut self) {
+        self.origin = Some(self.detailed);
+        self.detailed = false;
+    }
+
+    /// Restores the presentation browsing began in and returns any reading position to resume
+    /// immediately (when staying in the same presentation).
+    fn end_browsing(&mut self) -> Option<Reading> {
+        let was_detailed = self.detailed;
+        if let Some(detailed) = self.origin.take() {
+            self.detailed = detailed;
+        }
+        let reading = self.before.take()?;
+        if self.detailed != was_detailed {
+            self.restored = Some(reading);
+            None
+        } else {
+            Some(reading)
+        }
+    }
+}
+
+struct ModesInner {
+    /// The reader of the transcript whose presentations these are.
+    follow: Follow,
+    state: RefCell<ModesData>,
     changed: Rc<ChangeNotifier>,
 }
 
@@ -232,53 +261,48 @@ impl Modes {
     /// The modes of the reader `follow`: no mode, the plain transcript.
     pub fn new(follow: Follow) -> Modes {
         Modes(Rc::new(ModesInner {
-            machine: RefCell::default(),
-            detailed: Cell::default(),
-            origin: Cell::default(),
             follow,
-            parked: RefCell::default(),
-            before: Cell::default(),
-            restored: Cell::default(),
+            state: RefCell::default(),
             changed: Rc::new(ChangeNotifier::new()),
         }))
     }
 
     /// Takes the reading origin queued by `end_browsing` when it switched presentations back.
     pub fn take_restored(&self) -> Option<Reading> {
-        self.0.restored.take()
+        self.0.state.borrow_mut().restored.take()
     }
 
     /// The reader leaves the presentation `was` standing at `left` for the other, and is told where
     /// it stood there. The list that shows the presentations does this when it switches
     /// (`Rows::did_update_widget`), as it is the one that knows the rows of both by their keys.
     pub fn park(&self, was: bool, left: Option<Parked>) -> Option<Parked> {
-        let mut parked = self.0.parked.borrow_mut();
-        let there = parked[usize::from(!was)].take();
-        parked[usize::from(was)] = left;
+        let mut state = self.0.state.borrow_mut();
+        let there = state.parked[usize::from(!was)].take();
+        state.parked[usize::from(was)] = left;
         there
     }
 
-    fn moved<R>(&self, f: impl FnOnce(&mut Backtrack) -> R) -> R {
-        let result = f(&mut self.0.machine.borrow_mut());
+    fn moved<R>(&self, f: impl FnOnce(&mut ModesData) -> R) -> R {
+        let result = f(&mut self.0.state.borrow_mut());
         self.0.changed.notify_listeners();
         result
     }
 
     /// The first Esc has been pressed: the next starts browsing.
     pub fn primed(&self) -> bool {
-        self.0.machine.borrow().is_primed()
+        self.0.state.borrow().machine.is_primed()
     }
 
     /// The transcript shows its details.
     pub fn detailed(&self) -> bool {
-        self.0.detailed.get()
+        self.0.state.borrow().detailed
     }
 
     /// Ctrl+T: the details show, or hide. While prompts are browsed it only changes what the
     /// browsed transcript shows (`handle_backtrack_preview_key`).
     pub fn toggle_detailed(&self) {
         if self.browsing() {
-            self.moved(|_| self.0.detailed.set(!self.detailed()));
+            self.moved(|state| state.detailed = !state.detailed);
         } else if self.detailed() {
             self.close();
         } else {
@@ -288,23 +312,23 @@ impl Modes {
 
     /// Shows the details (F3 and Ctrl+T), whatever mode the chat was in.
     pub fn open(&self) {
-        self.moved(|machine| {
-            machine.reset();
-            self.0.origin.set(None);
-            self.0.before.set(None);
-            self.0.restored.set(None);
-            self.0.detailed.set(true);
+        self.moved(|state| {
+            state.machine.reset();
+            state.origin = None;
+            state.before = None;
+            state.restored = None;
+            state.detailed = true;
         });
     }
 
     /// Back to the chat: no details (`close_transcript_overlay`).
     pub fn close(&self) {
-        self.moved(|machine| {
-            machine.reset();
-            self.0.origin.set(None);
-            self.0.before.set(None);
-            self.0.restored.set(None);
-            self.0.detailed.set(false);
+        self.moved(|state| {
+            state.machine.reset();
+            state.origin = None;
+            state.before = None;
+            state.restored = None;
+            state.detailed = false;
         });
     }
 
@@ -316,108 +340,103 @@ impl Modes {
         composer_empty: bool,
         targets: Targets,
     ) -> EscStep {
-        self.moved(|machine| {
-            let step = machine.esc(thread, composer_empty, targets);
+        let reading = self.0.follow.place();
+        self.moved(|state| {
+            let step = state.machine.esc(thread, composer_empty, targets);
             match step {
-                EscStep::Primed { .. } => self.0.before.set(Some(self.0.follow.place())),
-                EscStep::Browse { .. } => self.begin_browsing(),
+                EscStep::Primed { .. } => state.before = Some(reading),
+                EscStep::Browse { .. } => state.begin_browsing(),
                 _ => {}
             }
             step
         })
     }
 
-    /// Browsing shows the plain transcript, and remembers how it looked.
-    fn begin_browsing(&self) {
-        self.0.origin.set(Some(self.detailed()));
-        self.0.detailed.set(false);
-    }
-
     /// Any other input between the two Escs ends the pair (`cancel_primed_browsing_for_event`).
     pub fn interrupt(&self) {
         if self.primed() {
-            self.0.before.set(None);
-            self.moved(Backtrack::interrupt);
+            self.moved(|state| {
+                state.before = None;
+                state.machine.interrupt();
+            });
         }
     }
 
     /// Prompts are being browsed.
     pub fn browsing(&self) -> bool {
-        matches!(*self.0.machine.borrow(), Backtrack::Browsing { .. })
+        matches!(self.0.state.borrow().machine, Backtrack::Browsing { .. })
     }
 
     /// The prompt highlighted, the nth from the oldest.
     pub fn selected(&self) -> Option<usize> {
-        self.0.machine.borrow().selected()
+        self.0.state.borrow().machine.selected()
     }
 
     /// Esc on the detailed transcript with an empty composer: browsing starts
     /// (`begin_overlay_backtrack_preview`).
     pub fn esc(&self, thread: Option<&ThreadId>, targets: Targets) -> EscStep {
-        self.moved(|machine| {
-            if matches!(machine, Backtrack::Browsing { .. }) {
-                machine.reset();
-                self.end_browsing();
-                EscStep::Cancelled
+        let reading = self.0.follow.place();
+        let (step, resume) = {
+            let mut state = self.0.state.borrow_mut();
+            if matches!(state.machine, Backtrack::Browsing { .. }) {
+                state.machine.reset();
+                (EscStep::Cancelled, state.end_browsing())
             } else {
-                let reading = self.0.follow.place();
-                let step = machine.begin_from_detailed(thread, targets);
+                let step = state.machine.begin_from_detailed(thread, targets);
                 if matches!(step, EscStep::Browse { .. }) {
-                    self.0.before.set(Some(reading));
-                    self.begin_browsing();
+                    state.before = Some(reading);
+                    state.begin_browsing();
                 }
-                step
+                (step, None)
             }
-        })
+        };
+        if let Some(reading) = resume {
+            self.0.follow.resume(reading);
+        }
+        self.0.changed.notify_listeners();
+        step
     }
 
     /// Esc while browsing, or a key that is the composer's: browsing ends and the transcript is as
     /// it was (`cancel_transcript_browsing`).
     pub fn leave_browsing(&self) {
-        if self.browsing() {
-            self.moved(|machine| {
-                machine.reset();
-                self.end_browsing();
-            });
-        }
-    }
-
-    /// The presentation browsing began in is back, and the reader where it began.
-    fn end_browsing(&self) {
-        let was_detailed = self.detailed();
-        if let Some(detailed) = self.0.origin.take() {
-            self.0.detailed.set(detailed);
-        }
-        if let Some(reading) = self.0.before.take() {
-            if self.detailed() != was_detailed {
-                self.0.restored.set(Some(reading));
-            } else {
-                self.0.follow.resume(reading);
+        let resume = {
+            let mut state = self.0.state.borrow_mut();
+            if !matches!(state.machine, Backtrack::Browsing { .. }) {
+                return;
             }
+            state.machine.reset();
+            state.end_browsing()
+        };
+        if let Some(reading) = resume {
+            self.0.follow.resume(reading);
         }
+        self.0.changed.notify_listeners();
     }
 
     /// Left: the next older prompt.
     pub fn older(&self, count: usize) -> Option<usize> {
-        self.moved(|machine| machine.older(count))
+        self.moved(|state| state.machine.older(count))
     }
 
     /// Right: the next newer prompt.
     pub fn newer(&self, count: usize) -> Option<usize> {
-        self.moved(|machine| machine.newer(count))
+        self.moved(|state| state.machine.newer(count))
     }
 
     /// Enter: the prompt chosen, when there is one.
     pub fn confirm(&self, thread: Option<&ThreadId>, count: usize) -> Option<Selection> {
-        self.moved(|machine| machine.confirm(thread, count))
+        self.moved(|state| state.machine.confirm(thread, count))
     }
 
     /// Back to no mode (the sheet closed).
     pub fn reset(&self) {
-        self.0.origin.set(None);
-        self.0.before.set(None);
-        self.0.restored.set(None);
-        self.moved(Backtrack::reset);
+        self.moved(|state| {
+            state.origin = None;
+            state.before = None;
+            state.restored = None;
+            state.machine.reset();
+        });
     }
 
     /// Notifies when the mode moves.
@@ -457,9 +476,9 @@ pub struct Follow {
     held: Rc<ValueNotifier<Option<Key>>>,
     /// Where the reader stood when its `Rows` unmounted (e.g. switching to another thread), so
     /// remounting resumes there instead of resetting to the tail.
-    parked: Rc<Cell<Option<Reading>>>,
+    parked: Rc<ValueNotifier<Option<Reading>>>,
     /// Latest settled reading position observed while mounted.
-    last_reading: Rc<Cell<Reading>>,
+    last_reading: Rc<ValueNotifier<Reading>>,
 }
 
 impl Default for Follow {
@@ -472,8 +491,8 @@ impl Default for Follow {
             moved: Rc::new(ValueNotifier::new(0)),
             beginning: Rc::new(ValueNotifier::new(None)),
             held: Rc::new(ValueNotifier::new(None)),
-            parked: Rc::new(Cell::new(None)),
-            last_reading: Rc::new(Cell::new(Reading::Tail)),
+            parked: Rc::new(ValueNotifier::new(None)),
+            last_reading: Rc::new(ValueNotifier::new(Reading::Tail)),
         }
     }
 }
@@ -542,7 +561,7 @@ impl Follow {
 
     /// Records the current reading position while the list is still attached.
     pub fn note_place(&self) {
-        self.last_reading.set(self.place());
+        self.last_reading.set_value(self.place());
     }
 
     /// The wheel (or a key) went past the last row: past the last of the rows held it goes on to
@@ -609,22 +628,23 @@ impl Follow {
     /// Parks the latest reading position across an unmount of the transcript list so returning to
     /// the thread resumes where the reader left it.
     pub fn park_last(&self) {
-        self.parked.set(Some(self.last_reading.get()));
+        self.parked.set_value(Some(self.last_reading.value()));
     }
 
     /// Takes the reading position parked on the previous unmount, if any.
     pub fn take_parked(&self) -> Option<Reading> {
-        let parked = self.parked.take();
+        let parked = self.parked.value();
+        self.parked.set_value(None);
         if let Some(reading) = parked {
-            self.last_reading.set(reading);
+            self.last_reading.set_value(reading);
         }
         parked
     }
 
     /// The reader goes back to `reading`, as the list is next laid out.
     pub fn resume(&self, reading: Reading) {
-        self.parked.set(None);
-        self.last_reading.set(reading);
+        self.parked.set_value(None);
+        self.last_reading.set_value(reading);
         match reading {
             Reading::Tail => self.jump_to_latest(),
             Reading::At { item, rows } => {
@@ -705,8 +725,8 @@ impl Follow {
 
     /// Back to the last row.
     pub fn jump_to_latest(&self) {
-        self.parked.set(None);
-        self.last_reading.set(Reading::Tail);
+        self.parked.set_value(None);
+        self.last_reading.set_value(Reading::Tail);
         self.cancel_beginning();
         self.release();
         self.moving();

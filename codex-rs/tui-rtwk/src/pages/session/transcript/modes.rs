@@ -1,7 +1,6 @@
 //! The transcript's modes: one controller each, one mode at a time. Owned by the SessionPage
 //! State, given down by `Provider<TranscriptModes>`.
 
-use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -89,11 +88,10 @@ pub struct TranscriptModes {
     pub point: Rc<ValueNotifier<Option<u64>>>,
     /// Which reading surface the reader is on: a copy asked on an earlier one does nothing to
     /// the page once it is confirmed ([`retire`](Self::retire)).
-    epoch: Rc<Cell<u64>>,
-    retired: Rc<ChangeNotifier>,
+    epoch: Rc<ValueNotifier<u64>>,
     /// Whether the latest completed mouse drag ended before its press origin, so the first
     /// keyboard arrow extension swaps caret and anchor to keep moving the release endpoint.
-    backwards_drag: Rc<Cell<bool>>,
+    backwards_drag: Rc<ValueNotifier<bool>>,
 }
 
 impl PartialEq for TranscriptModes {
@@ -118,20 +116,21 @@ impl TranscriptModes {
             width: Rc::new(ValueNotifier::new(80)),
             text_laid: Rc::new(ChangeNotifier::new()),
             point: Rc::new(ValueNotifier::new(None)),
-            epoch: Rc::new(Cell::new(0)),
-            retired: Rc::new(ChangeNotifier::new()),
-            backwards_drag: Rc::new(Cell::new(false)),
+            epoch: Rc::new(ValueNotifier::new(0)),
+            backwards_drag: Rc::new(ValueNotifier::new(false)),
         }
     }
 
     /// Records whether the latest mouse selection drag ended before its press origin.
     pub fn set_backwards_drag(&self, backwards: bool) {
-        self.backwards_drag.set(backwards);
+        self.backwards_drag.set_value(backwards);
     }
 
     /// Consumes the backwards-drag flag for the first keyboard extension after a mouse drag.
     pub fn take_backwards_drag(&self) -> bool {
-        self.backwards_drag.replace(false)
+        let was = self.backwards_drag.value();
+        self.backwards_drag.set_value(false);
+        was
     }
 
     fn sync_open(&self) {
@@ -246,19 +245,18 @@ impl TranscriptModes {
 
     /// The reading surface now: what a copy asked on it carries (`CopyJob::at`).
     pub fn epoch(&self) -> u64 {
-        self.epoch.get()
+        self.epoch.value()
     }
 
     /// Notifies when [`retire`](Self::retire) advances the reading surface epoch.
     pub fn retired(&self) -> Rc<dyn Listenable> {
-        self.retired.clone()
+        self.epoch.clone()
     }
 
     /// The reader moved on (pressed elsewhere, scrolled, the page was covered): the copies
     /// asked so far have no say over the selection or the list when they are confirmed.
     pub fn retire(&self) {
-        self.epoch.set(self.epoch.get() + 1);
-        self.retired.notify_listeners();
+        self.epoch.set_value(self.epoch.value() + 1);
     }
 
     /// Enters `mode`: what the mode before it marked is cleared first. Find and select keep their
@@ -269,7 +267,7 @@ impl TranscriptModes {
         if self.mode.value() != mode {
             if mode == Mode::Select {
                 self.point.set_value(None);
-                self.backwards_drag.set(false);
+                self.backwards_drag.set_value(false);
                 self.area.clear_decorations();
                 self.activity.leave();
                 self.copy.end();
@@ -292,7 +290,7 @@ impl TranscriptModes {
         self.select.arrow_goal.set_value(None);
         self.area.clear();
         self.point.set_value(None);
-        self.backwards_drag.set(false);
+        self.backwards_drag.set_value(false);
     }
 
     /// Nothing marked, nothing held, nothing in focus.
@@ -302,7 +300,7 @@ impl TranscriptModes {
         self.clear_found_disclosure();
         self.clear_retained();
         self.point.set_value(None);
-        self.backwards_drag.set(false);
+        self.backwards_drag.set_value(false);
         self.area.clear_decorations();
         self.activity.leave();
         self.copy.end();
