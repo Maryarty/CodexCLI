@@ -1955,48 +1955,27 @@ fn reader_presets_bindings() -> Vec<(KeyCombo, AnyIntent, bool)> {
     out
 }
 
+fn is_browse_once(step: &browse::Browse) -> bool {
+    matches!(
+        step,
+        browse::Browse::Confirm
+            | browse::Browse::Cancel
+            | browse::Browse::Details
+            | browse::Browse::Pager(pager::Msg::Close | pager::Msg::Action)
+    )
+}
+
 fn reader_browse_bindings(keymap: &Keymap) -> Vec<(KeyCombo, AnyIntent, bool)> {
-    use codex_tui_core::keymap::fixed;
-    let is_prefix = |press: &KeyPress| is_browse_chord_prefix(keymap, press);
-    let mut out = Vec::new();
-    for (id, step, once) in [
-        (fixed::DISMISS, browse::Browse::Cancel, true),
-        (fixed::ENTER, browse::Browse::Confirm, true),
-        (fixed::BROWSE_OLDER, browse::Browse::Older, false),
-        (fixed::BROWSE_OLDER_VIM, browse::Browse::Older, false),
-        (fixed::BROWSE_NEWER, browse::Browse::Newer, false),
-        (fixed::BROWSE_NEWER_VIM, browse::Browse::Newer, false),
-    ] {
-        for press in presses(keymap, id) {
-            if !is_prefix(&press) {
-                out.push((
-                    KeyCombo::of(press),
-                    AnyIntent::new(BrowseIntent(step.clone())),
-                    once,
-                ));
-            }
-        }
-    }
-    for (press, msg) in pager::bindings(keymap, false) {
-        if !is_prefix(&press) {
-            let once = matches!(msg, pager::Msg::Close | pager::Msg::Action);
-            out.push((
-                KeyCombo::of(press),
-                AnyIntent::new(BrowseIntent(browse::Browse::Pager(msg))),
-                once,
-            ));
-        }
-    }
-    for press in presses(keymap, GLOBAL_OPEN_TRANSCRIPT) {
-        if !is_prefix(&press) {
-            out.push((
-                KeyCombo::of(press),
-                AnyIntent::new(BrowseIntent(browse::Browse::Details)),
-                true,
-            ));
-        }
-    }
-    out
+    browse::singles(keymap)
+        .into_iter()
+        .filter_map(|(name, step)| {
+            let combo = KeyCombo::parse(&name).ok()?;
+            (!is_browse_chord_prefix(keymap, &combo.press())).then(|| {
+                let once = is_browse_once(&step);
+                (combo, AnyIntent::new(BrowseIntent(step)), once)
+            })
+        })
+        .collect()
 }
 
 /// Native `Focus` + `Shortcuts::include_repeats(false)` layers for `At::Reader` (no dummy
@@ -2131,7 +2110,7 @@ fn reader_layers(env: &Env, handlers: &ReaderHandlers, child: AnyWidget) -> AnyW
         );
     }
 
-    if env.ui.modes.browsing() {
+    if browse_active(&env.ui, &env.modes, &env.overlay) {
         let (rep, once) = split_combos(reader_browse_bindings(&env.keymap));
         layer = mount_reader_shortcuts(
             rep,
@@ -2504,13 +2483,7 @@ fn take_browse_before_focus(env: &Env, key: &KeyPress) -> KeyOutcome {
     }
     for (name, step) in browse::singles(&env.keymap) {
         if KeyCombo::parse(&name).is_ok_and(|combo| combo.accepts_press(key)) {
-            let repeat = if matches!(
-                step,
-                browse::Browse::Confirm
-                    | browse::Browse::Cancel
-                    | browse::Browse::Details
-                    | browse::Browse::Pager(pager::Msg::Close | pager::Msg::Action)
-            ) {
+            let repeat = if is_browse_once(&step) {
                 Repeat::Once
             } else {
                 Repeat::Allow
@@ -2747,13 +2720,7 @@ fn browse_singles(keymap: &Keymap) -> (ShortcutList, ShortcutList) {
     let mut once = Vec::new();
     let mut repeat = Vec::new();
     for (name, step) in browse::singles(keymap) {
-        let is_once = matches!(
-            step,
-            browse::Browse::Confirm
-                | browse::Browse::Cancel
-                | browse::Browse::Details
-                | browse::Browse::Pager(pager::Msg::Close | pager::Msg::Action)
-        );
+        let is_once = is_browse_once(&step);
         let entry = (name, AnyIntent::new(BrowseIntent(step)));
         if is_once {
             once.push(entry);
@@ -2914,5 +2881,67 @@ impl StatelessWidget for ReaderBody {
             .child(host)
             .child(bottom)
             .into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use codex_tui_core::keymap::KeymapSpec;
+
+    use super::*;
+
+    #[test]
+    fn reader_browse_bindings_include_close_transcript_and_skip_chord_prefixes() {
+        let spec = KeymapSpec::default()
+            .with("pager", "close_transcript", &["ctrl-w"])
+            .with("global", "open_transcript", &["ctrl-g x"])
+            .with("pager", "jump_top", &["ctrl-g"]);
+        let keymap = Keymap::resolve_unchecked(&spec);
+        let entries = reader_browse_bindings(&keymap);
+
+        let close_combo = KeyCombo::parse("ctrl+w").unwrap_or_else(|_| unreachable!());
+        let close = entries.iter().find(|(combo, _, _)| *combo == close_combo);
+        let Some((_, intent, once)) = close else {
+            panic!("expected single-key pager.close_transcript in reader_browse_bindings");
+        };
+        assert!(*once);
+        assert_eq!(
+            intent.downcast_ref::<BrowseIntent>(),
+            Some(&BrowseIntent(browse::Browse::Details))
+        );
+
+        let prefix_combo = KeyCombo::parse("ctrl+g").unwrap_or_else(|_| unreachable!());
+        assert!(
+            entries.iter().all(|(combo, _, _)| *combo != prefix_combo),
+            "browse chord prefix must bubble to mount_chords"
+        );
+    }
+
+    #[test]
+    fn browse_active_yields_to_held_point_or_overlay() {
+        use codex_tui_core::kit::backtrack::Targets;
+
+        let ui = ThreadUi::new(crate::l10n::Lang::En);
+        let modes = TranscriptModes::new(FocusNode::new());
+        let overlay = OverlayController::default();
+
+        ui.modes.esc(
+            None,
+            Targets {
+                count: 1,
+                older_history: false,
+            },
+        );
+        assert!(ui.modes.browsing());
+        assert!(browse_active(&ui, &modes, &overlay));
+
+        modes.point.set_value(Some(1));
+        assert!(!browse_active(&ui, &modes, &overlay));
+
+        modes.point.set_value(None);
+        assert!(browse_active(&ui, &modes, &overlay));
+
+        overlay.set_value(Overlay::Presets);
+        assert!(!browse_active(&ui, &modes, &overlay));
     }
 }
