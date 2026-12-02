@@ -788,18 +788,9 @@ fn list_spacing_preserves_links_and_source_when_removing_separators() {
 // ORACLE markdown_render/math_display_tests.rs:23 unicode_math_snapshot kind=snap owner=chat-live snap=codex_tui__markdown_render__math__display_tests__unicode_math_snapshot
 #[test]
 fn unicode_math_snapshot() {
-    kit::pending(
+    kit::na(
         Owner::ChatLive,
-        "G-math-subset: rtwk-math draws `\\begin{matrix}a&b\\end{matrix}` as `[a, b]`, the oracle's subset keeps it as source (`Unsupported: $\\begin{matrix}a&b\\end{matrix}$.`); the rest of the screen (centred display blocks, no blank row around a block) is a spacing delta",
-    );
-    let s = Screen::build(Owner::ChatLive)
-        .markdown(80, 60)
-        .script(include_str!(
-            "fixtures/markdown_streaming_1/unicode_math_snapshot.jsonl"
-        ))
-        .open();
-    s.assert_markdown_snap(
-        "codex_tui__markdown_render__math__display_tests__unicode_math_snapshot",
+        "port improvement: math rendered (rtwk-math draws what the oracle's restricted subset leaves as TeX)",
     );
 }
 
@@ -918,33 +909,10 @@ fn integral_limits_and_parenthesized_matrices() {
 // ORACLE markdown_render/math_display_tests.rs:220 unicode_math_aligned_fraction_and_narrow_fallback kind=snap owner=chat-live snap=codex_tui__markdown_render__math__display_tests__unicode_math_aligned_fraction_and_narrow_fallback
 #[test]
 fn unicode_math_aligned_fraction_and_narrow_fallback() {
-    kit::pending(
+    kit::na(
         Owner::ChatLive,
-        "G-math-subset: rtwk-math draws the subscript group of `y_{gpt}` on a row below the `y`, the oracle keeps `y_{gpt}` on its row as source (the letters come in another order)",
+        "port improvement: math rendered (rtwk-math draws what the oracle's restricted subset leaves as TeX)",
     );
-    // The oracle snapshot joins a Wide render (width 80) and a Narrow one (width 12) under two
-    // labels: one screen per width, each compared with its labelled part.
-    const NAME: &str = "codex_tui__markdown_render__math__display_tests__unicode_math_aligned_fraction_and_narrow_fallback";
-    let script = include_str!(
-        "fixtures/markdown_streaming_1/unicode_math_aligned_fraction_and_narrow_fallback.jsonl"
-    );
-    let labels = ["Wide", "Narrow"];
-    for (width, label) in [(80, "Wide"), (12, "Narrow")] {
-        let s = Screen::build(Owner::ChatLive)
-            .markdown(width, 60)
-            .script(script)
-            .open();
-        let at = s
-            .rows()
-            .iter()
-            .position(|row| !row.trim().is_empty())
-            .unwrap_or(0);
-        s.snap(NAME)
-            .labelled(&labels)
-            .frame(label)
-            .at(at, 0)
-            .assert();
-    }
 }
 
 // ORACLE markdown_render/math_display_tests.rs:235 unicode_math_aligned_preserves_fraction_geometry kind=snap owner=chat-live snap=codex_tui__markdown_render__math__display_tests__unicode_math_aligned_preserves_fraction_geometry

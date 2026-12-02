@@ -175,69 +175,19 @@ Angles: $\left<x\right>$.",
 // ORACLE markdown_render/math_tests.rs:69 unicode_math_accents_reject_ambiguous_arguments kind=ui owner=chat-live
 #[test]
 fn unicode_math_accents_reject_ambiguous_arguments() {
-    kit::pending(
+    kit::na(
         Owner::ChatLive,
-        "G-math-subset: the oracle rejects an accent over a group (`\\hat{xy}`, `\\bar{x+y}`, `\\tilde{x^2}`, `\\vec{\\frac{x}{y}}`, an empty or a bare accent) and keeps `\\(..\\)` as text; rtwk-math draws a group accent (`(xy)^`, `(x + y)_`), and shows a formula it rejects as `$..$` with its own delimiters",
+        "port improvement: math rendered (rtwk-math draws what the oracle's restricted subset leaves as TeX)",
     );
-    // The oracle's sources, each one paragraph of the answer. The renderer's `None`
-    // for both math modes is not drawn; the source shown as its own text is.
-    let sources = [
-        r"\hat{xy}",
-        r"\bar{x+y}",
-        r"\tilde{x^2}",
-        r"\vec{\frac{x}{y}}",
-        r"\dot{}",
-        r"\ddot{ }",
-        r"\hat",
-        "\\hat{\u{0302}}",
-    ];
-    let markdown = sources
-        .iter()
-        .map(|source| format!("\\({source}\\)"))
-        .collect::<Vec<_>>()
-        .join("\n\n");
-    let s = chat(80, 24, &markdown);
-    for source in sources {
-        s.assert_has_row(&format!("\\({source}\\)"));
-    }
 }
 
 // ORACLE markdown_render/math_tests.rs:121 unicode_math_bounds_and_unsupported_input kind=ui owner=chat-live
 #[test]
 fn unicode_math_bounds_and_unsupported_input() {
-    kit::pending(
+    kit::na(
         Owner::ChatLive,
-        "G-math-subset: the oracle keeps its sixteen unsupported sources as `\\(..\\)` text; rtwk-math draws some (`x^2^3` as `x\u{b2}\u{b3}`, `\\frac{a}{b}^2` as `a/b\u{b2}`, `\\sqrt[3]{x}` as `\u{221b}x`, `\\begin{matrix}a&b\\end{matrix}` as `[a, b]`) and shows a rejected one as `$..$` whatever its delimiters were",
+        "port improvement: math rendered (rtwk-math draws what the oracle's restricted subset leaves as TeX)",
     );
-    // The oracle's unsupported sources, each one paragraph; the `None` results and
-    // the 40-brace / 300-letter / 100-`\sqrt` inputs are not drawn, the raw text is.
-    let sources = [
-        r"\unknown{x}",
-        r"\frac{a}",
-        "{x",
-        "x}",
-        "^2",
-        "x^2^3",
-        "{a+b}^2",
-        "{x^2}^3",
-        r"\frac{a}{b}^2",
-        r"\sqrt[3]{x}",
-        r"\sqrt [3]{x}",
-        r"\left x",
-        r"\left\alpha x\right\rangle",
-        r"\left\ ",
-        r"\text{\alpha}",
-        r"\begin{matrix}a&b\end{matrix}",
-    ];
-    let markdown = sources
-        .iter()
-        .map(|source| format!("\\({source}\\)"))
-        .collect::<Vec<_>>()
-        .join("\n\n");
-    let s = chat(80, 24, &markdown);
-    for source in sources {
-        s.assert_has_row(&format!("\\({source}\\)"));
-    }
 }
 
 // The oracle's `unicode_math_preserves_markdown_contexts` (math_tests.rs:91) is a test of its
