@@ -22,7 +22,7 @@ use rtwk::scroll::{
     SingleChildScrollView,
 };
 use rtwk::{
-    AnyWidget, Cx, LayoutBuilder, NotificationListener, Rebuild, State, StatefulWidget,
+    AnyWidget, Cx, Key, LayoutBuilder, NotificationListener, Rebuild, State, StatefulWidget,
     StatelessWidget, impl_widget,
 };
 
@@ -30,7 +30,7 @@ use codex_tui_core::app::SessionSlice;
 use codex_tui_core::app::facts::TuiSettings;
 use codex_tui_core::ids::ThreadId;
 use codex_tui_core::screens::ScreenStates;
-use codex_tui_core::threads::{HistoryState, ItemKey, ThreadModel};
+use codex_tui_core::threads::{HistoryState, Item, ItemKey, ThreadModel};
 
 use super::inline::Inline;
 use super::modes::{OpenSet, TranscriptModes};
@@ -121,7 +121,15 @@ impl StatelessWidget for Transcript {
                 && !s.chat.raw_output
         });
         if self.blossom && !self.detailed && startup && action_allows && welcome {
-            stack = stack.child(blossom::welcome());
+            // Loose constraints so an unshown blossom (`AnyWidget::default()` = `RenderEmpty`,
+            // opaque to hit tests) lays out to zero width instead of expanding to cover the
+            // transcript and swallowing pointer events on startup links, while factors of 1 keep
+            // `inline_draft` from expanding to the full screen height.
+            stack = stack.child(
+                Align::new(Alignment::TOP_LEFT, blossom::welcome())
+                    .width_factor(1)
+                    .height_factor(1),
+            );
         }
         stack.into()
     }
@@ -185,11 +193,14 @@ struct RowsState {
 struct TailObserver {
     ui: Rc<ThreadUi>,
     live: LiveThread,
+    plan: Rc<Plan>,
 }
 
 impl PartialEq for TailObserver {
     fn eq(&self, other: &Self) -> bool {
-        Rc::ptr_eq(&self.ui, &other.ui) && self.live == other.live
+        Rc::ptr_eq(&self.ui, &other.ui)
+            && self.live == other.live
+            && Rc::ptr_eq(&self.plan, &other.plan)
     }
 }
 
@@ -211,19 +222,42 @@ impl State for TailObserverState {
     type Widget = TailObserver;
     type Msg = ();
 
+    /// The thread moved: news at its end is news for a reader that is away (ignoring empty agent
+    /// tails and tail updates already fully visible on screen), and a view waiting for the first
+    /// row goes on.
     fn did_change_dependencies(&mut self, w: &TailObserver, cx: &mut Cx<'_, Self>) {
         let thread = read::<ThreadModel, _>(cx);
         w.live.set(Rc::clone(&thread));
         let items = thread.transcript();
         let tail = items
             .item_keys()
-            .last()
-            .and_then(|key| Some((thread.id().clone(), key.clone(), items.item_revision(key)?)));
+            .iter()
+            .enumerate()
+            .rev()
+            .find_map(|(idx, key)| {
+                let (_, item) = items.get(idx)?;
+                if matches!(item, Item::Agent { text, .. } if text.trim().is_empty()) {
+                    return None;
+                }
+                Some((thread.id().clone(), key.clone(), items.item_revision(key)?))
+            });
         if let (Some(before), Some(now)) = (&self.tail, &tail)
             && before.0 == now.0
             && before != now
         {
-            w.ui.follow.note_activity();
+            let visible_tail = w
+                .plan
+                .position(&Key::value(now.1.clone()))
+                .is_some_and(|row| {
+                    w.ui
+                        .follow
+                        .list()
+                        .visible_items()
+                        .is_some_and(|seen| seen.contains(row) && seen.last_rows_below == 0)
+                });
+            if !visible_tail {
+                w.ui.follow.note_activity();
+            }
         }
         self.tail = tail;
         // `Ctrl+Home` waits for the first row: each page asks for the one before it, the
@@ -419,6 +453,7 @@ impl State for RowsState {
         let observer = Positioned::new(TailObserver {
             ui: this.ui.clone(),
             live: self.live.clone(),
+            plan: this.plan.clone(),
         })
         .top(0)
         .left(0);
