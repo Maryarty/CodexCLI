@@ -296,7 +296,7 @@ impl StatelessWidget for AsyncQuestions {
 
 /// Prepared Markdown blocks and link definitions cached per question/choice so layout and view
 /// never re-parse the same source.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 struct ParsedMd {
     blocks: Rc<[Block]>,
     definitions: Rc<Definitions>,
@@ -363,6 +363,8 @@ struct AsyncState {
     current: usize,
     /// `tui.rendering.math` last used to prepare `QState` Markdown caches.
     math: Option<bool>,
+    /// Segmenter cached in `did_change_dependencies` for measuring in `update()`/`build()`.
+    seg: Measure,
     /// Drives the choices `ListView` when Other is not selected.
     list: ListController,
     scroll: ScrollController,
@@ -412,16 +414,21 @@ fn field(text: &str) -> ComposerControllers {
 /// What a question's state takes over: its choice, its field and how much chat history it copied.
 type Parts = (Option<Option<usize>>, ComposerControllers, usize);
 
-fn qstate(question: &AQuestion, parts: Parts, host: Option<&Host>, math: bool) -> QState {
+fn qstate(question: &AQuestion, parts: Parts, host: Option<&Host>, math: Option<bool>) -> QState {
     let (selected, c, mut learned) = parts;
     follow(&c, &mut learned, host);
-    let title_md = parse_md(&question.title, math);
-    let options_md: Rc<[ParsedMd]> = question
-        .options
-        .iter()
-        .map(|opt| parse_md(opt, math))
-        .collect::<Vec<_>>()
-        .into();
+    let (title_md, options_md) = match math {
+        Some(math) => (
+            parse_md(&question.title, math),
+            question
+                .options
+                .iter()
+                .map(|opt| parse_md(opt, math))
+                .collect::<Vec<_>>()
+                .into(),
+        ),
+        None => (ParsedMd::default(), Rc::from([])),
+    };
     QState {
         id: question.id.clone(),
         title: question.title.clone(),
@@ -485,12 +492,12 @@ impl StatefulWidget for AsyncQuestionsInner {
                 |(at, question)| match saved.as_ref().and_then(|s| s.kept.get(&question.id)) {
                     Some(slot) => {
                         let parts = (Some(slot.selected), slot.c.clone(), slot.learned);
-                        qstate(question, parts, w.host.as_ref(), false)
+                        qstate(question, parts, w.host.as_ref(), None)
                     }
                     None => {
                         let text = w.seed.drafts.get(at).map_or("", String::as_str);
                         let parts = (w.seed.selected.get(at).copied(), field(text), 0);
-                        qstate(question, parts, w.host.as_ref(), false)
+                        qstate(question, parts, w.host.as_ref(), None)
                     }
                 },
             )
@@ -504,6 +511,7 @@ impl StatefulWidget for AsyncQuestionsInner {
             questions,
             current: current.min(w.questions.len().saturating_sub(1)),
             math: None,
+            seg: Measure::default(),
             list: ListController::new(),
             scroll: ScrollController::new(),
             named_list: ListController::new(),
@@ -820,7 +828,8 @@ impl AsyncState {
                 }
                 self.after_select(w);
             }
-            None => self.emit(w, Outcome::Edge { forward }, cx),
+            None if !cx.key_repeat().is_repeat() => self.emit(w, Outcome::Edge { forward }, cx),
+            None => {}
         }
     }
 
@@ -867,7 +876,7 @@ impl AsyncState {
         };
         let input = self.focus_is_input(w);
         let at = state.selected.unwrap_or(0);
-        if !input && !self.option_fully_seen(segmenter_of(cx), w, at) {
+        if !input && !self.option_fully_seen(self.seg, w, at) {
             self.flash(Flash::Expand, cx);
             return;
         }
@@ -984,7 +993,9 @@ impl AsyncState {
             a if a == LIST_JUMP_BOTTOM => Some(count - 1),
             a if a == LIST_CANCEL => {
                 // The oracle collapses the editor; the chat page owns that.
-                self.emit(w, Outcome::Edge { forward: false }, cx);
+                if !cx.key_repeat().is_repeat() {
+                    self.emit(w, Outcome::Edge { forward: false }, cx);
+                }
                 return true;
             }
             a if a == LIST_MOVE_LEFT || a == LIST_MOVE_RIGHT => return true,
@@ -999,38 +1010,48 @@ impl AsyncState {
         }
     }
 
-    fn press(&mut self, key: &KeyPress, w: &AsyncQuestionsInner, cx: &mut Cx<'_, Self>) {
+    fn press(&mut self, key: &KeyPress, w: &AsyncQuestionsInner, cx: &mut Cx<'_, Self>) -> Rebuild {
+        let repeat = cx.key_repeat().is_repeat();
         // A focused search or Vim edit has already had its chance to take Esc.
         // On the chat page it closes the question editor before interrupt actions.
         if w.props.host.is_some() && is_escape(key) {
+            if repeat {
+                return Rebuild::No;
+            }
             self.leave_field();
             self.emit(w, Outcome::Edge { forward: false }, cx);
-            return;
+            return Rebuild::Yes;
         }
         let keymap = read::<Keymap, _>(cx);
         let input = self.focus_is_input(w);
         let options = !self.options(w).is_empty();
         if pressed(&keymap, CHAT_INTERRUPT_TURN, key) && !(input && printable(key)) {
+            if repeat {
+                return Rebuild::No;
+            }
             self.emit(w, Outcome::Interrupt, cx);
-            return;
+            return Rebuild::Yes;
         }
         if pressed(&keymap, CHAT_SKIP_QUESTION, key) {
+            if repeat {
+                return Rebuild::No;
+            }
             if let Some(question) = self.question(w) {
                 let id = question.id.clone();
                 self.emit(w, Outcome::Skip { id }, cx);
             }
-            return;
+            return Rebuild::Yes;
         }
         if pressed(&keymap, CHAT_EDIT_QUEUED_MESSAGE, key) {
             self.navigate(w, true, cx);
-            return;
+            return Rebuild::Yes;
         }
         if pressed(&keymap, CHAT_PROMPT_STACK_BACK, key) {
             self.navigate(w, false, cx);
-            return;
+            return Rebuild::Yes;
         }
         if self.page_content(w, &keymap, key) {
-            return;
+            return Rebuild::Yes;
         }
         if options {
             // Plain letters start Other; a list key the user remapped to a letter keeps its
@@ -1042,16 +1063,24 @@ impl AsyncState {
             if (!printable(key) || is_remapped)
                 && (!input || up_down)
                 && action.is_some_and(|id| id != LIST_ACCEPT)
-                && self.list_key(w, &keymap, key, cx)
             {
-                return;
+                if action == Some(LIST_CANCEL) && repeat {
+                    return Rebuild::No;
+                }
+                if self.list_key(w, &keymap, key, cx) {
+                    return Rebuild::Yes;
+                }
             }
         }
         if input {
-            return;
+            return Rebuild::No;
         }
         if pressed(&keymap, LIST_ACCEPT, key) {
+            if repeat {
+                return Rebuild::No;
+            }
             self.submit(w, false, cx);
+            return Rebuild::Yes;
         } else if printable(key) && unmodified(key) | only_shift(key) {
             let text = key.text().unwrap_or_default().to_string();
             let digit = text
@@ -1063,10 +1092,14 @@ impl AsyncState {
                 .filter(|at| *at <= self.options(w).len());
             match digit {
                 Some(row) => {
+                    if repeat {
+                        return Rebuild::No;
+                    }
                     self.select(w, row);
                     if !self.other_selected(w) {
                         self.submit(w, false, cx);
                     }
+                    return Rebuild::Yes;
                 }
                 None => {
                     let other = self.options(w).len();
@@ -1074,9 +1107,11 @@ impl AsyncState {
                     if let Some(state) = self.questions.get(self.current) {
                         state.c.text.insert(&text);
                     }
+                    return Rebuild::Yes;
                 }
             }
         }
+        Rebuild::No
     }
 
     fn keep_answers(&self) {
@@ -1556,6 +1591,7 @@ impl State for AsyncState {
     }
 
     fn did_change_dependencies(&mut self, _: &AsyncQuestionsInner, cx: &mut Cx<'_, Self>) {
+        self.seg = segmenter_of(cx);
         let math = markdown::math_preference(cx);
         if self.math != Some(math) {
             self.math = Some(math);
@@ -1574,7 +1610,6 @@ impl State for AsyncState {
         if old.width != w.width {
             self.reset_seen();
         }
-        let math = self.math.unwrap_or(false);
         // The parent drops a question that was answered or skipped: the state follows by id.
         let before = self.questions.get(self.current).map(|q| q.id.clone());
         let kept_before = self
@@ -1592,14 +1627,16 @@ impl State for AsyncState {
                     if existing.title != question.title || existing.options != question.options {
                         existing.title = question.title.clone();
                         existing.options = question.options.clone();
-                        existing.reparse(math);
+                        if let Some(math) = self.math {
+                            existing.reparse(math);
+                        }
                     }
                     next.push(existing);
                 }
                 None => {
                     arrived = true;
                     let parts = (None, field(""), 0);
-                    next.push(qstate(question, parts, w.props.host.as_ref(), math));
+                    next.push(qstate(question, parts, w.props.host.as_ref(), self.math));
                 }
             }
         }
@@ -1675,8 +1712,11 @@ impl State for AsyncState {
 
     fn update(&mut self, msg: Msg, w: &AsyncQuestionsInner, cx: &mut Cx<'_, Self>) -> Rebuild {
         match msg {
-            Msg::Press(key) => self.press(&key, w, cx),
+            Msg::Press(key) => return self.press(&key, w, cx),
             Msg::Submitted => {
+                if cx.key_repeat().is_repeat() {
+                    return Rebuild::No;
+                }
                 let blank = self
                     .questions
                     .get(self.current)
@@ -1730,7 +1770,7 @@ impl State for AsyncState {
         let surface = tokens.prompt_surface(cx, false);
         let md_theme = tokens.transcript_markdown(cx);
         let keymap = crate::keymap::keymap(cx);
-        let seg = segmenter_of(cx);
+        let seg = self.seg;
         let other = self.other_selected(w);
         let has_options = !question.options.is_empty();
         let focus_is_input = !has_options || other;

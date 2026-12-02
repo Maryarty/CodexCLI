@@ -123,6 +123,8 @@ pub struct RequestDialogState {
     options: Options,
     /// Cached bash syntax highlight for the active shell command.
     highlight: Option<(String, Highlighter)>,
+    strings: &'static strings::Strings,
+    pager_strings: &'static super::pager::strings::Strings,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -143,6 +145,8 @@ impl StatefulWidget for RequestDialog {
         RequestDialogState {
             options: Options::new(),
             highlight: None,
+            strings: &strings::EN,
+            pager_strings: &super::pager::strings::EN,
         }
     }
 }
@@ -203,6 +207,8 @@ impl State for RequestDialogState {
             w.close(cx, None);
             return;
         }
+        self.strings = strings::of(cx);
+        self.pager_strings = super::pager::strings::of(cx);
         let prompt = read_prompt(&w.key, cx);
         self.sync_highlight(prompt.as_deref());
     }
@@ -223,7 +229,7 @@ impl State for RequestDialogState {
         let Some(prompt) = read_prompt(&w.key, cx) else {
             return Rebuild::No;
         };
-        let s = strings::of(cx);
+        let s = self.strings;
         // A prompt with a view of its own sends its messages to that view.
         let Some(body) = present::body(&prompt, s) else {
             return Rebuild::No;
@@ -235,7 +241,7 @@ impl State for RequestDialogState {
                 return Rebuild::No;
             }
             Msg::Fullscreen => {
-                let doc = super::pager::doc(&prompt, s, super::pager::strings::of(cx));
+                let doc = super::pager::doc(&prompt, s, self.pager_strings);
                 if let Some(doc) = doc {
                     drop(show_dialog::<(), _>(
                         cx,
@@ -319,7 +325,7 @@ impl State for RequestDialogState {
         }
         let tokens = theme::Tokens::of(cx);
         let syntax = SyntaxTheme::of(cx);
-        let s = strings::of(cx);
+        let s = self.strings;
         let keys = keymap(cx);
         let Some(body) = present::body(&prompt, s) else {
             return DismissDialog { key: w.key.clone() }.into();
