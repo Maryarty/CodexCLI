@@ -156,6 +156,10 @@ fn patch_blocks(
             MdBlock::BlockQuote(children) => {
                 Arc::new(MdBlock::BlockQuote(patch_blocks(children, linked, display)))
             }
+            MdBlock::Alert { kind, children } => Arc::new(MdBlock::Alert {
+                kind: *kind,
+                children: patch_blocks(children, linked, display),
+            }),
             MdBlock::List(list) => Arc::new(MdBlock::List(MdList {
                 items: list
                     .items
@@ -232,6 +236,19 @@ fn patch_inlines(
                 out.push(MdInline::Strikethrough(
                     patch_inlines(children, linked, display).into(),
                 ));
+            }
+            MdInline::Reference {
+                label,
+                children,
+                kind,
+                image,
+            } => {
+                out.push(MdInline::Reference {
+                    label: Arc::clone(label),
+                    children: patch_inlines(children, linked, display).into(),
+                    kind: *kind,
+                    image: *image,
+                });
             }
             MdInline::Link {
                 destination,

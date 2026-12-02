@@ -768,6 +768,8 @@ fn mixed_table_copy(nodes: &[Node], found: &[(usize, Range<usize>)]) -> Option<T
 
 /// Normalizes a `SelectionArea` copy taken from a revealed `PlanUpdateCell`, removing the
 /// wrapping branch gutter (`  └`) and joining step checkboxes (`✔`, `□`) onto their step text.
+/// Follow-up (out-of-area `cells/plan_update.rs`): wrap the gutter in `ExcludeSelection` and
+/// render steps with `Text::rich(..).continuation_indent(2)` in `PlanUpdateCell`, then drop this.
 fn normalize_plan_update(
     update: &codex_tui_core::threads::PlanUpdate,
     cells: &crate::pages::session::cells::strings::Strings,

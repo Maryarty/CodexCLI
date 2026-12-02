@@ -13,19 +13,18 @@
 
 use std::rc::Rc;
 
-use rtwk::binding::{AppBinding, InputListener, ScreenMode};
+use rtwk::binding::{AppBinding, ScreenMode};
 use rtwk::foundation::{ChangeNotifier, Listenable, ListenableBuilder, Listening, VoidCallback};
-use rtwk::layout::{Align, Alignment, Positioned, SizedBox, Stack, StackFit};
+use rtwk::layout::{Align, Alignment, Positioned, SizedBox, Stack, StackFit, UNBOUNDED};
 use rtwk::provider::{read, select, watch};
 use rtwk::scroll::{
     ListView, OverscrollNotification, ScrollBehavior, ScrollConfiguration, ScrollNotification,
     SingleChildScrollView,
 };
 use rtwk::{
-    AnyWidget, Cx, NotificationListener, Rebuild, State, StatefulWidget, StatelessWidget,
-    impl_widget,
+    AnyWidget, Cx, LayoutBuilder, NotificationListener, Rebuild, State, StatefulWidget,
+    StatelessWidget, impl_widget,
 };
-use rtwk_core::input::InputEvent;
 
 use codex_tui_core::app::SessionSlice;
 use codex_tui_core::app::facts::TuiSettings;
@@ -403,15 +402,18 @@ impl State for RowsState {
             },
         );
         let scroll = AnyWidget::from(scroll).with_key(this.ui.follow.scroll_key());
-        // Preserve the paused reading anchor (item + in-item row offset) across viewport resize.
+        // Preserve the paused reading anchor (item + in-item row offset) across any viewport
+        // width change — both terminal resize and pane-only width changes (e.g. opening or
+        // resizing a side pane). Height-only changes (composer/footer/Find bar) do not re-wrap
+        // items and must not override pending scroll jumps.
         let anchored = this.ui.follow.clone();
-        let scroll: AnyWidget = InputListener::new(scroll, move |event| {
-            if matches!(event, InputEvent::Resize { .. })
-                && let Reading::At { item, rows } = anchored.place()
-            {
-                anchored.list().jump_to_index_rows(item, rows);
+        let scroll: AnyWidget = LayoutBuilder::new(move |_, constraints| {
+            ResizeAnchor {
+                width: constraints.max_width,
+                follow: anchored.clone(),
+                child: scroll.clone(),
             }
-            false
+            .into()
         })
         .into();
         let observer = Positioned::new(TailObserver {
@@ -439,6 +441,58 @@ impl State for RowsState {
             child: Align::new(at, scroll).into(),
         }
         .into()
+    }
+}
+
+/// Re-anchors a paused reading position (`Reading::At { item, rows }`) in `did_update_widget`
+/// whenever the surrounding `LayoutBuilder` reports a new viewport width (terminal resize or
+/// pane-only width change), before the child list lays out at the new constraints.
+#[derive(Clone)]
+struct ResizeAnchor {
+    width: i32,
+    follow: Follow,
+    child: AnyWidget,
+}
+
+impl PartialEq for ResizeAnchor {
+    fn eq(&self, other: &Self) -> bool {
+        self.width == other.width && self.follow == other.follow && self.child == other.child
+    }
+}
+
+struct ResizeAnchorState;
+
+impl StatefulWidget for ResizeAnchor {
+    type State = ResizeAnchorState;
+
+    fn create_state(&self) -> ResizeAnchorState {
+        ResizeAnchorState
+    }
+}
+
+impl_widget!(stateful eq ResizeAnchor);
+
+impl State for ResizeAnchorState {
+    type Widget = ResizeAnchor;
+    type Msg = ();
+
+    fn did_update_widget(&mut self, old: &ResizeAnchor, w: &ResizeAnchor, _: &mut Cx<'_, Self>) {
+        if old.follow == w.follow
+            && old.width != w.width
+            && w.width > 0
+            && w.width < UNBOUNDED
+            && let Reading::At { item, rows } = w.follow.place()
+        {
+            w.follow.list().jump_to_index_rows(item, rows);
+        }
+    }
+
+    fn update(&mut self, (): (), _: &ResizeAnchor, _: &mut Cx<'_, Self>) -> Rebuild {
+        Rebuild::No
+    }
+
+    fn build(&self, w: &ResizeAnchor, _: &mut Cx<'_, Self>) -> AnyWidget {
+        w.child.clone()
     }
 }
 
