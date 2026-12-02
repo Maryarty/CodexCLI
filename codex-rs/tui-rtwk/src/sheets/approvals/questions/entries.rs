@@ -8,7 +8,7 @@ use rtwk::layout::{Column, CrossAxisAlignment, MainAxisSize};
 use rtwk::style::{Attrs, Span, Style};
 use rtwk::text::{TextWrap, segmenter_of};
 use rtwk::widgets::Text;
-use rtwk::{AnyWidget, LayoutBuilder};
+use rtwk::{AnyWidget, Cx, StatelessWidget, impl_widget};
 
 use super::{AQuestion, AsyncQuestions, Seed, measure};
 use crate::app::debug::{DebugEntry, EntryOpen};
@@ -70,8 +70,13 @@ const URL: &str = "https://github.com/openai/codex/pull/12345?diff=split";
 /// The two styled lines of the oracle's `halfwidth_sound_marks_are_truncated_and_rendered_at_a_
 /// grapheme_boundary` cut to five cells as the footer cuts its tips: `ｶﾞ` and `ﾊﾟ` stay whole, the
 /// ellipsis takes the style of the last span kept.
-fn halfwidth_sound_marks() -> AnyWidget {
-    LayoutBuilder::new(|cx, _| {
+#[derive(Clone, Debug, PartialEq)]
+struct HalfwidthSoundMarks;
+
+impl_widget!(stateless eq HalfwidthSoundMarks);
+
+impl StatelessWidget for HalfwidthSoundMarks {
+    fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
         let seg = segmenter_of(cx);
         let (cyan, magenta) = theme::sample_inks();
         let line = |[base, kana, tail]: [&'static str; 3], ink: Style| {
@@ -89,8 +94,11 @@ fn halfwidth_sound_marks() -> AnyWidget {
                 column.child(Text::rich(measure::truncate(seg, spans, 5)).wrap(TextWrap::None));
         }
         column.into()
-    })
-    .into()
+    }
+}
+
+fn halfwidth_sound_marks() -> AnyWidget {
+    HalfwidthSoundMarks.into()
 }
 
 pub fn debug_entries() -> Vec<DebugEntry> {

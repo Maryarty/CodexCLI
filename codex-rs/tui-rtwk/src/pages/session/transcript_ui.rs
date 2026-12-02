@@ -1,13 +1,15 @@
 //! Per-thread UI slots held on [`super::thread_ui::ThreadUi`]: the first prompt (the unnamed tab's
 //! label) and the async-questions editor's open flag and saved drafts.
 
-use std::cell::RefCell;
 use std::rc::Rc;
 
 use rtwk::Str;
 use rtwk::foundation::{Listenable, ValueNotifier};
 
-use crate::sheets::approvals::questions::Kept;
+use codex_tui_core::ids::TurnId;
+use codex_tui_core::threads::ThreadModel;
+
+use crate::sheets::approvals::questions::SavedAnswers;
 use crate::widgets::directives::AppliedQuestionEnds;
 
 // ---- Small per-thread UI slots ---------------------------------------------------------------
@@ -51,7 +53,7 @@ impl FirstPrompt {
 /// is a listenable, so what stands where the composer is (and what hides while the editor shows)
 /// follows it by listening.
 #[derive(Clone, Default)]
-pub struct QuestionsHold(pub(crate) Rc<QuestionsInner>);
+pub struct QuestionsHold(Rc<QuestionsInner>);
 
 impl PartialEq for QuestionsHold {
     fn eq(&self, other: &Self) -> bool {
@@ -88,13 +90,33 @@ impl QuestionsHold {
         self.0.answered.set_value(false);
         was
     }
+
+    /// Controller holding drafts and selections across editor open/close cycles.
+    pub fn saved(&self) -> SavedAnswers {
+        self.0.saved.clone()
+    }
+
+    /// Takes the saved draft for question `id` (flushing any burst/history preview), if present.
+    pub fn take_answer(&self, id: &str) -> Option<String> {
+        self.0.saved.take_answer(id)
+    }
+
+    /// Drops any saved draft for question `id`.
+    pub fn discard_answer(&self, id: &str) {
+        self.0.saved.discard_answer(id);
+    }
+
+    /// Claims a live turn end for `turn` once so its question drafts are recovered at most once.
+    pub fn take_ended(&self, model: &ThreadModel, turn: &TurnId) -> bool {
+        self.0.ended.take(model, turn)
+    }
 }
 
-pub(crate) struct QuestionsInner {
-    pub(crate) open: Rc<ValueNotifier<bool>>,
+struct QuestionsInner {
+    open: Rc<ValueNotifier<bool>>,
     answered: ValueNotifier<bool>,
-    pub(crate) saved: Rc<RefCell<Kept>>,
-    pub(crate) ended: AppliedQuestionEnds,
+    saved: SavedAnswers,
+    ended: AppliedQuestionEnds,
 }
 
 impl Default for QuestionsInner {
@@ -102,7 +124,7 @@ impl Default for QuestionsInner {
         QuestionsInner {
             open: Rc::new(ValueNotifier::new(false)),
             answered: ValueNotifier::new(false),
-            saved: Rc::default(),
+            saved: SavedAnswers::default(),
             ended: AppliedQuestionEnds::default(),
         }
     }

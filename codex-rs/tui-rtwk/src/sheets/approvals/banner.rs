@@ -90,6 +90,9 @@ impl_widget!(stateless eq PendingThreadsBanner);
 impl StatelessWidget for PendingThreadsBanner {
     fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
         let waiting = select::<RequestQueue, Vec<ThreadId>, _>(cx, waiting_threads);
+        if waiting.is_empty() {
+            return SizedBox::shrink().into();
+        }
         let active =
             select::<SessionSlice, Option<ThreadId>, _>(cx, |session| session.active.clone());
         let threads = select::<ScreenStates, Vec<String>, _>(cx, move |states| {

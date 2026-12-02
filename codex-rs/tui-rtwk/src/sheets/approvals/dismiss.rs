@@ -3,7 +3,7 @@
 //! presenter asks `super::request_dialog` and knows nothing else.
 
 use rtwk::controls::Button;
-use rtwk::focus::Focus;
+use rtwk::focus::KeyBindings;
 use rtwk::layout::{Column, MainAxisSize};
 use rtwk::overlay::{Dialog, close_dialog};
 use rtwk::provider::{read, select};
@@ -16,7 +16,7 @@ use codex_tui_core::keymap::fixed;
 
 use crate::app::theme;
 use crate::app::view::Hs;
-use crate::keymap::bind_fixed;
+use crate::keymap::fixed_names;
 use crate::l10n::strings as l10n;
 
 /// The skeleton's dialog for a request: dismiss it.
@@ -68,23 +68,28 @@ impl State for DismissDialogState {
     fn build(&self, w: &DismissDialog, cx: &mut Cx<'_, Self>) -> AnyWidget {
         let tokens = theme::Tokens::of(cx);
         let strings = l10n::of(cx);
-        let focus = Focus::new(
-            Dialog::new(
-                Column::new()
-                    .main_axis_size(MainAxisSize::Min)
-                    .child(Text::new(
-                        strings.needs_answer(w.key.id.as_str()).to_string(),
-                    ))
-                    .child(Text::new(strings.presenter.cannot_answer).style(tokens.dim()))
-                    .child(
-                        Button::new(strings.presenter.dismiss)
-                            .autofocus(true)
-                            .on_pressed(cx.send(DismissMsg::Dismiss)),
-                    ),
-            )
-            .title(strings.presenter.title),
+        let dialog = Dialog::new(
+            Column::new()
+                .main_axis_size(MainAxisSize::Min)
+                .child(Text::new(
+                    strings.needs_answer(w.key.id.as_str()).to_string(),
+                ))
+                .child(Text::new(strings.presenter.cannot_answer).style(tokens.dim()))
+                .child(
+                    Button::new(strings.presenter.dismiss)
+                        .autofocus(true)
+                        .on_pressed(cx.send(DismissMsg::Dismiss)),
+                ),
         )
-        .can_request_focus(false);
-        bind_fixed(focus, fixed::DISMISS, cx.send(DismissMsg::Dismiss)).into()
+        .title(strings.presenter.title);
+        let dismiss = cx.send(DismissMsg::Dismiss);
+        KeyBindings::new(
+            fixed_names(fixed::DISMISS)
+                .into_iter()
+                .map(|name| (name, dismiss.clone())),
+            dialog,
+        )
+        .include_repeats(false)
+        .into()
     }
 }

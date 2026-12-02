@@ -12,12 +12,12 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use rtwk::binding::{AppBinding, Timer};
-use rtwk::editing::{EditingKeys, TextEditingController, TextField};
-use rtwk::focus::{Focus, FocusNode, KeyEventResult, KeyPress};
+use rtwk::editing::{EditingKeys, KeyCx, TextEditingController, TextField};
+use rtwk::focus::{Actions, CallbackAction, Focus, FocusNode, Intent as KeyIntent, KeyPress};
 use rtwk::foundation::{Listenable, Listening};
 use rtwk::layout::{
     BoxConstraints, BoxWidget, Column, ConstrainedBox, CrossAxisAlignment, EdgeInsets, Expanded,
-    Flexible, MainAxisAlignment, MainAxisSize, Padding, Row, UNBOUNDED,
+    Flexible, MainAxisAlignment, MainAxisSize, Padding, Row, SizedBox, UNBOUNDED,
 };
 use rtwk::overlay::{Dialog, close_dialog};
 use rtwk::provider::read;
@@ -149,9 +149,13 @@ pub enum Msg {
     Submitted,
     /// The notes changed under the user's hands.
     Edited,
-    /// The frame that built the notes is done: they take the keys.
-    FocusNotes,
 }
+
+/// Intent raised by `EditingKeys` inside the notes field so the dialog's `Actions` layer handles it.
+#[derive(Clone, Debug, PartialEq)]
+struct UserInputKeyIntent(Msg);
+
+impl KeyIntent for UserInputKeyIntent {}
 
 impl StatefulWidget for UserInputView {
     type State = UserInputViewState;
@@ -313,6 +317,7 @@ impl UserInputViewState {
             self.notes_focus = false;
         }
         if !self.notes_focus {
+            self.node.set_can_request_focus(true);
             self.node.request_focus();
         }
     }
@@ -341,6 +346,7 @@ impl UserInputViewState {
         state.committed = false;
         state.notes_open = false;
         self.notes_focus = false;
+        self.node.set_can_request_focus(true);
         self.node.request_focus();
     }
 
@@ -348,6 +354,7 @@ impl UserInputViewState {
         let state = &mut self.questions[self.current];
         state.notes_open = true;
         self.notes_focus = true;
+        self.node.set_can_request_focus(false);
         state.c.node.request_focus();
     }
 
@@ -356,7 +363,9 @@ impl UserInputViewState {
             self.move_question(w, true);
         } else if input::unanswered(w.questions(), &self.drafts()) > 0 {
             self.confirming = true;
+            self.notes_focus = false;
             self.confirm.set(0);
+            self.node.set_can_request_focus(true);
             self.node.request_focus();
         } else {
             self.respond(w, cx);
@@ -402,8 +411,6 @@ impl State for UserInputViewState {
     type Msg = Msg;
 
     fn init_state(&mut self, w: &UserInputView, cx: &mut Cx<'_, Self>) {
-        let send = cx.local_sender();
-        let keymap = read::<Keymap, _>(cx);
         let notes: Vec<Option<Rc<dyn Listenable>>> = self
             .questions
             .iter()
@@ -414,18 +421,6 @@ impl State for UserInputViewState {
             Rc::new(<dyn Listenable>::merge(notes)),
             Msg::Edited,
         ));
-        self.node
-            .set_on_key_event(Some(Rc::new(move |_, key: KeyPress| {
-                // Any key of the dialog ends the countdown, whether the dialog takes it or not.
-                send(Msg::Snooze);
-                match msg_of(&keymap, &key) {
-                    Some(msg) => {
-                        send(msg);
-                        KeyEventResult::Handled
-                    }
-                    None => KeyEventResult::Ignored,
-                }
-            })));
         if w.can_auto_resolve()
             && let Some(binding) = AppBinding::maybe_of(cx)
         {
@@ -439,7 +434,6 @@ impl State for UserInputViewState {
         if let Some(timer) = self.timer.take() {
             timer.cancel();
         }
-        self.node.set_on_key_event(None);
         if let Some(heard) = &self.heard {
             heard.cancel();
         }
@@ -451,10 +445,34 @@ impl State for UserInputViewState {
     }
 
     fn update(&mut self, msg: Msg, w: &UserInputView, cx: &mut Cx<'_, Self>) -> Rebuild {
+        if cx.key_repeat().is_repeat()
+            && matches!(
+                msg,
+                Msg::Cancel
+                    | Msg::Stop
+                    | Msg::CtrlC
+                    | Msg::Clear
+                    | Msg::Pick
+                    | Msg::Tab
+                    | Msg::HideNotes
+                    | Msg::Accept
+                    | Msg::Digit(_)
+            )
+        {
+            return Rebuild::No;
+        }
+        let countdown_visible = matches!(
+            self.auto_resolution(w),
+            AutoResolution::VisibleCountdown { .. }
+        );
         match msg {
             Msg::Snooze => {
                 self.stop_countdown();
-                return Rebuild::Yes;
+                return if countdown_visible {
+                    Rebuild::Yes
+                } else {
+                    Rebuild::No
+                };
             }
             Msg::Tick => return self.tick(w, cx),
             Msg::Edited => {
@@ -463,19 +481,34 @@ impl State for UserInputViewState {
                 }
                 self.stop_countdown();
             }
-            _ => {}
+            _ => {
+                self.stop_countdown();
+            }
         }
         let questions = w.questions();
         let Some(question) = questions.get(self.current) else {
-            return Rebuild::No;
+            return if countdown_visible {
+                Rebuild::Yes
+            } else {
+                Rebuild::No
+            };
         };
         if self.confirming {
-            return self.update_confirm(msg, w, cx);
+            return match self.update_confirm(msg, w, cx) {
+                Rebuild::Yes => Rebuild::Yes,
+                Rebuild::No if countdown_visible => Rebuild::Yes,
+                Rebuild::No => Rebuild::No,
+            };
         }
         let has_options = input::has_options(question);
         let choices = input::choices(question);
         let in_options = has_options && !self.notes_focus;
         let visible = self.notes_visible(self.current, question);
+        let fallback_rebuild = if countdown_visible {
+            Rebuild::Yes
+        } else {
+            Rebuild::No
+        };
         match msg {
             Msg::Cancel if has_options && visible => self.close_notes(),
             Msg::Cancel | Msg::Stop => {
@@ -528,6 +561,7 @@ impl State for UserInputViewState {
             Msg::HideNotes if has_options => {
                 self.questions[self.current].notes_open = false;
                 self.notes_focus = false;
+                self.node.set_can_request_focus(true);
                 self.node.request_focus();
             }
             Msg::Accept if in_options => {
@@ -562,7 +596,7 @@ impl State for UserInputViewState {
                 let text = self.questions[self.current].c.draft.sent_text();
                 if text.trim().is_empty() {
                     // The composer submits nothing empty: Enter does not advance.
-                    return Rebuild::No;
+                    return fallback_rebuild;
                 }
                 let state = &mut self.questions[self.current];
                 state.committed = has_options || !text.trim().is_empty();
@@ -571,21 +605,7 @@ impl State for UserInputViewState {
             Msg::Edited => {
                 self.questions[self.current].committed = false;
             }
-            Msg::FocusNotes => {
-                if self.notes_focus {
-                    self.questions[self.current].c.node.request_focus();
-                }
-                return Rebuild::No;
-            }
-            _ => return Rebuild::No,
-        }
-        if self.notes_focus {
-            // The notes are built by the rebuild this update asks for: a text area that mounts
-            // takes the focus (autofocus) only where its scope holds none, so the node is
-            // asked once that frame is done (Flutter: `addPostFrameCallback(requestFocus)`).
-            if let Some(binding) = AppBinding::maybe_of(cx) {
-                binding.add_post_frame_callback(cx.map(|_: Duration| Msg::FocusNotes));
-            }
+            _ => return fallback_rebuild,
         }
         Rebuild::Yes
     }
@@ -593,27 +613,47 @@ impl State for UserInputViewState {
     fn build(&self, w: &UserInputView, cx: &mut Cx<'_, Self>) -> AnyWidget {
         let tokens = Tokens::of(cx);
         let s = strings::of(cx);
+        let keymap = crate::keymap::keymap(cx);
+        let auto_active = w.can_auto_resolve() && !self.snoozed;
         let questions = w.questions();
         let body: AnyWidget = if self.confirming {
             self.confirmation(&tokens, s, questions, cx)
         } else {
-            self.question(w, &tokens, s, cx)
+            self.question(w, &tokens, s, &keymap, auto_active, cx)
         };
         let surface = tokens.prompt_surface(cx, false);
+        let notes_focus = self.notes_focus && !self.confirming;
+        let focus_keymap = Rc::clone(&keymap);
         let focus = Focus::new(Dialog::bare(BoxWidget::new().style(surface).child(
             Padding::new(
                 EdgeInsets::symmetric(2, 1),
                 ConstrainedBox::new(BoxConstraints::new(0, UNBOUNDED, 6, UNBOUNDED), body),
             ),
         )))
-        .focus_node(self.node.clone());
+        .focus_node(self.node.clone())
+        .can_request_focus(!notes_focus)
+        .on_key(cx.keys(move |key| {
+            if notes_focus {
+                None
+            } else {
+                msg_of(&focus_keymap, &key)
+            }
+        }));
         // The keys bubble up from a text area (it holds the focus of a freeform question), so
         // only a list takes the focus at the dialog.
-        if self.notes_focus {
+        let focused: AnyWidget = if notes_focus {
             focus.into()
         } else {
             focus.autofocus().into()
-        }
+        };
+        // Any unhandled key while auto-resolution is still counting down stops the countdown
+        // without consuming the key.
+        let snooze = Focus::new(focused)
+            .can_request_focus(false)
+            .on_key(cx.keys(move |_| auto_active.then_some(Msg::Snooze)).passing());
+        Actions::new(snooze)
+            .action(CallbackAction::new(cx.map(|UserInputKeyIntent(msg)| msg)))
+            .into()
     }
 }
 
@@ -624,11 +664,13 @@ impl UserInputViewState {
         w: &UserInputView,
         tokens: &Tokens,
         s: &'static Strings,
+        keymap: &Rc<Keymap>,
+        auto_active: bool,
         cx: &mut Cx<'_, Self>,
     ) -> AnyWidget {
         let questions = w.questions();
         let Some(question) = questions.get(self.current) else {
-            return Text::new(String::new()).into();
+            return SizedBox::shrink().into();
         };
         let state = &self.questions[self.current];
         let drafts = self.drafts();
@@ -683,13 +725,13 @@ impl UserInputViewState {
                 .options
                 .on_accept(cx.map(|_: usize| Msg::Accept))
                 .on_move(cx.map(Msg::Moved));
-            column = column.child(Text::new(String::new())).child(rows.view(
+            column = column.child(SizedBox::fixed(0, 1)).child(rows.view(
                 Rc::new(option_rows(s, question)),
                 styles,
                 0,
             ));
             if !visible {
-                column = column.child(Text::new(String::new()));
+                column = column.child(SizedBox::fixed(0, 1));
             }
         }
         if visible {
@@ -703,16 +745,20 @@ impl UserInputViewState {
             };
             // The text area takes Backspace, the arrows and Ctrl+C for its own text; the dialog
             // reads them first (the oracle's `handle_key_event` reads them before the composer).
-            let send = cx.local_sender();
-            let keymap = crate::keymap::keymap(cx);
-            let take = move |notes: &TextEditingController, key: &KeyPress| {
+            let notes_keymap = Rc::clone(keymap);
+            let take = move |notes: &TextEditingController, key: &KeyPress, kcx: KeyCx| {
                 let empty = notes.text().trim().is_empty();
-                match notes_msg(&keymap, key, has_options, empty) {
+                match notes_msg(&notes_keymap, key, has_options, empty) {
                     Some(msg) => {
-                        send(msg);
+                        kcx.invoke(UserInputKeyIntent(msg));
                         true
                     }
-                    None => false,
+                    None => {
+                        if auto_active {
+                            kcx.invoke(UserInputKeyIntent(Msg::Snooze));
+                        }
+                        false
+                    }
                 }
             };
             let input: AnyWidget = if question.is_secret {
@@ -728,11 +774,8 @@ impl UserInputViewState {
                     .focus_node(state.c.node.clone())
                     .autofocus(self.notes_focus)
                     .on_submitted(cx.map(|_: Rc<str>| Msg::Submitted));
-                let field = EditingKeys::new(
-                    crate::keymap::press::yielding(move |notes, key, _| take(notes, key)),
-                    field,
-                )
-                .controller(state.c.text.clone());
+                let field = EditingKeys::new(crate::keymap::press::yielding(take), field)
+                    .controller(state.c.text.clone());
                 Row::new()
                     .child(Padding::new(
                         EdgeInsets::only(0, 0, 1, 0),
@@ -752,22 +795,20 @@ impl UserInputViewState {
                     },
                     on_submit: Some(cx.send(Msg::Submitted)),
                     on_too_long: None,
-                    owner: Some(Rc::new(move |notes: &TextEditingController, key, _| {
-                        take(notes, key)
-                    })),
+                    owner: Some(Rc::new(take)),
                 }
                 .into()
             };
             let composer: AnyWidget = Column::new()
                 .main_axis_size(MainAxisSize::Min)
                 .cross_axis_alignment(CrossAxisAlignment::Stretch)
-                .child(Text::new(String::new()))
+                .child(SizedBox::fixed(0, 1))
                 .child(input)
-                .child(Text::new(String::new()))
+                .child(SizedBox::fixed(0, 1))
                 .into();
             column = column.child(composer.with_key(u32::try_from(self.current).unwrap_or(0)));
         }
-        let footer = self.footer(tokens, s, &crate::keymap::keymap(cx), question, visible);
+        let footer = self.footer(tokens, s, keymap, question, visible);
         if !visible {
             // Without the input the spare rows of a tall frame stay under the footer.
             return column.child(footer).into();
@@ -897,9 +938,9 @@ impl UserInputViewState {
             .cross_axis_alignment(CrossAxisAlignment::Stretch)
             .child(Text::new(s.confirm_title).style(tokens.bold()))
             .child(Text::new(subtitle).style(tokens.dim()))
-            .child(Text::new(String::new()))
+            .child(SizedBox::fixed(0, 1))
             .child(list)
-            .child(Text::new(String::new()));
+            .child(SizedBox::fixed(0, 1));
         Column::new()
             .main_axis_size(MainAxisSize::Min)
             .main_axis_alignment(MainAxisAlignment::SpaceBetween)

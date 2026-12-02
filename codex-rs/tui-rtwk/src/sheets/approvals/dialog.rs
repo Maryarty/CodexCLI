@@ -8,10 +8,11 @@
 
 use std::rc::Rc;
 
-use rtwk::focus::Focus;
+use rtwk::focus::{KeyBindings, KeyCombo};
 use rtwk::gestures::Listener;
 use rtwk::layout::{
     Align, Alignment, BoxWidget, Column, CrossAxisAlignment, EdgeInsets, MainAxisSize, Padding,
+    SizedBox,
 };
 use rtwk::navigation::{Route, RouteBehavior, RouteSettings};
 use rtwk::overlay::{Dialog, close_dialog, show_dialog};
@@ -20,7 +21,7 @@ use rtwk::provider::{read, select};
 use rtwk::semantics::BlockSemantics;
 use rtwk::style::{Attrs, Span, Style, TerminalBrightness};
 use rtwk::text::{LineBreaks, Text, TextWrap};
-use rtwk::{AnyWidget, BuildCx, Cx, Rebuild, State, StatefulWidget, impl_widget};
+use rtwk::{AnyWidget, BuildCx, Cx, Handler, Rebuild, State, StatefulWidget, impl_widget};
 use rtwk_rich::highlight::{Highlighter, SyntaxTheme, language_named};
 
 use codex_tui_core::app::RequestQueue;
@@ -38,7 +39,7 @@ use super::strings;
 use super::user_input::UserInputView;
 use crate::app::theme;
 use crate::app::view::Hs;
-use crate::keymap::bind_fixed;
+use crate::keymap::{bindings, first_of_each, fixed_names, keymap};
 use crate::pages::session::transcript::pager::{cover_options, covering};
 use crate::sheets::select::app_link::{AppLinkView, Target};
 use crate::widgets::options::{OptionStyles, Options, RichRow};
@@ -120,6 +121,8 @@ impl RequestDialog {
 
 pub struct RequestDialogState {
     options: Options,
+    /// Cached bash syntax highlight for the active shell command.
+    highlight: Option<(String, Highlighter)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -139,18 +142,44 @@ impl StatefulWidget for RequestDialog {
     fn create_state(&self) -> RequestDialogState {
         RequestDialogState {
             options: Options::new(),
+            highlight: None,
         }
     }
 }
 
 impl_widget!(stateful eq RequestDialog);
 
-/// The prompt the model holds for `key`, read where it is drawn or answered.
+/// The prompt the model holds for `key`, subscribed for `build()`.
 fn prompt_of(key: &RequestKey, cx: &mut Cx<'_, RequestDialogState>) -> Option<Rc<Prompt>> {
     let key = key.clone();
     select::<RequestQueue, Option<Rc<Prompt>>, _>(cx, move |queue| {
         queue.get(&key).and_then(|entry| entry.prompt.clone())
     })
+}
+
+/// The prompt the model holds for `key`, read without subscribing (for `update()`).
+fn read_prompt(key: &RequestKey, cx: &mut Cx<'_, RequestDialogState>) -> Option<Rc<Prompt>> {
+    read::<RequestQueue, _>(cx)
+        .get(key)
+        .and_then(|entry| entry.prompt.clone())
+}
+
+impl RequestDialogState {
+    fn sync_highlight(&mut self, prompt: Option<&Prompt>) {
+        let command = match prompt {
+            Some(Prompt::Exec(exec)) if exec.input.is_none() && exec.network_host.is_none() => {
+                Some(exec.command.as_str())
+            }
+            _ => None,
+        };
+        match command {
+            Some(cmd) if self.highlight.as_ref().is_some_and(|(cached, _)| cached == cmd) => {}
+            Some(cmd) => {
+                self.highlight = Some((cmd.to_owned(), Highlighter::new(language_named("bash"), cmd)));
+            }
+            None => self.highlight = None,
+        }
+    }
 }
 
 impl State for RequestDialogState {
@@ -170,12 +199,28 @@ impl State for RequestDialogState {
             })
         });
         if !queued {
+            self.highlight = None;
             w.close(cx, None);
+            return;
+        }
+        let prompt = read_prompt(&w.key, cx);
+        self.sync_highlight(prompt.as_deref());
+    }
+
+    fn did_update_widget(
+        &mut self,
+        old: &RequestDialog,
+        w: &RequestDialog,
+        cx: &mut Cx<'_, Self>,
+    ) {
+        if old.key != w.key {
+            let prompt = read_prompt(&w.key, cx);
+            self.sync_highlight(prompt.as_deref());
         }
     }
 
     fn update(&mut self, msg: Msg, w: &RequestDialog, cx: &mut Cx<'_, Self>) -> Rebuild {
-        let Some(prompt) = prompt_of(&w.key, cx) else {
+        let Some(prompt) = read_prompt(&w.key, cx) else {
             return Rebuild::No;
         };
         let s = strings::of(cx);
@@ -275,6 +320,7 @@ impl State for RequestDialogState {
         let tokens = theme::Tokens::of(cx);
         let syntax = SyntaxTheme::of(cx);
         let s = strings::of(cx);
+        let keys = keymap(cx);
         let Some(body) = present::body(&prompt, s) else {
             return DismissDialog { key: w.key.clone() }.into();
         };
@@ -302,7 +348,7 @@ impl State for RequestDialogState {
         // The header's row groups: the title, a blank row, then the lines the request has.
         let mut header: Vec<Block> = Vec::new();
         let blank = || Block {
-            widget: Text::new(String::new()).into(),
+            widget: SizedBox::fixed(0, 1).into(),
             text: String::new(),
         };
         if let Some(title) = &body.title {
@@ -333,7 +379,14 @@ impl State for RequestDialogState {
                     text: pieces.iter().map(|piece| piece.text.as_str()).collect(),
                 },
                 Line::Command(command) => {
-                    let code = Highlighter::new(language_named("bash"), command);
+                    let fallback;
+                    let code = match &self.highlight {
+                        Some((cached, code)) if cached == command => code,
+                        _ => {
+                            fallback = Highlighter::new(language_named("bash"), command);
+                            &fallback
+                        }
+                    };
                     let mut lines = Column::new()
                         .main_axis_size(MainAxisSize::Min)
                         .cross_axis_alignment(CrossAxisAlignment::Stretch);
@@ -357,6 +410,8 @@ impl State for RequestDialogState {
                 }
             });
         }
+        let cancel = cx.send(Msg::Cancel);
+        let fullscreen = cx.send(Msg::Fullscreen);
         // The waiting view of a user verification has no list: Esc and the cancel key only.
         if flat {
             let mut pane = Column::new()
@@ -365,17 +420,18 @@ impl State for RequestDialogState {
             for block in header {
                 pane = pane.child(block.widget);
             }
-            let mut focus = Focus::new(Dialog::bare(
-                BoxWidget::new().style(Style::new()).child(pane),
-            ))
-            .can_request_focus(false);
-            for press in crate::keymap::presses(&crate::keymap::keymap(cx), LIST_CANCEL) {
-                focus = focus.bind(press, cx.send(Msg::Cancel));
-            }
+            let mut oneshot: Vec<(String, Handler<()>)> = Vec::new();
+            oneshot.extend(bindings(&keys, LIST_CANCEL, &cancel));
             for option in body.options.iter().filter_map(|option| option.key) {
-                focus = focus.bind(option, cx.send(Msg::Cancel));
+                oneshot.push((KeyCombo::char(option).to_string(), cancel.clone()));
             }
-            return bind_fullscreen(focus, cx).into();
+            oneshot.extend(bindings(&keys, APPROVAL_OPEN_FULLSCREEN, &fullscreen));
+            return KeyBindings::new(
+                first_of_each(oneshot),
+                Dialog::bare(BoxWidget::new().style(Style::new()).child(pane)),
+            )
+            .include_repeats(false)
+            .into();
         }
         // `selection_style`: where the terminal told nothing of its background the cursor row is
         // the terminal's own bold reverse, else the accent.
@@ -418,48 +474,47 @@ impl State for RequestDialogState {
             hint_text: body.hint.iter().map(|piece| piece.text.as_str()).collect(),
             dim: tokens.dim(),
             strings: s,
-            view_all: crate::keymap::label(&crate::keymap::keymap(cx), APPROVAL_OPEN_FULLSCREEN),
+            view_all: crate::keymap::label(&keys, APPROVAL_OPEN_FULLSCREEN),
         };
-        let mut focus = Focus::new(Dialog::bare(
-            BoxWidget::new().style(Style::new()).child(pane.view()),
-        ))
-        .can_request_focus(false);
+        let mut oneshot: Vec<(String, Handler<()>)> = Vec::new();
         // The list's cancel key (Esc by default: the user's, when the keymap sets one).
-        for press in crate::keymap::presses(&crate::keymap::keymap(cx), LIST_CANCEL) {
-            focus = focus.bind(press, cx.send(Msg::Cancel));
-        }
-        focus = bind_fullscreen(focus, cx);
-        for (id, msg) in [
-            (fixed::CONFIRM_PREVIOUS, Msg::Move(-1)),
-            (fixed::CONFIRM_NEXT, Msg::Move(1)),
-            (fixed::ENTER, Msg::Enter),
-        ] {
-            focus = bind_fixed(focus, id, cx.send(msg));
+        oneshot.extend(bindings(&keys, LIST_CANCEL, &cancel));
+        oneshot.extend(bindings(&keys, APPROVAL_OPEN_FULLSCREEN, &fullscreen));
+        let enter = cx.send(Msg::Enter);
+        for name in fixed_names(fixed::ENTER) {
+            oneshot.push((name, enter.clone()));
         }
         if body.open_thread
             && let Some(open) = s.key_open.chars().next()
         {
-            focus = focus.bind(open, cx.send(Msg::OpenThread));
+            oneshot.push((KeyCombo::char(open).to_string(), cx.send(Msg::OpenThread)));
         }
         for (index, option) in body.options.iter().enumerate() {
+            let answer = cx.send(Msg::Answer(index));
             if let Some(key) = option.key {
-                focus = focus.bind(key, cx.send(Msg::Answer(index)));
+                oneshot.push((KeyCombo::char(key).to_string(), answer.clone()));
             }
             if let Some(digit) = char::from_digit(u32::try_from(index + 1).unwrap_or(0), 10) {
-                focus = focus.bind(digit, cx.send(Msg::Answer(index)));
+                oneshot.push((KeyCombo::char(digit).to_string(), answer));
             }
         }
-        focus.into()
+        let mut nav: Vec<(String, Handler<()>)> = Vec::new();
+        for (id, msg) in [
+            (fixed::CONFIRM_PREVIOUS, Msg::Move(-1)),
+            (fixed::CONFIRM_NEXT, Msg::Move(1)),
+        ] {
+            let h = cx.send(msg);
+            for name in fixed_names(id) {
+                nav.push((name, h.clone()));
+            }
+        }
+        let inner = KeyBindings::new(
+            first_of_each(oneshot),
+            Dialog::bare(BoxWidget::new().style(Style::new()).child(pane.view())),
+        )
+        .include_repeats(false);
+        KeyBindings::new(first_of_each(nav), inner).into()
     }
-}
-
-/// The key of `approval.open_fullscreen` (`ctrl+a` by default) on `focus`: it works on any row,
-/// whatever the cursor is on (`try_handle_shortcut`).
-fn bind_fullscreen(mut focus: Focus, cx: &mut Cx<'_, RequestDialogState>) -> Focus {
-    for press in crate::keymap::presses(&crate::keymap::keymap(cx), APPROVAL_OPEN_FULLSCREEN) {
-        focus = focus.bind(press, cx.send(Msg::Fullscreen));
-    }
-    focus
 }
 
 /// The approval's rows: the number, then the label with its shortcut after

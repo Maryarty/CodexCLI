@@ -10,15 +10,13 @@
 //! answer returns to the app as one `Respond` intent.
 
 use std::rc::Rc;
-use std::time::Duration;
 
-use rtwk::binding::AppBinding;
-use rtwk::editing::{TakeKey, TextEditingController};
-use rtwk::focus::{Focus, FocusNode, KeyEventResult, KeyPress};
+use rtwk::editing::{KeyCx, TakeKey, TextEditingController};
+use rtwk::focus::{Actions, CallbackAction, Focus, FocusNode, Intent as KeyIntent, KeyPress};
 use rtwk::foundation::{Listenable, Listening};
 use rtwk::layout::{
     BoxConstraints, BoxWidget, Column, ConstrainedBox, CrossAxisAlignment, EdgeInsets, Flexible,
-    MainAxisAlignment, MainAxisSize, Padding, UNBOUNDED,
+    MainAxisAlignment, MainAxisSize, Padding, SizedBox, UNBOUNDED,
 };
 use rtwk::overlay::Dialog;
 use rtwk::provider::read;
@@ -126,9 +124,13 @@ pub enum Msg {
     TooLong(usize),
     /// The text changed under the user's hands.
     Edited,
-    /// The frame that built a text field is done: it takes the keys.
-    FocusText,
 }
+
+/// Intent raised by `EditingKeys` inside a text field so the dialog's `Actions` layer handles it.
+#[derive(Clone, Debug, PartialEq)]
+struct FormKeyIntent(Msg);
+
+impl KeyIntent for FormKeyIntent {}
 
 impl StatefulWidget for FormView {
     type State = FormViewState;
@@ -215,10 +217,11 @@ impl FormViewState {
     }
 
     /// Goes to field `index`; a list takes the keys itself, a text area
-    /// takes the focus as it is built.
+    /// takes the focus as it is built via `autofocus` (with `self.node` non-focusable).
     fn go_to(&mut self, form: &Form, index: usize) {
         self.current = index;
         if !matches!(form.fields[index].input, FieldInput::Text) {
+            self.node.set_can_request_focus(true);
             self.node.request_focus();
         }
     }
@@ -253,8 +256,6 @@ impl State for FormViewState {
     type Msg = Msg;
 
     fn init_state(&mut self, _: &FormView, cx: &mut Cx<'_, Self>) {
-        let send = cx.local_sender();
-        let keymap = read::<Keymap, _>(cx);
         let texts: Vec<Option<Rc<dyn Listenable>>> = self
             .fields
             .iter()
@@ -265,20 +266,9 @@ impl State for FormViewState {
             Rc::new(<dyn Listenable>::merge(texts)),
             Msg::Edited,
         ));
-        self.node
-            .set_on_key_event(Some(Rc::new(move |_, key: KeyPress| {
-                match msg_of(&keymap, &key) {
-                    Some(msg) => {
-                        send(msg);
-                        KeyEventResult::Handled
-                    }
-                    None => KeyEventResult::Ignored,
-                }
-            })));
     }
 
     fn dispose(&mut self) {
-        self.node.set_on_key_event(None);
         if let Some(heard) = &self.heard {
             heard.cancel();
         }
@@ -289,6 +279,20 @@ impl State for FormViewState {
     }
 
     fn update(&mut self, msg: Msg, w: &FormView, cx: &mut Cx<'_, Self>) -> Rebuild {
+        if cx.key_repeat().is_repeat()
+            && matches!(
+                msg,
+                Msg::Cancel
+                    | Msg::ListCancel
+                    | Msg::CtrlC
+                    | Msg::Accept
+                    | Msg::Digit(_)
+                    | Msg::Pick
+                    | Msg::Uncommit
+            )
+        {
+            return Rebuild::No;
+        }
         let (_, form) = w.parts();
         let text = self.is_text(form);
         let choices = form.fields[self.current].input.choices();
@@ -355,21 +359,7 @@ impl State for FormViewState {
                     self.fail = None;
                 }
             }
-            Msg::FocusText => {
-                if self.is_text(form) {
-                    self.fields[self.current].c.node.request_focus();
-                }
-                return Rebuild::No;
-            }
             _ => return Rebuild::No,
-        }
-        if self.is_text(form) {
-            // A text area that mounts takes the focus (autofocus) only where its scope holds
-            // none, so a field the user comes to from a list is asked once the frame that built
-            // it is done (Flutter: `addPostFrameCallback(requestFocus)`).
-            if let Some(binding) = AppBinding::maybe_of(cx) {
-                binding.add_post_frame_callback(cx.map(|_: Duration| Msg::FocusText));
-            }
         }
         Rebuild::Yes
     }
@@ -378,9 +368,11 @@ impl State for FormViewState {
         let (elicitation, form) = w.parts();
         let tokens = Tokens::of(cx);
         let s = strings::of(cx);
+        let keymap = crate::keymap::keymap(cx);
         let entered = self.entered(form);
         let field = &form.fields[self.current];
         let state = &self.fields[self.current];
+        let is_text = text_input(&field.input);
         let answered = form
             .value(self.current, entered[self.current].as_ref())
             .is_some();
@@ -420,16 +412,17 @@ impl State for FormViewState {
                 // The text area takes PageUp, PageDown, ctrl+p and ctrl+n for its rows; the form
                 // changes field with them (the oracle's `handle_key_event` reads them before the
                 // composer), so the owner's keys meet them first.
-                let (send, keymap) = (cx.local_sender(), crate::keymap::keymap(cx));
-                let owner: TakeKey = Rc::new(move |_: &TextEditingController, key, _| {
-                    match text_field_msg(&keymap, key) {
-                        Some(msg) => {
-                            send(msg);
-                            true
+                let owner_keymap = Rc::clone(&keymap);
+                let owner: TakeKey =
+                    Rc::new(move |_: &TextEditingController, key, kcx: KeyCx| {
+                        match text_field_msg(&owner_keymap, key) {
+                            Some(msg) => {
+                                kcx.invoke(FormKeyIntent(msg));
+                                true
+                            }
+                            None => false,
                         }
-                        None => false,
-                    }
-                });
+                    });
                 let composer = PlainComposer {
                     c: state.c.clone(),
                     look: Look {
@@ -444,9 +437,9 @@ impl State for FormViewState {
                 Column::new()
                     .main_axis_size(MainAxisSize::Min)
                     .cross_axis_alignment(CrossAxisAlignment::Stretch)
-                    .child(Text::new(String::new()))
+                    .child(SizedBox::fixed(0, 1))
                     .child(composer)
-                    .child(Text::new(String::new()))
+                    .child(SizedBox::fixed(0, 1))
                     .into()
             }
             _ => {
@@ -465,10 +458,10 @@ impl State for FormViewState {
         let footer = footer(
             s,
             &tokens,
-            &crate::keymap::keymap(cx),
+            &keymap,
             form,
             self.current,
-            text_input(&field.input),
+            is_text,
             self.fail,
         );
 
@@ -490,20 +483,32 @@ impl State for FormViewState {
             .child(Flexible::new(1, inner))
             .child(footer);
         let surface = tokens.prompt_surface(cx, false);
+        let focus_keymap = Rc::clone(&keymap);
         let focus = Focus::new(Dialog::bare(BoxWidget::new().style(surface).child(
             Padding::new(
                 EdgeInsets::symmetric(2, 1),
                 ConstrainedBox::new(BoxConstraints::new(0, UNBOUNDED, 6, UNBOUNDED), content),
             ),
         )))
-        .focus_node(self.node.clone());
+        .focus_node(self.node.clone())
+        .can_request_focus(!is_text)
+        .on_key(cx.keys(move |key| {
+            if is_text {
+                text_field_msg(&focus_keymap, &key)
+            } else {
+                msg_of(&focus_keymap, &key)
+            }
+        }));
         // The keys of the form bubble up from a text area (it holds the focus
         // of a text field), so only a list takes the focus at the form.
-        if form.fields.first().is_some_and(|f| text_input(&f.input)) {
+        let focused: AnyWidget = if is_text {
             focus.into()
         } else {
             focus.autofocus().into()
-        }
+        };
+        Actions::new(focused)
+            .action(CallbackAction::new(cx.map(|FormKeyIntent(msg)| msg)))
+            .into()
     }
 }
 

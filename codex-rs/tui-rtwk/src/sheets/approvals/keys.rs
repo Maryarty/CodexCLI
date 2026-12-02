@@ -7,14 +7,18 @@
 //! Flutter: a `Shortcuts` map from `SingleActivator`s to `Intent`s; the dialog's `Actions` turn
 //! the intent into its state change.
 
+use std::sync::OnceLock;
+
 use rtwk::focus::{KeyCombo, KeyPress};
+use rtwk::prelude::Mods;
 
 use codex_tui_core::keymap::Keymap;
 use codex_tui_core::keymap::actions::{
     CHAT_INTERRUPT_TURN, LIST_ACCEPT, LIST_MOVE_DOWN, LIST_MOVE_LEFT, LIST_MOVE_RIGHT, LIST_MOVE_UP,
 };
 
-use crate::keymap::{pressed, unmodified};
+use crate::keymap::press::{is_ctrl_c, is_escape as is_esc};
+use crate::keymap::{c0_ctrl_h, pressed, unmodified};
 
 /// What a key press asks of a question dialog.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -41,9 +45,31 @@ pub enum Press {
     Digit(usize),
 }
 
-/// Whether `key` is the key rtwk names `spec` (`ctrl+c`, `pagedown`).
-fn is(spec: &str, key: &KeyPress) -> bool {
-    KeyCombo::parse(spec).is_ok_and(|combo| combo.accepts_press(key))
+struct FixedCombos {
+    ctrl_p: KeyCombo,
+    ctrl_n: KeyCombo,
+    page_up: Option<KeyCombo>,
+    page_down: Option<KeyCombo>,
+    backspace: Option<KeyCombo>,
+    delete: Option<KeyCombo>,
+    tab: Option<KeyCombo>,
+}
+
+fn fixed_combos() -> &'static FixedCombos {
+    static COMBOS: OnceLock<FixedCombos> = OnceLock::new();
+    COMBOS.get_or_init(|| FixedCombos {
+        ctrl_p: KeyCombo::char('p').modifiers(Mods::CTRL),
+        ctrl_n: KeyCombo::char('n').modifiers(Mods::CTRL),
+        page_up: KeyCombo::parse("pageup").ok(),
+        page_down: KeyCombo::parse("pagedown").ok(),
+        backspace: KeyCombo::parse("backspace").ok(),
+        delete: KeyCombo::parse("delete").ok(),
+        tab: KeyCombo::parse("tab").ok(),
+    })
+}
+
+fn matches_opt(combo: &Option<KeyCombo>, key: &KeyPress) -> bool {
+    combo.as_ref().is_some_and(|c| c.accepts_press(key))
 }
 
 /// The single character a key types, if it types one.
@@ -61,12 +87,12 @@ pub fn types_text(key: &KeyPress) -> bool {
 
 /// Whether the key is Esc.
 pub fn is_escape(key: &KeyPress) -> bool {
-    is("escape", key)
+    is_esc(key)
 }
 
 /// Whether the key is Backspace (not Delete).
 pub fn is_backspace(key: &KeyPress) -> bool {
-    is("backspace", key)
+    matches_opt(&fixed_combos().backspace, key)
 }
 
 /// What `key` asks of the dialog, over the app's `keymap`; none for a key the dialog does not
@@ -74,25 +100,21 @@ pub fn is_backspace(key: &KeyPress) -> bool {
 pub fn press_of(keymap: &Keymap, key: &KeyPress) -> Option<Press> {
     // A terminal sends ctrl+h as Backspace (the C0 character): it is the keymap's `ctrl-h`, as
     // the oracle reads control characters.
-    let c0;
-    let key = if is("ctrl+backspace", key) {
-        c0 = KeyCombo::parse("ctrl+h").map_or_else(|_| key.clone(), KeyCombo::press);
-        &c0
-    } else {
-        key
-    };
+    let c0 = c0_ctrl_h(key);
+    let key = c0.as_ref().unwrap_or(key);
+    let fixed = fixed_combos();
     let plain = unmodified(key);
     let letter = letter_of(key);
-    if is("ctrl+c", key) {
+    if is_ctrl_c(key) {
         return Some(Press::Interrupt);
     }
-    if is("escape", key) || pressed(keymap, CHAT_INTERRUPT_TURN, key) {
+    if is_escape(key) || pressed(keymap, CHAT_INTERRUPT_TURN, key) {
         return Some(Press::Cancel);
     }
-    if is("ctrl+p", key) || is("pageup", key) {
+    if fixed.ctrl_p.accepts_press(key) || matches_opt(&fixed.page_up, key) {
         return Some(Press::Question(false));
     }
-    if is("ctrl+n", key) || is("pagedown", key) {
+    if fixed.ctrl_n.accepts_press(key) || matches_opt(&fixed.page_down, key) {
         return Some(Press::Question(true));
     }
     if pressed(keymap, LIST_MOVE_LEFT, key) || (plain && letter == Some('h')) {
@@ -107,13 +129,13 @@ pub fn press_of(keymap: &Keymap, key: &KeyPress) -> Option<Press> {
     if pressed(keymap, LIST_MOVE_DOWN, key) || (plain && letter == Some('j')) {
         return Some(Press::Cursor(1));
     }
-    if plain && (is("backspace", key) || is("delete", key)) {
+    if plain && (matches_opt(&fixed.backspace, key) || matches_opt(&fixed.delete, key)) {
         return Some(Press::Clear);
     }
     if plain && letter == Some(' ') {
         return Some(Press::Pick);
     }
-    if plain && is("tab", key) {
+    if plain && matches_opt(&fixed.tab, key) {
         return Some(Press::Tab);
     }
     if pressed(keymap, LIST_ACCEPT, key) {

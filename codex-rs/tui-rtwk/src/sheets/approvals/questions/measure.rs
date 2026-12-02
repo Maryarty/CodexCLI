@@ -3,12 +3,13 @@
 //! `Text` wraps with), and the footer's tips packed into rows and cut with an ellipsis as the
 //! oracle cuts them (`truncate_line_word_boundary_with_ellipsis`).
 
+use rtwk::render::{TextSegmenter, break_lines, grapheme_boundaries};
 use rtwk::style::Span;
-use rtwk::text::LineBreaks;
-use rtwk_core::unicode::{TextSegmenter, grapheme_boundaries};
+use rtwk::text::{LineBreaks, TextWrap};
+use rtwk_rich::markdown::Block;
 
 use crate::pages::session::transcript::markdown_text;
-use crate::widgets::{markdown, measure as text_measure};
+use crate::widgets::measure as text_measure;
 
 /// The rows `text` takes at `width` cells, one at least.
 pub fn rows(seg: TextSegmenter, text: &str, width: usize) -> usize {
@@ -25,80 +26,45 @@ pub fn rows(seg: TextSegmenter, text: &str, width: usize) -> usize {
         .max(1)
 }
 
-/// The display width of each visual row `text` takes at `width` cells, one row at least.
-pub fn line_widths(seg: TextSegmenter, text: &str, width: usize) -> Vec<usize> {
-    let lines = text_measure::rows(seg, text, width.max(1));
-    if lines.is_empty() {
-        return vec![0];
+/// The maximum display width across all visual rows `text` takes at `width` cells.
+pub fn max_line_width(seg: TextSegmenter, text: &str, width: usize) -> usize {
+    let width = i32::try_from(width.max(1)).unwrap_or(i32::MAX);
+    let mut widest = 0;
+    for part in text.split('\n') {
+        if !part.trim().is_empty() {
+            for (a, b) in break_lines(&seg, part, width, TextWrap::Word) {
+                widest = widest.max(seg.width(&part[a..b]));
+            }
+        }
     }
-    lines.iter().map(|line| seg.width(line)).collect()
+    widest
 }
 
-/// The rows of the Markdown `source` at `width` cells, as the view draws it: each block's text,
-/// and the blank row between two blocks. `math` is the `tui.rendering.math` preference the view
-/// draws under (`widgets::markdown::source`): the formula is measured as the text it is drawn as.
-pub fn markdown_rows(seg: TextSegmenter, source: &str, width: usize, math: bool) -> usize {
-    nodes_of(source, math, width)
+/// The rows of prepared Markdown `blocks` at `width` cells: each block's text and the blank row
+/// between two blocks.
+pub fn blocks_rows(seg: TextSegmenter, blocks: &[Block], width: usize) -> usize {
+    let width = width.max(1);
+    markdown_text::nodes_in(blocks, width)
+        .unwrap_or_default()
         .into_iter()
         .map(|node| usize::from(node.before == "\n\n") + rows(seg, &node.text, width))
         .sum()
 }
 
-/// The display width of each visual row of the Markdown `source` at `width` cells.
-pub fn markdown_line_widths(
-    seg: TextSegmenter,
-    source: &str,
-    width: usize,
-    math: bool,
-) -> Vec<usize> {
-    let nodes = nodes_of(source, math, width);
-    if nodes.is_empty() {
-        return Vec::new();
-    }
-    let mut out = Vec::new();
-    for node in nodes {
-        if node.before == "\n\n" {
-            out.push(0);
-        }
-        out.extend(line_widths(seg, &node.text, width));
-    }
-    out
-}
-
-fn nodes_of(source: &str, math: bool, width: usize) -> Vec<markdown_text::Node> {
-    let mut stream = markdown::stream(source, math);
-    let blocks = stream.blocks().to_vec();
-    let definitions = stream.definitions().clone();
-    let blocks = markdown::prepared(&blocks, &definitions, None);
-    markdown_text::nodes_in(&blocks, width).unwrap_or_default()
+/// The maximum display width across all visual rows of prepared Markdown `blocks` at `width` cells.
+pub fn blocks_max_width(seg: TextSegmenter, blocks: &[Block], width: usize) -> usize {
+    let width = width.max(1);
+    markdown_text::nodes_in(blocks, width)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|node| max_line_width(seg, &node.text, width))
+        .max()
+        .unwrap_or(0)
 }
 
 /// The width of `spans` in cells.
 pub fn width_of(seg: TextSegmenter, spans: &[Span]) -> usize {
     spans.iter().map(|span| seg.width(&span.text)).sum()
-}
-
-/// `tips` (each its spans) packed into rows as wide as `width`, `gap` between the tips of a row.
-pub fn pack(
-    seg: TextSegmenter,
-    tips: Vec<Vec<Span>>,
-    gap: &'static str,
-    width: usize,
-) -> Vec<Vec<Span>> {
-    let mut lines: Vec<Vec<Span>> = Vec::new();
-    let mut line: Vec<Span> = Vec::new();
-    for tip in tips {
-        if !line.is_empty() {
-            if width_of(seg, &line) + seg.width(gap) + width_of(seg, &tip) > width {
-                lines.push(std::mem::take(&mut line));
-            } else {
-                line.push(Span::new(gap));
-            }
-        }
-        line.extend(tip);
-    }
-    lines.push(line);
-    lines
 }
 
 /// `spans` cut to `max` cells at a word boundary when there is one, with an ellipsis. The cut
@@ -166,8 +132,16 @@ pub fn truncate(seg: TextSegmenter, spans: Vec<Span>, max: usize) -> Vec<Span> {
 
 #[cfg(test)]
 mod tests {
-    use super::markdown_rows;
-    use crate::widgets::measure::Measure;
+    use super::blocks_rows;
+    use crate::widgets::{markdown, measure::Measure};
+
+    fn markdown_rows(seg: Measure, source: &str, width: usize, math: bool) -> usize {
+        let mut stream = markdown::stream(source, math);
+        let blocks = stream.blocks().to_vec();
+        let definitions = stream.definitions().clone();
+        let blocks = markdown::prepared(&blocks, &definitions, None);
+        blocks_rows(seg, &blocks, width)
+    }
 
     /// A question or a choice with a formula is measured as the text the view draws for it:
     /// Unicode with the preference on, the source with it off; a display formula is its rows.

@@ -7,10 +7,10 @@
 //! The model says what happened (`Decided`, core); the words are `strings.rs`'s.
 
 use rtwk::layout::{CrossAxisAlignment, Expanded, Row, SizedBox};
+use rtwk::render::grapheme_boundaries;
 use rtwk::style::{Span, Style};
 use rtwk::text::{Text, TextWrap};
 use rtwk::{AnyWidget, Cx, StatelessWidget, impl_widget};
-use rtwk_core::unicode::grapheme_boundaries;
 
 use codex_tui_core::screens::approvals::decided::{
     Actor, Decided, Grant, Outcome, Reviewed, Subject, Verdict,

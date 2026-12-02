@@ -11,10 +11,10 @@
 
 use rtwk::layout::{
     Alignment, Column, CrossAxisAlignment, EdgeInsets, MainAxisSize, OverflowBox, Padding,
-    SizedOverflowBox,
+    SizedBox, SizedOverflowBox,
 };
 use rtwk::style::Style;
-use rtwk::text::{Text, segmenter_of};
+use rtwk::text::{LineBreaks, Text, segmenter_of};
 use rtwk::{AnyWidget, LayoutBuilder};
 
 use super::strings::Strings;
@@ -56,7 +56,19 @@ impl Pane {
             let seg = segmenter_of(cx);
             let width = constraints.max_width;
             let text_width = usize::try_from((width - 2 * INSET).max(1)).unwrap_or(1);
-            let rows = |text: &str, width: usize| measure::rows(seg, text, width).len().max(1);
+            let rows = |text: &str, width: usize| -> usize {
+                let width = width.max(1);
+                text.split('\n')
+                    .map(|part| {
+                        if part.trim().is_empty() {
+                            1
+                        } else {
+                            measure::wrapped_lines(seg, part, width, LineBreaks::TWK, 0)
+                        }
+                    })
+                    .sum::<usize>()
+                    .max(1)
+            };
             let header_rows: usize = self
                 .header
                 .iter()
@@ -78,7 +90,7 @@ impl Pane {
             let mut pane = Column::new()
                 .main_axis_size(MainAxisSize::Min)
                 .cross_axis_alignment(CrossAxisAlignment::Stretch)
-                .child(Text::new(String::new()));
+                .child(SizedBox::fixed(0, 1));
             if header_rows <= room {
                 let spare = room - header_rows;
                 let gap = spare.min(self.gap);
@@ -86,12 +98,15 @@ impl Pane {
                 for block in &self.header {
                     pane = pane.child(block.widget.clone());
                 }
-                for _ in 0..gap {
-                    pane = pane.child(Text::new(String::new()));
+                if gap > 0 {
+                    pane = pane.child(SizedBox::fixed(0, i32::try_from(gap).unwrap_or(i32::MAX)));
                 }
                 pane = pane.child(self.options.clone());
-                for _ in 0..before_hint {
-                    pane = pane.child(Text::new(String::new()));
+                if before_hint > 0 {
+                    pane = pane.child(SizedBox::fixed(
+                        0,
+                        i32::try_from(before_hint).unwrap_or(i32::MAX),
+                    ));
                 }
                 return pane.child(self.hint.clone()).into();
             }

@@ -1,27 +1,24 @@
 //! The editor of the questions that wait (oracle `bottom_pane/async_questions`): the questions the
 //! model asked while it keeps working, answered in place of the composer. One question shows at a
-//! time: a progress row (`2 of 3`), the question as Markdown, its choices (a cursor list whose last
-//! row, Other, is a text input of its own) or, for a question without choices, the input; the tips
-//! under it. The rows each part gets are the oracle's `layout_sections` ([`layout`]), decided from
-//! the measured rows ([`measure`]); the parts are composed in boxes of those heights (Flutter: a
-//! `Column` of `SizedBox`es under a `LayoutBuilder`). What the user has typed and chosen is the
-//! state's (the controllers of a plain-text composer for each question, so moving between questions
-//! keeps each draft, its Vim state and its history walk); what the question asks is the widget's,
-//! and what the user decides leaves as an [`Outcome`].
+//! time: a progress row (`2 of 3`), the question as Markdown, its choices (a cursor `ListView`
+//! whose last row, Other, is a text input of its own) or, for a question without choices, the
+//! input; the tips under it. What the user has typed and chosen is the state's (the controllers of
+//! a plain-text composer for each question, so moving between questions keeps each draft, its Vim
+//! state and its history walk); what the question asks is the widget's, and what the user decides
+//! leaves as an [`Outcome`].
 
 mod entries;
 mod layout;
 mod measure;
-mod options;
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::time::Duration;
 
 use rtwk::binding::{AppBinding, Timer};
-use rtwk::editing::{TextEditingController, TextSelection};
-use rtwk::focus::{Focus, FocusNode, KeyEventResult, KeyPress};
+use rtwk::editing::{KeyCx, TakeKey, TextEditingController, TextSelection};
+use rtwk::focus::{Actions, CallbackAction, Focus, FocusNode, FocusScope, Intent, KeyPress};
 use rtwk::foundation::{Listenable, Listening};
 use rtwk::gestures::YieldMouse;
 use rtwk::layout::{
@@ -31,10 +28,15 @@ use rtwk::layout::{
 };
 use rtwk::navigation::Route;
 use rtwk::provider::read;
-use rtwk::scroll::{NeverScrollableScrollPhysics, ScrollController, SingleChildScrollView};
+use rtwk::render::grapheme_boundaries;
+use rtwk::scroll::{ListController, ListView, ScrollController, SingleChildScrollView};
 use rtwk::style::{Span, Style};
 use rtwk::text::{DefaultTextStyle, Text, TextWrap, segmenter_of};
-use rtwk::{AnyWidget, Cx, Handler, LayoutBuilder, Rebuild, State, StatefulWidget, impl_widget};
+use rtwk::{
+    AnyWidget, Cx, Handler, LayoutBuilder, Rebuild, State, StatefulWidget, StatelessWidget,
+    impl_widget,
+};
+use rtwk_rich::markdown::{Block, Definitions, MarkdownView};
 
 use codex_protocol::user_input::MAX_USER_INPUT_TEXT_CHARS;
 use codex_tui_core::keymap::ActionId;
@@ -48,9 +50,8 @@ use codex_tui_core::question_reply as reply;
 
 pub use entries::debug_entries;
 
-pub use options::OptionViewport;
-
 use super::strings::{self, Strings};
+use super::tips;
 use crate::app::theme::Tokens;
 use crate::keymap::press::is_escape;
 use crate::keymap::{only_shift, pressed, primary_label as label, unmodified};
@@ -92,18 +93,66 @@ pub struct Seed {
     pub drafts: Vec<String>,
 }
 
-/// What the editor keeps for the next time it opens (the parent holds it between closings, as the
-/// oracle keeps the drafts of the questions while the editor is collapsed): the question on show
-/// and, of each question by its id, the row of its cursor and what was typed.
+/// Controller holding drafts and cursor positions across open/close cycles of [`AsyncQuestions`].
+/// Callers interact through its methods rather than raw interior mutability.
+#[derive(Clone, Default)]
+pub struct SavedAnswers(Rc<RefCell<Kept>>);
+
+impl std::fmt::Debug for SavedAnswers {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("SavedAnswers").field(&*self.0.borrow()).finish()
+    }
+}
+
+impl PartialEq for SavedAnswers {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl SavedAnswers {
+    /// Read the draft underneath any history preview, including keys held by paste detection.
+    pub fn take_answer(&self, id: &str) -> Option<String> {
+        self.0.borrow_mut().take_answer(id)
+    }
+
+    /// Drops any saved draft for question `id`.
+    pub fn discard_answer(&self, id: &str) {
+        self.0.borrow_mut().discard_answer(id);
+    }
+
+    fn snapshot(&self) -> Kept {
+        self.0.borrow().clone()
+    }
+
+    fn save_all(&self, current: Option<String>, kept: BTreeMap<String, Slot>) {
+        *self.0.borrow_mut() = Kept { current, kept };
+    }
+
+    fn save_on_dispose(&self, current_id: Option<&str>, questions: &[QState]) {
+        let mut saved = self.0.borrow_mut();
+        saved.current = current_id
+            .filter(|id| saved.kept.contains_key(*id))
+            .map(str::to_owned);
+        for q in questions {
+            if let Some(slot) = saved.kept.get_mut(&q.id) {
+                slot.selected = q.selected;
+                slot.learned = q.learned;
+            }
+        }
+    }
+}
+
+/// What the editor keeps for the next time it opens: the question on show and, of each question by
+/// its id, the row of its cursor and what was typed.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Kept {
-    pub current: Option<String>,
+struct Kept {
+    current: Option<String>,
     kept: BTreeMap<String, Slot>,
 }
 
 impl Kept {
-    /// Read the draft underneath any history preview, including keys held by paste detection.
-    pub fn take_answer(&mut self, id: &str) -> Option<String> {
+    fn take_answer(&mut self, id: &str) -> Option<String> {
         let Slot { c, .. } = self.take_slot(id)?;
         if c.history.searching() {
             c.history.cancel();
@@ -112,7 +161,7 @@ impl Kept {
         Some(c.draft.sent_text())
     }
 
-    pub fn discard_answer(&mut self, id: &str) {
+    fn discard_answer(&mut self, id: &str) {
         self.take_slot(id);
     }
 
@@ -131,7 +180,7 @@ struct Slot {
     selected: Option<usize>,
     c: ComposerControllers,
     /// How many of the chat's remembered messages this answer has copied for its recall.
-    learned: Rc<Cell<usize>>,
+    learned: usize,
 }
 
 impl std::fmt::Debug for Slot {
@@ -200,51 +249,152 @@ pub struct AsyncQuestions {
     /// editor that stands in the composer's place.
     pub fit: bool,
     /// Where the editor leaves its drafts when it closes, and where it starts from.
-    pub saved: Option<Rc<RefCell<Kept>>>,
+    pub saved: Option<SavedAnswers>,
     /// The chat's controllers (none: a debug entry, Vim off, no history).
     pub host: Option<Host>,
     pub on_outcome: Option<Handler<Outcome>>,
 }
 
+impl_widget!(stateless eq AsyncQuestions);
+
+impl StatelessWidget for AsyncQuestions {
+    fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
+        let props = self.clone();
+        let body: AnyWidget = LayoutBuilder::new(move |_, constraints| {
+            AsyncQuestionsInner {
+                props: props.clone(),
+                width: constraints.max_width.max(0),
+                height: constraints.max_height.max(0),
+            }
+            .into()
+        })
+        .into();
+        if self.options_only {
+            return body;
+        }
+        let surface = Tokens::of(cx).prompt_surface(cx, false);
+        let editor = BoxWidget::new()
+            .style(surface)
+            .child(Padding::new(EdgeInsets::symmetric(INSET_X, INSET_Y), body));
+        let route_in_front = Route::is_current_of(cx) || Route::maybe_of(cx).is_none();
+        // Expanded questions yield mouse tracking to the terminal so long URL titles remain
+        // terminal-clickable, except while a modal dialog or route covers this page. Keeping
+        // `YieldMouse` in a zero-sized positioned sibling lets it mount/unmount without
+        // remounting `editor` (preserving focus and draft controllers across modal transitions).
+        let mouse_guard: AnyWidget = if route_in_front {
+            YieldMouse::new(SizedBox::shrink()).into()
+        } else {
+            SizedBox::shrink().into()
+        };
+        Stack::new()
+            .fit(StackFit::Passthrough)
+            .child(editor)
+            .child(Positioned::new(mouse_guard).width(0).height(0))
+            .into()
+    }
+}
+
+/// Prepared Markdown blocks and link definitions cached per question/choice so layout and view
+/// never re-parse the same source.
+#[derive(Clone)]
+struct ParsedMd {
+    blocks: Rc<[Block]>,
+    definitions: Rc<Definitions>,
+}
+
+fn parse_md(source: &str, math: bool) -> ParsedMd {
+    let mut stream = markdown::stream(source, math);
+    let blocks = stream.blocks().to_vec();
+    let definitions = stream.definitions().clone();
+    let prepared = markdown::prepared_interactive(&blocks, &definitions, None);
+    ParsedMd {
+        blocks: Rc::from(prepared),
+        definitions: Rc::new(definitions),
+    }
+}
+
+/// Transient refusal message shown in the footer or under the freeform input.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Flash {
+    Expand,
+    TooLong,
+}
+
+/// Intent raised by `EditingKeys` inside an answer input so the editor's `Actions` layer handles it.
+#[derive(Clone, Debug, PartialEq)]
+struct QuestionKeyIntent(KeyPress);
+
+impl Intent for QuestionKeyIntent {}
+
+#[derive(Clone, Debug, PartialEq)]
+struct AsyncQuestionsInner {
+    props: AsyncQuestions,
+    width: i32,
+    height: i32,
+}
+
 /// What one question holds while the editor is open.
 struct QState {
     id: String,
+    title: String,
+    options: Vec<String>,
+    title_md: ParsedMd,
+    options_md: Rc<[ParsedMd]>,
     /// The row the cursor is on (the `›` mark); Other is the row after the choices.
     selected: Option<usize>,
     c: ComposerControllers,
-    learned: Rc<Cell<usize>>,
+    learned: usize,
 }
 
-pub struct AsyncState {
+impl QState {
+    fn reparse(&mut self, math: bool) {
+        self.title_md = parse_md(&self.title, math);
+        self.options_md = self
+            .options
+            .iter()
+            .map(|opt| parse_md(opt, math))
+            .collect::<Vec<_>>()
+            .into();
+    }
+}
+
+struct AsyncState {
     questions: Vec<QState>,
     current: usize,
-    /// The options viewport: visual-line offset, visible choices, horizontal clipping, and read lines.
-    viewport: OptionViewport,
-    /// Drives `SingleChildScrollView` to `viewport.offset` after layout.
+    /// `tui.rendering.math` last used to prepare `QState` Markdown caches.
+    math: Option<bool>,
+    /// Drives the choices `ListView` when Other is not selected.
+    list: ListController,
     scroll: ScrollController,
-    flash: Option<&'static str>,
+    /// Drives the named choices `ListView` above Other (`stick_to_end`).
+    named_list: ListController,
+    named_scroll: ScrollController,
+    /// Oversized-choice reading state for the current width: which choice has been laid out in
+    /// view, how many consecutive top rows of it have been painted, and any un-laid-out scroll
+    /// delta within it.
+    seen_item: Option<usize>,
+    seen_end: i32,
+    pending_scroll: i32,
+    flash: Option<Flash>,
     flash_age: u32,
     timer: Option<Timer>,
     node: FocusNode,
-    keymap: Rc<Keymap>,
-    saved: Option<Rc<RefCell<Kept>>>,
-    /// The editor has not told the parent that it is in front of the questions.
-    unseen: bool,
+    saved: Option<SavedAnswers>,
     /// The answer on show: what it says when its text, its mode or its search change.
     heard: Option<Listening>,
+    /// Listens to `list.visible_items_listenable()` to record painted rows of oversized choices.
+    list_heard: Option<Listening>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub enum Msg {
+enum Msg {
     Press(KeyPress),
     /// Enter in the input.
     Submitted,
     /// The answer changed (text, mode, search).
     Edited,
-    /// The frame that built the input is done: it takes the keys.
-    FocusInput,
-    /// The frame that laid out the options is done: store the measured viewport and sync scroll.
-    Layout(OptionViewport),
+    /// `ListController::visible_items` updated after layout or scroll.
+    VisibleChanged,
     /// A second of a flash passed.
     Tick,
 }
@@ -259,24 +409,34 @@ fn field(text: &str) -> ComposerControllers {
     c
 }
 
-/// What a question's state takes over: its choice, its field and what the field has learned.
-type Parts = (Option<Option<usize>>, ComposerControllers, Rc<Cell<usize>>);
+/// What a question's state takes over: its choice, its field and how much chat history it copied.
+type Parts = (Option<Option<usize>>, ComposerControllers, usize);
 
-fn qstate(question: &AQuestion, parts: Parts, host: Option<&Host>) -> QState {
-    let (selected, c, learned) = parts;
-    let q = QState {
+fn qstate(question: &AQuestion, parts: Parts, host: Option<&Host>, math: bool) -> QState {
+    let (selected, c, mut learned) = parts;
+    follow(&c, &mut learned, host);
+    let title_md = parse_md(&question.title, math);
+    let options_md: Rc<[ParsedMd]> = question
+        .options
+        .iter()
+        .map(|opt| parse_md(opt, math))
+        .collect::<Vec<_>>()
+        .into();
+    QState {
         id: question.id.clone(),
+        title: question.title.clone(),
+        options: question.options.clone(),
+        title_md,
+        options_md,
         selected: selected.unwrap_or_else(|| (!question.options.is_empty()).then_some(0)),
         c,
         learned,
-    };
-    follow(&q.c, &q.learned, host);
-    q
+    }
 }
 
 /// An answer is edited the way the chat is (Vim on or off) and recalls what the chat's composer
 /// remembers (`copy_history_for_key`: the messages it learned since the last time).
-fn follow(c: &ComposerControllers, learned: &Cell<usize>, host: Option<&Host>) {
+fn follow(c: &ComposerControllers, learned: &mut usize, host: Option<&Host>) {
     let Some(Host(chat)) = host else {
         return;
     };
@@ -285,37 +445,52 @@ fn follow(c: &ComposerControllers, learned: &Cell<usize>, host: Option<&Host>) {
         c.vim.set_enabled(on);
     }
     let known = chat.composer.history.local();
-    if known.len() > learned.get() {
-        for entry in known.iter().skip(learned.get()) {
+    if known.len() > *learned {
+        for entry in known.iter().skip(*learned) {
             c.history.record_replayed(entry.clone());
         }
-        learned.set(known.len());
+        *learned = known.len();
     }
 }
 
-impl StatefulWidget for AsyncQuestions {
+/// Idempotent sync from inside an editing key hook (where `&mut usize` is not held): `record_replayed`
+/// deduplicates entries already present.
+fn sync_host(c: &ComposerControllers, learned: usize, host: Option<&Host>) {
+    let Some(Host(chat)) = host else {
+        return;
+    };
+    let on = chat.composer.vim.enabled();
+    if c.vim.enabled() != on {
+        c.vim.set_enabled(on);
+    }
+    let known = chat.composer.history.local();
+    if known.len() > learned {
+        for entry in known.iter().skip(learned) {
+            c.history.record_replayed(entry.clone());
+        }
+    }
+}
+
+impl StatefulWidget for AsyncQuestionsInner {
     type State = AsyncState;
 
     fn create_state(&self) -> AsyncState {
-        let saved = self.saved.as_ref().map(|saved| saved.borrow().clone());
-        let questions: Vec<QState> = self
+        let w = &self.props;
+        let saved = w.saved.as_ref().map(SavedAnswers::snapshot);
+        let questions: Vec<QState> = w
             .questions
             .iter()
             .enumerate()
             .map(
                 |(at, question)| match saved.as_ref().and_then(|s| s.kept.get(&question.id)) {
                     Some(slot) => {
-                        let parts = (Some(slot.selected), slot.c.clone(), slot.learned.clone());
-                        qstate(question, parts, self.host.as_ref())
+                        let parts = (Some(slot.selected), slot.c.clone(), slot.learned);
+                        qstate(question, parts, w.host.as_ref(), false)
                     }
                     None => {
-                        let text = self.seed.drafts.get(at).map_or("", String::as_str);
-                        let parts = (
-                            self.seed.selected.get(at).copied(),
-                            field(text),
-                            Rc::default(),
-                        );
-                        qstate(question, parts, self.host.as_ref())
+                        let text = w.seed.drafts.get(at).map_or("", String::as_str);
+                        let parts = (w.seed.selected.get(at).copied(), field(text), 0);
+                        qstate(question, parts, w.host.as_ref(), false)
                     }
                 },
             )
@@ -323,26 +498,31 @@ impl StatefulWidget for AsyncQuestions {
         let current = saved
             .as_ref()
             .and_then(|s| s.current.as_ref())
-            .and_then(|id| self.questions.iter().position(|q| q.id == *id))
-            .unwrap_or(self.seed.current);
+            .and_then(|id| w.questions.iter().position(|q| q.id == *id))
+            .unwrap_or(w.seed.current);
         AsyncState {
             questions,
-            current: current.min(self.questions.len().saturating_sub(1)),
-            viewport: OptionViewport::default(),
+            current: current.min(w.questions.len().saturating_sub(1)),
+            math: None,
+            list: ListController::new(),
             scroll: ScrollController::new(),
+            named_list: ListController::new(),
+            named_scroll: ScrollController::with(0, true),
+            seen_item: None,
+            seen_end: 0,
+            pending_scroll: 0,
             flash: None,
             flash_age: 0,
             timer: None,
             node: FocusNode::new(),
-            keymap: Rc::new(Keymap::defaults()),
-            saved: self.saved.clone(),
-            unseen: true,
+            saved: w.saved.clone(),
             heard: None,
+            list_heard: None,
         }
     }
 }
 
-impl_widget!(stateful eq AsyncQuestions);
+impl_widget!(stateful eq AsyncQuestionsInner);
 
 /// Whether `key` types text a plain list does not read (a letter, a digit, a symbol).
 fn printable(key: &KeyPress) -> bool {
@@ -392,12 +572,32 @@ fn root_takes(keymap: &Keymap, key: &KeyPress) -> bool {
         || printable(key)
 }
 
+/// Whether the answer's composer holds the keys: the history search is open, Vim types a `/`
+/// query or waits for the rest of a command (`handles_key_as_editing`).
+fn modal_keys(c: &ComposerControllers) -> bool {
+    c.history.searching()
+        || c.vim.searching().is_some()
+        || !matches!(c.vim.pending(), codex_tui_core::kit::vim::VimPending::None)
+}
+
+fn rows_u16(n: usize) -> u16 {
+    u16::try_from(n).unwrap_or(u16::MAX)
+}
+
+fn choice_prefix(mark: char, at: usize) -> String {
+    format!("{mark} {}. ", at + 1)
+}
+
+fn px(n: u16) -> i32 {
+    i32::from(n)
+}
+
 impl AsyncState {
-    fn question<'a>(&self, w: &'a AsyncQuestions) -> Option<&'a AQuestion> {
-        w.questions.get(self.current)
+    fn question<'a>(&self, w: &'a AsyncQuestionsInner) -> Option<&'a AQuestion> {
+        w.props.questions.get(self.current)
     }
 
-    fn options<'a>(&self, w: &'a AsyncQuestions) -> &'a [String] {
+    fn options<'a>(&self, w: &'a AsyncQuestionsInner) -> &'a [String] {
         self.question(w).map_or(&[], |q| q.options.as_slice())
     }
 
@@ -405,21 +605,158 @@ impl AsyncState {
         self.questions.get(self.current).and_then(|q| q.selected)
     }
 
-    fn other_selected(&self, w: &AsyncQuestions) -> bool {
+    fn other_selected(&self, w: &AsyncQuestionsInner) -> bool {
         let options = self.options(w);
         !options.is_empty() && self.selected() == Some(options.len())
     }
 
-    fn focus_is_input(&self, w: &AsyncQuestions) -> bool {
+    fn focus_is_input(&self, w: &AsyncQuestionsInner) -> bool {
         self.options(w).is_empty() || self.other_selected(w)
     }
 
-    fn select(&mut self, w: &AsyncQuestions, row: usize) {
+    fn reset_seen(&mut self) {
+        self.seen_item = None;
+        self.seen_end = 0;
+        self.pending_scroll = 0;
+    }
+
+    /// Whether `index` is completely visible vertically in the current `ListView` window.
+    fn is_completely_visible(&self, index: usize) -> bool {
+        self.list.visible_items().is_some_and(|seen| {
+            seen.contains(index)
+                && (index > seen.first || seen.first_rows_above == 0)
+                && (index < seen.last || seen.last_rows_below == 0)
+        })
+    }
+
+    /// Records the currently visible rows of the selected choice from `ListController`.
+    fn record_visible(&mut self, w: &AsyncQuestionsInner) {
+        if self.focus_is_input(w) {
+            return;
+        }
+        let Some(at) = self.selected() else {
+            return;
+        };
+        let Some(seen) = self.list.visible_items() else {
+            return;
+        };
+        if !seen.contains(at) {
+            return;
+        }
+        let viewport = self
+            .scroll
+            .try_position()
+            .ok()
+            .map_or(0, |p| i32::try_from(p.viewport_dimension()).unwrap_or(0));
+        if viewport <= 0 {
+            return;
+        }
+        if self.seen_item != Some(at) {
+            self.seen_item = Some(at);
+            self.seen_end = 0;
+        }
+        if seen.first == at && seen.last == at {
+            let start = seen.first_rows_above.max(0);
+            let end = start.saturating_add(viewport);
+            if start <= self.seen_end {
+                self.seen_end = self.seen_end.max(end);
+            }
+        } else if seen.first == at && seen.last > at {
+            // Tail of an oversized choice is at the top of the viewport, reaching its end.
+            let start = seen.first_rows_above.max(0);
+            if start <= self.seen_end {
+                self.seen_end = i32::MAX;
+            }
+        } else if (at > seen.first || seen.first_rows_above == 0)
+            && (at < seen.last || seen.last_rows_below == 0)
+        {
+            self.seen_end = i32::MAX;
+        }
+    }
+
+    fn choice_fits_horizontally(
+        &self,
+        seg: Measure,
+        w: &AsyncQuestionsInner,
+        at: usize,
+        width: usize,
+    ) -> bool {
+        let Some(q) = self.questions.get(self.current) else {
+            return false;
+        };
+        let Some(option_md) = q.options_md.get(at) else {
+            return false;
+        };
+        let prefix = self.row_prefix(at);
+        let indent = seg.width(&prefix);
+        if width > indent {
+            indent + measure::blocks_max_width(seg, &option_md.blocks, width - indent) <= width
+        } else {
+            let label = w
+                .props
+                .questions
+                .get(self.current)
+                .and_then(|q| q.options.get(at))
+                .map_or("", String::as_str);
+            measure::max_line_width(seg, &format!("{prefix}{label}"), width) <= width
+        }
+    }
+
+    /// Whether choice `at` has been painted whole without horizontal clipping (either all at once
+    /// in the viewport, or every consecutive row of an oversized selected choice).
+    fn option_fully_seen(&self, seg: Measure, w: &AsyncQuestionsInner, at: usize) -> bool {
+        let width = usize::try_from(w.width.max(0)).unwrap_or(0);
+        if width == 0 {
+            return false;
+        }
+        let Some(seen) = self.list.visible_items() else {
+            return false;
+        };
+        if !self.choice_fits_horizontally(seg, w, at, width) {
+            return false;
+        }
+        if seen.contains(at)
+            && (at > seen.first || seen.first_rows_above == 0)
+            && (at < seen.last || seen.last_rows_below == 0)
+        {
+            return true;
+        }
+        if self.seen_item == Some(at) && seen.contains(at) {
+            if self.seen_end == i32::MAX {
+                return true;
+            }
+            if seen.first == at && seen.last == at {
+                let viewport = self
+                    .scroll
+                    .try_position()
+                    .ok()
+                    .map_or(0, |p| i32::try_from(p.viewport_dimension()).unwrap_or(0));
+                let total = seen
+                    .first_rows_above
+                    .max(0)
+                    .saturating_add(viewport)
+                    .saturating_add(seen.last_rows_below.max(0));
+                return total > 0 && self.seen_end >= total;
+            }
+        }
+        false
+    }
+
+    fn select(&mut self, w: &AsyncQuestionsInner, row: usize) {
         if self.selected() != Some(row) {
-            self.viewport.selected = None;
+            if self.is_completely_visible(row) {
+                self.seen_item = Some(row);
+                self.seen_end = i32::MAX;
+                self.pending_scroll = 0;
+            } else {
+                self.reset_seen();
+            }
         }
         if let Some(q) = self.questions.get_mut(self.current) {
             q.selected = Some(row);
+        }
+        if !self.other_selected(w) {
+            self.list.ensure_index_visible(row);
         }
         self.after_select(w);
     }
@@ -450,28 +787,37 @@ impl AsyncState {
         }
     }
 
-    fn after_select(&mut self, w: &AsyncQuestions) {
-        if self.focus_is_input(w)
-            && let Some(q) = self.questions.get(self.current)
-        {
-            q.c.node.request_focus();
+    fn after_select(&mut self, w: &AsyncQuestionsInner) {
+        if self.focus_is_input(w) {
+            self.node.set_can_request_focus(false);
+            if let Some(q) = self.questions.get(self.current)
+                && !q.c.history.searching()
+            {
+                q.c.node.request_focus();
+            }
         } else {
+            self.node.set_can_request_focus(true);
             self.node.request_focus();
         }
     }
 
-    fn navigate(&mut self, w: &AsyncQuestions, forward: bool, cx: &mut Cx<'_, Self>) {
+    fn navigate(&mut self, w: &AsyncQuestionsInner, forward: bool, cx: &mut Cx<'_, Self>) {
         let next = if forward {
             self.current.checked_add(1)
         } else {
             self.current.checked_sub(1)
         };
-        match next.filter(|at| *at < w.questions.len()) {
+        match next.filter(|at| *at < w.props.questions.len()) {
             Some(at) => {
                 self.leave_field();
                 self.current = at;
                 self.rehear();
-                self.viewport = OptionViewport::default();
+                self.reset_seen();
+                if !self.focus_is_input(w)
+                    && let Some(row) = self.selected()
+                {
+                    self.list.ensure_index_visible(row);
+                }
                 self.after_select(w);
             }
             None => self.emit(w, Outcome::Edge { forward }, cx),
@@ -492,14 +838,14 @@ impl AsyncState {
         }
     }
 
-    fn emit(&self, w: &AsyncQuestions, outcome: Outcome, cx: &mut Cx<'_, Self>) {
-        if let Some(handler) = &w.on_outcome {
+    fn emit(&self, w: &AsyncQuestionsInner, outcome: Outcome, cx: &mut Cx<'_, Self>) {
+        if let Some(handler) = &w.props.on_outcome {
             cx.emit(handler, outcome);
         }
     }
 
-    fn flash(&mut self, text: &'static str, cx: &mut Cx<'_, Self>) {
-        self.flash = Some(text);
+    fn flash(&mut self, flash: Flash, cx: &mut Cx<'_, Self>) {
+        self.flash = Some(flash);
         self.flash_age = 0;
         if self.timer.is_none()
             && let Some(binding) = AppBinding::maybe_of(cx)
@@ -512,8 +858,7 @@ impl AsyncState {
     /// The oracle's `go_next_or_submit`: the answer of the question on show leaves, unless a
     /// choice is not shown whole (it must be read before it speaks for the user) or the reply
     /// is too long.
-    fn submit(&mut self, w: &AsyncQuestions, queue: bool, cx: &mut Cx<'_, Self>) {
-        let s = strings::of(cx);
+    fn submit(&mut self, w: &AsyncQuestionsInner, queue: bool, cx: &mut Cx<'_, Self>) {
         let Some(question) = self.question(w) else {
             return;
         };
@@ -522,8 +867,8 @@ impl AsyncState {
         };
         let input = self.focus_is_input(w);
         let at = state.selected.unwrap_or(0);
-        if !input && !self.viewport.option_fully_seen(at) {
-            self.flash(s.aq_expand, cx);
+        if !input && !self.option_fully_seen(segmenter_of(cx), w, at) {
+            self.flash(Flash::Expand, cx);
             return;
         }
         let text = if input {
@@ -538,7 +883,7 @@ impl AsyncState {
         let id = question.id.clone();
         let reply = reply::render(&id, &question.title, text);
         if reply.chars().take(MAX_USER_INPUT_TEXT_CHARS + 1).count() > MAX_USER_INPUT_TEXT_CHARS {
-            self.flash(s.aq_too_long, cx);
+            self.flash(Flash::TooLong, cx);
             return;
         }
         self.emit(w, Outcome::Submit { id, reply, queue }, cx);
@@ -546,30 +891,79 @@ impl AsyncState {
 
     /// Pages within an oversized selected choice, or waits for the newly selected choice to be
     /// measured before paging the list (oracle `page_content`).
-    fn page_content(&mut self, w: &AsyncQuestions, key: &KeyPress) -> bool {
+    fn page_content(&mut self, w: &AsyncQuestionsInner, keymap: &Keymap, key: &KeyPress) -> bool {
         if self.focus_is_input(w) {
             return false;
         }
-        let down = match list_action(&self.keymap, key) {
+        let down = match list_action(keymap, key) {
             Some(a) if a == LIST_PAGE_UP => false,
             Some(a) if a == LIST_PAGE_DOWN => true,
             _ => return false,
         };
-        if !self.options(w).is_empty() && self.viewport.selected != self.selected() {
-            return true;
-        }
-        let Some(rows) = self.viewport.selected_page(down) else {
+        let Some(at) = self.selected() else {
             return false;
         };
-        self.viewport.scroll(rows);
-        true
+        if !self.options(w).is_empty() && self.seen_item != Some(at) {
+            return true;
+        }
+        let Some(seen) = self.list.visible_items() else {
+            return false;
+        };
+        if seen.first != at || seen.last != at {
+            return false;
+        }
+        let Ok(pos) = self.scroll.try_position() else {
+            return false;
+        };
+        let viewport = i32::try_from(pos.viewport_dimension()).unwrap_or(0);
+        if viewport <= 0 {
+            return false;
+        }
+        let above = (seen.first_rows_above + self.pending_scroll).max(0);
+        let below = (seen.last_rows_below - self.pending_scroll).max(0);
+        if above == 0 && below == 0 {
+            return false;
+        }
+        if down && below > 0 {
+            let step = viewport.min(below);
+            self.pending_scroll += step;
+            let target = (pos.pixels() + i64::from(step)).min(pos.max_scroll_extent());
+            self.scroll.jump_to(target);
+            true
+        } else if !down && above > 0 {
+            let back = viewport.min(above);
+            self.pending_scroll -= back;
+            let target = (pos.pixels() - i64::from(back)).max(0);
+            self.scroll.jump_to(target);
+            true
+        } else {
+            false
+        }
     }
 
     /// A key the list reads: the cursor moves, the page moves, the jumps.
-    fn list_key(&mut self, w: &AsyncQuestions, key: &KeyPress, cx: &mut Cx<'_, Self>) -> bool {
+    fn list_key(
+        &mut self,
+        w: &AsyncQuestionsInner,
+        keymap: &Keymap,
+        key: &KeyPress,
+        cx: &mut Cx<'_, Self>,
+    ) -> bool {
         let count = self.options(w).len() + 1;
-        let visible = self.viewport.visible.len().max(1);
-        let Some(action) = list_action(&self.keymap, key) else {
+        let visible = self.list.visible_items().map_or(1, |seen| {
+            let first = if seen.first_rows_above > 0 {
+                seen.first.saturating_add(1)
+            } else {
+                seen.first
+            };
+            let last_excl = if seen.last_rows_below > 0 {
+                seen.last
+            } else {
+                seen.last.saturating_add(1)
+            };
+            last_excl.saturating_sub(first).max(1)
+        });
+        let Some(action) = list_action(keymap, key) else {
             return false;
         };
         let current = self.selected();
@@ -605,15 +999,15 @@ impl AsyncState {
         }
     }
 
-    fn press(&mut self, key: &KeyPress, w: &AsyncQuestions, cx: &mut Cx<'_, Self>) {
+    fn press(&mut self, key: &KeyPress, w: &AsyncQuestionsInner, cx: &mut Cx<'_, Self>) {
         // A focused search or Vim edit has already had its chance to take Esc.
         // On the chat page it closes the question editor before interrupt actions.
-        if w.host.is_some() && is_escape(key) {
+        if w.props.host.is_some() && is_escape(key) {
             self.leave_field();
             self.emit(w, Outcome::Edge { forward: false }, cx);
             return;
         }
-        let keymap = Rc::clone(&self.keymap);
+        let keymap = read::<Keymap, _>(cx);
         let input = self.focus_is_input(w);
         let options = !self.options(w).is_empty();
         if pressed(&keymap, CHAT_INTERRUPT_TURN, key) && !(input && printable(key)) {
@@ -635,7 +1029,7 @@ impl AsyncState {
             self.navigate(w, false, cx);
             return;
         }
-        if self.page_content(w, key) {
+        if self.page_content(w, &keymap, key) {
             return;
         }
         if options {
@@ -648,7 +1042,7 @@ impl AsyncState {
             if (!printable(key) || is_remapped)
                 && (!input || up_down)
                 && action.is_some_and(|id| id != LIST_ACCEPT)
-                && self.list_key(w, key, cx)
+                && self.list_key(w, &keymap, key, cx)
             {
                 return;
             }
@@ -684,15 +1078,12 @@ impl AsyncState {
             }
         }
     }
-}
 
-impl AsyncState {
     fn keep_answers(&self) {
         if let Some(saved) = &self.saved {
-            *saved.borrow_mut() = Kept {
-                current: self.questions.get(self.current).map(|q| q.id.clone()),
-                kept: self
-                    .questions
+            saved.save_all(
+                self.questions.get(self.current).map(|q| q.id.clone()),
+                self.questions
                     .iter()
                     .map(|q| {
                         (
@@ -700,69 +1091,515 @@ impl AsyncState {
                             Slot {
                                 selected: q.selected,
                                 c: q.c.clone(),
-                                learned: q.learned.clone(),
+                                learned: q.learned,
                             },
                         )
                     })
                     .collect(),
-            };
+            );
         }
+    }
+
+    fn row_prefix(&self, at: usize) -> String {
+        let mark = if self.selected() == Some(at) {
+            '›'
+        } else {
+            ' '
+        };
+        format!("{mark} {}. ", at + 1)
+    }
+
+    fn prefix_width(&self, seg: Measure, count: usize) -> usize {
+        seg.width(&format!("› {}. ", count + 1))
+    }
+
+    fn other_prefix_width(&self, seg: Measure, count: usize, width: u16) -> u16 {
+        let full = rows_u16(self.prefix_width(seg, count));
+        if full + 2 <= width {
+            full
+        } else {
+            width.saturating_sub(2).min(2)
+        }
+    }
+
+    fn other_placeholder(&self, options: &[String], s: &'static Strings) -> &'static str {
+        if options.iter().any(|o| o.eq_ignore_ascii_case(s.aq_other)) {
+            s.aq_other_named
+        } else {
+            s.aq_other
+        }
+    }
+
+    fn other_label(&self, question: &AQuestion, state: &QState, s: &'static Strings) -> String {
+        let typed = state.c.text.text();
+        let typed = typed.trim();
+        let other_selected =
+            !question.options.is_empty() && state.selected == Some(question.options.len());
+        if other_selected || typed.is_empty() {
+            return self.other_placeholder(&question.options, s).to_owned();
+        }
+        let bounded = &typed[..typed.floor_char_boundary(MAX_OPTION_BYTES)];
+        cut_graphemes(bounded, 128)
+    }
+
+    fn query_open(state: &QState) -> bool {
+        state.c.history.searching() || state.c.vim.searching().is_some()
+    }
+
+    fn input_rows(&self, seg: Measure, has_options: bool, state: &QState, width: usize) -> u16 {
+        let flash = u16::from(self.flash.is_some() && !has_options);
+        let query = u16::from(Self::query_open(state));
+        (rows_u16(measure::rows(seg, &state.c.text.text(), width.max(1))) + query + flash)
+            .clamp(1, MAX_INPUT_ROWS)
+    }
+
+    fn named_choice_rows(&self, seg: Measure, question: &AQuestion, state: &QState, width: usize) -> usize {
+        question
+            .options
+            .iter()
+            .enumerate()
+            .map(|(at, label)| {
+                let prefix = self.row_prefix(at);
+                let indent = seg.width(&prefix);
+                if width > indent {
+                    measure::blocks_rows(seg, &state.options_md[at].blocks, width - indent).max(1)
+                } else {
+                    measure::rows(seg, &format!("{prefix}{label}"), width)
+                }
+            })
+            .sum()
+    }
+
+    fn other_row_height(&self, seg: Measure, question: &AQuestion, state: &QState, s: &'static Strings, width: usize) -> usize {
+        let prefix = self.row_prefix(question.options.len());
+        let indent = seg.width(&prefix);
+        let label = self.other_label(question, state, s);
+        if width > indent {
+            measure::rows(seg, &label, width - indent)
+        } else {
+            measure::rows(seg, &format!("{prefix}{label}"), width)
+        }
+    }
+
+    fn flash_text(&self, s: &'static Strings) -> Option<&'static str> {
+        self.flash.map(|flash| match flash {
+            Flash::Expand => s.aq_expand,
+            Flash::TooLong => s.aq_too_long,
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn footer_lines(
+        &self,
+        w: &AsyncQuestionsInner,
+        seg: Measure,
+        width: u16,
+        option_tip: bool,
+        tokens: &Tokens,
+        s: &'static Strings,
+        keymap: &Keymap,
+    ) -> Vec<Vec<Span>> {
+        let input = self.focus_is_input(w);
+        if !input
+            && let Some(flash) = self.flash_text(s)
+        {
+            return vec![vec![Span::styled(flash, tokens.dim())]];
+        }
+        let tip = |keys: &str, text: &str| -> Vec<Span> {
+            vec![
+                Span::styled(
+                    keys.to_owned(),
+                    tokens.bold().attrs(rtwk::style::Attrs::DIM),
+                ),
+                Span::styled(s.key_gap, tokens.dim()),
+                Span::styled(text.to_owned(), tokens.dim()),
+            ]
+        };
+        let mut list: Vec<Vec<Span>> = Vec::new();
+        let submit = if input { COMPOSER_SUBMIT } else { LIST_ACCEPT };
+        let taken = |id: ActionId| {
+            let own = keymap.specs(submit);
+            keymap.specs(id).iter().any(|spec| own.contains(spec))
+        };
+        if let Some(key) = label(keymap, submit)
+            && (input || !(taken(CHAT_INTERRUPT_TURN) || taken(CHAT_EDIT_QUEUED_MESSAGE)))
+        {
+            list.push(tip(&key, s.aq_tip_submit));
+        }
+        if let Some(key) = label(keymap, CHAT_SKIP_QUESTION) {
+            list.push(tip(&key, s.aq_tip_skip));
+        }
+        if option_tip {
+            list.push(vec![Span::styled(
+                s.aq_tip_option(self.selected().unwrap_or(0) + 1, self.options(w).len() + 1)
+                    .to_string(),
+                tokens.dim(),
+            )]);
+        }
+        if let Some(key) = label(keymap, CHAT_PROMPT_STACK_BACK) {
+            let text = if self.current > 0 {
+                s.aq_tip_prev
+            } else {
+                s.aq_tip_main
+            };
+            list.push(tip(&key, text));
+        }
+        let next = if self.current + 1 < w.props.questions.len() {
+            Some(s.aq_tip_next)
+        } else if w.props.queued {
+            Some(s.aq_tip_queued)
+        } else {
+            None
+        };
+        if let Some(text) = next
+            && let Some(key) = label(keymap, CHAT_EDIT_QUEUED_MESSAGE)
+        {
+            list.push(tip(&key, text));
+        }
+        let mut packed = tips::pack(seg, list, s.aq_tip_gap, Style::new(), usize::from(width));
+        if packed.is_empty() {
+            packed.push(Vec::new());
+        }
+        packed
+    }
+
+    fn mode_label(&self, state: &QState, tokens: &Tokens, cx: &mut Cx<'_, Self>) -> Option<Span> {
+        let mode = state.c.vim.label()?;
+        let table = footer_strings::of(cx);
+        let (text, style) = match mode {
+            "Normal" => (table.vim_normal, tokens.accent()),
+            "Replace" => (table.vim_replace, tokens.info()),
+            _ => (table.vim_insert, tokens.success()),
+        };
+        Some(Span::styled(text, style))
+    }
+
+    fn spacer(&self, rows: u16, mode: Option<Span>) -> AnyWidget {
+        let Some(mode) = mode else {
+            return SizedBox::new(None, Some(px(rows)), None::<AnyWidget>).into();
+        };
+        let label = Row::new()
+            .main_axis_alignment(MainAxisAlignment::End)
+            .child(Text::rich_line(vec![mode]).wrap(TextWrap::None));
+        let whole = Column::new()
+            .main_axis_size(MainAxisSize::Max)
+            .main_axis_alignment(MainAxisAlignment::End)
+            .cross_axis_alignment(CrossAxisAlignment::Stretch)
+            .child(label);
+        SizedBox::new(None, Some(px(rows)), Some(AnyWidget::from(whole))).into()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn input_widget(
+        &self,
+        has_options: bool,
+        question: &AQuestion,
+        state: &QState,
+        rows: u16,
+        placeholder: &'static str,
+        s: &'static Strings,
+        on_submit: Handler<()>,
+        owner: TakeKey,
+    ) -> AnyWidget {
+        let flash = self.flash_text(s).filter(|_| !has_options);
+        let query: Option<AnyWidget> = Self::query_open(state).then(|| {
+            crate::pages::session::composer::footer::inline(
+                state.c.history.clone(),
+                state.c.vim.clone(),
+                state.c.draft.clone(),
+            )
+        });
+        let below = u16::from(query.is_some()) + u16::from(flash.is_some());
+        if below == 0 || rows <= below {
+            return self.input_widget_rows(question, state, rows, placeholder, on_submit, owner);
+        }
+        let row = |child: AnyWidget| -> AnyWidget {
+            SizedBox::new(None, Some(px(1)), Some(child)).into()
+        };
+        let mut column = Column::new()
+            .main_axis_size(MainAxisSize::Min)
+            .cross_axis_alignment(CrossAxisAlignment::Stretch)
+            .child(self.input_widget_rows(
+                question,
+                state,
+                rows - below,
+                placeholder,
+                on_submit,
+                owner,
+            ));
+        if let Some(query) = query {
+            column = column.child(row(query));
+        }
+        if let Some(flash) = flash {
+            column = column.child(row(Text::new(flash).wrap(TextWrap::None).into()));
+        }
+        column.into()
+    }
+
+    fn input_widget_rows(
+        &self,
+        question: &AQuestion,
+        state: &QState,
+        rows: u16,
+        placeholder: &'static str,
+        on_submit: Handler<()>,
+        owner: TakeKey,
+    ) -> AnyWidget {
+        let composer = PlainComposer {
+            c: state.c.clone(),
+            look: Look {
+                placeholder: Some(placeholder),
+                unprompted: true,
+                max_lines: Some(usize::from(MAX_INPUT_ROWS)),
+                ..Look::default()
+            },
+            on_submit: Some(on_submit),
+            on_too_long: None,
+            owner: Some(owner),
+        };
+        SizedBox::new(
+            None,
+            Some(px(rows)),
+            Some(AnyWidget::from(composer).with_key(question.id.clone())),
+        )
+        .into()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn options_widget(
+        &self,
+        w: &AsyncQuestionsInner,
+        seg: Measure,
+        question: &AQuestion,
+        state: &QState,
+        named_rows: usize,
+        rows: u16,
+        tokens: &Tokens,
+        surface: &Style,
+        md_theme: &rtwk_rich::markdown::MarkdownTheme,
+        s: &'static Strings,
+        on_submit: Handler<()>,
+        owner: TakeKey,
+    ) -> AnyWidget {
+        let w16 = rows_u16(usize::try_from(w.width).unwrap_or(0));
+        let available = usize::from(rows);
+        if available == 0 {
+            return SizedBox::shrink().into();
+        }
+        let count = question.options.len();
+        if self.other_selected(w) {
+            let prefix = self.other_prefix_width(seg, count, w16);
+            let input_rows = self
+                .input_rows(
+                    seg,
+                    true,
+                    state,
+                    usize::from(w16.saturating_sub(prefix).max(1)),
+                )
+                .min(rows);
+            let named = available - usize::from(input_rows);
+            let mark = if i32::from(prefix) < i32::try_from(self.prefix_width(seg, count)).unwrap_or(0)
+            {
+                "› ".to_owned()
+            } else {
+                format!("› {}. ", count + 1)
+            };
+            let placeholder = self.other_placeholder(&question.options, s);
+            let input = Row::new()
+                .cross_axis_alignment(CrossAxisAlignment::Start)
+                .child(SizedBox::new(
+                    Some(i32::from(prefix)),
+                    Some(1),
+                    Some(AnyWidget::from(
+                        Text::new(mark)
+                            .style(tokens.accent())
+                            .wrap(TextWrap::None),
+                    )),
+                ))
+                .child(Expanded::new(
+                    1,
+                    self.input_widget(
+                        true,
+                        question,
+                        state,
+                        input_rows,
+                        placeholder,
+                        s,
+                        on_submit,
+                        owner,
+                    ),
+                ));
+            let mut whole = Column::new()
+                .main_axis_size(MainAxisSize::Min)
+                .cross_axis_alignment(CrossAxisAlignment::Stretch);
+            if named > 0 {
+                let options_md = Rc::clone(&state.options_md);
+                let md_theme = md_theme.clone();
+                let list_view = ListView::builder(count, move |at| {
+                    let prefix = Text::new(choice_prefix(' ', at)).wrap(TextWrap::None);
+                    let md = &options_md[at];
+                    let label = markdown::themed(
+                        MarkdownView::blocks(md.blocks.to_vec(), (*md.definitions).clone()),
+                        md_theme.clone(),
+                    );
+                    Row::new()
+                        .cross_axis_alignment(CrossAxisAlignment::Start)
+                        .child(prefix)
+                        .child(Expanded::new(1, label))
+                        .into()
+                })
+                .lazy_window()
+                .controller(self.named_list.clone());
+                let mut view = SingleChildScrollView::new(list_view)
+                    .controller(self.named_scroll.clone())
+                    .can_request_focus(false)
+                    .key_hints(false);
+                if !w.props.options_only {
+                    view = view.style(surface.clone());
+                }
+                let bottom_padding = named.saturating_sub(named_rows);
+                if bottom_padding > 0 {
+                    whole = whole.child(SizedBox::new(
+                        None,
+                        Some(i32::try_from(bottom_padding).unwrap_or(i32::MAX)),
+                        None::<AnyWidget>,
+                    ));
+                }
+                let shown_named = named - bottom_padding;
+                if shown_named > 0 {
+                    whole = whole.child(
+                        AnyWidget::from(SizedBox::new(
+                            Some(w.width),
+                            Some(i32::try_from(shown_named).unwrap_or(i32::MAX)),
+                            Some(AnyWidget::from(view)),
+                        ))
+                        .with_key(format!("{}:2", question.id)),
+                    );
+                }
+            }
+            return AnyWidget::from(whole.child(SizedBox::new(
+                None,
+                Some(px(input_rows)),
+                Some(AnyWidget::from(input)),
+            )))
+            .with_key(format!("{}:1", question.id));
+        }
+        let selected = state.selected;
+        let options_md = Rc::clone(&state.options_md);
+        let other_label = self.other_label(question, state, s);
+        let accent = tokens.accent();
+        let md_theme = md_theme.clone();
+        let list_view = ListView::builder(count + 1, move |at| {
+            let mark = if selected == Some(at) { '›' } else { ' ' };
+            let style = if selected == Some(at) {
+                accent.clone()
+            } else {
+                Style::new()
+            };
+            let prefix = Text::new(choice_prefix(mark, at))
+                .style(style)
+                .wrap(TextWrap::None);
+            let content: AnyWidget = if at < count {
+                let md = &options_md[at];
+                markdown::themed(
+                    MarkdownView::blocks(md.blocks.to_vec(), (*md.definitions).clone()),
+                    md_theme.clone(),
+                )
+                .into()
+            } else {
+                Text::new(other_label.clone()).into()
+            };
+            Row::new()
+                .cross_axis_alignment(CrossAxisAlignment::Start)
+                .child(prefix)
+                .child(Expanded::new(1, content))
+                .into()
+        })
+        .lazy_window()
+        .controller(self.list.clone());
+        let mut view = SingleChildScrollView::new(list_view)
+            .controller(self.scroll.clone())
+            .can_request_focus(false)
+            .key_hints(false);
+        if !w.props.options_only {
+            view = view.style(surface.clone());
+        }
+        AnyWidget::from(SizedBox::new(
+            Some(w.width),
+            Some(px(rows)),
+            Some(AnyWidget::from(view)),
+        ))
+        .with_key(question.id.clone())
     }
 }
 
 impl State for AsyncState {
-    type Widget = AsyncQuestions;
+    type Widget = AsyncQuestionsInner;
     type Msg = Msg;
 
-    fn init_state(&mut self, w: &AsyncQuestions, cx: &mut Cx<'_, Self>) {
+    fn init_state(&mut self, w: &AsyncQuestionsInner, cx: &mut Cx<'_, Self>) {
         self.keep_answers();
         self.heard = Some(Listening::new(cx, self.heard_by(), Msg::Edited));
-        let send = cx.local_sender();
-        self.keymap = read::<Keymap, _>(cx);
-        let keymap = Rc::clone(&self.keymap);
-        let hosted = w.host.is_some();
-        self.node
-            .set_on_key_event(Some(Rc::new(move |_, key: KeyPress| {
-                if (hosted && is_escape(&key)) || root_takes(&keymap, &key) {
-                    send(Msg::Press(key));
-                    KeyEventResult::Handled
-                } else {
-                    KeyEventResult::Ignored
-                }
-            })));
-        if self.focus_is_input(w) {
-            self.after_select(w);
+        self.list_heard = Some(Listening::new(
+            cx,
+            self.list.visible_items_listenable(),
+            Msg::VisibleChanged,
+        ));
+        // Mounted in front of waiting questions: stop their summary countdown immediately.
+        self.emit(w, Outcome::Seen, cx);
+        if !self.focus_is_input(w)
+            && let Some(row) = self.selected()
+            && row > 0
+        {
+            self.list.ensure_index_visible(row);
         }
-        // mounted inside a page, where something else may hold the focus: take it once the
-        // frame has put the nodes in the tree
-        if let Some(binding) = AppBinding::maybe_of(cx) {
-            binding.add_post_frame_callback(cx.map(|_: Duration| Msg::FocusInput));
+    }
+
+    fn did_change_dependencies(&mut self, _: &AsyncQuestionsInner, cx: &mut Cx<'_, Self>) {
+        let math = markdown::math_preference(cx);
+        if self.math != Some(math) {
+            self.math = Some(math);
+            for q in &mut self.questions {
+                q.reparse(math);
+            }
         }
     }
 
     fn did_update_widget(
         &mut self,
-        _old: &AsyncQuestions,
-        w: &AsyncQuestions,
+        old: &AsyncQuestionsInner,
+        w: &AsyncQuestionsInner,
         cx: &mut Cx<'_, Self>,
     ) {
+        if old.width != w.width {
+            self.reset_seen();
+        }
+        let math = self.math.unwrap_or(false);
         // The parent drops a question that was answered or skipped: the state follows by id.
         let before = self.questions.get(self.current).map(|q| q.id.clone());
         let kept_before = self
             .questions
             .iter()
             .take(self.current)
-            .filter(|q| w.questions.iter().any(|next_q| next_q.id == q.id))
+            .filter(|q| w.props.questions.iter().any(|next_q| next_q.id == q.id))
             .count();
         let mut next = Vec::new();
         let mut arrived = false;
-        for question in w.questions.iter() {
+        for question in w.props.questions.iter() {
             match self.questions.iter().position(|q| q.id == question.id) {
-                Some(at) => next.push(self.questions.remove(at)),
+                Some(at) => {
+                    let mut existing = self.questions.remove(at);
+                    if existing.title != question.title || existing.options != question.options {
+                        existing.title = question.title.clone();
+                        existing.options = question.options.clone();
+                        existing.reparse(math);
+                    }
+                    next.push(existing);
+                }
                 None => {
                     arrived = true;
-                    let parts = (None, field(""), Rc::default());
-                    next.push(qstate(question, parts, w.host.as_ref()));
+                    let parts = (None, field(""), 0);
+                    next.push(qstate(question, parts, w.props.host.as_ref(), math));
                 }
             }
         }
@@ -776,25 +1613,38 @@ impl State for AsyncState {
             .as_deref()
             .and_then(|id| self.questions.iter().position(|q| q.id == id))
             .unwrap_or(fallback);
-        for q in &self.questions {
-            follow(&q.c, &q.learned, w.host.as_ref());
+        for q in &mut self.questions {
+            follow(&q.c, &mut q.learned, w.props.host.as_ref());
         }
         self.keep_answers();
-        // a question that came in while the editor is open is seen at once
         if arrived {
-            self.unseen = true;
+            self.emit(w, Outcome::Seen, cx);
         }
-        // the answer on show was answered or skipped: the field that takes its place is a new
-        // one and takes the focus once the frame has put it in the tree
         let now = self.questions.get(self.current).map(|q| q.id.clone());
         if before != now {
-            self.viewport = OptionViewport::default();
+            self.reset_seen();
             self.rehear();
-        }
-        if (arrived || before != now)
-            && let Some(binding) = AppBinding::maybe_of(cx)
+            if !self.focus_is_input(w)
+                && let Some(row) = self.selected()
+            {
+                self.list.ensure_index_visible(row);
+            }
+            self.after_select(w);
+        } else if (old.width != w.width || old.height != w.height)
+            && !self.focus_is_input(w)
+            && let Some(row) = self.selected()
         {
-            binding.add_post_frame_callback(cx.map(|_: Duration| Msg::FocusInput));
+            // Keep the selected choice scrolled into view after a resize (a width change may
+            // rewrap choices above it, clamping the scroll offset away from the selected row).
+            let keep_oversized_pos = old.width == w.width
+                && self.list.visible_items().is_some_and(|seen| {
+                    seen.first == row
+                        && seen.last == row
+                        && (seen.first_rows_above > 0 || seen.last_rows_below > 0)
+                });
+            if !keep_oversized_pos {
+                self.list.ensure_index_visible(row);
+            }
         }
     }
 
@@ -802,28 +1652,28 @@ impl State for AsyncState {
         if let Some(heard) = &self.heard {
             heard.cancel();
         }
+        if let Some(list_heard) = &self.list_heard {
+            list_heard.cancel();
+        }
         self.leave_field();
         if let Some(saved) = &self.saved {
-            let mut saved = saved.borrow_mut();
-            saved.current = self
-                .questions
-                .get(self.current)
-                .filter(|q| saved.kept.contains_key(&q.id))
-                .map(|q| q.id.clone());
+            let current_id = self.questions.get(self.current).map(|q| q.id.as_str());
+            saved.save_on_dispose(current_id, &self.questions);
+        } else {
             for q in &self.questions {
-                if let Some(slot) = saved.kept.get_mut(&q.id) {
-                    slot.selected = q.selected;
-                }
+                q.c.text.dispose();
             }
         }
         if let Some(timer) = self.timer.take() {
             timer.cancel();
         }
+        self.list.dispose();
         self.scroll.dispose();
-        self.node.set_on_key_event(None);
+        self.named_list.dispose();
+        self.named_scroll.dispose();
     }
 
-    fn update(&mut self, msg: Msg, w: &AsyncQuestions, cx: &mut Cx<'_, Self>) -> Rebuild {
+    fn update(&mut self, msg: Msg, w: &AsyncQuestionsInner, cx: &mut Cx<'_, Self>) -> Rebuild {
         match msg {
             Msg::Press(key) => self.press(&key, w, cx),
             Msg::Submitted => {
@@ -842,37 +1692,20 @@ impl State for AsyncState {
                 }
                 // the chat's idle clock hears of what is typed here, as the oracle's pane notes
                 // the activity of the composer it hands the keys to
-                if let (Some(Host(chat)), Some(state)) = (&w.host, self.questions.get(self.current))
+                if let (Some(Host(chat)), Some(state)) =
+                    (&w.props.host, self.questions.get(self.current))
                     && let Some(at) = state.c.draft.last_keyed()
                 {
                     chat.composer.draft.keyed(at);
                 }
             }
-            Msg::FocusInput => {
-                if self.unseen {
-                    self.unseen = false;
-                    self.emit(w, Outcome::Seen, cx);
+            Msg::VisibleChanged => {
+                if let Some(list_heard) = &self.list_heard {
+                    list_heard.handled();
                 }
-                if self.focus_is_input(w)
-                    && let Some(q) = self.questions.get(self.current)
-                {
-                    // While searching, the query field manages focus within this answer.
-                    if !q.c.history.searching() {
-                        q.c.node.request_focus();
-                    }
-                } else {
-                    self.node.request_focus();
-                }
+                self.pending_scroll = 0;
+                self.record_visible(w);
                 return Rebuild::No;
-            }
-            Msg::Layout(next) => {
-                let changed = self.viewport != next;
-                let target = i64::try_from(next.offset).unwrap_or(0);
-                self.viewport = next;
-                if self.scroll.has_clients() {
-                    self.scroll.jump_to(target);
-                }
-                return if changed { Rebuild::Yes } else { Rebuild::No };
             }
             Msg::Tick => {
                 self.flash_age += 1;
@@ -884,412 +1717,108 @@ impl State for AsyncState {
                 }
             }
         }
-        if self.focus_is_input(w)
-            && let Some(binding) = AppBinding::maybe_of(cx)
-        {
-            binding.add_post_frame_callback(cx.map(|_: Duration| Msg::FocusInput));
-        }
         Rebuild::Yes
     }
 
-    fn build(&self, w: &AsyncQuestions, cx: &mut Cx<'_, Self>) -> AnyWidget {
+    fn build(&self, w: &AsyncQuestionsInner, cx: &mut Cx<'_, Self>) -> AnyWidget {
+        let Some(question) = self.question(w) else {
+            return SizedBox::shrink().into();
+        };
+        let state = &self.questions[self.current];
         let tokens = Tokens::of(cx);
         let s = strings::of(cx);
         let surface = tokens.prompt_surface(cx, false);
-        let Some(question) = self.question(w) else {
-            return BoxWidget::new().style(surface).into();
-        };
-        let state = &self.questions[self.current];
+        let md_theme = tokens.transcript_markdown(cx);
         let keymap = crate::keymap::keymap(cx);
-        let send = cx.local_sender();
+        let seg = segmenter_of(cx);
         let other = self.other_selected(w);
-        let view = View {
-            title: question.title.clone(),
-            options: question.options.clone(),
-            selected: state.selected,
-            at: self.current,
-            total: w.questions.len(),
-            key: question.id.clone(),
-            c: state.c.clone(),
-            viewport: self.viewport.clone(),
-            scroll: self.scroll.clone(),
-            on_layout: cx.map(Msg::Layout),
-            surface: surface.clone(),
-            flash: self.flash,
-            queued: w.queued,
-            options_only: w.options_only,
-            fit: w.fit,
-            tokens: tokens.clone(),
-            s,
-            keymap: Rc::clone(&keymap),
-            markdown: tokens.transcript_markdown(cx),
-            math: markdown::math_preference(cx),
-            on_submit: cx.send(Msg::Submitted),
-            take: {
-                let keymap = Rc::clone(&keymap);
-                let (c, learned, host) = (state.c.clone(), state.learned.clone(), w.host.clone());
-                Rc::new(move |key: &KeyPress| {
-                    // the chat may have sent a message since: a recall starting now has it
-                    follow(&c, &learned, host.as_ref());
-                    // a search, a pending Vim command or a query owns the keys
-                    // The focused editor also gets first chance at hosted Esc.
-                    if (host.is_some() && is_escape(key)) || modal_keys(&c) {
-                        return false;
-                    }
-                    if input_takes(&keymap, key, other) {
-                        send(Msg::Press(key.clone()));
-                        true
-                    } else {
-                        false
-                    }
-                })
-            },
-        };
-        let options_only = w.options_only;
-        let body: AnyWidget =
-            LayoutBuilder::new(move |cx, constraints| view.layout(cx, constraints)).into();
-        if options_only {
-            return body;
-        }
-        let focus = Focus::new(
-            BoxWidget::new()
-                .style(surface)
-                .child(Padding::new(EdgeInsets::symmetric(INSET_X, INSET_Y), body)),
-        )
-        .focus_node(self.node.clone());
-        let editor: AnyWidget = if self.focus_is_input(w) {
-            focus.into()
-        } else {
-            focus.autofocus().into()
-        };
-        let route_in_front = Route::is_current_of(cx) || Route::maybe_of(cx).is_none();
-        // Expanded questions yield mouse tracking to the terminal so long URL titles remain
-        // terminal-clickable, except while a modal dialog or route covers this page. Keeping
-        // `YieldMouse` in a zero-sized positioned sibling lets it mount/unmount without
-        // remounting `editor` (preserving focus and draft controllers across modal transitions).
-        let mouse_guard: AnyWidget = if route_in_front {
-            YieldMouse::new(SizedBox::shrink()).into()
-        } else {
-            SizedBox::shrink().into()
-        };
-        Stack::new()
-            .fit(StackFit::Passthrough)
-            .child(editor)
-            .child(Positioned::new(mouse_guard).width(0).height(0))
-            .into()
-    }
-}
+        let has_options = !question.options.is_empty();
+        let focus_is_input = !has_options || other;
 
-/// Everything the layout needs of the question on show, owned (the closure of a `LayoutBuilder`
-/// outlives the build).
-struct View {
-    title: String,
-    options: Vec<String>,
-    selected: Option<usize>,
-    at: usize,
-    total: usize,
-    /// What keys the answer's composer.
-    key: String,
-    c: ComposerControllers,
-    viewport: OptionViewport,
-    scroll: ScrollController,
-    on_layout: Handler<OptionViewport>,
-    surface: Style,
-    flash: Option<&'static str>,
-    queued: bool,
-    options_only: bool,
-    fit: bool,
-    tokens: Tokens,
-    s: &'static Strings,
-    keymap: Rc<Keymap>,
-    markdown: rtwk_rich::markdown::MarkdownTheme,
-    /// `tui.rendering.math`: a formula in a question or a choice is measured as it is drawn.
-    math: bool,
-    on_submit: Handler<()>,
-    take: Rc<dyn Fn(&KeyPress) -> bool>,
-}
-
-/// Whether the answer's composer holds the keys: the history search is open, Vim types a `/`
-/// query or waits for the rest of a command (`handles_key_as_editing`).
-fn modal_keys(c: &ComposerControllers) -> bool {
-    c.history.searching()
-        || c.vim.searching().is_some()
-        || !matches!(c.vim.pending(), codex_tui_core::kit::vim::VimPending::None)
-}
-
-fn rows_u16(n: usize) -> u16 {
-    u16::try_from(n).unwrap_or(u16::MAX)
-}
-
-fn px(n: u16) -> i32 {
-    i32::from(n)
-}
-
-impl View {
-    fn has_options(&self) -> bool {
-        !self.options.is_empty()
-    }
-
-    fn other_selected(&self) -> bool {
-        self.has_options() && self.selected == Some(self.options.len())
-    }
-
-    fn focus_is_input(&self) -> bool {
-        !self.has_options() || self.other_selected()
-    }
-
-    /// Whether a row under the text shows a history search or a Vim query.
-    fn query_open(&self) -> bool {
-        self.c.history.searching() || self.c.vim.searching().is_some()
-    }
-
-    /// The label Other shows while it is not the row on: what was typed, cut, else its name.
-    fn other_label(&self) -> String {
-        let typed = self.c.text.text();
-        let typed = typed.trim();
-        if self.other_selected() || typed.is_empty() {
-            return self.other_placeholder().to_owned();
-        }
-        let bounded = &typed[..typed.floor_char_boundary(MAX_OPTION_BYTES)];
-        cut_graphemes(bounded, 128)
-    }
-
-    fn other_placeholder(&self) -> &'static str {
-        if self
-            .options
-            .iter()
-            .any(|o| o.eq_ignore_ascii_case(self.s.aq_other))
-        {
-            self.s.aq_other_named
-        } else {
-            self.s.aq_other
-        }
-    }
-
-    fn placeholder(&self) -> &'static str {
-        if self.other_selected() {
-            self.other_placeholder()
-        } else {
-            self.s.aq_placeholder
-        }
-    }
-
-    /// The width of `› N. `, the mark and the number of a row.
-    fn prefix_width(&self, seg: Measure) -> usize {
-        seg.width(&format!("› {}. ", self.options.len() + 1))
-    }
-
-    fn row_prefix(&self, at: usize) -> String {
-        let mark = if self.selected == Some(at) {
-            '›'
-        } else {
-            ' '
-        };
-        format!("{mark} {}. ", at + 1)
-    }
-
-    /// The display width of each visual row of each choice at `width` (not Other).
-    fn choice_line_widths(&self, seg: Measure, width: usize) -> Vec<Vec<usize>> {
-        self.options
-            .iter()
-            .enumerate()
-            .map(|(at, label)| {
-                let prefix = self.row_prefix(at);
-                let indent = seg.width(&prefix);
-                if width > indent {
-                    let mut lines =
-                        measure::markdown_line_widths(seg, label, width - indent, self.math);
-                    if lines.is_empty() {
-                        lines.push(0);
-                    }
-                    for w in &mut lines {
-                        *w += indent;
-                    }
-                    lines
+        let owner: TakeKey = {
+            let keymap = Rc::clone(&keymap);
+            let (c, learned, host) = (state.c.clone(), state.learned, w.props.host.clone());
+            Rc::new(move |_: &TextEditingController, key: &KeyPress, kcx: KeyCx| {
+                sync_host(&c, learned, host.as_ref());
+                if (host.is_some() && is_escape(key)) || modal_keys(&c) {
+                    return false;
+                }
+                if input_takes(&keymap, key, other) {
+                    kcx.invoke(QuestionKeyIntent(key.clone()));
+                    true
                 } else {
-                    measure::line_widths(seg, &format!("{prefix}{label}"), width)
+                    false
                 }
             })
-            .collect()
-    }
-
-    fn other_line_widths(&self, seg: Measure, width: usize) -> Vec<usize> {
-        let prefix = self.row_prefix(self.options.len());
-        let indent = seg.width(&prefix);
-        if width > indent {
-            let mut lines = measure::line_widths(seg, &self.other_label(), width - indent);
-            for w in &mut lines {
-                *w += indent;
-            }
-            lines
-        } else {
-            measure::line_widths(seg, &format!("{prefix}{}", self.other_label()), width)
-        }
-    }
-
-    /// The rows of each choice at `width` (not Other).
-    fn choice_rows(&self, seg: Measure, width: usize) -> Vec<usize> {
-        self.choice_line_widths(seg, width)
-            .into_iter()
-            .map(|lines| lines.len())
-            .collect()
-    }
-
-    fn other_rows(&self, seg: Measure, width: usize) -> usize {
-        self.other_line_widths(seg, width).len()
-    }
-
-    fn other_prefix_width(&self, seg: Measure, width: u16) -> u16 {
-        let full = rows_u16(self.prefix_width(seg));
-        if full + 2 <= width {
-            full
-        } else {
-            width.saturating_sub(2).min(2)
-        }
-    }
-
-    fn input_rows(&self, seg: Measure, width: usize) -> u16 {
-        // the flash of a refused answer takes a row under the input (`inline_input_height`)
-        let flash = u16::from(self.flash.is_some() && !self.has_options());
-        // the row of a history search or of the Vim query under the text
-        let query = u16::from(self.query_open());
-        (rows_u16(measure::rows(seg, &self.c.text.text(), width.max(1))) + query + flash)
-            .clamp(1, MAX_INPUT_ROWS)
-    }
-
-    /// The rows the choices take at `width`, with the input of Other when it is the row on.
-    fn options_rows(&self, seg: Measure, width: u16) -> u16 {
-        if !self.has_options() {
-            return 0;
-        }
-        let named: usize = self.choice_rows(seg, usize::from(width)).iter().sum();
-        if self.other_selected() {
-            let prefix = self.other_prefix_width(seg, width);
-            let input = self.input_rows(seg, usize::from(width.saturating_sub(prefix).max(1)));
-            rows_u16(named) + input
-        } else {
-            rows_u16(named + self.other_rows(seg, usize::from(width)))
-        }
-    }
-
-    fn markdown_source(&self) -> String {
-        self.title.clone()
-    }
-
-    fn question_rows(&self, seg: Measure, width: u16) -> u16 {
-        rows_u16(measure::markdown_rows(
-            seg,
-            &self.markdown_source(),
-            usize::from(width.max(1)),
-            self.math,
-        ))
-    }
-
-    fn tip(&self, keys: &str, text: &str) -> Vec<Span> {
-        vec![
-            Span::styled(
-                keys.to_owned(),
-                self.tokens.bold().attrs(rtwk::style::Attrs::DIM),
-            ),
-            Span::styled(self.s.key_gap, self.tokens.dim()),
-            Span::styled(text.to_owned(), self.tokens.dim()),
-        ]
-    }
-
-    /// The tips under the question (`footer_lines`), packed into rows `width` wide.
-    fn footer(&self, seg: Measure, width: u16, option_tip: bool) -> Vec<Vec<Span>> {
-        if !self.focus_is_input()
-            && let Some(flash) = self.flash
-        {
-            return vec![vec![Span::styled(flash, self.tokens.dim())]];
-        }
-        let s = self.s;
-        let mut tips: Vec<Vec<Span>> = Vec::new();
-        let input = self.focus_is_input();
-        let submit = if input { COMPOSER_SUBMIT } else { LIST_ACCEPT };
-        // A chat key bound to the same stroke wins over the list's accept.
-        let taken = |id: ActionId| {
-            let own = self.keymap.specs(submit);
-            self.keymap.specs(id).iter().any(|spec| own.contains(spec))
         };
-        if let Some(key) = label(&self.keymap, submit)
-            && (input || !(taken(CHAT_INTERRUPT_TURN) || taken(CHAT_EDIT_QUEUED_MESSAGE)))
-        {
-            tips.push(self.tip(&key, s.aq_tip_submit));
+        let on_submit = cx.send(Msg::Submitted);
+
+        if w.width == 0 || w.height == 0 {
+            return SizedBox::shrink().into();
         }
-        if let Some(key) = label(&self.keymap, CHAT_SKIP_QUESTION) {
-            tips.push(self.tip(&key, s.aq_tip_skip));
+        let (w16, h16) = (
+            rows_u16(usize::try_from(w.width).unwrap_or(0)),
+            rows_u16(usize::try_from(w.height).unwrap_or(0)),
+        );
+        let named_rows = if has_options {
+            self.named_choice_rows(seg, question, state, usize::from(w16))
+        } else {
+            0
+        };
+        if w.props.options_only {
+            return self.options_widget(
+                w,
+                seg,
+                question,
+                state,
+                named_rows,
+                h16,
+                &tokens,
+                &surface,
+                &md_theme,
+                s,
+                on_submit,
+                owner,
+            );
         }
-        if option_tip {
-            tips.push(vec![Span::styled(
-                s.aq_tip_option(self.selected.unwrap_or(0) + 1, self.options.len() + 1)
-                    .to_string(),
-                self.tokens.dim(),
-            )]);
-        }
-        if let Some(key) = label(&self.keymap, CHAT_PROMPT_STACK_BACK) {
-            let text = if self.at > 0 {
-                s.aq_tip_prev
-            } else {
-                s.aq_tip_main
-            };
-            tips.push(self.tip(&key, text));
-        }
-        let next = if self.at + 1 < self.total {
-            Some(s.aq_tip_next)
-        } else if self.queued {
-            Some(s.aq_tip_queued)
+
+        let options_rows = if !has_options {
+            0
+        } else if other {
+            let prefix = self.other_prefix_width(seg, question.options.len(), w16);
+            let input =
+                self.input_rows(seg, true, state, usize::from(w16.saturating_sub(prefix).max(1)));
+            rows_u16(named_rows) + input
+        } else {
+            rows_u16(named_rows + self.other_row_height(seg, question, state, s, usize::from(w16)))
+        };
+        let question_rows = rows_u16(measure::blocks_rows(
+            seg,
+            &state.title_md.blocks,
+            usize::from(w16.max(1)),
+        ));
+        let input_rows = self.input_rows(seg, has_options, state, usize::from(w16));
+        let footer_plain = self.footer_lines(w, seg, w16, false, &tokens, s, &keymap);
+        let footer_with_tip = if has_options {
+            Some(self.footer_lines(w, seg, w16, true, &tokens, s, &keymap))
         } else {
             None
         };
-        if let Some(text) = next
-            && let Some(key) = label(&self.keymap, CHAT_EDIT_QUEUED_MESSAGE)
-        {
-            tips.push(self.tip(&key, text));
-        }
-        measure::pack(seg, tips, s.aq_tip_gap, usize::from(width))
-    }
-
-    fn sync_viewport(&self, child: AnyWidget, viewport: OptionViewport, sync: bool) -> AnyWidget {
-        ViewportSync {
-            viewport,
-            sync,
-            on_layout: self.on_layout.clone(),
-            child,
-        }
-        .into()
-    }
-
-    fn layout(&self, cx: &mut Cx<'_>, constraints: rtwk::layout::BoxConstraints) -> AnyWidget {
-        let seg = segmenter_of(cx);
-        let width = constraints.max_width.max(0);
-        let height = constraints.max_height.max(0);
-        if width == 0 || height == 0 {
-            let next = OptionViewport::default();
-            let sync = next != self.viewport;
-            return self.sync_viewport(AnyWidget::default(), next, sync);
-        }
-        let (w16, h16) = (
-            rows_u16(usize::try_from(width).unwrap_or(0)),
-            rows_u16(usize::try_from(height).unwrap_or(0)),
-        );
-        if self.options_only {
-            let (widget, next, sync) = self.options_widget(seg, width, h16);
-            return self.sync_viewport(widget, next, sync);
-        }
         let facts = layout::Facts {
-            has_options: self.has_options(),
-            other_selected: self.other_selected(),
-            several: self.total > 1,
-            question_rows: self.question_rows(seg, w16),
-            options_rows: self.options_rows(seg, w16),
-            input_rows: self.input_rows(seg, usize::from(w16)),
-            footer_rows: rows_u16(self.footer(seg, w16, false).len()),
-            footer_rows_with_tip: rows_u16(self.footer(seg, w16, true).len()),
+            has_options,
+            other_selected: other,
+            several: w.props.questions.len() > 1,
+            question_rows,
+            options_rows,
+            input_rows,
+            footer_rows: rows_u16(footer_plain.len()),
+            footer_rows_with_tip: rows_u16(
+                footer_with_tip
+                    .as_ref()
+                    .map_or(footer_plain.len(), Vec::len),
+            ),
         };
-        // the pane the oracle sizes to its content (`desired_height`): the question, the choices
-        // or the input, the spacers, the progress row and the footer
-        let h16 = if self.fit {
+        let h16 = if w.props.fit {
             let wanted = facts.question_rows
                 + facts.options_rows
                 + if facts.has_options {
@@ -1313,14 +1842,14 @@ impl View {
             SizedBox::new(None, Some(px(rows)), None::<AnyWidget>).into()
         };
         if sections.progress > 0 {
-            let text = self.s.aq_progress(self.at + 1, self.total).to_string();
+            let text = s
+                .aq_progress(self.current + 1, w.props.questions.len())
+                .to_string();
             column = column.child(boxed(
-                width,
+                w.width,
                 sections.progress,
                 1,
-                Text::new(text)
-                    .style(self.tokens.dim())
-                    .wrap(TextWrap::None),
+                Text::new(text).style(tokens.dim()).wrap(TextWrap::None),
             ));
         }
         if sections.spacer_before_question > 0 {
@@ -1328,43 +1857,73 @@ impl View {
         }
         if sections.question > 0 {
             let md = DefaultTextStyle::new(
-                self.tokens.accent(),
-                markdown::source(self.markdown_source(), self.markdown.clone()),
+                tokens.accent(),
+                markdown::themed(
+                    MarkdownView::blocks(
+                        state.title_md.blocks.to_vec(),
+                        (*state.title_md.definitions).clone(),
+                    ),
+                    md_theme.clone(),
+                ),
             );
-            column = column.child(boxed(width, sections.question, facts.question_rows, md));
+            column = column.child(boxed(w.width, sections.question, facts.question_rows, md));
         }
         if sections.spacer_after_question > 0 {
             column = column.child(blank(sections.spacer_after_question));
         }
-        let (next_viewport, sync_viewport) = if sections.options > 0 {
-            let (widget, next, sync) = self.options_widget(seg, width, sections.options);
-            column = column.child(widget);
-            (next, sync)
-        } else if self.has_options() {
-            let next = OptionViewport::default();
-            let sync = next != self.viewport;
-            (next, sync)
-        } else {
-            (self.viewport.clone(), false)
-        };
-        // the Vim mode stands right-aligned in the last spacer row above the footer, while the
-        // input holds the focus and there is a row between them (`vim_mode_indicator_span`)
-        let mode = self.focus_is_input().then(|| self.mode_label(cx)).flatten();
+        if sections.options > 0 {
+            column = column.child(self.options_widget(
+                w,
+                seg,
+                question,
+                state,
+                named_rows,
+                sections.options,
+                &tokens,
+                &surface,
+                &md_theme,
+                s,
+                on_submit.clone(),
+                owner.clone(),
+            ));
+        }
+        let mode = focus_is_input
+            .then(|| self.mode_label(state, &tokens, cx))
+            .flatten();
         let mode_in_options = sections.spacer_after_input == 0;
         if sections.spacer_after_options > 0 {
-            let mode = mode
-                .clone()
-                .filter(|_| mode_in_options && self.other_selected());
+            let mode = mode.clone().filter(|_| mode_in_options && other);
             column = column.child(self.spacer(sections.spacer_after_options, mode));
         }
         if sections.notes > 0 {
-            column = column.child(self.input_widget(sections.notes, self.placeholder()));
+            let placeholder = if other {
+                self.other_placeholder(&question.options, s)
+            } else {
+                s.aq_placeholder
+            };
+            column = column.child(
+                self.input_widget(
+                    has_options,
+                    question,
+                    state,
+                    sections.notes,
+                    placeholder,
+                    s,
+                    on_submit,
+                    owner,
+                )
+                .with_key(format!("{}:3", question.id)),
+            );
         }
         if sections.spacer_after_input > 0 {
             column = column.child(self.spacer(sections.spacer_after_input, mode));
         }
         if sections.footer > 0 {
-            let lines = self.footer(seg, w16, sections.show_option_tip);
+            let lines = if sections.show_option_tip {
+                footer_with_tip.unwrap_or(footer_plain)
+            } else {
+                footer_plain
+            };
             let mut footer = Column::new()
                 .main_axis_size(MainAxisSize::Min)
                 .cross_axis_alignment(CrossAxisAlignment::Stretch);
@@ -1373,320 +1932,30 @@ impl View {
                 let cut = measure::truncate(seg, line, usize::from(w16));
                 footer = footer.child(Text::rich(cut).wrap(TextWrap::None));
             }
-            column = column.child(boxed(width, sections.footer, rows_u16(count), footer));
+            column = column.child(boxed(w.width, sections.footer, rows_u16(count), footer));
         }
-        self.sync_viewport(column.into(), next_viewport, sync_viewport)
-    }
 
-    /// The words of the Vim mode (`Vim: Normal`) in the colour of the chat's footer; none with
-    /// Vim off.
-    fn mode_label(&self, cx: &mut Cx<'_>) -> Option<Span> {
-        let mode = self.c.vim.label()?;
-        let table = footer_strings::of(cx);
-        let (text, style) = match mode {
-            "Normal" => (table.vim_normal, self.tokens.accent()),
-            "Replace" => (table.vim_replace, self.tokens.info()),
-            _ => (table.vim_insert, self.tokens.success()),
-        };
-        Some(Span::styled(text, style))
-    }
-
-    /// `rows` blank rows; the Vim mode, when there is one, ends the last of them.
-    fn spacer(&self, rows: u16, mode: Option<Span>) -> AnyWidget {
-        let Some(mode) = mode else {
-            return SizedBox::new(None, Some(px(rows)), None::<AnyWidget>).into();
-        };
-        let label = Row::new()
-            .main_axis_alignment(MainAxisAlignment::End)
-            .child(Text::rich_line(vec![mode]).wrap(TextWrap::None));
-        let whole = Column::new()
-            .main_axis_size(MainAxisSize::Max)
-            .main_axis_alignment(MainAxisAlignment::End)
-            .cross_axis_alignment(CrossAxisAlignment::Stretch)
-            .child(label);
-        SizedBox::new(None, Some(px(rows)), Some(AnyWidget::from(whole))).into()
-    }
-
-    /// The input of a freeform answer or of Other, `rows` high: the text, under it the row of a
-    /// history search or of the Vim query, and under that the flash of a refused answer
-    /// (`render_inline_input`).
-    fn input_widget(&self, rows: u16, placeholder: &'static str) -> AnyWidget {
-        let flash = self.flash.filter(|_| !self.has_options());
-        // the row of a search that stands: Ctrl+R's or Vim's `/` (unindented: the answer's box
-        // already sits at the question's inset)
-        let query: Option<AnyWidget> = self.query_open().then(|| {
-            crate::pages::session::composer::footer::inline(
-                self.c.history.clone(),
-                self.c.vim.clone(),
-                self.c.draft.clone(),
-            )
-        });
-        let below = u16::from(query.is_some()) + u16::from(flash.is_some());
-        if below == 0 || rows <= below {
-            return self.input_widget_rows(rows, placeholder);
-        }
-        let row = |child: AnyWidget| -> AnyWidget {
-            SizedBox::new(None, Some(px(1)), Some(child)).into()
-        };
-        let mut column = Column::new()
-            .main_axis_size(MainAxisSize::Min)
-            .cross_axis_alignment(CrossAxisAlignment::Stretch)
-            .child(self.input_widget_rows(rows - below, placeholder));
-        if let Some(query) = query {
-            column = column.child(row(query));
-        }
-        if let Some(flash) = flash {
-            column = column.child(row(Text::new(flash).wrap(TextWrap::None).into()));
-        }
-        column.into()
-    }
-
-    fn input_widget_rows(&self, rows: u16, placeholder: &'static str) -> AnyWidget {
-        let take = Rc::clone(&self.take);
-        let composer = PlainComposer {
-            c: self.c.clone(),
-            look: Look {
-                placeholder: Some(placeholder),
-                unprompted: true,
-                max_lines: Some(usize::from(MAX_INPUT_ROWS)),
-                ..Look::default()
-            },
-            on_submit: Some(self.on_submit.clone()),
-            on_too_long: None,
-            owner: Some(Rc::new(move |_: &TextEditingController, key, _| take(key))),
-        };
-        SizedBox::new(
-            None,
-            Some(px(rows)),
-            Some(AnyWidget::from(composer).with_key(self.key.clone())),
-        )
-        .into()
-    }
-
-    /// Renders the scrollable choices list into `rows` rows and returns the next `OptionViewport`
-    /// along with whether the state or scroll position needs a post-frame sync.
-    fn scrollable_options(
-        &self,
-        width: i32,
-        rows: u16,
-        selected: usize,
-        line_widths: &[Vec<usize>],
-        include_other: bool,
-    ) -> (AnyWidget, OptionViewport, bool) {
-        let w = usize::try_from(width).unwrap_or(0);
-        let available = usize::from(rows);
-        let mut next = self.viewport.clone();
-        let (offset, bottom_padding) = next.update(w, available, selected, line_widths);
-        if available == 0 {
-            let sync = next != self.viewport;
-            return (AnyWidget::default(), next, sync);
-        }
-        let count = self.options.len();
-        let mut column = Column::new()
-            .main_axis_size(MainAxisSize::Min)
-            .cross_axis_alignment(CrossAxisAlignment::Stretch);
-        if bottom_padding > 0 {
-            column = column.child(SizedBox::new(
-                None,
-                Some(i32::try_from(bottom_padding).unwrap_or(i32::MAX)),
-                None::<AnyWidget>,
-            ));
-        }
-        for (at, widths) in line_widths.iter().enumerate() {
-            let height = widths.len();
-            column = if at < count {
-                column.child(self.choice_widget(at, height))
-            } else if include_other {
-                column.child(self.other_widget(height))
-            } else {
-                column
-            };
-        }
-        let mut view = SingleChildScrollView::new(column)
-            .controller(self.scroll.clone())
-            .physics(Rc::new(NeverScrollableScrollPhysics::new()))
-            .can_request_focus(false)
-            .key_hints(false);
-        if !self.options_only {
-            view = view.style(self.surface.clone());
-        }
-        let target = i64::try_from(offset).unwrap_or(0);
-        let current = self.scroll.try_position().ok().map(|p| p.pixels());
-        let sync = next != self.viewport || current != Some(target);
-        (
-            SizedBox::new(Some(width), Some(px(rows)), Some(AnyWidget::from(view))).into(),
-            next,
-            sync,
-        )
-    }
-
-    /// The choices (and Other) in the `rows` the layout gave them.
-    fn options_widget(
-        &self,
-        seg: Measure,
-        width: i32,
-        rows: u16,
-    ) -> (AnyWidget, OptionViewport, bool) {
-        let w16 = rows_u16(usize::try_from(width).unwrap_or(0));
-        let available = usize::from(rows);
-        let choice_widths = self.choice_line_widths(seg, usize::from(w16));
-        let count = self.options.len();
-        if self.other_selected() {
-            let prefix = self.other_prefix_width(seg, w16);
-            let input_rows = self
-                .input_rows(seg, usize::from(w16.saturating_sub(prefix).max(1)))
-                .min(rows);
-            let named = available - usize::from(input_rows);
-            let (named_widget, next, sync) =
-                self.scrollable_options(width, rows_u16(named), count, &choice_widths, false);
-            let mark = if i32::from(prefix) < i32::try_from(self.prefix_width(seg)).unwrap_or(0) {
-                "› ".to_owned()
-            } else {
-                format!("› {}. ", count + 1)
-            };
-            let input = Row::new()
-                .cross_axis_alignment(CrossAxisAlignment::Start)
-                .child(SizedBox::new(
-                    Some(i32::from(prefix)),
-                    Some(1),
-                    Some(AnyWidget::from(
-                        Text::new(mark)
-                            .style(self.tokens.accent())
-                            .wrap(TextWrap::None),
-                    )),
-                ))
-                .child(Expanded::new(
-                    1,
-                    self.input_widget(input_rows, self.placeholder()),
-                ));
-            let mut whole = Column::new()
-                .main_axis_size(MainAxisSize::Min)
-                .cross_axis_alignment(CrossAxisAlignment::Stretch);
-            if named > 0 {
-                whole = whole.child(named_widget);
-            }
-            return (
-                whole
-                    .child(SizedBox::new(
-                        None,
-                        Some(px(input_rows)),
-                        Some(AnyWidget::from(input)),
-                    ))
-                    .into(),
-                next,
-                sync,
-            );
-        }
-        let selected = self.selected.unwrap_or(0).min(count);
-        let mut widths = choice_widths;
-        widths.push(self.other_line_widths(seg, usize::from(w16)));
-        self.scrollable_options(width, rows, selected, &widths, true)
-    }
-
-    fn row_style(&self, at: usize) -> Style {
-        if self.selected == Some(at) {
-            self.tokens.accent()
+        let focus_keymap = Rc::clone(&keymap);
+        let hosted = w.props.host.is_some();
+        let focus = Focus::new(column)
+            .focus_node(self.node.clone())
+            .can_request_focus(!focus_is_input)
+            .reads_layout()
+            .on_key(cx.keys(move |key| {
+                ((hosted && is_escape(&key)) || root_takes(&focus_keymap, &key))
+                    .then_some(Msg::Press(key))
+            }));
+        let focus: AnyWidget = if focus_is_input {
+            focus.into()
         } else {
-            Style::new()
-        }
-    }
-
-    fn choice_widget(&self, at: usize, rows: usize) -> AnyWidget {
-        let prefix = Text::new(self.row_prefix(at))
-            .style(self.row_style(at))
-            .wrap(TextWrap::None);
-        let label = markdown::source(self.options[at].clone(), self.markdown.clone());
-        let row = Row::new()
-            .cross_axis_alignment(CrossAxisAlignment::Start)
-            .child(prefix)
-            .child(Expanded::new(1, label));
-        SizedBox::new(
-            None,
-            Some(i32::try_from(rows).unwrap_or(1)),
-            Some(AnyWidget::from(row)),
-        )
-        .into()
-    }
-
-    fn other_widget(&self, rows: usize) -> AnyWidget {
-        let at = self.options.len();
-        let prefix = Text::new(self.row_prefix(at))
-            .style(self.row_style(at))
-            .wrap(TextWrap::None);
-        let row = Row::new()
-            .cross_axis_alignment(CrossAxisAlignment::Start)
-            .child(prefix)
-            .child(Expanded::new(1, Text::new(self.other_label())));
-        SizedBox::new(
-            None,
-            Some(i32::try_from(rows).unwrap_or(1)),
-            Some(AnyWidget::from(row)),
-        )
-        .into()
-    }
-}
-
-/// Delivers the measured `OptionViewport` to `AsyncState` in a post-frame callback whenever layout
-/// changed the viewport or the scroll offset needs syncing, keeping `LayoutBuilder` pure.
-#[derive(PartialEq)]
-struct ViewportSync {
-    viewport: OptionViewport,
-    sync: bool,
-    on_layout: Handler<OptionViewport>,
-    child: AnyWidget,
-}
-
-struct ViewportSyncState {
-    pending: bool,
-}
-
-impl StatefulWidget for ViewportSync {
-    type State = ViewportSyncState;
-
-    fn create_state(&self) -> ViewportSyncState {
-        ViewportSyncState { pending: false }
-    }
-}
-
-impl State for ViewportSyncState {
-    type Widget = ViewportSync;
-    type Msg = ();
-
-    fn init_state(&mut self, w: &ViewportSync, cx: &mut Cx<'_, Self>) {
-        self.schedule(w, cx);
-    }
-
-    fn did_update_widget(
-        &mut self,
-        _old: &ViewportSync,
-        w: &ViewportSync,
-        cx: &mut Cx<'_, Self>,
-    ) {
-        self.schedule(w, cx);
-    }
-
-    fn update(&mut self, (): (), w: &ViewportSync, cx: &mut Cx<'_, Self>) -> Rebuild {
-        self.pending = false;
-        cx.emit(&w.on_layout, w.viewport.clone());
-        Rebuild::No
-    }
-
-    fn build(&self, w: &ViewportSync, _cx: &mut Cx<'_, Self>) -> AnyWidget {
-        w.child.clone()
-    }
-}
-
-impl_widget!(stateful eq ViewportSync);
-
-impl ViewportSyncState {
-    fn schedule(&mut self, w: &ViewportSync, cx: &mut Cx<'_, Self>) {
-        if w.sync
-            && !self.pending
-            && let Some(binding) = AppBinding::maybe_of(cx)
-        {
-            self.pending = true;
-            binding.add_post_frame_callback(cx.map(|_: Duration| ()));
-        }
+            focus.autofocus().into()
+        };
+        let scoped = FocusScope::new(focus).autofocus();
+        Actions::new(scoped)
+            .action(CallbackAction::new(
+                cx.map(|QuestionKeyIntent(key)| Msg::Press(key)),
+            ))
+            .into()
     }
 }
 
@@ -1701,12 +1970,14 @@ fn boxed(width: i32, shown: u16, natural: u16, child: impl Into<AnyWidget>) -> A
         .into()
 }
 
-/// `text` cut to `max` graphemes with an ellipsis (`truncate_text`).
+/// `text` cut to `max` grapheme clusters with an ellipsis (`truncate_text`).
 fn cut_graphemes(text: &str, max: usize) -> String {
-    let chars: Vec<char> = text.chars().collect();
-    if chars.len() <= max {
+    if grapheme_boundaries(text).nth(max).is_none() {
         return text.to_owned();
     }
-    let kept: String = chars[..max.saturating_sub(3)].iter().collect();
-    format!("{kept}...")
+    let keep = max.saturating_sub(3);
+    match grapheme_boundaries(text).nth(keep) {
+        Some((end, _)) => format!("{}...", &text[..end]),
+        None => text.to_owned(),
+    }
 }

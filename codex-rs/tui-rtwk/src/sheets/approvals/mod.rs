@@ -350,7 +350,7 @@ pub fn open<S>(cx: &mut Cx<'_, S>) -> DialogResult<()> {
 
 /// Opens the empty form of this slot (debug menu).
 pub fn open_empty() -> DebugOpen {
-    DebugOpen::Dialog(|lang| Dialog::new(Screen).title(strings::title(lang)).into())
+    DebugOpen::Dialog(|_| Screen.into())
 }
 
 /// The empty screen widget of this slot.

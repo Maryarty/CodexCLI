@@ -16,8 +16,6 @@ use crate::app::view::Hs;
 use crate::pages::session::thread_ui::ThreadUi;
 use crate::sheets::approvals::questions::{AQuestion, AsyncQuestions, Host, Outcome, Seed};
 
-use super::asking;
-
 fn waiting<S: 'static>(cx: &mut Cx<'_, S>, thread: &ThreadId) -> Rc<Vec<AQuestion>> {
     let thread = thread.clone();
     select::<FeatureStates, Rc<Vec<AQuestion>>, _>(cx, move |features| {
@@ -54,7 +52,7 @@ pub(super) fn questions_editor<S: 'static>(
         queued,
         options_only: false,
         fit: true,
-        saved: Some(ui.questions.0.saved.clone()),
+        saved: Some(ui.questions.saved()),
         host: Some(Host(ui.clone())),
         on_outcome: Some(on_outcome.clone()),
     })
@@ -73,7 +71,11 @@ pub(in crate::pages::session) fn edit_queued<S: 'static>(
         ui.questions.set_open(false);
         return false;
     }
-    if asking(cx, thread.id()) > 0 && !ui.questions.is_open() {
+    let has_questions = !read::<FeatureStates, _>(cx)
+        .async_questions
+        .of(thread.id())
+        .is_empty();
+    if has_questions && !ui.questions.is_open() {
         ui.questions.set_open(true);
         return true;
     }
@@ -157,7 +159,7 @@ pub(in crate::pages::session) fn turn_ended<S: 'static>(
     end: LiveTurnEnd,
 ) {
     let model = read::<ThreadModel, _>(cx);
-    if model.id() != &thread || !ui.questions.0.ended.take(&model, &end.turn) {
+    if model.id() != &thread || !ui.questions.take_ended(&model, &end.turn) {
         return;
     }
     if let Some(restore) = &end.restore {
@@ -184,18 +186,15 @@ fn recover<S: 'static>(ui: &ThreadUi, cx: &mut Cx<'_, S>, thread: &ThreadId, end
         return;
     }
     let mut drafts = Vec::new();
-    {
-        let mut saved = ui.questions.0.saved.borrow_mut();
-        for q in &ended {
-            if end.recover_questions {
-                if let Some(answer) = saved.take_answer(&q.id)
-                    && let Some(draft) = recovered(&q.title, &answer)
-                {
-                    drafts.push(draft);
-                }
-            } else {
-                saved.discard_answer(&q.id);
+    for q in &ended {
+        if end.recover_questions {
+            if let Some(answer) = ui.questions.take_answer(&q.id)
+                && let Some(draft) = recovered(&q.title, &answer)
+            {
+                drafts.push(draft);
             }
+        } else {
+            ui.questions.discard_answer(&q.id);
         }
     }
     if ended.len() == waiting.len() {

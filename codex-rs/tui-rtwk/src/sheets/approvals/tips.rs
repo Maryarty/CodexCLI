@@ -10,34 +10,46 @@ use rtwk::style::{Span, Style};
 use rtwk::text::{Text, TextWrap, segmenter_of};
 use rtwk::{AnyWidget, LayoutBuilder};
 
+use crate::widgets::measure::Measure;
+
+/// `tips` (each its spans) packed into rows at most `room` cells wide, `separator` (in
+/// `separator_style`) between the tips of a row.
+pub fn pack(
+    seg: Measure,
+    tips: Vec<Vec<Span>>,
+    separator: &'static str,
+    separator_style: Style,
+    room: usize,
+) -> Vec<Vec<Span>> {
+    let cells = |spans: &[Span]| -> usize {
+        spans.iter().map(|span| seg.width(&span.text)).sum()
+    };
+    let gap = seg.width(separator);
+    let mut packed: Vec<Vec<Span>> = Vec::new();
+    let mut used: usize = 0;
+    for tip in tips {
+        let width = cells(&tip);
+        match packed.last_mut() {
+            Some(row) if used.saturating_add(gap).saturating_add(width) <= room => {
+                row.push(Span::styled(separator, separator_style.clone()));
+                row.extend(tip);
+                used = used.saturating_add(gap).saturating_add(width);
+            }
+            _ => {
+                packed.push(tip);
+                used = width;
+            }
+        }
+    }
+    packed
+}
+
 /// `tips` (each its spans) in rows as wide as the room, `separator` between the tips of a row.
 pub fn rows(tips: Vec<Vec<Span>>, separator: &'static str, separator_style: Style) -> AnyWidget {
     LayoutBuilder::new(move |cx, constraints| {
-        let segmenter = segmenter_of(cx);
-        let cells = |spans: &[Span]| -> i32 {
-            spans
-                .iter()
-                .map(|span| i32::try_from(segmenter.width(&span.text)).unwrap_or(i32::MAX))
-                .sum()
-        };
-        let gap = i32::try_from(segmenter.width(separator)).unwrap_or(0);
-        let room = constraints.max_width;
-        let mut packed: Vec<Vec<Span>> = Vec::new();
-        let mut used = 0;
-        for tip in &tips {
-            let width = cells(tip);
-            match packed.last_mut() {
-                Some(row) if used + gap + width <= room => {
-                    row.push(Span::styled(separator, separator_style.clone()));
-                    row.extend(tip.iter().cloned());
-                    used += gap + width;
-                }
-                _ => {
-                    packed.push(tip.clone());
-                    used = width;
-                }
-            }
-        }
+        let seg = segmenter_of(cx);
+        let room = usize::try_from(constraints.max_width.max(0)).unwrap_or(0);
+        let packed = pack(seg, tips.clone(), separator, separator_style.clone(), room);
         let mut column = Column::new()
             .main_axis_size(MainAxisSize::Min)
             .cross_axis_alignment(CrossAxisAlignment::Stretch);
