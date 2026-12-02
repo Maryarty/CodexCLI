@@ -3,6 +3,7 @@
 //! `calls.rs`; the cell itself is `cells/`. A row selects its own items from the thread, so a
 //! streamed delta rebuilds the row it changes and nothing else.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -22,20 +23,21 @@ use rtwk::{
 };
 use rtwk_render::HitTestResult;
 use rtwk_rich::markdown::{
-    Block, Definitions, Glyphs as MdGlyphs, MarkdownLinkTap, MarkdownTheme, MarkdownView, MdBlock,
-    MdInline, MdList, MdListItem, MdTable, list_markers,
+    Block, Definitions, Glyphs as MdGlyphs, MarkdownLinkTap, MarkdownTheme, MarkdownView,
+    MathDelimiters, MdBlock, MdCodeBlock, MdInline, MdList, MdListItem, MdTable, list_markers,
 };
 
-use codex_tui_core::app::facts::TuiSettings;
+use codex_tui_core::app::facts::{Rendering, TuiSettings};
 use codex_tui_core::data::links::web_destination;
 use codex_tui_core::features::resumed_with_daybreak;
 use codex_tui_core::screens::ScreenStates;
 use codex_tui_core::screens::backtrack::nth_user;
 use codex_tui_core::screens::cells::RuntimeMetrics;
 use codex_tui_core::screens::chat::SessionHeader;
+use codex_tui_core::threads::citations::{self, Directive};
 use codex_tui_core::threads::{
     CollabEvent, Item, ItemGroup, ItemKey, SubAgentKind, ThreadModel, ToolStatus, TurnState,
-    TurnTiming, local_links,
+    TurnTiming, inline_vis, local_links, stream_preview,
 };
 
 use super::calls;
@@ -1191,19 +1193,28 @@ fn workspace_or_agent_cell(
     if place.fill.is_some() {
         return None;
     }
-    let text = match item {
-        Item::Agent { text, .. } | Item::Plan { text } => text,
+    let (is_plan, text) = match item {
+        Item::Agent {
+            text, questions, ..
+        } => {
+            if !cells::agent::question_sections(text, questions.as_deref().unwrap_or_default())
+                .is_empty()
+            {
+                return None;
+            }
+            (false, text)
+        }
+        Item::Plan { text } => (true, text),
         _ => return None,
     };
     if !text.contains("](") && !text.contains("]:") && !text.contains("file://") {
         return None;
     }
+    let live = !is_plan && place.streaming;
     let (workspace_enabled, rendering) =
-        select::<TuiSettings, (bool, codex_tui_core::app::facts::Rendering), _>(cx, |s| {
-            (s.workspace_enabled, s.rendering)
-        });
+        select::<TuiSettings, (bool, Rendering), _>(cx, |s| (s.workspace_enabled, s.rendering));
     if !workspace_enabled {
-        let view = cells::citation::view_with(text, place.streaming, env.cwd, env.cells, rendering);
+        let view = cells::citation::view_with(text, live, env.cwd, env.cells, rendering);
         let blocks = view.blocks.as_deref()?;
         if !blocks_have_local_link(blocks, false) {
             return None;
@@ -1214,17 +1225,42 @@ fn workspace_or_agent_cell(
             env.markdown.clone(),
         )
         .into();
-        return Some(framed_agent(place.separator, env, body));
+        return Some(frame_body(is_plan, place.separator, env, body));
     }
-    let math = crate::widgets::markdown::math_preference(cx);
-    let view = crate::widgets::markdown::reader_view(text, env.cwd, math);
+    let view = workspace_reader_view(text, live, env.cwd, env.cells, rendering);
     let blocks = view.blocks.as_deref()?;
     if !blocks_have_local_link(blocks, true) {
         return None;
     }
     let seg = segmenter_of(cx);
     let body = render_workspace_blocks(blocks, &view.definitions, env.markdown, seg);
-    Some(framed_agent(place.separator, env, body))
+    Some(frame_body(is_plan, place.separator, env, body))
+}
+
+fn frame_body(is_plan: bool, separator: bool, env: &CellEnv<'_>, body: AnyWidget) -> AnyWidget {
+    if is_plan {
+        framed_plan(separator, env, body)
+    } else {
+        framed_agent(separator, env, body)
+    }
+}
+
+fn framed_plan(separator: bool, env: &CellEnv<'_>, body: AnyWidget) -> AnyWidget {
+    let plan = Column::new()
+        .main_axis_size(MainAxisSize::Min)
+        .cross_axis_alignment(CrossAxisAlignment::Stretch)
+        .child(Text::rich(vec![
+            Span::styled(env.cells.bullet, env.tokens.dim()),
+            Span::styled(env.cells.proposed_plan, env.tokens.bold()),
+        ]))
+        .child(Text::new(env.cells.gap))
+        .child(
+            BoxWidget::new()
+                .style(env.prompt_surface.clone())
+                .padding(EdgeInsets::only(2, 1, 2, 1))
+                .child(body),
+        );
+    Padding::new(EdgeInsets::only(0, i32::from(separator), 0, 0), plan).into()
 }
 
 fn framed_agent(separator: bool, env: &CellEnv<'_>, body: AnyWidget) -> AnyWidget {
@@ -1238,6 +1274,304 @@ fn framed_agent(separator: bool, env: &CellEnv<'_>, body: AnyWidget) -> AnyWidge
             Padding::new(EdgeInsets::only(0, 0, 1, 0), body),
         ));
     Padding::new(EdgeInsets::only(0, i32::from(separator), 0, 0), row).into()
+}
+
+const DIRECTIVE_OPEN: char = '\u{E000}';
+const DIRECTIVE_CLOSE: char = '\u{E001}';
+
+fn workspace_reader_view(
+    text: &str,
+    live: bool,
+    cwd: Option<&str>,
+    strings: &Strings,
+    rendering: Rendering,
+) -> MarkdownView {
+    let visible = if live {
+        stream_preview::visible(text)
+    } else {
+        text
+    };
+    let rewritten = inline_vis::rewrite(visible, strings.visualization_unavailable);
+    let source = if rendering.tables {
+        cells::markdown::lift_markdown_fences(&rewritten)
+    } else {
+        rewritten
+    };
+    let found = citations::directives(&source);
+    if found.is_empty() || source.contains([DIRECTIVE_OPEN, DIRECTIVE_CLOSE]) {
+        return crate::widgets::markdown::reader_view(&source, cwd, rendering.math);
+    }
+    let found: Vec<Directive> = found
+        .into_iter()
+        .filter(|d| !directive_in_html(&source[..d.range().start]))
+        .collect();
+    if found.is_empty() {
+        return crate::widgets::markdown::reader_view(&source, cwd, rendering.math);
+    }
+    let mut masked = String::with_capacity(source.len());
+    let mut end = 0;
+    for (index, directive) in found.iter().enumerate() {
+        masked.push_str(&source[end..directive.range().start]);
+        masked.push_str(&format!("{DIRECTIVE_OPEN}{index}{DIRECTIVE_CLOSE}"));
+        end = directive.range().end;
+    }
+    masked.push_str(&source[end..]);
+    let view = crate::widgets::markdown::reader_view(&masked, cwd, rendering.math);
+    let directives = ReaderDirectives {
+        source: &source,
+        found: &found,
+        cwd,
+        math: rendering.math,
+    };
+    let blocks = view
+        .blocks
+        .as_deref()
+        .map(|blocks| directives.blocks(blocks))
+        .unwrap_or_default();
+    let definitions: Definitions = view
+        .definitions
+        .iter()
+        .map(|(key, definition)| {
+            let mut definition = definition.clone();
+            definition.destination = directives.restore(&definition.destination).into_owned();
+            definition.title = definition
+                .title
+                .map(|title| directives.restore(&title).into_owned());
+            (key.clone(), definition)
+        })
+        .collect();
+    MarkdownView::blocks(blocks, definitions)
+}
+
+fn directive_in_html(before: &str) -> bool {
+    let Some(open) = before.rfind('<') else {
+        return false;
+    };
+    if before[..open]
+        .bytes()
+        .rev()
+        .take_while(|b| *b == b'\\')
+        .count()
+        % 2
+        == 1
+    {
+        return false;
+    }
+    let tail = &before[open..];
+    if tail.contains("\n\n") || tail.contains('`') {
+        return false;
+    }
+    if let Some(comment) = tail.strip_prefix("<!--") {
+        return !comment.contains("-->");
+    }
+    tail[1..]
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || matches!(c, '/' | '!' | '?'))
+        && !tail.contains('>')
+}
+
+struct ReaderDirectives<'a> {
+    source: &'a str,
+    found: &'a [Directive],
+    cwd: Option<&'a str>,
+    math: bool,
+}
+
+impl ReaderDirectives<'_> {
+    fn restore<'t>(&self, text: &'t str) -> Cow<'t, str> {
+        if !text.contains(DIRECTIVE_OPEN) {
+            return Cow::Borrowed(text);
+        }
+        let mut out = String::with_capacity(text.len());
+        let mut rest = text;
+        while let Some(start) = rest.find(DIRECTIVE_OPEN) {
+            out.push_str(&rest[..start]);
+            let after = &rest[start + DIRECTIVE_OPEN.len_utf8()..];
+            match self.marker(after) {
+                Some((directive, length)) => {
+                    out.push_str(&self.source[directive.range().clone()]);
+                    rest = &after[length..];
+                }
+                None => {
+                    out.push(DIRECTIVE_OPEN);
+                    rest = after;
+                }
+            }
+        }
+        out.push_str(rest);
+        Cow::Owned(out)
+    }
+
+    fn marker(&self, text: &str) -> Option<(&Directive, usize)> {
+        let digits = text.bytes().take_while(u8::is_ascii_digit).count();
+        let index: usize = text[..digits].parse().ok()?;
+        text[digits..].starts_with(DIRECTIVE_CLOSE).then_some(())?;
+        Some((self.found.get(index)?, digits + DIRECTIVE_CLOSE.len_utf8()))
+    }
+
+    fn blocks(&self, blocks: &[Block]) -> Vec<Block> {
+        blocks.iter().map(|b| Arc::new(self.block(b))).collect()
+    }
+
+    fn block(&self, block: &MdBlock) -> MdBlock {
+        match block {
+            MdBlock::Paragraph(inlines) => MdBlock::Paragraph(self.inlines(inlines, true)),
+            MdBlock::Heading { level, children } => MdBlock::Heading {
+                level: *level,
+                children: self.inlines(children, true),
+            },
+            MdBlock::CodeBlock(code) => MdBlock::CodeBlock(MdCodeBlock {
+                code: self.restore(&code.code).into_owned(),
+                info: self.restore(&code.info).into_owned(),
+                fenced: code.fenced,
+            }),
+            MdBlock::BlockQuote(children) => MdBlock::BlockQuote(self.blocks(children)),
+            MdBlock::Alert { kind, children } => MdBlock::Alert {
+                kind: *kind,
+                children: self.blocks(children),
+            },
+            MdBlock::List(list) => MdBlock::List(MdList {
+                items: list
+                    .items
+                    .iter()
+                    .map(|item| {
+                        Arc::new(MdListItem {
+                            children: self.blocks(&item.children),
+                            checked: item.checked,
+                        })
+                    })
+                    .collect(),
+                ..list.clone()
+            }),
+            MdBlock::Table(table) => {
+                let cells = |cells: &[Vec<MdInline>]| -> Vec<Vec<MdInline>> {
+                    cells.iter().map(|cell| self.inlines(cell, true)).collect()
+                };
+                MdBlock::Table(MdTable {
+                    align: table.align.clone(),
+                    header: cells(&table.header),
+                    rows: table.rows.iter().map(|row| cells(row)).collect(),
+                })
+            }
+            other => other.clone(),
+        }
+    }
+
+    fn inlines(&self, inlines: &[MdInline], read: bool) -> Vec<MdInline> {
+        let mut out = Vec::with_capacity(inlines.len());
+        let mut text = String::new();
+        for inline in inlines {
+            match inline {
+                MdInline::Text(piece) => {
+                    text.push_str(piece);
+                    continue;
+                }
+                MdInline::Math { source, delimiters } if source.contains(DIRECTIVE_OPEN) => {
+                    let (open, close) = match delimiters {
+                        MathDelimiters::Dollar => ("$", "$"),
+                        MathDelimiters::DoubleDollar => ("$$", "$$"),
+                        MathDelimiters::Paren => ("(", ")"),
+                        MathDelimiters::Bracket => ("[", "]"),
+                        _ if delimiters.is_display() => ("$$", "$$"),
+                        _ => ("$", "$"),
+                    };
+                    text.push_str(open);
+                    text.push_str(source);
+                    text.push_str(close);
+                    continue;
+                }
+                _ => {}
+            }
+            self.flush(&mut text, &mut out, read);
+            out.push(self.inline(inline, read));
+        }
+        self.flush(&mut text, &mut out, read);
+        out
+    }
+
+    fn flush(&self, text: &mut String, out: &mut Vec<MdInline>, read: bool) {
+        if text.is_empty() {
+            return;
+        }
+        let mut rest = text.as_str();
+        while read && let Some(start) = rest.find(DIRECTIVE_OPEN) {
+            let after = &rest[start + DIRECTIVE_OPEN.len_utf8()..];
+            let Some((directive, length)) = self.marker(after) else {
+                break;
+            };
+            if start > 0 {
+                out.push(MdInline::text(&rest[..start]));
+            }
+            match directive {
+                Directive::Citation(citation) => {
+                    out.push(MdInline::code(&citations::label(&citation.path, self.cwd)));
+                }
+                Directive::Followup(followup) => {
+                    let mut stream = crate::widgets::markdown::stream(&followup.label, self.math);
+                    match stream.blocks() {
+                        [block] => match block.as_ref() {
+                            MdBlock::Paragraph(nodes) => out.extend(nodes.iter().cloned()),
+                            _ => out.push(MdInline::text(&followup.label)),
+                        },
+                        _ => out.push(MdInline::text(&followup.label)),
+                    }
+                }
+            }
+            rest = &after[length..];
+        }
+        if !rest.is_empty() {
+            out.push(MdInline::text(&self.restore(rest)));
+        }
+        text.clear();
+    }
+
+    fn inline(&self, inline: &MdInline, read: bool) -> MdInline {
+        let nodes = |children: &[MdInline], read: bool| -> Arc<[MdInline]> {
+            self.inlines(children, read).into()
+        };
+        match inline {
+            MdInline::Text(text) => MdInline::text(&self.restore(text)),
+            MdInline::Code(code) => MdInline::code(&self.restore(code)),
+            MdInline::Emphasis(children) => MdInline::Emphasis(nodes(children, read)),
+            MdInline::Strong(children) => MdInline::Strong(nodes(children, read)),
+            MdInline::Strikethrough(children) => MdInline::Strikethrough(nodes(children, read)),
+            MdInline::Link {
+                destination,
+                children,
+                title,
+            } => MdInline::Link {
+                destination: self.restore(destination).as_ref().into(),
+                children: nodes(children, false),
+                title: title
+                    .as_deref()
+                    .map(|title| self.restore(title).as_ref().into()),
+            },
+            MdInline::Image {
+                source,
+                children,
+                title,
+            } => MdInline::Image {
+                source: self.restore(source).as_ref().into(),
+                children: nodes(children, false),
+                title: title
+                    .as_deref()
+                    .map(|title| self.restore(title).as_ref().into()),
+            },
+            MdInline::Reference {
+                label,
+                children,
+                kind,
+                image,
+            } => MdInline::Reference {
+                label: self.restore(label).as_ref().into(),
+                children: nodes(children, false),
+                kind: *kind,
+                image: *image,
+            },
+            other => other.clone(),
+        }
+    }
 }
 
 fn is_local_file_link(dest: &str, exclude_file_uri: bool) -> bool {
@@ -1796,6 +2130,17 @@ impl State for WorkspaceParagraphState {
     type Widget = WorkspaceParagraph;
     type Msg = ParaMsg;
 
+    fn did_update_widget(
+        &mut self,
+        old: &WorkspaceParagraph,
+        w: &WorkspaceParagraph,
+        _cx: &mut Cx<'_, Self>,
+    ) {
+        if old.occurrences != w.occurrences {
+            self.hovered.set_value(None);
+        }
+    }
+
     fn update(&mut self, msg: ParaMsg, w: &WorkspaceParagraph, cx: &mut Cx<'_, Self>) -> Rebuild {
         match msg {
             ParaMsg::Exit => {
@@ -1888,5 +2233,75 @@ impl State for WorkspaceParagraphState {
             .on_exit(map_static!(cx, PointerEvent => ParaMsg, |_| ParaMsg::Exit))
             .child(text)
             .into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use rtwk::input::{Mods, MouseKind};
+    use rtwk::style::{Attrs, Style};
+    use rtwk_rich::markdown::{MarkdownTheme, MdBlock, MdInline};
+    use rtwk_test::{Options, Tester};
+
+    use codex_tui_core::app::facts::Rendering;
+
+    use super::{WorkspaceParagraph, workspace_reader_view};
+    use crate::pages::session::cells::strings::EN;
+
+    #[test]
+    fn workspace_reader_view_applies_stream_preview_and_citations() {
+        let live = workspace_reader_view(
+            "See [Guide](./guide.md) and :codex-file-citation{path=\"/w/src/lib.rs\"} and [More](./pending",
+            true,
+            Some("/w"),
+            &EN,
+            Rendering::default(),
+        );
+        let blocks = live.blocks.expect("blocks");
+        let [block] = blocks.as_ref() else {
+            panic!("expected single paragraph, got {blocks:?}");
+        };
+        let MdBlock::Paragraph(inlines) = block.as_ref() else {
+            panic!("expected paragraph");
+        };
+        assert!(
+            inlines.iter().any(|i| matches!(i, MdInline::Link { destination, .. } if &**destination == "./guide.md")),
+            "local file link should stay interactive: {inlines:?}"
+        );
+        assert!(
+            inlines.iter().any(|i| matches!(i, MdInline::Code(code) if &**code == "src/lib.rs")),
+            "citation directive should expand to relative code label: {inlines:?}"
+        );
+        assert!(
+            !format!("{inlines:?}").contains("./pending"),
+            "incomplete streaming link destination should be hidden by stream_preview: {inlines:?}"
+        );
+    }
+
+    #[test]
+    fn workspace_paragraph_clears_hover_when_occurrences_change() {
+        let theme = MarkdownTheme::default();
+        let make = |source: &str| {
+            let view = crate::widgets::markdown::reader_view(source, None, true);
+            let blocks = view.blocks.expect("blocks");
+            let MdBlock::Paragraph(inlines) = blocks[0].as_ref() else {
+                panic!("expected paragraph");
+            };
+            WorkspaceParagraph::with_style(inlines, &theme, &Style::new())
+        };
+        let mut t = Tester::with(Options::new().size(40, 4));
+        t.pump_widget(make("[Guide](./guide.md) rest"));
+        t.mouse(MouseKind::Move, 1, 0, 0, Mods::NONE);
+        t.pump();
+        assert!(
+            t.cell(1, 0).attrs.intersects(Attrs::BOLD),
+            "hovering link should apply bold"
+        );
+        // Updating the paragraph's link occurrences clears stale hover state.
+        t.pump_widget(make("Prefix [Guide](./guide.md)"));
+        assert!(
+            !t.cell(8, 0).attrs.intersects(Attrs::BOLD),
+            "hover should reset when occurrences change"
+        );
     }
 }
