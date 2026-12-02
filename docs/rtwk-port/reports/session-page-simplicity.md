@@ -100,8 +100,8 @@ for lbl, rev, prefs in [("Oracle","HEAD",["tui/src"]),("Old UI","ad69689d3",["tu
 python3 -I /tmp/sp_simplicity_state.py
 python3 -I /tmp/sp_simplicity_verify.py
 # Quick hub verification via git grep (self-contained):
-git grep -l -E 'impl.*ChatWidget|&mut ChatWidget' codex-rs/tui/src/ | wc -l
-git grep -l -E 'impl.*ChatState|&mut (Cx<[^>]*,\s*)?ChatState' ad69689d3 -- codex-rs/tui-rtwk/src/ | wc -l
+git grep -l -E 'impl.*ChatWidget|&mut ChatWidget' codex-rs/tui/src/ | grep -v -E 'tests\.rs|_tests\.rs|_test\.rs|/tests/' | wc -l
+git grep -l -E 'impl.*ChatState|&mut (Cx<[^>]*,[[:space:]]*)?ChatState' ad69689d3 -- codex-rs/tui-rtwk/src/ | wc -l
 git grep -l 'SessionPageScope' codex-rs/tui-rtwk/src/
 ```
 
@@ -187,7 +187,7 @@ git grep -c 'CopyStep\|Mode::Copy\|copy::' codex-rs/tui-rtwk/src/pages/session/
 | `Rc<RefCell` | 0 *(bare `RefCell<`: 12)* | 25 hits (16 files) *(all `RefCell<`: 75)* | **5 hits (4 files)** *(all `RefCell<`: 15)* | **−80%** |
 | `Cell<` | 21 | 49 hits (20 files) | **5 hits (3 files)** | **−90%** |
 | `rtwk_core::` | n/a | 27 hits (19 files) | **11 hits (9 files)** | **−59%** |
-| Render-tree calls (`rtwk_render::`, `request_viewport`, `RenderObject`, `RenderExcludeSelection`, `selectable_range_in`, `HitTestResult`) | n/a | 23 hits (7 files) | **18 hits (7 files)** | **−22%** |
+| Render-tree calls (`rtwk_render::`, `request_viewport`, `RenderObject`, `RenderList`, `ListParentData`, `RenderExcludeSelection`, `selectable_range_in`, `find_render_object`, `visit_children`, `render_object`; excl. public `rtwk::render::` text/canvas utilities like `break_lines`) | n/a | 23 hits (7 files) | **18 hits (7 files)** | **−22%** |
 
 ### Every remaining occurrence at HEAD (`codex-rs/tui-rtwk/...`)
 
@@ -237,6 +237,7 @@ git grep -c 'CopyStep\|Mode::Copy\|copy::' codex-rs/tui-rtwk/src/pages/session/
   - `src/widgets/adaptive_row.rs:8` (`RenderObject`)
   - `src/widgets/adaptive_row.rs:78` (`impl RenderObject for RenderAdaptive`)
   - `src/widgets/adaptive_row.rs:311` (`impl RenderObject for RenderAdaptiveRow`)
+  *(Note: `HitTestResult::new()` is called inside the `request_viewport` closures at `src/pages/session/transcript/rows.rs:2216` and `src/pages/session/transcript/selection.rs:566`, whose `use rtwk_render::HitTestResult` imports at `:23` and `:32` are counted above under `rtwk_render::`; public `rtwk::render::break_lines` calls in `src/pages/session/cells/exec/display.rs:20,117` and `src/sheets/approvals/questions/measure.rs:6,35` are excluded as text-wrapping helpers, whereas direct `rtwk_render::objects::text::TextPainter` imports are counted.)*
 
 **Reproducible command:**
 ```bash
