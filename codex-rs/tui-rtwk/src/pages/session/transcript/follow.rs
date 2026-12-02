@@ -19,13 +19,16 @@ use rtwk::foundation::{Listenable, ListenableBuilder};
 use rtwk::gestures::{
     GestureDetector, Listener, MouseRegion, PointerEvent, SelectionAreaController,
 };
-use rtwk::layout::{Center, Column, Expanded, MainAxisSize, Row, SizedBox};
+use rtwk::input::Mods;
+use rtwk::layout::{Align, Alignment, Center, Column, EdgeInsets, MainAxisSize, Padding, SizedBox};
 use rtwk::navigation::Route;
-use rtwk::provider::{read, select, watch};
+use rtwk::provider::{select, watch};
 use rtwk::style::{Attrs, Span, Style};
 use rtwk::text::{Text, segmenter_of};
-use rtwk::{AnyWidget, Cx, LayoutBuilder, Rebuild, State, StatefulWidget, impl_widget, map_static};
-use rtwk_core::input::Mods;
+use rtwk::{
+    AnyWidget, Cx, LayoutBuilder, Rebuild, State, StatefulWidget, StatelessWidget, impl_widget,
+    map_static,
+};
 
 use codex_tui_core::data::links::web_destination;
 use codex_tui_core::ids::ThreadId;
@@ -67,7 +70,6 @@ pub fn gap<S>(
         Some(fg) => surface.fg(fg),
         None => surface,
     };
-    let copied = watch::<Shown, _>(cx);
     let listenable = Rc::new(<dyn Listenable>::merge([
         Some(follow.listenable()),
         Some(Rc::new(Held(selection.clone())) as Rc<dyn Listenable>),
@@ -111,17 +113,36 @@ pub fn gap<S>(
         } else {
             blank
         };
-        match &copied.0 {
-            Some(feedback) => CopyFeedback {
-                feedback: feedback.clone(),
-                lead: status_above,
-                fallback: plain,
-            }
-            .into(),
-            None => plain,
+        GapFeedback {
+            lead: status_above,
+            fallback: plain,
         }
+        .into()
     })
     .into()
+}
+
+/// Leaf watcher of `Shown` so copy feedback updates only rebuild the gap overlay, not `ComposerGap`.
+#[derive(Clone, PartialEq)]
+struct GapFeedback {
+    lead: bool,
+    fallback: AnyWidget,
+}
+
+impl_widget!(stateless eq GapFeedback);
+
+impl StatelessWidget for GapFeedback {
+    fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
+        match &watch::<Shown, _>(cx).0 {
+            Some(feedback) => CopyFeedback {
+                feedback: feedback.clone(),
+                lead: self.lead,
+                fallback: self.fallback.clone(),
+            }
+            .into(),
+            None => self.fallback.clone(),
+        }
+    }
 }
 
 /// A composer-gap hint fits on one line with a cell free at each edge. Native
@@ -143,7 +164,7 @@ pub fn gap_hint(cx: &mut Cx<'_>, width: i32, mut spans: Vec<Span>) -> AnyWidget 
     let hint = if linked {
         AnyWidget::from(LinkedGapHint {
             text,
-            thread: read::<ThreadModel, _>(cx).id().clone(),
+            thread: select::<ThreadModel, ThreadId, _>(cx, |t| t.id().clone()),
         })
     } else {
         text.into()
@@ -152,11 +173,11 @@ pub fn gap_hint(cx: &mut Cx<'_>, width: i32, mut spans: Vec<Span>) -> AnyWidget 
         Some(width),
         Some(1),
         Some(
-            Row::new()
-                .child(Expanded::new(1, SizedBox::shrink()))
-                .child(hint)
-                .child(SizedBox::new(Some(1), None, None))
-                .into(),
+            Padding::new(
+                EdgeInsets::only(0, 0, 1, 0),
+                Align::new(Alignment::CENTER_RIGHT, hint),
+            )
+            .into(),
         ),
     )
     .into()
@@ -440,10 +461,7 @@ pub fn footer<S: 'static>(
         })
         .into();
         // two cells in, as the footer's own row
-        Row::new()
-            .child(SizedBox::new(Some(2), None, None))
-            .child(Expanded::new(1, hint))
-            .into()
+        Padding::new(EdgeInsets::only(2, 0, 0, 0), hint).into()
     })
     .into()
 }

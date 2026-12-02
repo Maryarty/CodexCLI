@@ -94,26 +94,39 @@ impl StatefulWidget for FoldTile {
 
 impl_widget!(stateful eq FoldTile);
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum TileMsg {
+    Sync,
+}
+
 impl State for FoldState {
     type Widget = FoldTile;
-    type Msg = ();
+    type Msg = TileMsg;
 
     fn init_state(&mut self, w: &FoldTile, cx: &mut Cx<'_, Self>) {
         let modes = read::<TranscriptModes, _>(cx);
         self.activity = modes.activity.clone();
-        // When `collapse_turn_details` folds previously uncollapsed cells into this tile,
-        // `ListView` may still hold those cell elements in its `kept` cache with their `FocusNode`s
-        // attached to `activity.group`. Detach any hidden member cells so F4 focuses this fold
-        // instead of an offscreen ghost cell.
-        for row in w.rows.iter() {
-            for at in row.items() {
-                self.activity.detach_what(&Opened::Cell(at.key.clone()));
+        self.listening = Some(Listening::new(cx, w.open.clone(), TileMsg::Sync));
+        self.wanting = Some(Listening::new(
+            cx,
+            self.activity.wanted_changes(),
+            TileMsg::Sync,
+        ));
+        let tx = cx.channel_with(|this: &mut Self, w: &FoldTile, (), _| {
+            // When `collapse_turn_details` folds previously uncollapsed cells into this tile,
+            // `ListView` may still hold those cell elements in its `kept` cache with their
+            // `FocusNode`s attached to `activity.group`. Detach any hidden member cells so F4
+            // focuses this fold instead of an offscreen ghost cell.
+            for row in w.rows.iter() {
+                for at in row.items() {
+                    this.activity.detach_what(&Opened::Cell(at.key.clone()));
+                }
             }
-        }
-        self.listening = Some(Listening::new(cx, w.open.clone(), ()));
-        self.wanting = Some(Listening::new(cx, self.activity.wanted_changes(), ()));
-        // a step that landed here before the tile was built tells it: the focus comes in `update`
-        self.activity.attach(w.opened(), self.node.clone());
+            this.activity.attach(w.opened(), this.node.clone());
+            this.activity.take_wanted(&w.opened(), &this.node);
+            Rebuild::No
+        });
+        let _ = tx.send(());
     }
 
     fn dispose(&mut self) {
@@ -129,13 +142,17 @@ impl State for FoldState {
     }
 
     /// The open set changed: the controller follows it. A step that landed here takes the focus.
-    fn update(&mut self, _: (), w: &FoldTile, _: &mut Cx<'_, Self>) -> Rebuild {
-        for listening in [&self.listening, &self.wanting].into_iter().flatten() {
-            listening.handled();
+    fn update(&mut self, msg: TileMsg, w: &FoldTile, _: &mut Cx<'_, Self>) -> Rebuild {
+        match msg {
+            TileMsg::Sync => {
+                for listening in [&self.listening, &self.wanting].into_iter().flatten() {
+                    listening.handled();
+                }
+                self.activity.take_wanted(&w.opened(), &self.node);
+                self.controller
+                    .set_expanded(w.open.value().contains(&w.opened()));
+            }
         }
-        self.activity.take_wanted(&w.opened(), &self.node);
-        self.controller
-            .set_expanded(w.open.value().contains(&w.opened()));
         Rebuild::No
     }
 
@@ -238,10 +255,7 @@ impl State for FoldState {
             Tokens::of(cx).accent().attrs(Attrs::BOLD),
         );
         let (controller, room, kind) = (self.controller.clone(), w.room, w.kind);
-        let tile_listen = Rc::new(<dyn Listenable>::merge([
-            Some(Rc::new(node.clone()) as Rc<dyn Listenable>),
-            Some(w.open.clone() as Rc<dyn Listenable>),
-        ]));
+        let tile_listen = Rc::new(node.clone());
         let make = move |width: i32| -> AnyWidget {
             let (title, body) = (title.clone(), body.clone());
             let (controller, node, accent) = (controller.clone(), node.clone(), accent.clone());
@@ -355,14 +369,22 @@ impl_widget!(stateful eq DisclosureTile);
 
 impl State for DisclosureState {
     type Widget = DisclosureTile;
-    type Msg = ();
+    type Msg = TileMsg;
 
-    fn init_state(&mut self, w: &DisclosureTile, cx: &mut Cx<'_, Self>) {
+    fn init_state(&mut self, _: &DisclosureTile, cx: &mut Cx<'_, Self>) {
         self.activity = read::<TranscriptModes, _>(cx).activity.clone();
-        self.wanting = Some(Listening::new(cx, self.activity.wanted_changes(), ()));
-        // a step that landed here before the cell was built tells it: the focus comes in `update`
-        self.activity
-            .attach(Opened::Cell(w.key.clone()), self.node.clone());
+        self.wanting = Some(Listening::new(
+            cx,
+            self.activity.wanted_changes(),
+            TileMsg::Sync,
+        ));
+        let tx = cx.channel_with(|this: &mut Self, w: &DisclosureTile, (), _| {
+            let what = Opened::Cell(w.key.clone());
+            this.activity.attach(what.clone(), this.node.clone());
+            this.activity.take_wanted(&what, &this.node);
+            Rebuild::No
+        });
+        let _ = tx.send(());
     }
 
     fn dispose(&mut self) {
@@ -373,12 +395,16 @@ impl State for DisclosureState {
         self.node.dispose();
     }
 
-    fn update(&mut self, _: (), w: &DisclosureTile, _: &mut Cx<'_, Self>) -> Rebuild {
-        if let Some(wanting) = &self.wanting {
-            wanting.handled();
+    fn update(&mut self, msg: TileMsg, w: &DisclosureTile, _: &mut Cx<'_, Self>) -> Rebuild {
+        match msg {
+            TileMsg::Sync => {
+                if let Some(wanting) = &self.wanting {
+                    wanting.handled();
+                }
+                self.activity
+                    .take_wanted(&Opened::Cell(w.key.clone()), &self.node);
+            }
         }
-        self.activity
-            .take_wanted(&Opened::Cell(w.key.clone()), &self.node);
         Rebuild::No
     }
 

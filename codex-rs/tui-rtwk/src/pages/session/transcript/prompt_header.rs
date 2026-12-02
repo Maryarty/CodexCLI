@@ -13,10 +13,10 @@ use std::rc::Rc;
 use rtwk::foundation::ListenableBuilder;
 use rtwk::gestures::{GestureDetector, PointerEvent};
 use rtwk::layout::{BoxWidget, EdgeInsets, Padding, SizedBox};
-use rtwk::provider::{read, select};
+use rtwk::provider::{read, select, watch};
 use rtwk::scroll::ListController;
 use rtwk::style::{Attrs, Span};
-use rtwk::text::{Text, TextOverflow, segmenter_of};
+use rtwk::text::{Text, TextOverflow};
 use rtwk::{
     AnyWidget, Cx, Handler, LayoutBuilder, Rebuild, State, StatefulWidget, StatelessWidget,
     impl_widget,
@@ -44,44 +44,15 @@ pub struct Pinned {
     pub row: usize,
 }
 
-/// The prompt to pin over `rows[first]`: the nearest prompt at or before it, none when `first` is
+/// The prompt to pin over `rows[first]`: the nearest prompt before it, none when `first` is
 /// a prompt itself (it gives its own context) or when only the session heading is before it
 /// (the compact transcript stops at it, as the oracle stops at the cleared screen's header).
 pub fn pinned(t: &ThreadModel, rows: &[Row], first: usize, detailed: bool) -> Option<Pinned> {
-    pinned_at(t, rows, first, 0, None, detailed)
-}
-
-/// Like [`pinned`], also pinning `rows[first]` itself when it is a prompt whose own content rows
-/// have all scrolled above the viewport (leaving only its trailing turn completion separator in
-/// view).
-fn pinned_at(
-    t: &ThreadModel,
-    rows: &[Row],
-    first: usize,
-    first_rows_above: usize,
-    viewport: Option<(usize, crate::widgets::measure::Measure)>,
-    detailed: bool,
-) -> Option<Pinned> {
     let first_row = rows.get(first)?;
-    let search_end = if prompt_of(t, first_row).is_some() {
-        let has_completion = matches!(
-            first_row,
-            Row::Cell { end: Some(end), .. } if t.transcript().timing_after(*end).is_some()
-        );
-        let scrolled_past_prompt = first_rows_above > 0
-            && has_completion
-            && viewport
-                .and_then(|(w, seg)| super::copy::prompt_own_rows(t.transcript(), first_row, w, seg))
-                .is_some_and(|own| first_rows_above >= own);
-        if scrolled_past_prompt {
-            first + 1
-        } else {
-            return None;
-        }
-    } else {
-        first
-    };
-    let (row, (text, spoken)) = rows[..search_end]
+    if prompt_of(t, first_row).is_some() {
+        return None;
+    }
+    let (row, (text, spoken)) = rows[..first]
         .iter()
         .enumerate()
         .rev()
@@ -142,7 +113,6 @@ impl StatelessWidget for PromptHeader {
             if room.max_width < MIN_WIDTH || room.max_height < MIN_HEIGHT {
                 return SizedBox::shrink().into();
             }
-            let width = usize::try_from(room.max_width).unwrap_or(0);
             let list = list.clone();
             ListenableBuilder::new(
                 Rc::new(list.visible_items_listenable()),
@@ -150,8 +120,6 @@ impl StatelessWidget for PromptHeader {
                     Some(seen) => Pinning {
                         list: list.clone(),
                         top: seen.first,
-                        rows_above: usize::try_from(seen.first_rows_above).unwrap_or(0),
-                        width,
                         detailed,
                     }
                     .into(),
@@ -169,8 +137,6 @@ impl StatelessWidget for PromptHeader {
 struct Pinning {
     list: ListController,
     top: usize,
-    rows_above: usize,
-    width: usize,
     detailed: bool,
 }
 
@@ -195,12 +161,10 @@ impl State for PinState {
     }
 
     fn build(&self, w: &Pinning, cx: &mut Cx<'_, Self>) -> AnyWidget {
-        let plan = read::<Plan, _>(cx);
-        let (top, rows_above, width, detailed, list) =
-            (w.top, w.rows_above, w.width, w.detailed, w.list.clone());
-        let viewport = (rows_above > 0 && width > 0).then(|| (width, segmenter_of(cx)));
+        let plan = watch::<Plan, _>(cx);
+        let (top, detailed, list) = (w.top, w.detailed, w.list.clone());
         let Some(pin) = select::<ThreadModel, Option<Pinned>, _>(cx, move |t| {
-            pinned_at(t, &plan.rows, top, rows_above, viewport, detailed)
+            pinned(t, &plan.rows, top, detailed)
         }) else {
             return SizedBox::shrink().into();
         };

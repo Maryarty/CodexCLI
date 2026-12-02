@@ -193,6 +193,24 @@ pub struct Parked {
     pub rows: usize,
 }
 
+/// Where the transcript list should land after switching presentations (`old.detailed != w.detailed`).
+#[derive(Clone, Debug, PartialEq)]
+pub enum SwitchTarget {
+    /// Prompt browsing is active and positions its marked prompt itself.
+    Browsing,
+    /// Browsing ended and restored the origin presentation's reading position.
+    Restore(Reading),
+    /// Normal switch between plain and detailed presentations: resume the other's parked row.
+    Parked(Option<Parked>),
+}
+
+#[derive(Default)]
+enum PresentationReturn {
+    #[default]
+    Park,
+    Restore(Reading),
+}
+
 /// The mode of one thread's transcript reader, as Flutter's `ChangeNotifier` a controller owns:
 /// whether the detailed transcript is open (Ctrl+T), the backtrack machine of core (primed by the
 /// first Esc, which prompt is highlighted; never thread data), and parked positions per
@@ -211,13 +229,15 @@ struct ModesData {
     origin: Option<bool>,
     /// Where the reader stood in each presentation, the plain one and the details, when it left
     /// it (none: at the last row): the oracle's overlay is a view of its own over a chat that
-    /// stays where it was. The reader's rows own the entries (`park`).
+    /// stays where it was. The reader's rows own the entries (`switch_presentation`).
     parked: [Option<Parked>; 2],
+    /// Where the reader stood when `Rows` unmounted (e.g. switching threads), tagged with
+    /// `Follow::moves()` so programmatic jumps while unmounted supersede it.
+    unmounted: Option<(u64, Reading)>,
     /// Where the reader stood before the first Esc: browsing ends where it began.
     before: Option<Reading>,
-    /// Saved reading origin to apply once `Rows` switches back from browsing to the origin
-    /// presentation (so `switched` does not overwrite it with a parked position).
-    restored: Option<Reading>,
+    /// Explicit return transition when leaving browsing flips `detailed` back to `origin`.
+    pending_return: PresentationReturn,
 }
 
 impl ModesData {
@@ -225,6 +245,7 @@ impl ModesData {
     fn begin_browsing(&mut self) {
         self.origin = Some(self.detailed);
         self.detailed = false;
+        self.pending_return = PresentationReturn::Park;
     }
 
     /// Restores the presentation browsing began in and returns any reading position to resume
@@ -236,9 +257,10 @@ impl ModesData {
         }
         let reading = self.before.take()?;
         if self.detailed != was_detailed {
-            self.restored = Some(reading);
+            self.pending_return = PresentationReturn::Restore(reading);
             None
         } else {
+            self.pending_return = PresentationReturn::Park;
             Some(reading)
         }
     }
@@ -267,19 +289,32 @@ impl Modes {
         }))
     }
 
-    /// Takes the reading origin queued by `end_browsing` when it switched presentations back.
-    pub fn take_restored(&self) -> Option<Reading> {
-        self.0.state.borrow_mut().restored.take()
-    }
-
-    /// The reader leaves the presentation `was` standing at `left` for the other, and is told where
-    /// it stood there. The list that shows the presentations does this when it switches
-    /// (`Rows::did_update_widget`), as it is the one that knows the rows of both by their keys.
-    pub fn park(&self, was: bool, left: Option<Parked>) -> Option<Parked> {
+    /// Transitions parked state when `Rows` switches presentations (`old.detailed != w.detailed`)
+    /// and returns where the new presentation should land.
+    pub fn switch_presentation(&self, was: bool, left: Option<Parked>) -> SwitchTarget {
         let mut state = self.0.state.borrow_mut();
+        if let PresentationReturn::Restore(reading) =
+            std::mem::replace(&mut state.pending_return, PresentationReturn::Park)
+        {
+            return SwitchTarget::Restore(reading);
+        }
+        if matches!(state.machine, Backtrack::Browsing { .. }) {
+            return SwitchTarget::Browsing;
+        }
         let there = state.parked[usize::from(!was)].take();
         state.parked[usize::from(was)] = left;
-        there
+        SwitchTarget::Parked(there)
+    }
+
+    /// Saves the reading position on unmount of `Rows`, tagged with `moves` (`Follow::moves()`).
+    pub fn park_unmounted(&self, moves: u64, reading: Reading) {
+        self.0.state.borrow_mut().unmounted = Some((moves, reading));
+    }
+
+    /// Takes the unmounted reading position if no programmatic scroll happened since it was parked.
+    pub fn take_unmounted(&self, moves: u64) -> Option<Reading> {
+        let (saved_moves, reading) = self.0.state.borrow_mut().unmounted.take()?;
+        (saved_moves == moves).then_some(reading)
     }
 
     fn moved<R>(&self, f: impl FnOnce(&mut ModesData) -> R) -> R {
@@ -316,7 +351,7 @@ impl Modes {
             state.machine.reset();
             state.origin = None;
             state.before = None;
-            state.restored = None;
+            state.pending_return = PresentationReturn::Park;
             state.detailed = true;
         });
     }
@@ -327,7 +362,7 @@ impl Modes {
             state.machine.reset();
             state.origin = None;
             state.before = None;
-            state.restored = None;
+            state.pending_return = PresentationReturn::Park;
             state.detailed = false;
         });
     }
@@ -434,7 +469,7 @@ impl Modes {
         self.moved(|state| {
             state.origin = None;
             state.before = None;
-            state.restored = None;
+            state.pending_return = PresentationReturn::Park;
             state.machine.reset();
         });
     }
@@ -474,11 +509,6 @@ pub struct Follow {
     /// the rows the thread brings after it stay out of the list until the reader goes to the end
     /// (the control, a key, the wheel, a submit). Clearing the range does not end it.
     held: Rc<ValueNotifier<Option<Key>>>,
-    /// Where the reader stood when its `Rows` unmounted (e.g. switching to another thread), so
-    /// remounting resumes there instead of resetting to the tail.
-    parked: Rc<ValueNotifier<Option<Reading>>>,
-    /// Latest settled reading position observed while mounted.
-    last_reading: Rc<ValueNotifier<Reading>>,
 }
 
 impl Default for Follow {
@@ -491,8 +521,6 @@ impl Default for Follow {
             moved: Rc::new(ValueNotifier::new(0)),
             beginning: Rc::new(ValueNotifier::new(None)),
             held: Rc::new(ValueNotifier::new(None)),
-            parked: Rc::new(ValueNotifier::new(None)),
-            last_reading: Rc::new(ValueNotifier::new(Reading::Tail)),
         }
     }
 }
@@ -504,8 +532,6 @@ impl PartialEq for Follow {
             && Rc::ptr_eq(&self.moved, &other.moved)
             && Rc::ptr_eq(&self.beginning, &other.beginning)
             && Rc::ptr_eq(&self.held, &other.held)
-            && Rc::ptr_eq(&self.parked, &other.parked)
-            && Rc::ptr_eq(&self.last_reading, &other.last_reading)
     }
 }
 
@@ -556,12 +582,6 @@ impl Follow {
         if self.beginning.with(|at| at.is_some_and(|at| at != below)) {
             self.cancel_beginning();
         }
-        self.note_place();
-    }
-
-    /// Records the current reading position while the list is still attached.
-    pub fn note_place(&self) {
-        self.last_reading.set_value(self.place());
     }
 
     /// The wheel (or a key) went past the last row: past the last of the rows held it goes on to
@@ -625,30 +645,13 @@ impl Follow {
         })
     }
 
-    /// Parks the latest reading position across an unmount of the transcript list so returning to
-    /// the thread resumes where the reader left it.
-    pub fn park_last(&self) {
-        self.parked.set_value(Some(self.last_reading.value()));
-    }
-
-    /// Takes the reading position parked on the previous unmount, if any.
-    pub fn take_parked(&self) -> Option<Reading> {
-        let parked = self.parked.value();
-        self.parked.set_value(None);
-        if let Some(reading) = parked {
-            self.last_reading.set_value(reading);
-        }
-        parked
-    }
-
     /// The reader goes back to `reading`, as the list is next laid out.
     pub fn resume(&self, reading: Reading) {
-        self.parked.set_value(None);
-        self.last_reading.set_value(reading);
         match reading {
             Reading::Tail => self.jump_to_latest(),
             Reading::At { item, rows } => {
                 self.cancel_beginning();
+                self.moving();
                 // off the end first: a jump to the latest still waiting for the next layout
                 // would stick the list to its end over the row asked for
                 self.scroll.jump_to(0);
@@ -725,8 +728,6 @@ impl Follow {
 
     /// Back to the last row.
     pub fn jump_to_latest(&self) {
-        self.parked.set_value(None);
-        self.last_reading.set_value(Reading::Tail);
         self.cancel_beginning();
         self.release();
         self.moving();

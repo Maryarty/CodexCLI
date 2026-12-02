@@ -105,10 +105,18 @@ fn render_hints_text(table: &Strings, hints: &[Hint]) -> String {
     out
 }
 
-fn hint_row(table: &'static Strings, candidates: &[&[Hint]], key: Style, dim: Style) -> AnyWidget {
+fn pair_hint_row(
+    table: &'static Strings,
+    candidates: &[&[(&'static str, &'static str)]],
+    key: Style,
+    dim: Style,
+) -> AnyWidget {
     let spans = candidates
         .iter()
-        .map(|hints| render_hints_spans(table, hints, &key, &dim))
+        .map(|pairs| {
+            let hints: Vec<Hint> = pairs.iter().map(|&(k, a)| Hint::Key(k, a)).collect();
+            render_hints_spans(table, &hints, &key, &dim)
+        })
         .collect();
     indented(fitting_spans(spans))
 }
@@ -304,7 +312,7 @@ fn query_field<S: 'static>(
         .into(),
         None => field,
     };
-    let field: AnyWidget = if let Some(km) = Provider::<Keymap>::maybe_of(cx, false) {
+    let field: AnyWidget = if let Some(km) = Provider::<Keymap>::maybe_of(cx, true) {
         let field: AnyWidget = EditingKeys::new(
             yielding(move |_: &TextEditingController, key: &KeyPress, kcx| {
                 let c0 = c0_ctrl_h(key);
@@ -514,127 +522,6 @@ impl StatelessWidget for UnseenFindQuery {
 
 // ------------------------------------------------------------------- select and copy --
 
-const SELECT_DEFAULT: &[&[Hint]] = &[
-    &[
-        Hint::Key("arrows/hjkl/w/b/e", "move"),
-        Hint::Key("home/end/0/$/g/G/⌃home/⌃end", "ends"),
-        Hint::Key("pgup/pgdn/⌃b/⌃f/⌃u/⌃d", "page"),
-        Hint::Key("v/space/V/shift+arrows", "mark"),
-        Hint::Key("/", "find"),
-        Hint::Key("n/N", "next"),
-        Hint::Key("enter/q/esc", "close"),
-    ],
-    &[
-        Hint::Key("arrows/hjkl/w/b/e", "move"),
-        Hint::Key("0/$/g/G", "ends"),
-        Hint::Key("v/space/V", "mark"),
-        Hint::Key("/", "find"),
-        Hint::Key("enter/q/esc", "close"),
-    ],
-    &[
-        Hint::Key("arrows/hjkl", "move"),
-        Hint::Key("v/space/V", "mark"),
-        Hint::Key("/", "find"),
-        Hint::Key("enter/q/esc", "close"),
-    ],
-    &[Hint::Key("v", "mark"), Hint::Key("enter/q", "close")],
-];
-
-const SELECT_MARKED: &[&[Hint]] = &[
-    &[
-        Hint::Key("arrows/hjkl/w/b/e/shift+arrows", "move"),
-        Hint::Key("home/end/0/$/g/G/⌃home/⌃end", "ends"),
-        Hint::Key("pgup/pgdn/⌃b/⌃f/⌃u/⌃d", "page"),
-        Hint::Key("v/space/V", "mark"),
-        Hint::Key("o", "swap"),
-        Hint::Key("/", "find"),
-        Hint::Key("y/⌃c", "copy"),
-        Hint::Key("enter", "copy & latest"),
-        Hint::Key("esc", "clear"),
-        Hint::Key("q", "close"),
-    ],
-    &[
-        Hint::Key("arrows/hjkl", "move"),
-        Hint::Key("o", "swap"),
-        Hint::Key("y/⌃c", "copy"),
-        Hint::Key("enter", "copy & latest"),
-        Hint::Key("esc", "clear"),
-        Hint::Key("q", "close"),
-    ],
-    &[
-        Hint::Key("y/⌃c", "copy"),
-        Hint::Key("enter", "copy & latest"),
-        Hint::Key("esc", "clear"),
-        Hint::Key("q", "close"),
-    ],
-    &[Hint::Key("enter", "copy"), Hint::Key("q", "close")],
-];
-
-const SELECT_TABLE_CELL: &[&[Hint]] = &[
-    &[
-        Hint::Key("arrows/hjkl", "move"),
-        Hint::Key("v", "mark text"),
-        Hint::Key("V", "mark lines"),
-        Hint::Key("⌃x v", "mark cell"),
-        Hint::Key("/", "find"),
-        Hint::Key("q", "close"),
-    ],
-    &[
-        Hint::Key("arrows", "move"),
-        Hint::Key("⌃x v", "mark cell"),
-        Hint::Key("v", "mark text"),
-    ],
-    &[Hint::Key("⌃x v", "mark cell"), Hint::Key("q", "close")],
-    &[Hint::Key("⌃x v", "mark cell")],
-];
-
-const SELECT_TABLE_CELLS_MARKED: &[&[Hint]] = &[
-    &[
-        Hint::Key("arrows/hjkl", "extend cells"),
-        Hint::Key("v", "mark text"),
-        Hint::Key("o", "swap"),
-        Hint::Key("y", "copy"),
-        Hint::Key("esc", "clear"),
-    ],
-    &[
-        Hint::Key("arrows", "move"),
-        Hint::Key("v", "mark text"),
-        Hint::Key("y", "copy"),
-    ],
-    &[Hint::Key("v", "mark text"), Hint::Key("y", "copy")],
-    &[Hint::Key("esc", "clear")],
-];
-
-const SELECT_TABLE_TEXT_MARKED: &[&[Hint]] = &[
-    &[
-        Hint::Key("arrows/hjkl", "move in cell"),
-        Hint::Key("o", "swap"),
-        Hint::Key("y", "copy"),
-        Hint::Key("v/esc", "clear"),
-    ],
-    &[
-        Hint::Key("arrows", "move"),
-        Hint::Key("y", "copy"),
-        Hint::Key("esc", "clear"),
-    ],
-    &[Hint::Key("y", "copy"), Hint::Key("esc", "clear")],
-    &[Hint::Key("esc", "clear")],
-];
-
-const COPY_ROWS: &[&[Hint]] = &[
-    &[
-        Hint::Key("↑/↓/j/k", "select"),
-        Hint::Key("g/G", "ends"),
-        Hint::Key("enter", "copy"),
-        Hint::Key("esc", "close"),
-    ],
-    &[
-        Hint::Key("↑/↓", "select"),
-        Hint::Key("enter", "copy"),
-        Hint::Key("esc", "close"),
-    ],
-];
-
 /// Select mode's hint row: the keys with nothing marked, with a table mark, or with a range marked
 /// (the copy chord is spelled `⌃c`).
 #[derive(Clone, PartialEq)]
@@ -649,14 +536,14 @@ impl_widget!(stateless eq SelectFooter);
 impl StatelessWidget for SelectFooter {
     fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
         let (table, tokens) = (strings::of(cx), Tokens::of(cx));
-        let spellings = match self.table_mark {
-            Some(super::select::TableMarkKind::Cells) => SELECT_TABLE_CELLS_MARKED,
-            Some(super::select::TableMarkKind::Text) => SELECT_TABLE_TEXT_MARKED,
-            None if self.marked => SELECT_MARKED,
-            None if self.on_table => SELECT_TABLE_CELL,
-            None => SELECT_DEFAULT,
+        let spellings: &[&[(&'static str, &'static str)]] = match self.table_mark {
+            Some(super::select::TableMarkKind::Cells) => &table.select_table_cells_marked_hints,
+            Some(super::select::TableMarkKind::Text) => &table.select_table_text_marked_hints,
+            None if self.marked => &table.select_marked_hints,
+            None if self.on_table => &table.select_table_cell_hints,
+            None => &table.select_hints,
         };
-        hint_row(table, spellings, tokens.bold(), tokens.dim())
+        pair_hint_row(table, spellings, tokens.bold(), tokens.dim())
     }
 }
 
@@ -675,7 +562,7 @@ impl StatelessWidget for CopyFooter {
             .label
             .map_or(table.copy_whole, |label| label.words(table));
         let title = table.copy_title.replace("{target}", words);
-        let keys = hint_row(table, COPY_ROWS, tokens.bold(), tokens.dim());
+        let keys = pair_hint_row(table, &table.copy_hints, tokens.bold(), tokens.dim());
         let title = indented(
             Text::rich_line(vec![Span::styled(title, tokens.bold())]).overflow(TextOverflow::Clip),
         );

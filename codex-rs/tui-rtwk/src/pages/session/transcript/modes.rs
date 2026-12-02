@@ -38,15 +38,6 @@ pub enum Opened {
 /// it), a tap on a tile writes it, F4 and Find write it too.
 pub type OpenSet = Rc<ValueNotifier<HashSet<Opened>>>;
 
-/// Opens what is closed and closes what is open.
-pub fn toggle(open: &OpenSet, what: Opened) {
-    let mut set = open.value();
-    if !set.remove(&what) {
-        set.insert(what);
-    }
-    open.set_value(set);
-}
-
 /// The area's controller as a `Listenable` of what it holds (a range comes to be selected, or
 /// none is any more): what a footer or a gap listens to (rtwk's gallery spells it the same way).
 #[derive(Clone)]

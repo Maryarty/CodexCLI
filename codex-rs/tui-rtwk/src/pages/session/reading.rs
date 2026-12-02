@@ -102,10 +102,11 @@ impl Reader {
             cells: crate::pages::session::cells::strings::of(cx),
             chat: crate::pages::session::strings::of(cx),
             fold: crate::pages::session::transcript::strings::of(cx),
-            clock: crate::pages::session::cells::separator::Viewer::of(&read::<
+            clock: select::<
                 codex_tui_core::screens::ScreenStates,
+                crate::pages::session::cells::separator::Viewer,
                 _,
-            >(cx)),
+            >(cx, crate::pages::session::cells::separator::Viewer::of),
             seg: rtwk::text::segmenter_of(cx),
         }
     }
@@ -160,10 +161,13 @@ impl Reader {
     fn chrome(&self, thread: &ThreadModel, row: usize) -> (usize, usize) {
         match self.plan.rows.get(row) {
             Some(Row::Cell {
-                joins, first, end, ..
+                end, joins, first, ..
             }) => {
                 let lead = usize::from(!first && !joins);
-                let tail = if end.and_then(|e| thread.transcript().timing_after(e)).is_some() {
+                let tail = if end
+                    .and_then(|e| thread.transcript().timing_after(e))
+                    .is_some()
+                {
                     2
                 } else {
                     0
@@ -501,7 +505,6 @@ impl State for ModeActionsState {
         if self.query.is_none() {
             let query: Rc<dyn Listenable> = Rc::new(reader.modes.find.query.listenable());
             self.query = Some(Listening::new(cx, query, Heard::Query));
-            w.ui.copy_wish.attach(true);
             self.wish = Some(Listening::new(cx, w.ui.copy_wish.listenable(), Heard::Copy));
             let browsing: Rc<dyn Listenable> = w.ui.modes.listenable();
             self.mark = Some(Listening::new(cx, browsing, Heard::Mark));
@@ -541,8 +544,6 @@ impl State for ModeActionsState {
             self.ui = w.ui.clone();
             self.shown = None;
             self.plan_dirty = false;
-            old.ui.copy_wish.attach(false);
-            w.ui.copy_wish.attach(true);
             if let Some(wish) = &mut self.wish {
                 wish.set(&w.ui.copy_wish.listenable());
             }
@@ -557,9 +558,6 @@ impl State for ModeActionsState {
     }
 
     fn dispose(&mut self) {
-        if self.wish.is_some() {
-            self.ui.copy_wish.attach(false);
-        }
         for listening in [
             &self.query,
             &self.wish,
@@ -590,10 +588,11 @@ impl State for ModeActionsState {
                 }
             }
             Heard::Copy => {
+                let cutter = w.ui.copy_wish.take();
                 if let Some(wish) = &self.wish {
                     wish.handled();
                 }
-                if let Some(cutter) = w.ui.copy_wish.take() {
+                if let Some(cutter) = cutter {
                     begin_copy(&reader, cx, cutter);
                 }
             }
@@ -1617,9 +1616,10 @@ impl State for ModeKeysState {
             && Provider::<ScreenStates>::maybe_of(cx, false).is_some()
             && Provider::<ThreadModel>::maybe_of(cx, false).is_some()
         {
-            let id = read::<ThreadModel, _>(cx).id().as_str().to_owned();
-            let backend =
-                select::<ScreenStates, BackendId, _>(cx, move |states| states.agents.owner_of(&id));
+            let id = select::<ThreadModel, codex_tui_core::ids::ThreadId, _>(cx, |t| t.id().clone());
+            let backend = select::<ScreenStates, BackendId, _>(cx, move |states| {
+                states.agents.owner_of(id.as_str())
+            });
             select::<SessionSlice, bool, _>(cx, move |session| {
                 matches!(
                     session.connections.get(&backend),

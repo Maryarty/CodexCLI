@@ -117,16 +117,10 @@ impl ActivityController {
         }
     }
 
-    /// A tile made: its node is a stop while the tile lives. A tile a step reached before it was
-    /// built asks [`wants`](Self::wants) and takes the focus in its `update`, once the tree has its
-    /// node (`take_wanted`).
+    /// A tile made: its node is a stop while the tile lives. Called once mounted (outside build)
+    /// so ancestor listeners on `stops` do not rebuild during layout.
     pub fn attach(&self, what: Opened, node: FocusNode) {
-        let wanted = self.wants(&what);
         self.stops.update(|stops| stops.push(Stop { what, node }));
-        if wanted {
-            // the tiles listen to `wanted_changes`: this one is told once it is built
-            self.wanted.notifier().notify_listeners();
-        }
     }
 
     /// What the tiles listen to for the focus a step gives them.

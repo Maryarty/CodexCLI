@@ -12,7 +12,7 @@
 //! a `LayoutBuilder` + `segmenter_of` that picks the spelling (as `follow.rs`).
 
 use rtwk::foundation::ListenableBuilder;
-use rtwk::layout::{Expanded, Row, SizedBox};
+use rtwk::layout::{EdgeInsets, Padding};
 use rtwk::provider::select;
 use rtwk::style::{Span, Style};
 use rtwk::text::{Text, TextOverflow, segmenter_of};
@@ -134,10 +134,7 @@ pub fn footer<S: 'static>(cx: &mut Cx<'_, S>, modes: Modes, passive: AnyWidget) 
             if margin == 0 {
                 return line.clone();
             }
-            Row::new()
-                .child(SizedBox::new(Some(margin), None, None))
-                .child(Expanded::new(1, line.clone()))
-                .into()
+            Padding::new(EdgeInsets::only(margin, 0, 0, 0), line.clone()).into()
         })
         .into()
     })

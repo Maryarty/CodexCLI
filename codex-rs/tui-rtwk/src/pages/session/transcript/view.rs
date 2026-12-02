@@ -14,7 +14,7 @@
 use std::rc::Rc;
 
 use rtwk::binding::{AppBinding, ScreenMode};
-use rtwk::foundation::{ChangeNotifier, Listenable, ListenableBuilder, Listening, VoidCallback};
+use rtwk::foundation::{ChangeNotifier, Listenable, ListenableBuilder, Listening};
 use rtwk::layout::{Align, Alignment, Positioned, SizedBox, Stack, StackFit, UNBOUNDED};
 use rtwk::provider::{read, select, watch};
 use rtwk::scroll::{
@@ -40,7 +40,7 @@ use super::rows::{LiveThread, RowView, Seen, region_text};
 use super::selection::Selectable;
 use crate::app::view::Hs;
 use crate::pages::session::blossom;
-use crate::pages::session::thread_ui::{Follow, Parked, Reading, ThreadUi};
+use crate::pages::session::thread_ui::{Follow, Modes, Parked, Reading, SwitchTarget, ThreadUi};
 
 #[derive(Clone)]
 pub struct Transcript {
@@ -168,7 +168,9 @@ impl StatefulWidget for Rows {
             top: Rc::new(ChangeNotifier::new()),
             top_listening: None,
             follow: self.ui.follow.clone(),
-            visible_listener: None,
+            modes: self.ui.modes.clone(),
+            last_reading: Reading::Tail,
+            place_listening: None,
         }
     }
 }
@@ -180,11 +182,14 @@ struct RowsState {
     /// Notified when a scroll notification reaches the first row (`TOP_SLACK`).
     top: Rc<ChangeNotifier>,
     top_listening: Option<Listening>,
-    /// The thread's scroll controller, kept so `dispose` can park the last reading position after
-    /// child scrollables have already detached.
+    /// The thread's scroll and mode controllers, kept so `dispose` can park the last reading
+    /// position after child scrollables have already detached.
     follow: Follow,
-    /// Listener on `ListController::visible_items_listenable` keeping the last reading current.
-    visible_listener: Option<(Rc<dyn Listenable>, VoidCallback)>,
+    modes: Modes,
+    /// Latest settled reading position observed while mounted.
+    last_reading: Reading,
+    /// Listener on `visible_items_listenable` + `scroll` keeping `last_reading` current.
+    place_listening: Option<Listening>,
 }
 
 /// Zero-size sibling observer that watches `ThreadModel` deltas to keep [`LiveThread`] fresh,
@@ -290,30 +295,38 @@ impl State for TailObserverState {
 enum Msg {
     /// The reader is at the first row: an older page, when there is one.
     Top,
+    /// Visible items or scroll offset moved: record the current reading position.
+    Place,
 }
 
 /// The cells from the first row that count as being at it.
 const TOP_SLACK: i64 = 3;
 
 impl RowsState {
-    fn attach_visible_listener(&mut self, follow: &Follow) {
-        if let Some((source, cb)) = self.visible_listener.take() {
-            source.remove_listener(&cb);
-        }
-        let source = follow.list().visible_items_listenable();
-        let tracked = follow.clone();
-        let cb: VoidCallback = Rc::new(move || {
-            tracked.note_place();
-        });
-        source.add_listener(cb.clone());
-        self.visible_listener = Some((source, cb));
+    fn place_source(follow: &Follow) -> Rc<dyn Listenable> {
+        Rc::new(<dyn Listenable>::merge([
+            Some(follow.list().visible_items_listenable()),
+            Some(Rc::new(follow.scroll()) as Rc<dyn Listenable>),
+        ]))
     }
 
-    fn resume_parked(&mut self, follow: &Follow) {
-        if let Some(parked) = follow.take_parked()
-            && matches!(parked, Reading::At { .. })
-        {
-            follow.resume(parked);
+    fn park_current(&self) {
+        let reading = if self.follow.scroll().try_position().is_ok() {
+            self.follow.place()
+        } else {
+            self.last_reading
+        };
+        self.modes.park_unmounted(self.follow.moves(), reading);
+    }
+
+    fn resume_parked(&mut self, ui: &ThreadUi) {
+        if let Some(parked) = ui.modes.take_unmounted(ui.follow.moves()) {
+            self.last_reading = parked;
+            if matches!(parked, Reading::At { .. }) {
+                ui.follow.resume(parked);
+            }
+        } else {
+            self.last_reading = Reading::Tail;
         }
     }
 }
@@ -325,21 +338,26 @@ impl State for RowsState {
     fn init_state(&mut self, w: &Rows, cx: &mut Cx<'_, Self>) {
         self.top_listening = Some(Listening::new(cx, self.top.clone(), Msg::Top));
         self.follow = w.ui.follow.clone();
-        self.resume_parked(&w.ui.follow);
-        self.attach_visible_listener(&w.ui.follow);
+        self.modes = w.ui.modes.clone();
+        self.resume_parked(&w.ui);
+        self.place_listening = Some(Listening::new(
+            cx,
+            Self::place_source(&w.ui.follow),
+            Msg::Place,
+        ));
     }
 
     fn dispose(&mut self) {
         if let Some(listening) = &self.top_listening {
             listening.cancel();
         }
-        if let Some((source, cb)) = self.visible_listener.take() {
-            source.remove_listener(&cb);
+        if let Some(listening) = &self.place_listening {
+            listening.cancel();
         }
-        self.follow.park_last();
+        self.park_current();
     }
 
-    fn update(&mut self, msg: Msg, _w: &Rows, cx: &mut Cx<'_, Self>) -> Rebuild {
+    fn update(&mut self, msg: Msg, w: &Rows, cx: &mut Cx<'_, Self>) -> Rebuild {
         match msg {
             Msg::Top => {
                 if let Some(listening) = &self.top_listening {
@@ -350,6 +368,12 @@ impl State for RowsState {
                     let hs = read::<Hs, _>(cx);
                     cx.emit(&hs.load_history, thread.id().clone());
                 }
+            }
+            Msg::Place => {
+                if let Some(listening) = &self.place_listening {
+                    listening.handled();
+                }
+                self.last_reading = w.ui.follow.place();
             }
         }
         Rebuild::No
@@ -365,10 +389,13 @@ impl State for RowsState {
     /// the new blank row goes above the window.
     fn did_update_widget(&mut self, old: &Rows, w: &Rows, _: &mut Cx<'_, Self>) {
         if !Rc::ptr_eq(&old.ui, &w.ui) {
-            self.follow.park_last();
+            self.park_current();
             self.follow = w.ui.follow.clone();
-            self.resume_parked(&w.ui.follow);
-            self.attach_visible_listener(&w.ui.follow);
+            self.modes = w.ui.modes.clone();
+            self.resume_parked(&w.ui);
+            if let Some(listening) = &mut self.place_listening {
+                listening.set(&Self::place_source(&w.ui.follow));
+            }
         }
         // a history that was replaced has no range that is the reader's, nor rows it holds
         if old.plan.replaced_by(&w.plan) {
@@ -377,11 +404,7 @@ impl State for RowsState {
         }
         // the other presentation is another list, read from where it was left
         if old.detailed != w.detailed {
-            if let Some(reading) = w.ui.modes.take_restored() {
-                w.ui.follow.resume(reading);
-            } else if !w.ui.modes.browsing() {
-                switched(old, w);
-            }
+            switched(old, w);
             return;
         }
         let first = old.plan.rows.first();
@@ -441,10 +464,12 @@ impl State for RowsState {
         // resizing a side pane). Height-only changes (composer/footer/Find bar) do not re-wrap
         // items and must not override pending scroll jumps.
         let anchored = this.ui.follow.clone();
+        let modes = this.ui.reader.clone();
         let scroll: AnyWidget = LayoutBuilder::new(move |_, constraints| {
             ResizeAnchor {
                 width: constraints.max_width,
                 follow: anchored.clone(),
+                modes: modes.clone(),
                 child: scroll.clone(),
             }
             .into()
@@ -481,17 +506,22 @@ impl State for RowsState {
 
 /// Re-anchors a paused reading position (`Reading::At { item, rows }`) in `did_update_widget`
 /// whenever the surrounding `LayoutBuilder` reports a new viewport width (terminal resize or
-/// pane-only width change), before the child list lays out at the new constraints.
+/// pane-only width change), before the child list lays out at the new constraints, and defers
+/// reporting the new width into `modes.set_width` outside the layout sub-build.
 #[derive(Clone)]
 struct ResizeAnchor {
     width: i32,
     follow: Follow,
+    modes: TranscriptModes,
     child: AnyWidget,
 }
 
 impl PartialEq for ResizeAnchor {
     fn eq(&self, other: &Self) -> bool {
-        self.width == other.width && self.follow == other.follow && self.child == other.child
+        self.width == other.width
+            && self.follow == other.follow
+            && self.modes == other.modes
+            && self.child == other.child
     }
 }
 
@@ -511,14 +541,28 @@ impl State for ResizeAnchorState {
     type Widget = ResizeAnchor;
     type Msg = ();
 
-    fn did_update_widget(&mut self, old: &ResizeAnchor, w: &ResizeAnchor, _: &mut Cx<'_, Self>) {
-        if old.follow == w.follow
-            && old.width != w.width
-            && w.width > 0
-            && w.width < UNBOUNDED
-            && let Reading::At { item, rows } = w.follow.place()
-        {
-            w.follow.list().jump_to_index_rows(item, rows);
+    fn init_state(&mut self, w: &ResizeAnchor, cx: &mut Cx<'_, Self>) {
+        if w.width > 0 && w.width < UNBOUNDED {
+            let tx = cx.channel_with(|_, w: &ResizeAnchor, width: i32, _| {
+                w.modes.set_width(width);
+                Rebuild::No
+            });
+            let _ = tx.send(w.width);
+        }
+    }
+
+    fn did_update_widget(&mut self, old: &ResizeAnchor, w: &ResizeAnchor, cx: &mut Cx<'_, Self>) {
+        if old.width != w.width && w.width > 0 && w.width < UNBOUNDED {
+            if old.follow == w.follow
+                && let Reading::At { item, rows } = w.follow.place()
+            {
+                w.follow.list().jump_to_index_rows(item, rows);
+            }
+            let tx = cx.channel_with(|_, w: &ResizeAnchor, width: i32, _| {
+                w.modes.set_width(width);
+                Rebuild::No
+            });
+            let _ = tx.send(w.width);
         }
     }
 
@@ -544,10 +588,15 @@ fn switched(old: &Rows, w: &Rows) {
             .map(|row| Parked { row: row.key(), rows }),
         Reading::Tail => None,
     };
-    let there = w.ui.modes.park(old.detailed, left);
-    match there.and_then(|at| Some((w.plan.position(&at.row)?, at.rows))) {
-        Some((item, rows)) => follow.resume(Reading::At { item, rows }),
-        None => follow.resume(Reading::Tail),
+    match w.ui.modes.switch_presentation(old.detailed, left) {
+        SwitchTarget::Browsing => {}
+        SwitchTarget::Restore(reading) => follow.resume(reading),
+        SwitchTarget::Parked(there) => {
+            match there.and_then(|at| Some((w.plan.position(&at.row)?, at.rows))) {
+                Some((item, rows)) => follow.resume(Reading::At { item, rows }),
+                None => follow.resume(Reading::Tail),
+            }
+        }
     }
 }
 

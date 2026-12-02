@@ -13,23 +13,18 @@ use rtwk::foundation::{Listenable, ListenableBuilder};
 use rtwk::layout::{
     BoxWidget, Column, CrossAxisAlignment, EdgeInsets, Flexible, MainAxisSize, Row, SizedBox,
 };
-use rtwk::provider::{read, select};
-use rtwk::style::Span;
+use rtwk::provider::select;
 use rtwk::widgets::Text;
 use rtwk::{AnyWidget, Cx, StatelessWidget, impl_widget};
 
-use codex_protocol::account::PlanType;
 use codex_tui_core::app::{BackendLabel, ConnectionState, RequestQueue, Session, SessionSlice};
-use codex_tui_core::features::FeatureStates;
 use codex_tui_core::ids::{BackendId, ThreadId};
 use codex_tui_core::screens::pets::Motion;
 use codex_tui_core::screens::startup::Action;
-use codex_tui_core::screens::status::{Account, Figure};
-use codex_tui_core::screens::{ScreenStates, chat};
+use codex_tui_core::screens::ScreenStates;
 use codex_tui_core::threads::ThreadModel;
 
 use crate::app::theme::Tokens;
-use crate::l10n::strings as l10n;
 use crate::pages::session::activity::Run;
 use crate::pages::session::backtrack::EditWatch;
 use crate::pages::session::banners::{
@@ -39,25 +34,22 @@ use crate::pages::session::composer::edit_keys::agents_key_available;
 use crate::pages::session::footer::StatusRows;
 use crate::pages::session::hook_reveal::StatusRow;
 use crate::pages::session::live::limits;
-use crate::pages::session::slice::{self, Drawn};
 use crate::pages::session::status::QuestionSummary;
-use crate::pages::session::status_surfaces::{
-    self, StatusContext, TitleInputs, line_interests, raise,
-};
+use crate::pages::session::status_surfaces::{self, TitleInputs, line_interests, raise};
 use crate::pages::session::strings as chat_strings;
 use crate::pages::session::thread_ui::{Overlay, OverlayController, ThreadUi, merged};
-use crate::pages::session::transcript::TranscriptModes;
 use crate::pages::session::{transcript, window_title};
 use crate::sheets::approvals::PendingThreadsBanner;
 use crate::sheets::dialogs::{Panel, ShortcutView, shortcut_panel};
 use crate::sheets::pets::ambient;
 use crate::sheets::select::hud;
-use crate::widgets::status_line::{SEPARATOR, status_spans, thread_color};
 
 mod page;
+mod surfaces;
 
 pub(in crate::pages::session) use page::OverlayPopups;
 pub(super) use page::page;
+use surfaces::{status_line, surfaces};
 
 use super::Presentation;
 use super::composer_slot::{self, ComposerSlot, Stand, StandFooter};
@@ -238,11 +230,13 @@ leaf!(BottomOverlay, show: OverlaySlot);
 impl StatelessWidget for BottomOverlay {
     fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
         let (ui, show) = (self.ui.clone(), self.show);
-        // the panel over the composer gives way to a history search
-        let draft = (show == OverlaySlot::Shortcuts).then(|| ui.draft_flags());
+        // the panel over the composer gives way to a history search and tracks backtrack/vim state
+        let shortcuts_slot = show == OverlaySlot::Shortcuts;
         let listen = Rc::new(<dyn Listenable>::merge([
             Some(OverlayController::listen(cx)),
-            draft,
+            shortcuts_slot.then(|| ui.draft_flags()),
+            shortcuts_slot.then(|| ui.modes.listenable() as Rc<dyn Listenable>),
+            shortcuts_slot.then(|| ui.composer.vim.listenable() as Rc<dyn Listenable>),
         ]));
         ListenableBuilder::new(listen, move |cx, _| {
             let current = OverlayController::of(cx).value();
@@ -382,11 +376,14 @@ impl StatelessWidget for ComposerGap {
             (true, Some(Action::Fork)) => Text::new(words.forking_session).style(tokens.dim()).into(),
             _ => {
                 let notice = notice.map(AnyWidget::from);
-                let run = select::<ThreadModel, Run, _>(cx, Run::of);
                 // the reader's gap sets itself apart from a row above it with a blank row
-                let above = !run.read_only
-                    && (run.word_with(session_failed, reconnecting) != "Ready" || run.has_activity_rows());
-                let area = read::<TranscriptModes, _>(cx).area.clone();
+                let above = select::<ThreadModel, bool, _>(cx, move |t| {
+                    let run = Run::of(t);
+                    !run.read_only
+                        && (run.word_with(session_failed, reconnecting) != "Ready"
+                            || run.has_activity_rows())
+                });
+                let area = ui.reader.area.clone();
                 transcript::follow::gap(cx, ui.follow.clone(), area, above, notice)
             }
         };
@@ -420,7 +417,7 @@ impl StatelessWidget for BottomLine {
                 ui: ui.clone(),
                 presentation,
             });
-            let facts = select::<ScreenStates, _, _>(cx, |s| s.chat.status.clone());
+            let wanted = select::<ScreenStates, _, _>(cx, |s| line_interests(&s.chat.status));
             let starting = select::<SessionSlice, bool, _>(cx, |s| s.status == Session::Starting);
             let line = Stand::of(cx, &ui, true) == Stand::Composer && !starting;
             let pane = if line {
@@ -433,113 +430,14 @@ impl StatelessWidget for BottomLine {
                 footer
             };
             // a status line that names the credits or the cost wants them, shown or not
-            match line_interests(&facts) {
-                wanted if wanted.is_empty() => pane,
-                wanted => raise(wanted, pane),
+            if wanted.is_empty() {
+                pane
+            } else {
+                raise(wanted, pane)
             }
         })
         .into()
     }
-}
-
-/// Narrow `ThreadModel` projection for [`surfaces`]: ignores streamed transcript/reasoning deltas.
-#[derive(Clone)]
-struct SurfaceThread {
-    id: ThreadId,
-    name: Option<String>,
-    daybreak: bool,
-    run: Run,
-    usage_pending: bool,
-    usage: codex_tui_core::screens::status::ThreadPart,
-    chat: chat::ThreadPart,
-}
-
-impl PartialEq for SurfaceThread {
-    fn eq(&self, o: &Self) -> bool {
-        let (a, b) = (&self.chat, &o.chat);
-        self.id == o.id && self.name == o.name && self.daybreak == o.daybreak
-            && self.run.surface_eq(&o.run) && self.usage_pending == o.usage_pending
-            && self.usage == o.usage && a.model == b.model && a.effort == b.effort
-            && a.thread_reasoning() == b.thread_reasoning() && a.service_tier == b.service_tier
-            && a.provider == b.provider && a.cwd == b.cwd && a.progress == b.progress
-    }
-}
-
-/// What the status line and the title draw from: the thread, the session and the slices of the
-/// screens, each taken here; `f` gets them as the status surfaces read them.
-fn surfaces<S: 'static, R>(
-    cx: &mut Cx<'_, S>,
-    f: impl FnOnce(&StatusContext<'_>, &Drawn, &Run) -> R,
-) -> R {
-    let thread = select::<ThreadModel, SurfaceThread, _>(cx, |thread| {
-        let slots = thread.screen_slots();
-        SurfaceThread {
-            id: thread.id().clone(),
-            name: thread.name().map(str::to_owned),
-            daybreak: codex_tui_core::features::daybreak_of(thread.view()).unwrap_or(false),
-            run: Run::of(thread),
-            usage_pending: chat::facts::usage_pending(slots),
-            usage: slots.status.clone(),
-            chat: slots.chat.clone(),
-        }
-    });
-    let drawn = slice::drawn(cx, &thread.id);
-    let owner = drawn.owner;
-    let (reconnecting, session_failed, rate_limits) = select::<SessionSlice, _, _>(cx, move |s| {
-        (
-            s.connections.get(&owner) == Some(&ConnectionState::Reconnecting),
-            matches!(s.status, Session::Failed(_)),
-            s.rate_limits.get(&owner).cloned(),
-        )
-    });
-    let id = thread.id.clone();
-    let cost =
-        select::<FeatureStates, Option<Figure>, _>(cx, move |f| f.thread_usage.figure_of(&id));
-    let plan = select::<ScreenStates, Option<PlanType>, _>(cx, |s| match s.status.account {
-        Some(Account::ChatGpt { plan, .. }) => plan,
-        Some(Account::ApiKey) | None => None,
-    });
-    let strings = l10n::of(cx);
-    let context = StatusContext {
-        thread_id: (!thread.id.as_str().is_empty()).then_some(&thread.id),
-        thread: Some(&thread.chat),
-        name: thread.name.as_deref(),
-        daybreak_enabled: !drawn.flags.side_conversation_active && thread.daybreak,
-        usage: Some(&thread.usage),
-        rate_limits: rate_limits.as_ref(),
-        run_state: Some(thread.run.word_with(session_failed, reconnecting)),
-        strings,
-        catalog: &drawn.catalog,
-        chat: &drawn.facts,
-        raw_output: drawn.raw_output,
-        usage_pending: thread.usage_pending,
-        cost: cost.as_ref(),
-        plan,
-    };
-    f(&context, &drawn, &thread.run)
-}
-
-/// The spans of the status line, with the viewed agent's name at its end.
-fn status_line<S: 'static>(cx: &mut Cx<'_, S>) -> Vec<Span> {
-    let tokens = Tokens::of(cx);
-    let active = select::<SessionSlice, Option<ThreadId>, _>(cx, |s| s.active.clone());
-    let color = thread_color(cx, active.as_ref().map(ThreadId::as_str));
-    let agent = select::<ScreenStates, Option<String>, _>(cx, |s| s.chat.facts.agent_label.clone());
-    let (mut spans, off) = surfaces(cx, |context, drawn, _| {
-        let facts = &drawn.status;
-        let items = context.items_for(facts);
-        let spans = status_spans(items, facts.colors, &tokens, color, |id| {
-            context.link_for(id)
-        });
-        (spans, facts.items.as_ref().is_some_and(Vec::is_empty))
-    });
-    if let Some(name) = agent.filter(|_| !off) {
-        if !spans.is_empty() {
-            spans.push(Span::styled(SEPARATOR, tokens.dim()));
-        }
-        spans.push(Span::styled(name, tokens.dim()));
-    }
-    spans
 }
 
 leaf!(PageTitle,);
@@ -549,33 +447,38 @@ leaf!(PageTitle,);
 impl StatelessWidget for PageTitle {
     fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
         let action_required = select::<RequestQueue, bool, _>(cx, |q| !q.entries.is_empty());
-        let (title, waiting, facts) = surfaces(cx, |context, drawn, run| {
-            let facts = drawn.status.clone();
+        let (title, waiting, named, wanted) = surfaces(cx, |context, facts, run| {
             let busy = run.running() || run.compacting();
             let required = action_required.then_some(context.strings.chat.action_required);
             let inputs = TitleInputs {
                 spinner: facts.animations && facts.progress_effect && busy,
                 action_required: required,
             };
-            (context.title(&facts, inputs), run.wait_only(), facts)
+            let named = facts
+                .terminal_title
+                .as_ref()
+                .is_some_and(|items| !items.is_empty());
+            (
+                context.title(facts, inputs),
+                run.wait_only(),
+                named,
+                status_surfaces::title_interests(facts),
+            )
         });
         let shown: AnyWidget = if title.has_spinner() && !waiting {
             window_title::WindowTitle { title }.into()
         } else {
             let steady = SpinnerFrames::DOTS.frames.first().filter(|_| waiting);
             let text = title.text(steady.map(AsRef::as_ref));
-            let named = facts
-                .terminal_title
-                .as_ref()
-                .is_some_and(|items| !items.is_empty());
             if text.is_empty() && !named {
                 return SizedBox::shrink().into();
             }
             TerminalTitle::new(text, window_title::empty()).into()
         };
-        match status_surfaces::title_interests(&facts) {
-            wanted if wanted.is_empty() => shown,
-            wanted => raise(wanted, shown),
+        if wanted.is_empty() {
+            shown
+        } else {
+            raise(wanted, shown)
         }
     }
 }

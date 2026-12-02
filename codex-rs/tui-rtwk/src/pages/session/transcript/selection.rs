@@ -20,16 +20,15 @@ use rtwk::foundation::{ChangeNotifier, Listenable, ListenableBuilder, Listening}
 use rtwk::gestures::{
     Listener, MouseTracker, PointerEvent, RenderExcludeSelection, SelectionArea, SelectionPoint,
 };
+use rtwk::input::{InputEvent, Mods};
 use rtwk::navigation::Route;
-use rtwk::provider::{Provider, read, select, watch};
+use rtwk::provider::{Provider, read, select};
 use rtwk::render::Pen;
 use rtwk::scroll::ScrollNotification;
 use rtwk::style::{Attrs, Style};
 use rtwk::{
-    AnyWidget, Cx, LayoutBuilder, NotificationListener, Rebuild, State, StatefulWidget,
-    impl_widget, map_static,
+    AnyWidget, Cx, NotificationListener, Rebuild, State, StatefulWidget, impl_widget, map_static,
 };
-use rtwk_core::input::{InputEvent, Mods};
 use rtwk_render::HitTestResult;
 use rtwk_rich::markdown::MarkdownLinkTap;
 
@@ -152,7 +151,6 @@ impl State for SelectableState {
         self.focus_lost_listening =
             Some(Listening::new(cx, self.focus_lost.clone(), Msg::FocusLost));
         self.resized_listening = Some(Listening::new(cx, self.resized.clone(), Msg::Resized));
-        measure_width(w, cx);
     }
 
     fn did_update_widget(&mut self, old: &Selectable, w: &Selectable, cx: &mut Cx<'_, Self>) {
@@ -331,15 +329,14 @@ impl State for SelectableState {
                     listening.handled();
                 }
                 w.modes.point.set_value(None);
-                measure_width(w, cx);
             }
         }
         Rebuild::No
     }
 
     fn build(&self, w: &Selectable, cx: &mut Cx<'_, Self>) -> AnyWidget {
-        let settings = watch::<TuiSettings, _>(cx);
-        let copy_on_release = settings.copy_on_select || settings.primary_selection;
+        let copy_on_release =
+            select::<TuiSettings, bool, _>(cx, |s| s.copy_on_select || s.primary_selection);
         // The rows see the release before the area does: a drag that came back to its first cell
         // selects nothing in the oracle, so the range goes before the area copies it.
         let child: AnyWidget = Provider::value(TextGeneration(self.text_gen))
@@ -391,7 +388,7 @@ impl State for SelectableState {
         // a clicked point does not outlast the window's focus or a resize
         let focus_lost = self.focus_lost.clone();
         let resized = self.resized.clone();
-        let reader: AnyWidget = InputListener::new(reader, move |event| {
+        InputListener::new(reader, move |event| {
             match event {
                 InputEvent::Focus(false) => {
                     focus_lost.notify_listeners();
@@ -402,16 +399,6 @@ impl State for SelectableState {
                 _ => {}
             }
             false
-        })
-        .into();
-        let modes = w.modes.clone();
-        LayoutBuilder::new(move |_, bounds| {
-            WidthTracker {
-                width: bounds.max_width,
-                modes: modes.clone(),
-                child: reader.clone(),
-            }
-            .into()
         })
         .into()
     }
@@ -555,79 +542,6 @@ impl SelectableState {
             && !Provider::<RequestQueue>::maybe_of(cx, listen)
                 .is_some_and(|queue| queue.entries.iter().any(|entry| entry.key.thread == thread))
     }
-}
-
-/// Reports layout width changes from `LayoutBuilder` into `modes.set_width` inside lifecycle
-/// hooks (`init_state` / `did_update_widget`), keeping `build` pure.
-#[derive(Clone)]
-struct WidthTracker {
-    width: i32,
-    modes: TranscriptModes,
-    child: AnyWidget,
-}
-
-impl PartialEq for WidthTracker {
-    fn eq(&self, other: &Self) -> bool {
-        self.width == other.width && self.modes == other.modes && self.child == other.child
-    }
-}
-
-struct WidthTrackerState;
-
-impl StatefulWidget for WidthTracker {
-    type State = WidthTrackerState;
-
-    fn create_state(&self) -> WidthTrackerState {
-        WidthTrackerState
-    }
-}
-
-impl_widget!(stateful eq WidthTracker);
-
-impl State for WidthTrackerState {
-    type Widget = WidthTracker;
-    type Msg = ();
-
-    fn init_state(&mut self, w: &WidthTracker, _: &mut Cx<'_, Self>) {
-        if w.width > 0 && w.width < rtwk::layout::UNBOUNDED {
-            w.modes.set_width(w.width);
-        }
-    }
-
-    fn did_update_widget(&mut self, old: &WidthTracker, w: &WidthTracker, _: &mut Cx<'_, Self>) {
-        if old.width != w.width && w.width > 0 && w.width < rtwk::layout::UNBOUNDED {
-            w.modes.set_width(w.width);
-        }
-    }
-
-    fn update(&mut self, (): (), _: &WidthTracker, _: &mut Cx<'_, Self>) -> Rebuild {
-        Rebuild::No
-    }
-
-    fn build(&self, w: &WidthTracker, _: &mut Cx<'_, Self>) -> AnyWidget {
-        w.child.clone()
-    }
-}
-
-/// Records the initial layout width of the transcript surface once laid out.
-fn measure_width(w: &Selectable, cx: &mut Cx<'_, SelectableState>) {
-    let owner = cx.id();
-    let modes = w.modes.clone();
-    let _ = cx.request_viewport(
-        move |viewport| {
-            if !viewport.has_current_layout_size() {
-                return false;
-            }
-            if let Some(surface) = viewport.render_object_of(owner) {
-                let width = viewport.render_tree().size(surface).w;
-                if width > 0 {
-                    modes.set_width(width);
-                }
-            }
-            true
-        },
-        cx.callback_with(|_, _, _| Rebuild::No),
-    );
 }
 
 /// A click holds a point only where it was on text. TEMPORARY (`G-new-press-blank`): rtwk's

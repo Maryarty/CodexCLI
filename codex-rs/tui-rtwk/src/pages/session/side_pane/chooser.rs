@@ -14,7 +14,9 @@ use rtwk::{AnyWidget, Cx, Handler, State, Str};
 
 use crate::features::{self, SavedChats};
 
-use super::{ConsumeChooserKeyIntent, DismissChooserIntent, Dock, HideFromChooserIntent, Msg};
+use super::{
+    ConsumeChooserKeyIntent, DismissChooserIntent, DockSpec, HideFromChooserIntent, Msg, TabPanes,
+};
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub enum SideChoice {
@@ -29,16 +31,16 @@ pub enum SideChoice {
 struct Row {
     choice: SideChoice,
     label: Str,
-    press: Handler<PointerEvent>,
+    press: Option<Handler<PointerEvent>>,
 }
 
 impl Row {
     /// The heading of a group of rows, which a tap and the cursor pass.
-    fn heading<S: State<Msg = Msg>>(cx: &mut Cx<'_, S>, label: Str) -> Self {
+    fn heading(label: Str) -> Self {
         Self {
             choice: SideChoice::Files,
             label,
-            press: cx.map(|_: PointerEvent| Msg::Ignore),
+            press: None,
         }
     }
 
@@ -54,7 +56,7 @@ impl Row {
         Self {
             choice,
             label,
-            press,
+            press: Some(press),
         }
     }
 }
@@ -73,9 +75,15 @@ impl ChooserControls {
         }
     }
 
-    pub(super) fn view<S: State<Msg = Msg>>(&self, w: &Dock, cx: &mut Cx<'_, S>) -> AnyWidget {
+    pub(super) fn view<S: State<Msg = Msg>>(
+        &self,
+        dock: &DockSpec,
+        tabs: &TabPanes,
+        files: &[features::DocumentFile],
+        cx: &mut Cx<'_, S>,
+    ) -> AnyWidget {
         let words = crate::pages::session::strings::of(cx);
-        if !w.parent.model.has_turn_history() {
+        if !dock.parent.has_turn_history {
             let cancel =
                 Button::new(words.side_close_cancel).on_pressed(cx.map(|()| Msg::DismissChooser));
             let notice = Column::new()
@@ -99,16 +107,16 @@ impl ChooserControls {
             SideChoice::Create,
             Str::Static(words.side_saved_new),
         )];
-        for child in w.children.iter() {
+        for child in dock.children.iter() {
             rows.push(Row::new(
                 cx,
                 SideChoice::Open(child.clone()),
-                w.name(child)
+                dock.name(tabs, child)
                     .unwrap_or_else(|| Str::Static(words.side_chat.trim())),
             ));
         }
         let mut title = Column::new().child(Text::line(words.side_saved_title));
-        match &w.saved {
+        match &dock.saved {
             None | Some(SavedChats::Loading) => {
                 title = title.child(Text::line(words.side_saved_loading));
             }
@@ -127,26 +135,29 @@ impl ChooserControls {
                 rows.extend(
                     saved
                         .iter()
-                        .filter(|row| !w.children.contains(&row.id))
+                        .filter(|row| !dock.children.contains(&row.id))
                         .map(|row| {
                             Row::new(
                                 cx,
                                 SideChoice::Open(row.id.clone()),
-                                w.name(&row.id)
+                                dock.name(tabs, &row.id)
                                     .unwrap_or_else(|| Str::Static(words.side_chat.trim())),
                             )
                         }),
                 );
             }
         }
-        let files = features::document_files(&w.parent.model, &w.cwd);
         if !files.is_empty() {
-            let heading = Str::from(features::document_heading(&files));
-            rows.push(Row::heading(cx, heading));
+            let heading = Str::from(features::document_heading(files));
+            rows.push(Row::heading(heading));
         }
         for file in files {
-            let label = Str::from(features::document_row(&file, &w.cwd));
-            rows.push(Row::new(cx, SideChoice::File(Box::new(file)), label));
+            let label = Str::from(features::document_row(file, &dock.cwd));
+            rows.push(Row::new(
+                cx,
+                SideChoice::File(Box::new(file.clone())),
+                label,
+            ));
         }
         let rows: Rc<[Row]> = rows.into();
         let muted = Theme::of(cx).muted.clone();
@@ -157,16 +168,14 @@ impl ChooserControls {
             |row| row.choice.clone(),
             |row, muted| {
                 let label = Text::line(row.label.clone());
-                let label = if row.choice == SideChoice::Files {
-                    label.style(muted.clone())
-                } else {
-                    label
-                };
-                Listener::new()
-                    .behavior(HitTestBehavior::Translucent)
-                    .on_pointer_down(row.press.clone())
-                    .child(label)
-                    .into()
+                match &row.press {
+                    Some(press) => Listener::new()
+                        .behavior(HitTestBehavior::Translucent)
+                        .on_pointer_down(press.clone())
+                        .child(label)
+                        .into(),
+                    None => label.style(muted.clone()).into(),
+                }
             },
         )
         .item_enabled(move |index| {
@@ -183,7 +192,7 @@ impl ChooserControls {
             ("escape", AnyIntent::new(DismissChooserIntent)),
             ("ctrl+c", AnyIntent::new(HideFromChooserIntent)),
         ];
-        if w.child.is_some() {
+        if dock.child.is_some() {
             keys.push(("left", AnyIntent::new(DismissChooserIntent)));
             keys.push(("right", AnyIntent::new(DismissChooserIntent)));
         }

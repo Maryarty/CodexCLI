@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use rtwk::foundation::{Listenable, ListenableBuilder, ValueListenableBuilder, ValueNotifier};
+use rtwk::foundation::{Listenable, ListenableBuilder, ValueNotifier};
 use rtwk::gestures::{ExcludeSelection, MouseRegion, PointerEvent};
 use rtwk::layout::{
     Border, BoxWidget, Column, CrossAxisAlignment, EdgeInsets, Expanded, MainAxisSize, Padding,
@@ -18,8 +18,7 @@ use rtwk::provider::{Provider, read, select};
 use rtwk::style::{Attrs, Glyphs, Span, Style};
 use rtwk::text::{RenderStyledParagraph, Text, TextWrap, segmenter_of};
 use rtwk::{
-    AnyWidget, Cx, Handler, Rebuild, State, StatefulWidget, StatelessWidget, impl_widget,
-    map_static,
+    AnyWidget, Cx, Rebuild, State, StatefulWidget, StatelessWidget, impl_widget, map_static,
 };
 use rtwk_render::HitTestResult;
 use rtwk_rich::markdown::{
@@ -56,16 +55,10 @@ use crate::pages::session::{strings as chat_strings, transcript_header};
 use crate::widgets::measure::Measure;
 
 /// What a row shows besides its items' text: their revisions, whether the agent still writes,
-/// the output lines of a running command, the closing timing.
-type Stamp = (
-    Vec<Option<u64>>,
-    bool,
-    Option<usize>,
-    Option<TurnTiming>,
-    Option<RuntimeMetrics>,
-);
+/// the output lines of a running command.
+type Stamp = (Vec<Option<u64>>, bool, Option<usize>);
 
-fn stamp(t: &ThreadModel, at: &[At], end: Option<usize>) -> Stamp {
+fn stamp(t: &ThreadModel, at: &[At]) -> Stamp {
     let tr = t.transcript();
     let same = |a: &At| tr.get(a.index).filter(|(k, _)| **k == a.key);
     (
@@ -74,9 +67,6 @@ fn stamp(t: &ThreadModel, at: &[At], end: Option<usize>) -> Stamp {
             .collect(),
         tr.is_agent_streaming(&at[0].key),
         tr.streamed_shell_output_line_count(&at[0].key),
-        end.and_then(|end| tr.timing_after(end)),
-        // the closing row reads the turn's metrics, which come after it
-        end.and_then(|_| t.screen_slots().cells.metrics(&at[0].key.turn).copied()),
     )
 }
 
@@ -148,6 +138,18 @@ impl RowView {
                 ListenableBuilder::new(hear, move |cx, _| row.cell(cx, &at, end, joins, first))
                     .into()
             }
+            Row::Completion { head, end } => {
+                let modes = read::<TranscriptModes, _>(cx);
+                let retained = modes.retained.clone();
+                let (head, end, room) = (head.clone(), *end, self.room);
+                ListenableBuilder::new(retained.clone(), move |cx, _| {
+                    if retained.with(|map| map.contains_key(&head)) {
+                        return SizedBox::shrink().into();
+                    }
+                    completion(cx, &head, end, room)
+                })
+                .into()
+            }
             Row::Fold {
                 kind,
                 head,
@@ -217,9 +219,29 @@ fn header(cx: &mut Cx<'_>, _detailed: bool, room: Option<Room>) -> AnyWidget {
     ExcludeSelection::new(heading).into()
 }
 
+/// The turn's closing `Worked for ...` row (not part of `region_text`, excluded from selection).
+fn completion(cx: &mut Cx<'_>, head: &ItemKey, end: usize, room: Option<Room>) -> AnyWidget {
+    let turn = head.turn.clone();
+    let (timing, metrics) =
+        select::<ThreadModel, (Option<TurnTiming>, Option<RuntimeMetrics>), _>(cx, move |t| {
+            (
+                t.transcript().timing_after(end),
+                t.screen_slots().cells.metrics(&turn).copied(),
+            )
+        });
+    let viewer = select::<ScreenStates, Viewer, _>(cx, Viewer::of);
+    let cells = cells::strings::of(cx);
+    let facts = viewer.facts(metrics.as_ref());
+    match timing
+        .and_then(|timing| separator::completion(timing, facts, cells, room.map(|r| r.width)))
+    {
+        Some(done) => ExcludeSelection::new(done).into(),
+        None => SizedBox::shrink().into(),
+    }
+}
+
 impl RowView {
-    /// One cell of the transcript, a disclosure's control answering to the open set, and the
-    /// turn's closing row under it.
+    /// One cell of the transcript, with a disclosure's control answering to the open set.
     fn cell(
         &self,
         cx: &mut Cx<'_>,
@@ -229,8 +251,18 @@ impl RowView {
         top: bool,
     ) -> AnyWidget {
         let ats = at.to_vec();
-        let (_, streaming, lines, timing, metrics) =
-            select::<ThreadModel, Stamp, _>(cx, move |t| stamp(t, &ats, end));
+        let ((_, streaming, lines), timing, metrics) =
+            select::<ThreadModel, (Stamp, Option<TurnTiming>, Option<RuntimeMetrics>), _>(
+                cx,
+                move |t| {
+                    let turn = &ats[0].key.turn;
+                    (
+                        stamp(t, &ats),
+                        end.and_then(|i| t.transcript().timing_after(i)),
+                        t.screen_slots().cells.metrics(turn).copied(),
+                    )
+                },
+            );
         let (raw, show_raw_reasoning, viewer) =
             select::<ScreenStates, (bool, bool, Viewer), _>(cx, |s| {
                 (s.chat.raw_output, s.cells.show_raw_reasoning, Viewer::of(s))
@@ -408,16 +440,16 @@ pub struct Seen {
 }
 
 impl Seen {
-    /// Subscribes only to `TextGeneration` (disclosures / retained snapshots) and reads the
-    /// thread lazily through `live`, avoiding `ListView` rebuilds on streamed deltas.
-    pub fn of_live<S>(cx: &mut Cx<'_, S>, live: LiveThread) -> Seen {
+    /// Subscribes only to `TextGeneration` (disclosures / retained snapshots) and the clock viewer
+    /// settings, reading the thread lazily through `live` without rebuilding `ListView` on deltas.
+    pub fn of_live<S: 'static>(cx: &mut Cx<'_, S>, live: LiveThread) -> Seen {
         let _ = Provider::<TextGeneration>::maybe_of(cx, true);
         Seen {
             thread: live,
             cells: cells::strings::of(cx),
             chat: chat_strings::of(cx),
             fold: super::strings::of(cx),
-            clock: Viewer::of(&read::<ScreenStates, _>(cx)),
+            clock: select::<ScreenStates, Viewer, _>(cx, Viewer::of),
             modes: read::<TranscriptModes, _>(cx).as_ref().clone(),
         }
     }
@@ -521,7 +553,7 @@ fn cell_joins_computer(t: &ThreadModel, at: &[At], first: &Item) -> bool {
 
 fn row_has_separator_above(t: &ThreadModel, row: &Row) -> bool {
     match row {
-        Row::Header => false,
+        Row::Header | Row::Completion { .. } => false,
         Row::Cell { at, first, .. } => {
             if *first {
                 return false;
@@ -576,7 +608,7 @@ fn fold_header_text(
 /// it.
 pub fn text_of(t: &ThreadModel, row: &Row, with: &Reading<'_>) -> String {
     match row {
-        Row::Header => String::new(),
+        Row::Header | Row::Completion { .. } => String::new(),
         Row::Cell { at, .. } => cell_text(t, at, with, None),
         Row::Fold {
             kind,
@@ -649,7 +681,7 @@ pub fn scan_plan(
     }
     for (row_idx, row) in plan.rows.iter().enumerate() {
         match row {
-            Row::Header => {}
+            Row::Header | Row::Completion { .. } => {}
             Row::Cell { at, .. } => {
                 let Some(key) = at.first().map(|a| a.key.clone()) else {
                     continue;
@@ -879,7 +911,7 @@ pub fn row_mutable_items(
         }
     };
     match row {
-        Row::Header => {}
+        Row::Header | Row::Completion { .. } => {}
         Row::Cell { at, .. } => collect_at(at),
         Row::Fold {
             kind: FoldKind::Calls,
@@ -2111,16 +2143,14 @@ enum ParaMsg {
 }
 
 struct WorkspaceParagraphState {
-    hovered: Rc<ValueNotifier<Option<usize>>>,
+    hovered: Option<usize>,
 }
 
 impl StatefulWidget for WorkspaceParagraph {
     type State = WorkspaceParagraphState;
 
     fn create_state(&self) -> Self::State {
-        WorkspaceParagraphState {
-            hovered: Rc::new(ValueNotifier::new(None)),
-        }
+        WorkspaceParagraphState { hovered: None }
     }
 }
 
@@ -2137,17 +2167,20 @@ impl State for WorkspaceParagraphState {
         _cx: &mut Cx<'_, Self>,
     ) {
         if old.occurrences != w.occurrences {
-            self.hovered.set_value(None);
+            self.hovered = None;
         }
     }
 
     fn update(&mut self, msg: ParaMsg, w: &WorkspaceParagraph, cx: &mut Cx<'_, Self>) -> Rebuild {
         match msg {
             ParaMsg::Exit => {
-                self.hovered.set_value(None);
+                if self.hovered.take().is_some() {
+                    return Rebuild::Yes;
+                }
             }
             ParaMsg::Tap(tap) => {
-                if let Some(taps) = Provider::<crate::widgets::markdown::LinkTaps>::maybe_of(cx, false)
+                if let Some(taps) =
+                    Provider::<crate::widgets::markdown::LinkTaps>::maybe_of(cx, false)
                 {
                     cx.emit(&taps.0, tap);
                 }
@@ -2156,13 +2189,23 @@ impl State for WorkspaceParagraphState {
                 let active_selection = Provider::<TranscriptModes>::maybe_of(cx, false)
                     .is_some_and(|modes| modes.area.has_selection());
                 if active_selection {
-                    self.hovered.set_value(None);
-                    return Rebuild::No;
+                    return if self.hovered.take().is_some() {
+                        Rebuild::Yes
+                    } else {
+                        Rebuild::No
+                    };
                 }
                 let owner = cx.id();
                 let occurrences = w.occurrences.clone();
-                let hovered = self.hovered.clone();
                 let (sx, sy) = (event.screen_x, event.screen_y);
+                let tx = cx.channel_with(|this: &mut Self, _, found: Option<usize>, _| {
+                    if this.hovered == found {
+                        Rebuild::No
+                    } else {
+                        this.hovered = found;
+                        Rebuild::Yes
+                    }
+                });
                 let _ = cx.request_viewport(
                     move |viewport| {
                         let mut found = None;
@@ -2188,7 +2231,7 @@ impl State for WorkspaceParagraphState {
                                 }
                             }
                         }
-                        hovered.set_value(found);
+                        let _ = tx.send(found);
                         true
                     },
                     cx.callback_with(|_, _, _| Rebuild::No),
@@ -2199,35 +2242,24 @@ impl State for WorkspaceParagraphState {
     }
 
     fn build(&self, w: &WorkspaceParagraph, cx: &mut Cx<'_, Self>) -> AnyWidget {
-        let pieces: Rc<[(LinkPiece, Option<Handler<()>>)]> = w
+        let hover_bold = Style::new().attrs(Attrs::BOLD);
+        let spans: Vec<Span> = w
             .pieces
             .iter()
             .map(|piece| {
-                let handler = piece.tap.as_ref().map(|tap| {
+                let mut style = piece.style.clone();
+                if self.hovered.is_some() && piece.occurrence == self.hovered {
+                    style = style.merge(&hover_bold);
+                }
+                let mut span = Span::styled(piece.text.clone(), style);
+                if let Some(tap) = &piece.tap {
                     let event = tap.clone();
-                    cx.map(move |()| ParaMsg::Tap(event.clone()))
-                });
-                (piece.clone(), handler)
+                    span = span.tap(cx.map(move |()| ParaMsg::Tap(event.clone())));
+                }
+                span
             })
             .collect();
-        let text = ValueListenableBuilder::new(self.hovered.clone(), move |_, hovered, _| {
-            let hover_bold = Style::new().attrs(Attrs::BOLD);
-            let spans: Vec<Span> = pieces
-                .iter()
-                .map(|(piece, handler)| {
-                    let mut style = piece.style.clone();
-                    if hovered.is_some() && piece.occurrence == *hovered {
-                        style = style.merge(&hover_bold);
-                    }
-                    let mut span = Span::styled(piece.text.clone(), style);
-                    if let Some(handler) = handler {
-                        span = span.tap(handler.clone());
-                    }
-                    span
-                })
-                .collect();
-            Text::rich(spans).wrap(TextWrap::Word).into()
-        });
+        let text = Text::rich(spans).wrap(TextWrap::Word);
         MouseRegion::new()
             .on_hover(map_static!(cx, PointerEvent => ParaMsg, ParaMsg::Hover))
             .on_exit(map_static!(cx, PointerEvent => ParaMsg, |_| ParaMsg::Exit))

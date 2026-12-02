@@ -452,7 +452,8 @@ fn entering_a_key_for_a_legacy_gateway_prompts_for_its_address() {
         "ollama",
         list(vec![team(None, json!({"mode": "none"}))], "openai"),
     );
-    s.keys("enter enter");
+    s.keys("enter");
+    s.keys("enter");
     s.keys("tab tab");
     s.paste("TEAM_KEY");
     s.keys("tab enter");
@@ -490,7 +491,8 @@ fn clearing_the_configured_url_keeps_the_form_open_until_it_is_corrected() {
             "openai",
         ),
     );
-    s.keys("enter enter");
+    s.keys("enter");
+    s.keys("enter");
     s.keys("tab");
     for _ in 0..old.len() {
         s.keys("backspace");
@@ -534,7 +536,8 @@ fn a_rename_leaves_the_settings_the_form_does_not_show_out_of_the_write() {
         json!({"mode": "externallyConfigured", "envKey": "EXTERNAL"}),
     );
     let mut s = open(72, 24, "ollama", list(vec![hidden.clone()], "openai"));
-    s.keys("enter enter");
+    s.keys("enter");
+    s.keys("enter");
     s.assert_contains("Edit Team");
     s.assert_absent("Base URL");
     s.keys("ctrl+a ctrl+k");

@@ -25,9 +25,8 @@ use std::rc::Rc;
 use pulldown_cmark::{CodeBlockKind, Event, Parser, Tag, TagEnd};
 use rtwk::foundation::ValueNotifier;
 use rtwk::layout::{CellPainter, CustomPaint};
-use rtwk::render::Pen;
+use rtwk::render::{Canvas, Pen};
 use rtwk::style::Attrs;
-use rtwk_core::canvas::Canvas;
 use rtwk_rich::markdown::{Block, MdBlock, MdInline, parse_markdown};
 
 use codex_tui_core::threads::{Item, ItemKey, Transcript};
@@ -89,16 +88,16 @@ pub struct Cutter {
 }
 
 /// `/copy` asked in place: the feature (outside the page) leaves the wish here and the page's
-/// copy mode begins it, over the rows it holds (the plan is the page's). A mailbox with a
-/// listener, as a controller of the thread (`ThreadUi`): none listens while no page stands.
-#[derive(Clone, Default)]
-pub struct CopyWish(Rc<WishInner>);
+/// copy mode begins it, over the rows it holds (the plan is the page's). A mailbox backed by a
+/// single `ValueNotifier`, as a controller of the thread (`ThreadUi`): none listens while no page
+/// stands.
+#[derive(Clone)]
+pub struct CopyWish(Rc<ValueNotifier<Option<Cutter>>>);
 
-#[derive(Default)]
-struct WishInner {
-    pending: std::cell::Cell<Option<Cutter>>,
-    taken: std::cell::Cell<bool>,
-    changed: Rc<rtwk::foundation::ChangeNotifier>,
+impl Default for CopyWish {
+    fn default() -> Self {
+        CopyWish(Rc::new(ValueNotifier::new(None)))
+    }
 }
 
 impl PartialEq for CopyWish {
@@ -110,27 +109,25 @@ impl PartialEq for CopyWish {
 impl CopyWish {
     /// Asks for copy mode; false where no page stands to begin it.
     pub fn ask(&self, cutter: Cutter) -> bool {
-        if !self.0.taken.get() {
+        if !self.0.notifier().has_listeners() {
             return false;
         }
-        self.0.pending.set(Some(cutter));
-        self.0.changed.notify_listeners();
+        self.0.update(|slot| *slot = Some(cutter));
         true
-    }
-
-    /// The page that begins the mode is there (or gone).
-    pub fn attach(&self, there: bool) {
-        self.0.taken.set(there);
     }
 
     /// The wish, once.
     pub fn take(&self) -> Option<Cutter> {
-        self.0.pending.take()
+        let mut taken = None;
+        if self.0.with(Option::is_some) {
+            self.0.update(|slot| taken = slot.take());
+        }
+        taken
     }
 
     /// What the page listens to.
     pub fn listenable(&self) -> Rc<dyn rtwk::foundation::Listenable> {
-        self.0.changed.clone()
+        self.0.clone()
     }
 }
 
@@ -402,76 +399,19 @@ pub fn block_metrics(transcript: &Transcript, plan: &Plan, row_idx: usize) -> Op
     Some(BlockMetrics { lead, source })
 }
 
-/// Number of rows occupied by a prompt `Row::Cell` before any trailing completion separator
-/// (`Worked for ...`). Used by `PromptHeader` to tell whether a partially scrolled prompt row has
-/// any of its own content still in view or only its trailing completion separator.
-pub(super) fn prompt_own_rows(
-    transcript: &Transcript,
-    row: &Row,
-    width: usize,
-    seg: Measure,
-) -> Option<usize> {
-    let Row::Cell {
-        at, joins, first, ..
-    } = row
-    else {
-        return None;
-    };
-    let head = at.first()?;
-    let (_, item) = transcript
-        .get(head.index)
-        .filter(|(k, _)| **k == head.key)?;
-    let text_width = width.saturating_sub(3).max(1);
-    match item {
-        Item::User(prompt) => {
-            let sep = usize::from(!first && !joins);
-            let images = if prompt.images.is_empty() {
-                0
-            } else {
-                prompt.images.len() + 1
-            };
-            let shown = prompt.shown();
-            let text = shown.text.trim_end();
-            let body = if text.is_empty() {
-                0
-            } else if prompt.elements.is_empty() {
-                let blocks = parse_markdown(text);
-                let mut rows = 0;
-                for (i, block) in blocks.iter().enumerate() {
-                    if i > 0 {
-                        rows += 1;
-                    }
-                    rows += block_rows(seg, block, text_width);
-                }
-                rows.max(1)
-            } else {
-                measured_lines(seg, text, text_width)
-            };
-            // Top separator + top padding + image labels + body + bottom padding.
-            Some(sep + 1 + images + body + 1)
-        }
-        Item::VoiceTranscript { text, .. } => {
-            let sep = usize::from(!first);
-            let body = measured_lines(seg, text.trim_end(), text_width);
-            Some(sep + 1 + body + 1)
-        }
-        _ => None,
-    }
-}
-
 const HEADING_MARKS: &str = "######";
 
 fn block_rows(seg: Measure, block: &MdBlock, width: usize) -> usize {
     match block {
         MdBlock::Paragraph(inlines) => {
             let mut text = String::new();
-            inline_screen(inlines, &mut text);
+            inline(inlines, '\n', &mut text);
             measured_lines(seg, &text, width)
         }
         MdBlock::Heading { level, children } => {
             let marks = &HEADING_MARKS[..usize::from(*level).clamp(1, HEADING_MARKS.len())];
             let mut text = format!("{marks} ");
-            inline_screen(children, &mut text);
+            inline(children, '\n', &mut text);
             measured_lines(seg, &text, width)
         }
         MdBlock::CodeBlock(code) => measured_lines(seg, code.code.trim_end_matches('\n'), width),
@@ -516,23 +456,6 @@ fn measured_lines(seg: Measure, text: &str, width: usize) -> usize {
         })
         .sum::<usize>()
         .max(1)
-}
-
-fn inline_screen(inlines: &[MdInline], out: &mut String) {
-    for part in inlines {
-        match part {
-            MdInline::Text(text) => out.push_str(text.as_str()),
-            MdInline::Code(code) => out.push_str(code),
-            MdInline::Emphasis(children)
-            | MdInline::Strong(children)
-            | MdInline::Strikethrough(children)
-            | MdInline::Link { children, .. }
-            | MdInline::Image { children, .. }
-            | MdInline::Reference { children, .. } => inline_screen(children, out),
-            MdInline::SoftBreak | MdInline::HardBreak => out.push('\n'),
-            _ => {}
-        }
-    }
 }
 
 /// The walk: what the rows show, oldest first, the whole latest response last.
@@ -670,7 +593,7 @@ fn plain(blocks: &[Block], out: &mut String) {
             | MdBlock::Heading {
                 children: inlines, ..
             } => {
-                inline(inlines, out);
+                inline(inlines, ' ', out);
                 out.push('\n');
             }
             MdBlock::CodeBlock(code) => out.push_str(&code.code),
@@ -690,7 +613,7 @@ fn plain(blocks: &[Block], out: &mut String) {
     }
 }
 
-fn inline(inlines: &[MdInline], out: &mut String) {
+fn inline(inlines: &[MdInline], soft_break: char, out: &mut String) {
     for part in inlines {
         match part {
             MdInline::Text(text) => out.push_str(text.as_str()),
@@ -700,8 +623,8 @@ fn inline(inlines: &[MdInline], out: &mut String) {
             | MdInline::Strikethrough(children)
             | MdInline::Link { children, .. }
             | MdInline::Image { children, .. }
-            | MdInline::Reference { children, .. } => inline(children, out),
-            MdInline::SoftBreak => out.push(' '),
+            | MdInline::Reference { children, .. } => inline(children, soft_break, out),
+            MdInline::SoftBreak => out.push(soft_break),
             MdInline::HardBreak => out.push('\n'),
             _ => {}
         }

@@ -16,8 +16,8 @@ use rtwk::ansi::parse_ansi;
 use rtwk::focus::{Focus, KeyBindings, KeyPress};
 use rtwk::foundation::ListenableBuilder;
 use rtwk::layout::{
-    BorderType, BoxWidget, Column, CrossAxisAlignment, Divider, EdgeInsets, Expanded, MainAxisSize,
-    Padding, Row, SizedBox, Stack,
+    BorderType, BoxWidget, Column, CrossAxisAlignment, Divider, Expanded, MainAxisSize, Row,
+    SizedBox, Stack,
 };
 use rtwk::navigation::Navigator;
 use rtwk::overlay::{DialogOptions, close_dialog};
@@ -205,7 +205,7 @@ impl State for PagerState {
         let mut scroll_keys: Vec<(String, Handler<()>)> = Vec::new();
         let mut once_keys: Vec<(String, Handler<()>)> = Vec::new();
         for (name, msg) in crate::keymap::first_of_each(keys) {
-            let once = matches!(msg, Msg::Close);
+            let once = matches!(msg, Msg::Close | Msg::Action);
             let pair = (name, cx.send(msg));
             if once {
                 once_keys.push(pair);
@@ -234,14 +234,6 @@ fn actions(has_action: bool) -> impl Iterator<Item = (ActionId, Msg)> {
     ]
     .into_iter()
     .chain(has_action.then_some((fixed::ENTER, Msg::Action)))
-}
-
-pub fn chords(keymap: &Keymap) -> impl Iterator<Item = (String, Msg)> + '_ {
-    actions(false).flat_map(move |(id, msg)| {
-        crate::keymap::bindings(keymap, id, &msg)
-            .into_iter()
-            .filter(|(name, _)| name.contains(' '))
-    })
 }
 
 /// Single-key bindings for the pager's actions (excluding multi-key chords).
@@ -457,10 +449,7 @@ fn hints(
         .cross_axis_alignment(CrossAxisAlignment::Stretch)
         .child(hint_row(&navigation(keymap, table), table, style.clone()))
         .child(hint_row(&second, table, style))
-        .child(Padding::new(
-            EdgeInsets::ZERO,
-            SizedBox::new(None, Some(1), None),
-        ))
+        .child(SizedBox::new(None, Some(1), None))
         .into()
 }
 

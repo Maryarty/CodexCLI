@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use rtwk::binding::{AppBinding, ScreenMode};
 use rtwk::foundation::{Listenable, ListenableBuilder};
-use rtwk::gestures::{IgnorePointer, Listener, MouseRegion, PointerEvent};
+use rtwk::gestures::{IgnorePointer, MouseRegion, PointerEvent};
 use rtwk::layout::{
     BoxWidget, CellPainter, Column, CrossAxisAlignment, CustomPaint, Expanded, Flexible,
     MainAxisSize, Positioned, SizedBox, Stack, StackFit,
@@ -28,7 +28,6 @@ use crate::pages::session::composer::images::{PageRows, page_room};
 use crate::pages::session::composer::popups::options::{MentionOptions, SlashOptions};
 use crate::pages::session::composer_slot::{Stand, asking};
 use crate::pages::session::thread_ui::{Overlay, OverlayController, ThreadUi};
-use crate::pages::session::transcript::TranscriptModes;
 use crate::pages::session::transcript::find::Phase;
 use crate::sheets::pets::ambient;
 
@@ -112,10 +111,11 @@ impl_widget!(stateless eq ChatColumn);
 
 impl StatelessWidget for ChatColumn {
     fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
-        let inline = Provider::<PageRows>::maybe_of(cx, true).map_or_else(
-            || AppBinding::maybe_of(cx).is_some_and(|binding| binding.mode() == ScreenMode::Inline),
-            |page| page.inline,
-        );
+        let inline = if Provider::<PageRows>::maybe_of(cx, false).is_some() {
+            select::<PageRows, bool, _>(cx, |page| page.inline)
+        } else {
+            AppBinding::maybe_of(cx).is_some_and(|binding| binding.mode() == ScreenMode::Inline)
+        };
         let overlay = !inline
             && !self.inline_draft
             && self.presentation.focused()
@@ -189,19 +189,16 @@ impl StatelessWidget for PopupOverlay {
         let ui = self.ui.clone();
         let slash = ui.composer.slash.clone();
         let mentions = ui.composer.mentions.clone();
-        let find_phase =
-            Provider::<TranscriptModes>::maybe_of(cx, false).map(|modes| modes.find.phase.clone());
+        let find_phase = ui.reader.find.phase.clone();
         let listen = Rc::new(<dyn Listenable>::merge([
             Some(slash.shown().clone() as Rc<dyn Listenable>),
             Some(mentions.session().clone() as Rc<dyn Listenable>),
             Some(OverlayController::listen(cx)),
             Some(ui.questions.listenable()),
-            find_phase.clone().map(|p| p as Rc<dyn Listenable>),
+            Some(find_phase.clone() as Rc<dyn Listenable>),
         ]));
         ListenableBuilder::new(listen, move |cx, _| {
-            let find_open = find_phase
-                .as_ref()
-                .is_some_and(|phase| phase.value() != Phase::Closed);
+            let find_open = find_phase.value() != Phase::Closed;
             let overlay_open = OverlayController::of(cx).value() != Overlay::None;
             if find_open
                 || overlay_open
@@ -315,12 +312,10 @@ impl State for HoverLinkState {
                 accent,
             })
             .child(w.child.clone());
-        let listener = Listener::new()
-            .on_pointer_hover(map_static!(cx, PointerEvent => HoverLinkMsg, HoverLinkMsg::Hover))
-            .child(painted);
         MouseRegion::new()
+            .on_hover(map_static!(cx, PointerEvent => HoverLinkMsg, HoverLinkMsg::Hover))
             .on_exit(map_static!(cx, PointerEvent => HoverLinkMsg, |_| HoverLinkMsg::Exit))
-            .child(listener)
+            .child(painted)
             .into()
     }
 }

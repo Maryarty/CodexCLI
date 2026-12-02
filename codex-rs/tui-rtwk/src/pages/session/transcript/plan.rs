@@ -53,6 +53,12 @@ pub enum Row {
         joins: bool,
         first: bool,
     },
+    /// A prompt-only turn's closing `Worked for ...` separator row, split out as its own list item
+    /// so scrolling past the prompt onto its separator pins the prompt without re-measuring Markdown.
+    Completion {
+        head: ItemKey,
+        end: usize,
+    },
     /// `hidden` behind a header. `head`: the item the fold is named by (the prompt of a turn, the
     /// first call of a run); `end`: the index whose turn timing the details' header reads.
     Fold {
@@ -70,6 +76,7 @@ impl Row {
         match self {
             Row::Header => Key::value("session header"),
             Row::Cell { at, .. } => Key::value(at[0].key.clone()),
+            Row::Completion { head, .. } => Key::value(("completion", head.clone())),
             Row::Fold { kind, head, .. } => Key::value((head.clone(), *kind == FoldKind::Calls)),
         }
     }
@@ -77,7 +84,7 @@ impl Row {
     /// Every item the row shows.
     pub fn items(&self) -> Vec<&At> {
         match self {
-            Row::Header => Vec::new(),
+            Row::Header | Row::Completion { .. } => Vec::new(),
             Row::Cell { at, .. } => at.iter().collect(),
             Row::Fold { hidden, .. } => hidden.iter().flat_map(Row::items).collect(),
         }
@@ -187,14 +194,16 @@ impl StatelessWidget for PlanScope {
         let fold = Provider::<TuiSettings>::maybe_of(cx, false)
             .is_some_and(|_| select::<TuiSettings, bool, _>(cx, |s| s.collapse_turn_details));
         // what a plan reads of the thread: the layout, the tool calls (a lone finished search
-        // stays a row), whether the history begins at its first turn
-        let _key = select::<ThreadModel, (u64, u64, u64, bool), _>(cx, |t| {
+        // stays a row), whether the history begins at its first turn, and whether the latest item
+        // gained a turn completion timing
+        let _key = select::<ThreadModel, (u64, u64, u64, bool, bool), _>(cx, |t| {
             let tr = t.transcript();
             (
                 tr.reset_revision(),
                 tr.layout_revision(),
                 tr.activity_revision(),
                 t.history_state() == HistoryState::Complete,
+                last_timed(tr),
             )
         });
         let detailed = self.detailed;
@@ -226,6 +235,14 @@ pub struct PlanKey {
     reset: u64,
     layout: u64,
     activity: u64,
+    last_timed: bool,
+}
+
+fn last_timed(t: &Transcript) -> bool {
+    t.len()
+        .checked_sub(1)
+        .and_then(|last| t.timing_after(last))
+        .is_some()
 }
 
 impl PlanKey {
@@ -235,6 +252,7 @@ impl PlanKey {
             reset: t.reset_revision(),
             layout: t.layout_revision(),
             activity: t.activity_revision(),
+            last_timed: last_timed(t),
         }
     }
 }
@@ -276,6 +294,36 @@ impl Plan {
 /// Entries only the detailed transcript shows.
 fn hidden(item: &Item) -> bool {
     item.is_detailed_only() || matches!(item, Item::Notice(n) if n.detailed_only())
+}
+
+fn cell_end(t: &Transcript, opts: Opts, at: &[At]) -> usize {
+    let last = at.last().map_or(0, |at| at.index);
+    let hidden_of_turn = |j: &usize| {
+        !opts.detailed
+            && t.get(*j)
+                .is_some_and(|(k, i)| k.turn == at[0].key.turn && hidden(i))
+    };
+    (last + 1..t.len())
+        .take_while(hidden_of_turn)
+        .last()
+        .unwrap_or(last)
+}
+
+fn is_shown_prompt(t: &Transcript, at: &[At]) -> bool {
+    let Some(first) = at.first() else {
+        return false;
+    };
+    let Some((_, item)) = t.get(first.index).filter(|(k, _)| **k == first.key) else {
+        return false;
+    };
+    match item {
+        Item::User(prompt) => !prompt.shown().text.trim().is_empty() || !prompt.images.is_empty(),
+        Item::VoiceTranscript {
+            role: codex_tui_core::threads::voice_transcript::Role::User,
+            text,
+        } => !text.trim().is_empty(),
+        _ => false,
+    }
 }
 
 fn rows(t: &Transcript, opts: Opts) -> Vec<Row> {
@@ -322,28 +370,39 @@ fn rows(t: &Transcript, opts: Opts) -> Vec<Row> {
             .unwrap_or(index);
         after_prompt = prompt && t.timing_after(turn_end).is_none();
     }
-    // the turn's closing row goes under its last visible cell; hidden items may follow it
     for row in &mut rows {
         if let Row::Cell { at, end, .. } = row {
-            let last = at.last().map_or(0, |at| at.index);
-            let hidden_of_turn = |j: &usize| {
-                !opts.detailed
-                    && t.get(*j)
-                        .is_some_and(|(k, i)| k.turn == at[0].key.turn && hidden(i))
-            };
-            *end = Some(
-                (last + 1..t.len())
-                    .take_while(hidden_of_turn)
-                    .last()
-                    .unwrap_or(last),
-            );
+            *end = Some(cell_end(t, opts, at));
         }
     }
     if opts.fold {
         rows = fold_turns(t, rows);
         rows = fold_calls(t, rows);
     }
-    rows
+    // Split a prompt-only turn's closing `Worked for ...` separator into its own `Row::Completion`
+    // so `PromptHeader` can pin the prompt as soon as the prompt row scrolls out of view.
+    let mut out = Vec::with_capacity(rows.len());
+    for row in rows {
+        match row {
+            Row::Cell {
+                at,
+                end: Some(end),
+                joins,
+                first,
+            } if is_shown_prompt(t, &at) && t.timing_after(end).is_some() => {
+                let head = at[0].key.clone();
+                out.push(Row::Cell {
+                    at,
+                    end: None,
+                    joins,
+                    first,
+                });
+                out.push(Row::Completion { head, end });
+            }
+            other => out.push(other),
+        }
+    }
+    out
 }
 
 /// Each completed turn's work behind its prompt.
@@ -415,36 +474,32 @@ fn fold_turn(t: &Transcript, part: &[Row]) -> Vec<Row> {
         .filter(|(i, row)| folds(*i, row))
         .map(|(_, row)| row.clone())
         .collect();
+    if hidden.is_empty() {
+        return kept();
+    }
     let end = part.iter().rev().find_map(|row| match row {
-        Row::Cell { end, .. } => *end,
+        Row::Cell { end: Some(end), .. } => Some(*end),
         _ => None,
     });
-    let (false, Some(end)) = (hidden.is_empty(), end) else {
-        return kept();
-    };
-    let timed = t.timing_after(end).is_some();
+    let timed = end.is_some_and(|i| t.timing_after(i).is_some());
     let mut out = vec![
         part[0].clone(),
         Row::Fold {
             kind: FoldKind::Details,
             head: at[0].key.clone(),
             hidden,
-            end: Some(end),
+            end,
         },
     ];
     for (i, row) in part.iter().enumerate().skip(1) {
-        match row.clone() {
-            _ if folds(i, row) => {}
-            Row::Cell {
-                at, joins, first, ..
-            } if timed => out.push(Row::Cell {
-                at,
-                end: None,
-                joins,
-                first,
-            }),
-            row => out.push(row),
+        if folds(i, row) {
+            continue;
         }
+        let mut kept = row.clone();
+        if timed && let Row::Cell { end, .. } = &mut kept {
+            *end = None;
+        }
+        out.push(kept);
     }
     out
 }
