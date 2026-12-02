@@ -51,14 +51,8 @@ pub fn mcp(call: &McpCall, env: &Env<'_>, inline_room: Option<Room>) -> Parts {
     if let Some(room) = inline_room
         && display::applies(call, true)
     {
-        let text_room = text_room(room);
-        let plan = display::plan(call, strings, text_room);
-        let mut rows = display::rows(call, &plan, strings, tokens);
-        let preview = inline_preview(call, strings, text_room.after(BRANCH));
-        let first = rows.body.len().saturating_sub(preview.rows.len());
-        rows.body.truncate(first);
-        rows.body.extend(preview_body(preview, first, tokens));
-        return Parts::Rows(rows);
+        let plan = display::plan(call, strings, text_room(room));
+        return Parts::Rows(display::rows(call, plan, strings, tokens));
     }
     let preview = mcp_preview(call, strings, inline_room.map(text_room));
     let mut spans = Vec::new();
@@ -78,7 +72,7 @@ pub fn mcp(call: &McpCall, env: &Env<'_>, inline_room: Option<Room>) -> Parts {
     })
 }
 
-fn preview_body(preview: McpPreview, first: usize, tokens: &Tokens) -> Vec<AnyWidget> {
+pub(super) fn preview_body(preview: McpPreview, first: usize, tokens: &Tokens) -> Vec<AnyWidget> {
     let dim = tokens.dim().attrs(Attrs::DIM);
     preview
         .rows
@@ -101,6 +95,19 @@ fn preview_body(preview: McpPreview, first: usize, tokens: &Tokens) -> Vec<AnyWi
         .collect()
 }
 
+pub(super) fn preview_parts(preview: McpPreview, first: usize, room: Room, parts: &mut Vec<Part>) {
+    for (index, row) in preview.rows.into_iter().enumerate() {
+        let clipped = preview
+            .max_lines
+            .get(index)
+            .copied()
+            .flatten()
+            .is_none()
+            .then_some(room);
+        result_parts(index + first, row, clipped, parts);
+    }
+}
+
 /// The bullet's style of an MCP call: running, called, failed.
 pub fn mcp_mark(call: &McpCall, tokens: &Tokens) -> Style {
     match call.success() {
@@ -111,7 +118,7 @@ pub fn mcp_mark(call: &McpCall, tokens: &Tokens) -> Style {
     .attrs(Attrs::BOLD)
 }
 
-struct McpPreview {
+pub(super) struct McpPreview {
     verb: Option<&'static str>,
     rows: Vec<String>,
     /// Per-row `Text::max_lines` budget for wrapped inline previews (`None` = single-line clipped).
@@ -575,22 +582,7 @@ pub(super) fn mcp_texts(call: &McpCall, env: &TextEnv<'_>, room: Room, inline: b
     let room = text_room(room);
     let expanded = env.detailed || env.expanded;
     if !expanded && display::applies(call, inline) {
-        let plan = display::plan(call, s, room);
-        let mut parts = display::texts(&plan, room);
-        let preview = inline_preview(call, s, room.after(BRANCH));
-        let first = usize::from(parts.get(2).is_some_and(|p| p.gutter && p.text == BRANCH));
-        parts.truncate(if first == 1 { 4 } else { 2 });
-        for (index, row) in preview.rows.into_iter().enumerate() {
-            let clipped = preview
-                .max_lines
-                .get(index)
-                .copied()
-                .flatten()
-                .is_none()
-                .then_some(room);
-            result_parts(index + first, row, clipped, &mut parts);
-        }
-        return parts;
+        return display::texts(display::plan(call, s, room), room);
     }
     let mut parts = vec![Part::gutter(BULLET)];
     if expanded {
@@ -605,17 +597,9 @@ pub(super) fn mcp_texts(call: &McpCall, env: &TextEnv<'_>, room: Room, inline: b
             Some(verb) => format!("{verb}{INLINE_GAP}{title}"),
             None => title,
         }));
-        for (index, row) in preview.rows.into_iter().enumerate() {
-            let clipped = preview
-                .max_lines
-                .get(index)
-                .copied()
-                .flatten()
-                .is_none()
-                .then_some(room);
-            result_parts(index, row, clipped, &mut parts);
-        }
-        if let Some(label) = preview.disclosure {
+        let disclosure = preview.disclosure.clone();
+        preview_parts(preview, 0, room, &mut parts);
+        if let Some(label) = disclosure {
             parts.extend(super::disclosure::parts(&label));
         }
     }
@@ -792,5 +776,59 @@ mod tests {
             "{}",
             tester.screen()
         );
+    }
+
+    #[test]
+    fn inline_mcp_texts_do_not_duplicate_first_result_row() {
+        let mut call = sample_call(None);
+        call.result = Some(Err("row zero\nrow one".to_owned()));
+        let text_env = TextEnv {
+            cells: &CELLS,
+            chat: &crate::pages::session::strings::EN,
+            expanded: false,
+            detailed: false,
+        };
+        let wide = Room {
+            width: 80,
+            ..Room::default()
+        };
+        let wide_parts = mcp_texts(&call, &text_env, wide, true);
+        let wide_texts: Vec<&str> = wide_parts
+            .iter()
+            .filter(|part| !part.gutter)
+            .map(|part| part.text.as_str())
+            .collect();
+        assert_eq!(
+            wide_texts,
+            vec![
+                "Called docs.search({\"q\":\"x\"})",
+                "Error: row zero",
+                "row one",
+            ]
+        );
+        assert!(wide_parts[2].gutter && wide_parts[2].text == super::BRANCH);
+        assert!(wide_parts[4].gutter && wide_parts[4].text == "  ");
+
+        let narrow = Room {
+            width: 14,
+            ..Room::default()
+        };
+        let narrow_parts = mcp_texts(&call, &text_env, narrow, true);
+        let narrow_texts: Vec<&str> = narrow_parts
+            .iter()
+            .filter(|part| !part.gutter)
+            .map(|part| part.text.as_str())
+            .collect();
+        assert_eq!(
+            narrow_texts,
+            vec![
+                "Called",
+                "docs.search({\"q\":\"x\"})",
+                "Error: row zero",
+                "row one",
+            ]
+        );
+        assert!(narrow_parts[2].gutter && narrow_parts[2].text == super::BRANCH);
+        assert!(narrow_parts[4].gutter && narrow_parts[4].text == "  ");
     }
 }

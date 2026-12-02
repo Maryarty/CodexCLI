@@ -12,7 +12,7 @@ use std::rc::Rc;
 use rtwk::controls::Pressable;
 use rtwk::controls::SelectionController;
 use rtwk::focus::FocusNode;
-use rtwk::foundation::{ListenableBuilder, Listening, ValueNotifier};
+use rtwk::foundation::{Listenable, ListenableBuilder, Listening, ValueNotifier};
 use rtwk::gestures::{GestureDetector, PointerEvent};
 use rtwk::scroll::{ListController, ListView};
 use rtwk::{AnyWidget, Cx, Handler, Rebuild, State, StatefulWidget, impl_widget};
@@ -181,8 +181,10 @@ pub fn scrolled(list: &ListController) -> Scrolled {
 }
 
 /// Observes `ListController` directly via `Listening` and mirrors its position
-/// into the caller's `ValueNotifier<Scrolled>` without a `ScrollNotification`
-/// listener or writes in `build`.
+/// into the caller's `ValueNotifier<Scrolled>` only in `update()` (deferred via
+/// `cx.emit` on mount/controller swap so mount/update never notifies external
+/// listeners). Retained until out-of-scope callers (`resume/mod.rs`,
+/// `agents/view/list.rs`) observe `ListController` directly via `ListenableBuilder`.
 #[derive(Clone)]
 struct ScrollMirror {
     list: ListController,
@@ -228,18 +230,24 @@ impl State for ScrollMirrorState {
 
     fn init_state(&mut self, w: &ScrollMirror, cx: &mut Cx<'_, Self>) {
         self.listening = Some(Listening::new(cx, Rc::new((*w.list).clone()), ()));
-        Self::sync(w);
+        if w.scroll.value() != scrolled(&w.list) {
+            cx.emit(&cx.send(()), ());
+        }
     }
 
     fn did_update_widget(&mut self, old: &ScrollMirror, w: &ScrollMirror, cx: &mut Cx<'_, Self>) {
         if old.list != w.list {
-            if let Some(listening) = self.listening.take() {
-                listening.cancel();
+            let next: Rc<dyn Listenable> = Rc::new((*w.list).clone());
+            if let Some(listening) = &mut self.listening {
+                listening.set(&next);
+            } else {
+                self.listening = Some(Listening::new(cx, next, ()));
             }
-            self.listening = Some(Listening::new(cx, Rc::new((*w.list).clone()), ()));
         }
-        if old.list != w.list || !Rc::ptr_eq(&old.scroll, &w.scroll) {
-            Self::sync(w);
+        if (old.list != w.list || !Rc::ptr_eq(&old.scroll, &w.scroll))
+            && w.scroll.value() != scrolled(&w.list)
+        {
+            cx.emit(&cx.send(()), ());
         }
     }
 

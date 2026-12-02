@@ -22,8 +22,11 @@ use crate::pages::session::strings::INLINE_GAP;
 
 use super::super::strings::{INVOCATION_CLOSE, INVOCATION_DOT, INVOCATION_OPEN, Strings};
 use super::super::text::{Part, Room};
-use super::super::tool_rows::{BRANCH, BULLET, Rows, glyph_row, result_row};
-use super::{environment_suffix, expanded_verb, inline_preview, invocation_inline, result_parts};
+use super::super::tool_rows::{BRANCH, BULLET, Rows, glyph_row};
+use super::{
+    McpPreview, environment_suffix, expanded_verb, inline_preview, invocation_inline, preview_body,
+    preview_parts,
+};
 
 /// The hanging indent of a wrapped invocation after `└ ` (four cells past the branch).
 const HANGING_INDENT: u16 = 4;
@@ -39,8 +42,8 @@ pub(super) struct Plan {
     invocation: String,
     /// The invocation shares the verb's row.
     beside: bool,
-    /// The bounded preview of the result, one string per row.
-    result: Vec<String>,
+    /// The bounded preview of the result, with per-row wrapping budgets.
+    preview: McpPreview,
 }
 
 /// The rows of `call` in `room` (the room inside the bullet's column).
@@ -59,7 +62,7 @@ pub(super) fn plan(call: &McpCall, strings: &Strings, room: Room) -> Plan {
         verb,
         invocation,
         beside,
-        result: inline_preview(call, strings, room.after(BRANCH)).rows,
+        preview: inline_preview(call, strings, room.after(BRANCH)),
     }
 }
 
@@ -81,7 +84,7 @@ fn invocation_spans(call: &McpCall, strings: &Strings, tokens: &Tokens) -> Vec<S
 }
 
 /// The cell's rows, painted; no control (the inline viewport has none).
-pub(super) fn rows(call: &McpCall, plan: &Plan, strings: &Strings, tokens: &Tokens) -> Rows {
+pub(super) fn rows(call: &McpCall, plan: Plan, strings: &Strings, tokens: &Tokens) -> Rows {
     let dim = tokens.dim().attrs(Attrs::DIM);
     let spans = invocation_spans(call, strings, tokens);
     let mut body: Vec<AnyWidget> = Vec::new();
@@ -104,9 +107,7 @@ pub(super) fn rows(call: &McpCall, plan: &Plan, strings: &Strings, tokens: &Toke
         Text::line(plan.verb).style(tokens.bold()).into()
     };
     let first = usize::from(!plan.beside);
-    for (index, text) in plan.result.iter().enumerate() {
-        body.push(result_row(index + first, text.clone(), tokens));
-    }
+    body.extend(preview_body(plan.preview, first, tokens));
     Rows {
         mark: super::mcp_mark(call, tokens),
         header,
@@ -116,7 +117,7 @@ pub(super) fn rows(call: &McpCall, plan: &Plan, strings: &Strings, tokens: &Toke
 }
 
 /// The parts of the cell as [`rows`] mounts them, in tree order (`text_contract`).
-pub(super) fn texts(plan: &Plan, room: Room) -> Vec<Part> {
+pub(super) fn texts(plan: Plan, room: Room) -> Vec<Part> {
     let mut parts = vec![Part::gutter(BULLET)];
     if plan.beside {
         parts.push(Part::text(format!(
@@ -126,11 +127,9 @@ pub(super) fn texts(plan: &Plan, room: Room) -> Vec<Part> {
     } else {
         parts.push(Part::text(plan.verb));
         parts.push(Part::gutter(BRANCH));
-        parts.push(Part::text(plan.invocation.clone()));
+        parts.push(Part::text(plan.invocation));
     }
     let first = usize::from(!plan.beside);
-    for (index, text) in plan.result.iter().enumerate() {
-        result_parts(index + first, text.clone(), Some(room), &mut parts);
-    }
+    preview_parts(plan.preview, first, room, &mut parts);
     parts
 }

@@ -419,10 +419,6 @@ impl State for HomeState {
     type Widget = Home;
     type Msg = ();
 
-    fn init_state(&mut self, w: &Home, cx: &mut Cx<'_, Self>) {
-        self.sync(w, cx);
-    }
-
     fn did_change_dependencies(&mut self, w: &Home, cx: &mut Cx<'_, Self>) {
         self.sync(w, cx);
     }
