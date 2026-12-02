@@ -1,6 +1,8 @@
 //! Declarative list-keymap helpers for the settings sheets (`tui.keymap.list.*`, ADR-006):
 //! `Shortcuts::combos` tables above the sheet and `EditingKeys` matching for searchable sheets.
 
+use std::sync::OnceLock;
+
 use rtwk::AnyWidget;
 use rtwk::focus::{AnyIntent, KeyCombo, KeyPress, Shortcuts};
 use rtwk::prelude::Mods;
@@ -11,7 +13,7 @@ use codex_tui_core::keymap::actions::{
 };
 use codex_tui_core::keymap::{ActionId, Keymap};
 
-use crate::keymap::{c0_ctrl_h, combo_of, is_text, pressed, types_text};
+use crate::keymap::{c0_ctrl_h, combo_of, is_text, pressed, types_plain_text, types_text};
 use crate::widgets::session_list::Move;
 
 /// A footer hint of the sheets with the list keymap's own keys: `enter` is the first binding of
@@ -164,6 +166,43 @@ impl SheetShortcuts {
 /// Normalizes a C0 `ctrl+backspace` press to `ctrl+h` before matching against the list keymap.
 pub(super) fn normalized_press(key: &KeyPress) -> KeyPress {
     c0_ctrl_h(key).unwrap_or_else(|| key.clone())
+}
+
+fn field_combos() -> &'static [KeyCombo] {
+    static COMBOS: OnceLock<Vec<KeyCombo>> = OnceLock::new();
+    COMBOS.get_or_init(|| {
+        const NAV: &[&str] = &["left", "right", "home", "end", "backspace", "delete"];
+        const NAV_MODS: &[&str] = &["", "shift+", "ctrl+", "ctrl+shift+", "alt+", "alt+shift+"];
+        const CHORDS: &[&str] = &[
+            "ctrl+a",
+            "ctrl+shift+a",
+            "ctrl+e",
+            "ctrl+shift+e",
+            "alt+b",
+            "alt+f",
+            "alt+d",
+            "ctrl+c",
+            "ctrl+d",
+            "ctrl+k",
+            "ctrl+u",
+            "ctrl+w",
+            "ctrl+x",
+            "ctrl+y",
+            "ctrl+z",
+            "ctrl+shift+z",
+        ];
+        NAV.iter()
+            .flat_map(|key| NAV_MODS.iter().map(move |mods| format!("{mods}{key}")))
+            .chain(CHORDS.iter().map(|spec| (*spec).to_owned()))
+            .filter_map(|spec| KeyCombo::parse(&spec).ok())
+            .collect()
+    })
+}
+
+/// Whether `TextField` (without `on_submitted`) may consume `key` instead of letting it bubble to
+/// `Shortcuts` above the field (`rtwk::editing::editing_key`).
+pub(super) fn field_consumes(key: &KeyPress) -> bool {
+    types_plain_text(key) || field_combos().iter().any(|combo| combo.accepts_press(key))
 }
 
 /// Whether `key` is an unmodified Space press.

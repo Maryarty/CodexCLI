@@ -40,7 +40,7 @@ use codex_tui_core::features::settings::{Edit, Intent as SettingsIntent, Offer, 
 use codex_tui_core::keymap::Keymap;
 use codex_tui_core::keymap::actions::{LIST_ACCEPT, LIST_CANCEL};
 
-use super::keys::{SheetShortcuts, editing_move, normalized_press};
+use super::keys::{SheetShortcuts, editing_move, field_consumes, normalized_press};
 use super::strings::{self, Change, PreviewRow, Strings};
 use crate::app::theme::Tokens;
 use crate::app::view::Hs;
@@ -309,7 +309,10 @@ impl State for ThemeState {
         let Some(offered) = offered_picker_from(&read::<FeatureStates, _>(cx)) else {
             return Rebuild::No;
         };
-        let picker = open_picker_with(offered, TerminalBrightness::background_of(cx));
+        let background = cx
+            .get_inherited::<TerminalBrightness, _>(|t| t.background)
+            .flatten();
+        let picker = open_picker_with(offered, background);
         match msg {
             Msg::Query => {
                 let now = self.query.text();
@@ -321,6 +324,9 @@ impl State for ThemeState {
                 self.settle(&picker, &rows, cx);
             }
             Msg::Act(act) => {
+                if matches!(act, Act::Pick | Act::Close) && cx.key_repeat().is_repeat() {
+                    return Rebuild::No;
+                }
                 let rows = picker.visible(&self.query.text());
                 self.act(act, &picker, &rows, cx);
             }
@@ -541,6 +547,9 @@ fn header_and_rows(
     let edit_keys = keys.clone();
     let search_field = EditingKeys::new(
         move |_, key, kcx| {
+            if !field_consumes(key) {
+                return false;
+            }
             let effective = normalized_press(key);
             if let Some(mv) = editing_move(&edit_keys, &effective) {
                 kcx.invoke(ThemeIntent(Act::Move(mv)));

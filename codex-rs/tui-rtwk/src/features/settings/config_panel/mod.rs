@@ -37,7 +37,7 @@ use codex_tui_core::keymap::Keymap;
 use codex_tui_core::keymap::actions::{LIST_ACCEPT, LIST_CANCEL};
 
 use super::keys::{
-    SheetShortcuts, ctrl_c_combo, editing_move, editing_side, normalized_press,
+    SheetShortcuts, ctrl_c_combo, editing_move, editing_side, field_consumes, normalized_press,
 };
 use super::strings::{self, Strings};
 use crate::app::theme::Tokens;
@@ -245,7 +245,14 @@ impl State for ConfigState {
                 self.last_query = now;
                 Self::put(&self.cursor, 0);
             }
-            Msg::Act(act) => self.act(act, &panel, cx),
+            Msg::Act(act) => {
+                if matches!(act, Act::Accept | Act::Close | Act::Search)
+                    && cx.key_repeat().is_repeat()
+                {
+                    return Rebuild::No;
+                }
+                self.act(act, &panel, cx);
+            }
             Msg::Tab(index) if self.editor.is_none() && index < Section::ALL.len() => {
                 self.section = index;
                 Self::put(&self.cursor, 0);
@@ -487,6 +494,9 @@ impl ConfigState {
                 .autofocus(true);
             let guarded = EditingKeys::new(
                 move |controller, key, kcx| {
+                    if !field_consumes(key) {
+                        return false;
+                    }
                     let effective = normalized_press(key);
                     if ctrl_c_combo().accepts_press(&effective) {
                         kcx.invoke(ConfigIntent(Act::Close));

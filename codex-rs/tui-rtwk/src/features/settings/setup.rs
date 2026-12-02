@@ -41,8 +41,8 @@ use codex_tui_core::keymap::actions::{LIST_ACCEPT, LIST_CANCEL};
 
 use super::draft::SetupDraft;
 use super::keys::{
-    SheetShortcuts, editing_move, editing_side, is_plain_space, keyed, normalized_press,
-    space_combo,
+    SheetShortcuts, editing_move, editing_side, field_consumes, is_plain_space, keyed,
+    normalized_press, space_combo,
 };
 use super::strings::{self, Strings};
 use crate::app::theme::Tokens;
@@ -307,6 +307,11 @@ impl State for SetupState {
                 self.settle(&setup, &rows);
             }
             Msg::Act(act) => {
+                if matches!(act, Act::Toggle | Act::Save | Act::Close)
+                    && cx.key_repeat().is_repeat()
+                {
+                    return Rebuild::No;
+                }
                 let rows = entries(&setup, &self.query.text());
                 self.act(act, &offered, &setup, &rows, cx);
             }
@@ -501,6 +506,9 @@ impl State for SetupState {
         let edit_keys = keys.clone();
         let search_field = EditingKeys::new(
             move |_, key, kcx| {
+                if !field_consumes(key) {
+                    return false;
+                }
                 let effective = normalized_press(key);
                 if is_plain_space(&effective) {
                     kcx.invoke(SetupIntent(Act::Toggle));

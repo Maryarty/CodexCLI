@@ -33,11 +33,11 @@ use rtwk::layout::{
 };
 use rtwk::overlay::{Dialog, close_dialog};
 use rtwk::provider::{read, select};
+use rtwk::render::grapheme_boundaries;
 use rtwk::scroll::{ListController, ListView};
 use rtwk::style::{Attrs, Span, Style};
 use rtwk::text::{LineBreaks, Text, TextAlign, TextOverflow, TextWrap, segmenter_of};
 use rtwk::{AnyWidget, Cx, Handler, LayoutBuilder, Rebuild, State, StatefulWidget, impl_widget};
-use rtwk_core::unicode::grapheme_boundaries;
 use rtwk_render::objects::text::break_lines_by;
 
 use codex_tui_core::features::FeatureStates;
@@ -289,21 +289,32 @@ impl State for HooksState {
         let Some(offered) = offered(cx) else {
             return Dialog::bare(Text::new(String::new())).into();
         };
-        let hooks = self.draft.view(&offered);
+        let hooks = Rc::new(self.draft.view(&offered));
         let surface = tokens.prompt_surface(cx, false);
-        let hint = footer_hint(s, &keys, &hooks, self.hook_under_cursor(&hooks));
-        let footer = Padding::new(
-            EdgeInsets::only(INSET, 0, 0, 0),
-            Text::line(hint).style(tokens.dim()),
-        );
         let cursor = match hooks.page {
             None => self.events.clone(),
             Some(_) => self.handlers.clone(),
         };
+        let footer = {
+            let (keys, hooks, cursor, dim) =
+                (keys.clone(), hooks.clone(), cursor.clone(), tokens.dim());
+            ListenableBuilder::new(cursor.listenable(), move |_, _| {
+                let hook = hooks.page.and_then(|event| {
+                    let at = cursor.cursor()?;
+                    hooks.of(event).get(at).copied()
+                });
+                let hint = footer_hint(s, &keys, &hooks, hook);
+                Padding::new(
+                    EdgeInsets::only(INSET, 0, 0, 0),
+                    Text::line(hint).style(dim.clone()),
+                )
+                .into()
+            })
+        };
         let page = Page {
             s,
             tokens: tokens.clone(),
-            hooks: Rc::new(hooks),
+            hooks,
             cursor,
             list: self.list.clone(),
             taps: Rc::new(Vec::new()),
@@ -754,11 +765,6 @@ impl Page {
                 .child(Self::blank());
             return column.into();
         }
-        let selected = self
-            .cursor
-            .cursor()
-            .and_then(|at: usize| hooks.get(at))
-            .cloned();
         let index_width = hooks.len().to_string().len().max(2);
         let hooks = Rc::new(hooks);
         let page = self.clone();
@@ -766,11 +772,19 @@ impl Page {
             let hooks = hooks.clone();
             move |at: usize| page.handler_row(&hooks[at], at, index_width)
         };
-        let page = u32::try_from(event.index() + 1).unwrap_or(1);
-        column = column.child(self.list(page, hooks.len(), rows));
-        if let Some(hook) = selected {
-            column = column.child(self.details(seg, content_width, event, &hook));
-        }
+        let page_id = u32::try_from(event.index() + 1).unwrap_or(1);
+        column = column.child(self.list(page_id, hooks.len(), rows));
+        let details = {
+            let page = self.clone();
+            let cursor = self.cursor.clone();
+            ListenableBuilder::new(cursor.listenable(), move |_, _| {
+                match cursor.cursor().and_then(|at| hooks.get(at)) {
+                    Some(hook) => page.details(seg, content_width, event, hook),
+                    None => SizedBox::shrink().into(),
+                }
+            })
+        };
+        column = column.child(details);
         // One row stays free under the details.
         column.child(Self::blank()).into()
     }
