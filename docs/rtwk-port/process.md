@@ -231,13 +231,13 @@ maintainer integrates, one host check per candidate, retry a flake once) and
 its measured fleet cost (`~/.cache/rtwk/process-cost/report.md`, 185 agents).
 What carried over and why is said where it applies.
 
-## A0. From the oracle's function to code (person 2026-12-02; before every Session Page task)
+## A0. From the oracle's functionality to code (person 2026-12-02; before every Session Page task)
 
-The function is the oracle's: what the user does and sees in `codex-rs/tui`. The oracle's *drawing* is not the function. A task never starts from failing tests. Four steps, in order, each checked before the next:
+The functionality is the oracle's: what the user does and sees in `codex-rs/tui`. The oracle's *drawing* is not the functionality. A task never starts from failing tests. Four steps, in order, each checked before the next:
 
-1. **Function spec (ТЗ).** From the oracle's code and behaviour, not from its tests alone: the numbered list of what the user does and sees for this function (keys, screens, edge cases), each item with its oracle reference. Written once per function, read by the person when it is new. Oracle tests that check this behaviour are its acceptance; a test that checks the oracle's drawn text as data (a search over a drawn label, its wrapping, its gutters) is `kit::delta` with the reason, never code that copies the drawing.
+1. **Functionality spec (ТЗ).** From the oracle's code and behaviour, not from its tests alone: the numbered list of what the user does and sees for this functionality (keys, screens, edge cases), each item with its oracle reference. Written once per piece of functionality, read by the person when it is new. Oracle tests that check this behaviour are its acceptance; a test that checks the oracle's drawn text as data (a search over a drawn label, its wrapping, its gutters) is `kit::delta` with the reason, never code that copies the drawing.
 2. **rtwk check on the current pin (≤5 min).** For every mechanism the spec needs: grep the pin for the API (widget, controller, `ensure_visible_rect`, `SelectionAreaController`, `region_text`...). A gap is declared only with the grep that found nothing; gap rows are re-checked at every repin (G-new-sel-reveal was listed while `ScrollPosition::ensure_visible_rect` existed).
-3. **rtwk design**, against `session-page-tree.md`: the node, the widgets and controllers, the ONE owner of each piece of state (the core model is the only model: no second model, no copy or mirror of a controller's state), focus and keys, and an estimate of the lines against the oracle's lines for the same function. A missing rtwk mechanism stays missing (gap row + delta/pending), it is never emulated by the app.
+3. **rtwk design**, against `session-page-tree.md`: the node, the widgets and controllers, the ONE owner of each piece of state (the core model is the only model: no second model, no copy or mirror of a controller's state), focus and keys, and an estimate of the lines against the oracle's lines for the same functionality. A missing rtwk mechanism stays missing (gap row + delta/pending), it is never emulated by the app.
 4. **Code**, by agy, from the spec + design written into the brief. Review (A5) checks: (a) the design node is what was built; (b) no second model, copy or mirror; (c) no emulation of a missing rtwk mechanism; (d) size against the oracle, explained where larger. Any one fails -> fix. "Done" is said only with (a)-(d) checked by the writer on the code, not on counts.
 
 ## A1. Roles

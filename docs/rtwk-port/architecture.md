@@ -27,7 +27,7 @@ The success criterion of the port: not that Codex can be built on rtwk, but that
 built **substantially simpler** with the same functionality. This is the main criterion of every
 review from now on.
 
-Parity (person 2026-12-02): the oracle's FUNCTION is the spec — what the user does and sees. Parity is never reached by copying the oracle's drawing into app code (a second, text model of the cells, hand wrapping, a mirror of a widget's state): a test that checks drawn text as data is `kit::delta`. A function is defined from the oracle into a precise spec before it is designed (process.md A0).
+Parity (person 2026-12-02): the oracle's FUNCTIONALITY is the spec — what the user does and sees. Parity is never reached by copying the oracle's drawing into app code (a second, text model of the cells, hand wrapping, a mirror of a widget's state): a test that checks drawn text as data is `kit::delta`. Functionality is defined from the oracle into a precise spec before it is designed (process.md A0).
 
 # RTWK Port — Primary Architectural Objective
 The purpose of this port is not merely to reproduce the original Codex TUI using RTWK. The purpose is to demonstrate that a Flutter-inspired retained-mode UI framework enables a substantially simpler, smaller, more maintainable application without reducing functional capabilities.
