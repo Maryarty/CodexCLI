@@ -2,6 +2,7 @@
 //! owns input while the other pane keeps its transcript and draft mounted.
 
 use std::rc::Rc;
+use std::sync::Arc;
 
 use codex_tui_core::app::facts::TuiSettings;
 use codex_tui_core::features::FeatureStates;
@@ -21,7 +22,7 @@ use rtwk::focus::{
     Actions, AnyIntent, CallbackAction, Focus, FocusNode, FocusScope, Intent, KeyCombo, KeyPress,
     Shortcuts,
 };
-use rtwk::foundation::{Listenable, VoidCallback};
+use rtwk::foundation::Listening;
 use rtwk::gestures::{AbsorbPointer, Listener, MouseTracker, PointerEvent};
 use rtwk::layout::{
     BorderType, BoxWidget, Column, CrossAxisAlignment, Expanded, MainAxisSize, Offstage,
@@ -212,7 +213,7 @@ fn initial_fractions(preferred_width: Option<u8>) -> [f64; 2] {
 pub(super) struct DockState {
     split: SplitController,
     split_initialized: bool,
-    split_listener: Option<VoidCallback>,
+    split_listener: Option<Listening>,
     known_fractions: Vec<f64>,
     tabs_focus: FocusNode,
     chooser: Option<Rc<chooser::ChooserControls>>,
@@ -233,6 +234,7 @@ pub(super) struct DockState {
 #[derive(Clone, PartialEq, Debug)]
 pub(super) enum DockCmd {
     At(i32, Msg),
+    SplitMoved,
     SplitReleased,
 }
 
@@ -253,7 +255,7 @@ pub enum Msg {
     DismissChooser,
     Choose(chooser::SideChoice, bool),
     Archive(ThreadId),
-    OpenDocument(Rc<Open>),
+    OpenDocument(Arc<Open>),
     SelectDocument(u64),
     CloseDocument(u64),
     /// A link tapped in a Markdown document: opened as one of a transcript is.
@@ -263,7 +265,7 @@ pub enum Msg {
     StepFocusedTab(i32),
     CloseSelected,
     CloseTab(ThreadId),
-    CloseDecision(Rc<CloseProof>, bool),
+    CloseDecision(Arc<CloseProof>, bool),
     Step(i32),
     Nudge(i32),
     Share(u8),
@@ -339,7 +341,7 @@ impl CloseProof {
 }
 
 struct PendingClose {
-    proof: Rc<CloseProof>,
+    proof: Arc<CloseProof>,
     dialog: DialogHandle<()>,
 }
 
@@ -436,7 +438,7 @@ pub(crate) fn open_document<S>(cx: &mut Cx<'_, S>, thread: ThreadId, destination
     };
     cx.emit(
         &commands.send,
-        DockCmd::At(commands.width, Msg::OpenDocument(Rc::new(open))),
+        DockCmd::At(commands.width, Msg::OpenDocument(Arc::new(open))),
     );
     true
 }
@@ -1002,12 +1004,11 @@ impl State for DockState {
 
     fn init_state(&mut self, w: &Dock, cx: &mut Cx<'_, Self>) {
         Self::sync_first_prompts(w);
-        let moved = cx.channel_with(|this: &mut Self, _: &Dock, (): (), cx| this.on_split_moved(cx));
-        let listener: VoidCallback = Rc::new(move || {
-            let _ = moved.send(());
-        });
-        self.split.listenable().add_listener(listener.clone());
-        self.split_listener = Some(listener);
+        self.split_listener = Some(Listening::new(
+            cx,
+            self.split.listenable(),
+            DockCmd::SplitMoved,
+        ));
         self.resized = Some(cx.channel_with(|this: &mut Self, w: &Dock, width: i32, cx| {
             this.on_resized(width, w, cx)
         }));
@@ -1068,8 +1069,8 @@ impl State for DockState {
         if let Some(pending) = self.close_pending.take() {
             pending.dialog.close(None);
         }
-        if let Some(listener) = self.split_listener.take() {
-            self.split.listenable().remove_listener(&listener);
+        if let Some(listening) = self.split_listener.take() {
+            listening.cancel();
         }
         self.split.dispose();
         self.tabs_focus.dispose();
@@ -1078,6 +1079,12 @@ impl State for DockState {
 
     fn update(&mut self, cmd: DockCmd, w: &Dock, cx: &mut Cx<'_, Self>) -> Rebuild {
         let (width, msg) = match cmd {
+            DockCmd::SplitMoved => {
+                if let Some(listening) = &self.split_listener {
+                    listening.handled();
+                }
+                return self.on_split_moved(cx);
+            }
             DockCmd::SplitReleased => {
                 if let Some(Resize::Pointer(before)) = self.resize.take()
                     && let [left, right] = self.split.sizes().as_slice()
@@ -1138,7 +1145,7 @@ impl State for DockState {
             }
             Msg::OpenLink(thread, url) => {
                 if let Some(open) = Open::link(thread.clone(), &url) {
-                    return self.update(DockCmd::At(width, Msg::OpenDocument(Rc::new(open))), w, cx);
+                    return self.update(DockCmd::At(width, Msg::OpenDocument(Arc::new(open))), w, cx);
                 }
                 features::open_transcript_link(cx, thread, url);
                 return Rebuild::No;
@@ -1192,7 +1199,7 @@ impl State for DockState {
                 let mut file = *file;
                 file.location = None;
                 let open = Open::new(w.parent.model.id().clone(), file);
-                return self.update(DockCmd::At(width, Msg::OpenDocument(Rc::new(open))), w, cx);
+                return self.update(DockCmd::At(width, Msg::OpenDocument(Arc::new(open))), w, cx);
             }
             Msg::Choose(choice, _)
                 if self.chooser.is_some() && !w.on_child() && w.parent.model.has_turn_history() =>
@@ -1268,7 +1275,7 @@ impl State for DockState {
                     proof.commit(w, cx);
                     return Rebuild::No;
                 }
-                let proof = Rc::new(proof);
+                let proof = Arc::new(proof);
                 let dialog = ConfirmClose {
                     name: w.name(&proof.thread),
                     losses,
@@ -1291,7 +1298,7 @@ impl State for DockState {
                 if self
                     .close_pending
                     .as_ref()
-                    .is_some_and(|pending| Rc::ptr_eq(&pending.proof, &proof)) =>
+                    .is_some_and(|pending| Arc::ptr_eq(&pending.proof, &proof)) =>
             {
                 self.close_pending = None;
                 // A rejected send can bring input back while the dialog owns the keys.

@@ -44,7 +44,7 @@ use codex_tui_core::ids::BackendId;
 use codex_tui_core::threads::{HistoryState, ThreadModel};
 
 use crate::app::copy::CopyJob;
-use crate::keymap::press::{is_escape, yielding};
+use crate::keymap::press::{is_escape, is_suspend, yielding};
 use crate::keymap::{
     COPY_KEYS, chords_of, fixed_presses, meaning, pressed, pressed_fixed, presses,
 };
@@ -1671,7 +1671,7 @@ impl State for ModeKeysState {
                         .then_some(ModeKeyMsg::Fallthrough(Fallthrough::ClearSelection))
                     })
                     .passing(),
-                copy_swallow: KeyHandler::all(cx.map(|_: KeyPress| ModeKeyMsg::Drain)),
+                copy_swallow: cx.keys(|k| (!is_suspend(&k)).then_some(ModeKeyMsg::Drain)),
             }
         });
         let listen = merged([
