@@ -46,27 +46,45 @@ impl StatefulWidget for PromptSheet {
 
 impl_widget!(stateful eq PromptSheet);
 
+impl PromptSheetState {
+    /// Shared `SessionSlice` subscription used in both `did_change_dependencies` and `build` so
+    /// `build` does not drop the active-thread check.
+    fn watch_active(w: &PromptSheet, cx: &mut Cx<'_, Self>) -> bool {
+        let Some(token) = &w.owner else {
+            return true;
+        };
+        let owner = token.thread().clone();
+        select::<SessionSlice, bool, _>(cx, move |session| session.active.as_ref() == Some(&owner))
+    }
+
+    /// Shared `FeatureStates` subscription used in both `did_change_dependencies` and `build` so
+    /// `build` does not clobber the ownership check.
+    fn watch_feature(w: &PromptSheet, cx: &mut Cx<'_, Self>) -> (Page, bool) {
+        let prompt = w.prompt;
+        let owner = w.owner.clone();
+        select::<FeatureStates, (Page, bool), _>(cx, move |states| {
+            let current = owner
+                .as_ref()
+                .is_none_or(|token| states.windows_sandbox.owns_prompt(token));
+            (states.windows_sandbox.page(prompt), current)
+        })
+    }
+}
+
 impl State for PromptSheetState {
     type Widget = PromptSheet;
     type Msg = Msg;
 
     fn did_change_dependencies(&mut self, w: &PromptSheet, cx: &mut Cx<'_, Self>) {
-        if let Some(token) = &w.owner {
-            let owner = token.thread().clone();
-            let active = select::<SessionSlice, bool, _>(cx, move |session| {
-                session.active.as_ref() == Some(&owner)
-            });
-            let token = token.clone();
-            let current = select::<FeatureStates, bool, _>(cx, {
-                let token = token.clone();
-                move |states| states.windows_sandbox.owns_prompt(&token)
-            });
-            if !active || !current {
-                if current {
-                    verb(cx, Intent::CancelOwnedSetup(token));
-                }
-                close_dialog::<_, ()>(cx, None);
+        let active = Self::watch_active(w, cx);
+        let (_, current) = Self::watch_feature(w, cx);
+        if let Some(token) = &w.owner
+            && (!active || !current)
+        {
+            if current {
+                verb(cx, Intent::CancelOwnedSetup(token.clone()));
             }
+            close_dialog::<_, ()>(cx, None);
         }
     }
 
@@ -111,10 +129,8 @@ impl State for PromptSheetState {
     }
 
     fn build(&self, w: &PromptSheet, cx: &mut Cx<'_, Self>) -> AnyWidget {
-        let prompt = w.prompt;
-        let page = select::<FeatureStates, Page, _>(cx, move |features| {
-            features.windows_sandbox.page(prompt)
-        });
+        let _ = Self::watch_active(w, cx);
+        let (page, _) = Self::watch_feature(w, cx);
         let on: Handler<Event> = cx.map(Msg::Picked);
         Picker::new(Rc::new(strings::menu(&page)), on).into()
     }

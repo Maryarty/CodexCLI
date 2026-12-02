@@ -17,23 +17,22 @@
 //! takes what is left; given all the room (`fill`: the oracle's tests draw the view into a whole
 //! area) it takes the rows down to the hint on the last one.
 
-use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use rtwk::binding::AppBinding;
-use rtwk::editing::{KeyCx, TakeKey, TextEditingController};
-use rtwk::focus::{Focus, KeyPress};
-use rtwk::foundation::{Listenable, ListenableBuilder, VoidCallback};
+use rtwk::editing::{KeyCx, TakeKey, TextBuffer, TextEditingController};
+use rtwk::focus::{Actions, CallbackAction, Focus, Intent, KeyPress};
+use rtwk::foundation::{ListenableBuilder, Listening};
 use rtwk::layout::{
     BoxConstraints, BoxWidget, Column, ConstrainedBox, CrossAxisAlignment, EdgeInsets, Expanded,
     Flexible, MainAxisSize, Padding, Row, SizedBox, UNBOUNDED,
 };
 use rtwk::overlay::{Dialog, close_dialog};
 use rtwk::provider::Provider;
+use rtwk::render::{TextSegmenter, break_lines};
 use rtwk::style::{Style, Theme};
 use rtwk::text::{Text, TextOverflow, TextWrap, segmenter_of};
 use rtwk::{AnyWidget, Cx, Handler, LayoutBuilder, Rebuild, State, StatefulWidget, impl_widget};
-use rtwk_core::unicode::TextSegmenter;
 
 use codex_tui_core::keymap::fixed;
 use codex_tui_core::kit::vim::VimMode;
@@ -209,14 +208,20 @@ impl TextPrompt {
     }
 }
 
+/// Intent raised by `EditingKeys` when Esc cancels the prompt before the editor sees it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct DismissPrompt;
+
+impl Intent for DismissPrompt {}
+
 pub struct TextPromptState {
     c: ComposerControllers,
-    /// The text the prompt knows: what it put in the field, or what the field held when it last
-    /// changed. Shared with the field's listener.
-    seen: Rc<RefCell<Rc<str>>>,
+    /// The buffer identity the prompt last put in the field (caret moves keep the same buffer;
+    /// any text change, even one that returns to the same string, produces a new buffer).
+    seen: TextBuffer,
     /// The text changed since the prompt put it in (typed, pasted, deleted: not a caret move).
-    edited: Rc<Cell<bool>>,
-    watch: Option<VoidCallback>,
+    edited: bool,
+    watch: Option<Listening>,
     /// The suggestion was settled: it came (put in the field or not) and is not asked again.
     settled: bool,
     /// The suggestion was put in the field.
@@ -228,20 +233,24 @@ pub enum Msg {
     /// Esc reached the dialog: the field did not take it.
     Esc,
     /// Enter in the field.
-    Submit(Rc<str>),
+    Submit(String),
+    /// The controller notified of a change: mark edited if the buffer identity moved from `seen`.
+    TextChanged,
 }
 
 impl StatefulWidget for TextPrompt {
     type State = TextPromptState;
 
     fn create_state(&self) -> TextPromptState {
+        let c = self
+            .controllers
+            .clone()
+            .unwrap_or_else(|| ComposerControllers::plain(Lang::default()));
+        let seen = c.text.buffer();
         TextPromptState {
-            c: self
-                .controllers
-                .clone()
-                .unwrap_or_else(|| ComposerControllers::plain(Lang::default())),
-            seen: Rc::new(RefCell::new(Rc::from(""))),
-            edited: Rc::new(Cell::new(false)),
+            c,
+            seen,
+            edited: false,
             watch: None,
             settled: false,
             applied: false,
@@ -271,22 +280,17 @@ impl TextPromptState {
         let Some(text) = answer else {
             return;
         };
-        if self.edited.get() {
+        if self.edited || !TextBuffer::ptr_eq(&self.seen, &self.c.text.buffer()) {
+            self.edited = true;
             return;
         }
-        // the field's own change of text is no edit: the prompt knows it before it happens
-        *self.seen.borrow_mut() = Rc::from(text.as_str());
+        // the field's own change of text is no edit: the prompt records its new buffer identity
         self.c.text.reset(text);
+        self.seen = self.c.text.buffer();
         if self.c.vim.enabled() {
             self.c.vim.text_replaced();
         }
         self.applied = true;
-    }
-
-    fn unwatch(&mut self) {
-        if let Some(callback) = self.watch.take() {
-            self.c.text.listenable().remove_listener(&callback);
-        }
     }
 }
 
@@ -295,22 +299,17 @@ impl State for TextPromptState {
     type Msg = Msg;
 
     fn init_state(&mut self, w: &TextPrompt, cx: &mut Cx<'_, Self>) {
-        *self.seen.borrow_mut() = Rc::from(w.initial.as_str());
         self.c.text.reset(&w.initial);
+        self.seen = self.c.text.buffer();
         if w.vim.unwrap_or_else(|| chat_vim(cx)) {
             self.c.vim.set_enabled(true);
             self.c.vim.reset_for_new_buffer();
         }
-        let (c, seen, edited) = (self.c.clone(), self.seen.clone(), self.edited.clone());
-        let watch: VoidCallback = Rc::new(move || {
-            let now = c.text.text();
-            if now != *seen.borrow() {
-                *seen.borrow_mut() = now;
-                edited.set(true);
-            }
-        });
-        self.c.text.listenable().add_listener(watch.clone());
-        self.watch = Some(watch);
+        self.watch = Some(Listening::new(
+            cx,
+            self.c.text.listenable(),
+            Msg::TextChanged,
+        ));
         self.apply(w);
     }
 
@@ -319,7 +318,7 @@ impl State for TextPromptState {
     }
 
     fn dispose(&mut self) {
-        self.unwatch();
+        self.watch = None;
     }
 
     fn update(&mut self, msg: Msg, w: &TextPrompt, cx: &mut Cx<'_, Self>) -> Rebuild {
@@ -343,6 +342,14 @@ impl State for TextPromptState {
                 }
                 Rebuild::No
             }
+            Msg::TextChanged => {
+                let now = self.c.text.buffer();
+                if !TextBuffer::ptr_eq(&self.seen, &now) {
+                    self.seen = now;
+                    self.edited = true;
+                }
+                Rebuild::No
+            }
         }
     }
 
@@ -363,15 +370,14 @@ impl State for TextPromptState {
         // before Normal mode's own cancel takes it (`prefer_esc_to_handle_key_event`: the view
         // cancels, the text area never sees it). The field's Tab is the composer's submit (a
         // paste's Tab is the paste's), the prompt's is nothing.
-        let send = cx.local_sender();
         let c = self.c.clone();
         let clock = AppBinding::maybe_of(cx).map(|binding| binding.clock());
         let owner: TakeKey = {
-            let (send, c) = (send.clone(), c.clone());
+            let c = c.clone();
             Rc::new(
-                move |_: &TextEditingController, key: &KeyPress, _: KeyCx| -> bool {
+                move |_: &TextEditingController, key: &KeyPress, kcx: KeyCx| -> bool {
                     if pressed_fixed(fixed::DISMISS, key) && !editing_state(&c).1 {
-                        send(Msg::Esc);
+                        kcx.invoke(DismissPrompt);
                         return true;
                     }
                     if !pressed_fixed(fixed::TAB, key) {
@@ -386,7 +392,7 @@ impl State for TextPromptState {
         };
         let submitted = {
             let c = self.c.clone();
-            cx.map(move |()| Msg::Submit(Rc::from(c.draft.sent_text())))
+            cx.map(move |()| Msg::Submit(c.draft.sent_text()))
         };
         let input = PlainComposer {
             c: self.c.clone(),
@@ -504,7 +510,10 @@ impl State for TextPromptState {
         });
         // The text area leaves Esc to the nodes above it, the Vim engine takes the one it owns.
         let focus = Focus::new(Dialog::bare(body)).can_request_focus(false);
-        bind_fixed(focus, fixed::DISMISS, cx.send(Msg::Esc)).into()
+        let focus = bind_fixed(focus, fixed::DISMISS, cx.send(Msg::Esc));
+        Actions::new(focus)
+            .action(CallbackAction::new(cx.map(|_: DismissPrompt| Msg::Esc)))
+            .into()
     }
 }
 
@@ -523,23 +532,8 @@ fn spacing(room: i32, header: i32) -> (i32, i32, i32) {
 
 /// The rows `text` takes wrapped by words in `width` columns.
 fn rows(seg: TextSegmenter, text: &str, width: i32) -> i32 {
-    let width = usize::try_from(width.max(1)).unwrap_or(1);
-    let mut rows = 1;
-    let mut used = 0;
-    for word in text.split(' ') {
-        let need = seg.width(word);
-        if used > 0 && used + 1 + need > width {
-            rows += 1;
-            used = need;
-        } else {
-            used += usize::from(used > 0) + need;
-        }
-        while used > width {
-            rows += 1;
-            used -= width;
-        }
-    }
-    rows
+    i32::try_from(break_lines(&seg, text, width.max(1), TextWrap::Word).len().max(1))
+        .unwrap_or(i32::MAX)
 }
 
 /// The hint, two cells in, and the mode of Vim at the right end when both fit the row

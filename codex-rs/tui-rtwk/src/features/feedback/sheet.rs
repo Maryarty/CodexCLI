@@ -4,13 +4,14 @@
 //! sheet's drawn state; only the submit crosses into the domain, as the verb `Intent::Submit`.
 //! In Flutter it is one `showModalBottomSheet` whose content is swapped by a `PageView`.
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use rtwk::editing::TextEditingController;
 use rtwk::focus::FocusNode;
 use rtwk::overlay::close_dialog;
-use rtwk::provider::{Provider, select};
+use rtwk::provider::{Provider, read, select};
+use rtwk::scroll::ScrollController;
 use rtwk::{AnyWidget, Cx, Rebuild, State, StatefulWidget, impl_widget};
 
 use codex_tui_core::features::FeatureStates;
@@ -39,10 +40,8 @@ pub struct SheetState {
     options: Options,
     text: TextEditingController,
     node: FocusNode,
-    /// The first row of the disclosure shown, and what the last layout said of its room.
-    scroll: i32,
-    page: Rc<Cell<i32>>,
-    most: Rc<Cell<i32>>,
+    /// Scroll position of the note step's disclosure.
+    scroll: ScrollController,
     /// The note's burst detector (oracle `FeedbackNoteView.paste_burst`): Enter inside a
     /// paste is a line of the note, not the send.
     burst: Rc<RefCell<PasteBurst>>,
@@ -59,8 +58,6 @@ pub enum Msg {
     Category(usize),
     /// The consent was answered.
     Consent(bool),
-    /// The note changed: its rows may.
-    Typed,
     /// Enter, or `Ctrl+S`: the report goes out.
     Submit(Destination),
     /// A page of the disclosure up or down.
@@ -76,9 +73,7 @@ impl StatefulWidget for FeedbackSheet {
             options: Options::new(),
             text: TextEditingController::new(""),
             node: FocusNode::new(),
-            scroll: 0,
-            page: Rc::new(Cell::new(1)),
-            most: Rc::new(Cell::new(0)),
+            scroll: ScrollController::new(),
             burst: Rc::new(RefCell::new(PasteBurst::default())),
         }
     }
@@ -95,9 +90,11 @@ impl SheetState {
         else {
             return;
         };
-        let rollout = select::<ScreenStates, Option<String>, _>(cx, |states| {
-            states.dialogs.attachments.rollout.clone()
-        });
+        let rollout = read::<ScreenStates, _>(cx)
+            .dialogs
+            .attachments
+            .rollout
+            .clone();
         let note = self.text.value().text().to_string();
         let intent = match Provider::<SafetySubject>::maybe_of(cx, false) {
             Some(subject) => Intent::SubmitForSafety {
@@ -132,6 +129,8 @@ impl State for SheetState {
     fn dispose(&mut self) {
         self.options.dispose();
         self.text.dispose();
+        self.node.dispose();
+        self.scroll.dispose();
     }
 
     fn update(&mut self, msg: Msg, w: &FeedbackSheet, cx: &mut Cx<'_, Self>) -> Rebuild {
@@ -170,14 +169,20 @@ impl State for SheetState {
                 }
                 Rebuild::Yes
             }
-            Msg::Typed => Rebuild::Yes,
             Msg::Submit(destination) => {
                 self.submit(destination, w, cx);
                 Rebuild::No
             }
             Msg::Scroll(pages) => {
-                self.scroll = (self.scroll + pages * self.page.get()).clamp(0, self.most.get());
-                Rebuild::Yes
+                if let Ok(position) = self.scroll.try_position()
+                    && position.has_extents()
+                {
+                    let step = position.viewport_dimension().max(1);
+                    let next = (position.pixels() + i64::from(pages) * step)
+                        .clamp(0, position.max_scroll_extent());
+                    position.jump_to(next);
+                }
+                Rebuild::No
             }
         }
     }
@@ -201,9 +206,7 @@ impl State for SheetState {
                     can_save,
                     text: self.text.clone(),
                     node: self.node.clone(),
-                    scroll: self.scroll,
-                    page: self.page.clone(),
-                    most: self.most.clone(),
+                    scroll: self.scroll.clone(),
                     burst: self.burst.clone(),
                 },
                 cx,

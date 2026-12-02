@@ -19,8 +19,8 @@
 # are gone: the keymap is told by `did_change_dependencies`, the control's chord by the leaf
 # `ControlChord`, the sparkle's verdict by `SparkleState::judge`.
 
-# layout: the page and the scroll extent of the disclosure, set in its LayoutBuilder; handler: the paste
-ratchet build_purity src/features/feedback/note.rs 3
+# handler: the paste event clears the burst detector
+ratchet build_purity src/features/feedback/note.rs 1
 # handler: the scroll notification of the setup list
 ratchet build_purity src/features/settings/setup.rs 1
 # layout: the marked row, set in the sign-in form's builder

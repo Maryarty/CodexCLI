@@ -7,7 +7,7 @@
 use std::rc::Rc;
 
 use rtwk::overlay::close_dialog;
-use rtwk::provider::select;
+use rtwk::provider::{read, select};
 use rtwk::{AnyWidget, Cx, Handler, Rebuild, State, StatefulWidget, impl_widget};
 
 use codex_tui_core::features::FeatureStates;
@@ -87,7 +87,9 @@ impl State for PromptState {
     fn update(&mut self, msg: Msg, w: &Prompt, cx: &mut Cx<'_, Self>) -> Rebuild {
         let Msg::Picked(event) = msg;
         match (&w.kind, &event) {
-            (Kind::Switch { offer, .. }, _) if Self::standing(cx, offer) == Standing::Gone => {}
+            (Kind::Switch { offer, .. }, _)
+                if read::<FeatureStates, _>(cx).rate_limit_prompt.standing(offer)
+                    == Standing::Gone => {}
             (Kind::Switch { offer, candidate }, Event::Choose(id)) => match id.as_str() {
                 strings::SWITCH => verb(
                     cx,
@@ -107,7 +109,10 @@ impl State for PromptState {
             (Kind::Switch { offer, .. }, Event::Cancel) => {
                 verb(cx, Intent::Closed(offer.clone()));
             }
-            (Kind::Nudge { id, .. }, _) if !Self::nudge_pending(cx, id) => {}
+            (Kind::Nudge { id, .. }, _)
+                if !read::<FeatureStates, _>(cx)
+                    .rate_limit_prompt
+                    .nudge_pending(id) => {}
             (Kind::Nudge { id, .. }, Event::Choose(row)) => match row.as_str() {
                 strings::YES => verb(cx, Intent::Nudge(id.clone())),
                 strings::NO => verb(cx, Intent::DeclineNudge(id.clone())),

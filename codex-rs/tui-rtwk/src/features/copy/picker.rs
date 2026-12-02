@@ -7,8 +7,8 @@
 use std::rc::Rc;
 
 use rtwk::overlay::close_dialog;
+use rtwk::render::grapheme_boundaries;
 use rtwk::{AnyWidget, Cx, Handler, Rebuild, State, StatefulWidget, impl_widget};
-use rtwk_core::unicode::grapheme_boundaries;
 
 use codex_tui_core::features::copy::{Response, strip_line_directives};
 use codex_tui_core::screens::status::StatusSnapshot;

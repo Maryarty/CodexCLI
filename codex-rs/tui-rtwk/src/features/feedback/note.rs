@@ -1,22 +1,25 @@
 //! The note step (oracle `bottom_pane/feedback_note_view.rs`): the title, the disclosure of
 //! the audience, a text field behind the accent gutter and the keys. The disclosure scrolls
-//! when the pane is short, so the field and the keys stay visible. In Flutter it is a
-//! `Column` of a clipped `ListView`, a `TextField` and a `KeyHintsBar` on a `Material` surface;
-//! the rows of the disclosure are measured here (`LayoutBuilder`, the oracle's `word_wrap_lines`
-//! with the gutter as the indent) because how many there are decides how much room the field
-//! gets.
+//! via `SingleChildScrollView` + `ScrollController` when the pane is short, while `TextArea`
+//! sizes itself (`min_lines(1).max_lines(..=8)`) so the field and the keys stay visible.
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use rtwk::LayoutBuilder;
 use rtwk::binding::AppBinding;
 use rtwk::editing::{EditingKeys, TextArea, TextEditingController};
-use rtwk::focus::{Focus, FocusNode, KeyPress};
-use rtwk::layout::{BoxWidget, Column, CrossAxisAlignment, Expanded, MainAxisSize, Row, SizedBox};
+use rtwk::focus::{Actions, CallbackAction, Focus, FocusNode, Intent, KeyPress};
+use rtwk::foundation::ListenableBuilder;
+use rtwk::layout::{
+    BoxWidget, CellPainter, Column, CrossAxisAlignment, CustomPaint, EdgeInsets, Flexible,
+    MainAxisSize, Padding, SizedBox,
+};
 use rtwk::overlay::Dialog;
-use rtwk::style::{Attrs, Span};
-use rtwk::text::{Text, segmenter_of};
+use rtwk::render::Canvas;
+use rtwk::scroll::{ScrollController, ScrollPosition, SingleChildScrollView};
+use rtwk::style::{Attrs, Span, Style};
+use rtwk::text::{Text, TextWrap, segmenter_of};
 use rtwk::{AnyWidget, Cx};
 
 use codex_tui_core::features::feedback::{Audience, Destination};
@@ -28,7 +31,6 @@ use super::sheet::{Msg, SheetState};
 use super::strings::{self, Piece};
 use crate::app::theme::Tokens;
 use crate::keymap::{at_most_shift, bind_fixed, pressed_fixed, unmodified};
-use crate::widgets::measure;
 use crate::widgets::page_keys::{Variant, footer_with};
 
 /// What the note step draws from.
@@ -39,17 +41,42 @@ pub(super) struct NoteView {
     pub can_save: bool,
     pub text: TextEditingController,
     pub node: FocusNode,
-    pub scroll: i32,
-    /// What the last layout left for the sheet to read: the rows of a page of the disclosure,
-    /// and the first row of the last page.
-    pub page: Rc<Cell<i32>>,
-    pub most: Rc<Cell<i32>>,
+    pub scroll: ScrollController,
     /// The detector of a paste that arrives as keys.
     pub burst: Rc<RefCell<PasteBurst>>,
 }
 
-const GUTTER: &str = "\u{258c} ";
+const GUTTER_CHAR: char = '\u{258c}';
 const SEPARATOR: &str = " \u{b7} ";
+
+/// Intent raised by `EditingKeys` when PageUp/PageDown scroll the disclosure above the field.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ScrollDisclosure(i32);
+
+impl Intent for ScrollDisclosure {}
+
+/// Paints the left accent gutter (`▌ `) on every row of its child.
+#[derive(Clone, Debug, PartialEq)]
+struct Gutter(Style);
+
+impl CellPainter for Gutter {
+    fn paint(&self, canvas: &mut Canvas<'_>, _width: i32, height: i32) {
+        let pen = self.0.pen_in(canvas.styles_mut());
+        canvas.fill_char(0, 0, 1, height, pen, GUTTER_CHAR);
+        canvas.fill_char(1, 0, 1, height, pen, ' ');
+    }
+
+    fn should_repaint(&self, old: &dyn CellPainter) -> bool {
+        old.downcast_ref::<Self>().is_none_or(|old| old != self)
+    }
+}
+
+fn guttered(accent: Style, child: impl Into<AnyWidget>) -> AnyWidget {
+    CustomPaint::new()
+        .painter(Gutter(accent))
+        .child(Padding::new(EdgeInsets::only(2, 0, 0, 0), child))
+        .into()
+}
 
 pub(super) fn build(view: NoteView, cx: &mut Cx<'_, SheetState>) -> AnyWidget {
     let tokens = Tokens::of(cx);
@@ -64,12 +91,7 @@ pub(super) fn build(view: NoteView, cx: &mut Cx<'_, SheetState>) -> AnyWidget {
     };
     let link = accent.clone().attrs(Attrs::UNDERLINE).link(url);
     let send = view.audience.is_some();
-    let on_submitted = if send {
-        cx.map(|_| Msg::Submit(Destination::OpenAi))
-    } else {
-        cx.map(|_| Msg::Typed)
-    };
-    let on_changed = cx.map(|_| Msg::Typed);
+    let on_submitted = send.then(|| cx.map(|_| Msg::Submit(Destination::OpenAi)));
     let paragraphs = strings::disclosure(view.audience, view.can_save);
     let NoteView {
         audience,
@@ -77,153 +99,119 @@ pub(super) fn build(view: NoteView, cx: &mut Cx<'_, SheetState>) -> AnyWidget {
         text,
         node,
         scroll,
-        page,
-        most,
         burst,
         ..
     } = view;
     // the app's clock is the time, so the kit's fake clock drives the detector; with no app
     // (a bare widget test) the keys are the field's own
     let clock = AppBinding::maybe_of(cx).map(|binding| binding.clock());
-    let tell = cx.local_sender();
-    let body = LayoutBuilder::new(move |cx, constraints| {
-        let seg = segmenter_of(cx);
-        let width = constraints.max_width.max(1);
-        let inner = usize::try_from(width - 2).unwrap_or(1).max(1);
-        let typed = text.value().text();
-        let intro = |with_title: bool| -> Vec<Vec<Span>> {
-            let mut rows: Vec<Vec<Span>> = Vec::new();
-            let mut gutter_row = |spans: Vec<Span>| {
-                let mut row = vec![Span::styled(GUTTER, accent.clone())];
-                row.extend(spans);
-                rows.push(row);
-            };
-            if with_title {
-                gutter_row(vec![Span::styled(title, bold.clone())]);
-                gutter_row(Vec::new());
-            }
-            for paragraph in &paragraphs {
-                let whole: String = paragraph.iter().map(|(words, _)| *words).collect();
-                let mut at = 0;
-                for row in measure::rows(seg, &whole, inner) {
-                    let start = whole[at..].find(&row).map_or(at, |found| at + found);
-                    let end = start + row.len();
-                    at = end;
-                    let mut spans = Vec::new();
-                    let mut from = 0;
-                    for (words, piece) in paragraph {
-                        let (lo, hi) = (from.max(start), (from + words.len()).min(end));
-                        from += words.len();
-                        if lo >= hi {
-                            continue;
-                        }
-                        let style = match piece {
-                            Piece::Dim => dim.clone(),
-                            Piece::Bold => bold.clone(),
-                            Piece::Link => link.clone(),
-                        };
-                        spans.push(Span::styled(whole[lo..hi].to_owned(), style));
-                    }
-                    gutter_row(spans);
-                }
-            }
-            rows
-        };
-        let full = intro(true);
-        let text_rows = measure::rows(seg, &typed, inner).len().clamp(1, 8);
-        let input_wanted = (text_rows + 1).min(9);
+    let body = LayoutBuilder::new(move |_, constraints| {
         let room = usize::try_from(constraints.max_height).unwrap_or(usize::MAX);
-        let height = (full.len() + input_wanted + 2).min(room);
-        let footer = if height > 4 { 2 } else { 1 };
-        let input_height = input_wanted
-            .min(height.saturating_sub(footer + 1).max(2))
-            .min(height);
-        let intro_height = full.len().min(height.saturating_sub(input_height + footer));
-        let lines = if height == 4 { intro(false) } else { full };
-        let most_scroll = lines.len().saturating_sub(intro_height);
-        page.set(i32::try_from(intro_height.max(1)).unwrap_or(1));
-        most.set(i32::try_from(most_scroll).unwrap_or(0));
-        let first = usize::try_from(scroll).unwrap_or(0).min(most_scroll);
-        let size = |rows: usize| i32::try_from(rows).unwrap_or(i32::MAX);
-        let mut column = Column::new()
+        let footer_rows = if room > 4 { 2 } else { 1 };
+        let show_title = room != 4;
+        // Reserve 1 blank row above the field, the footer rows, and at least 1 disclosure row
+        // when the pane is short, while letting `TextArea` grow naturally up to 8 lines.
+        let max_lines = room.saturating_sub(footer_rows + 2).clamp(1, 8);
+
+        let mut intro = Column::new()
             .main_axis_size(MainAxisSize::Min)
             .cross_axis_alignment(CrossAxisAlignment::Stretch);
-        let mut shown = Column::new().cross_axis_alignment(CrossAxisAlignment::Stretch);
-        for row in lines.into_iter().skip(first).take(intro_height) {
-            shown = shown.child(Text::rich(row));
+        if show_title {
+            intro = intro
+                .child(Text::rich([Span::styled(title, bold.clone())]).wrap(TextWrap::Word))
+                .child(SizedBox::new(None, Some(1), None));
         }
-        column = column.child(SizedBox::new(
-            None,
-            Some(size(intro_height)),
-            Some(shown.into()),
-        ));
-        // The input: the gutter on every row, a blank first row, then the field.
-        let mut bars = Column::new();
-        for _ in 0..input_height {
-            bars = bars.child(Text::line(GUTTER).style(accent.clone()));
+        for paragraph in &paragraphs {
+            let spans: Vec<Span> = paragraph
+                .iter()
+                .map(|(words, piece)| {
+                    let style = match piece {
+                        Piece::Dim => dim.clone(),
+                        Piece::Bold => bold.clone(),
+                        Piece::Link => link.clone(),
+                    };
+                    Span::styled(*words, style)
+                })
+                .collect();
+            intro = intro.child(Text::rich(spans).wrap(TextWrap::Word));
         }
-        let field = TextArea::new()
+        let disclosure = SingleChildScrollView::new(guttered(accent.clone(), intro))
+            .controller(scroll.clone())
+            .can_request_focus(false);
+
+        let mut area = TextArea::new()
             .controller(text.clone())
             .placeholder(placeholder)
             .placeholder_style(dim.clone())
             .min_lines(1)
-            .max_lines(input_height.saturating_sub(1).max(1))
+            .max_lines(max_lines)
             .focus_node(node.clone())
-            .autofocus(true)
-            .on_changed(on_changed.clone())
-            .on_submitted(on_submitted.clone());
-        // the keys the note reads before its field: a page of the disclosure (the field would
-        // take PageUp for its own caret), and the burst detector's
-        let (clock, burst, pasted, tell) =
-            (clock.clone(), burst.clone(), burst.clone(), tell.clone());
-        let field = field.on_paste(move |_| {
+            .autofocus(true);
+        if let Some(submitted) = &on_submitted {
+            area = area.on_submitted(submitted.clone());
+        }
+        let (clock, burst, pasted) = (clock.clone(), burst.clone(), burst.clone());
+        let area = area.on_paste(move |_| {
             pasted.borrow_mut().clear_after_explicit_paste();
             false
         });
+        // The keys the note reads before its field: a page of the disclosure (the field would
+        // take PageUp/PageDown for its own caret) via `KeyCx::invoke`, and the burst detector's.
         let field: AnyWidget = EditingKeys::new(
-            crate::keymap::press::yielding(move |c, key, _| {
+            crate::keymap::press::yielding(move |c, key, kcx| {
                 if pressed_fixed(fixed::FEEDBACK_SCROLL_UP, key) {
-                    tell(Msg::Scroll(-1));
+                    kcx.invoke(ScrollDisclosure(-1));
                     return true;
                 }
                 if pressed_fixed(fixed::FEEDBACK_SCROLL_DOWN, key) {
-                    tell(Msg::Scroll(1));
+                    kcx.invoke(ScrollDisclosure(1));
                     return true;
                 }
                 clock
                     .as_ref()
                     .is_some_and(|clock| take_key(&burst, c, key, clock.now()))
             }),
-            field,
+            area,
         )
         .controller(text.clone())
         .into();
-        let input = Row::new()
-            .child(SizedBox::new(Some(2), None, Some(bars.into())))
-            .child(Expanded::new(
-                1,
-                Column::new()
-                    .cross_axis_alignment(CrossAxisAlignment::Stretch)
-                    .child(SizedBox::new(None, Some(1), None))
-                    .child(Expanded::new(1, field)),
-            ));
-        column = column.child(SizedBox::new(
-            None,
-            Some(size(input_height)),
-            Some(input.into()),
-        ));
-        if height > 4 {
-            let scrolls = if most_scroll > 0 {
-                let (key, words) = strings::SCROLL_HINT;
-                Text::rich(vec![
-                    Span::styled(key, dim.clone()),
-                    Span::styled(words, dim.clone()),
-                ])
-            } else {
-                Text::new(String::new())
-            };
-            column = column.child(SizedBox::new(None, Some(1), Some(scrolls.into())));
+        let input = guttered(
+            accent.clone(),
+            Column::new()
+                .main_axis_size(MainAxisSize::Min)
+                .cross_axis_alignment(CrossAxisAlignment::Stretch)
+                .child(SizedBox::new(None, Some(1), None))
+                .child(field),
+        );
+
+        let mut column = Column::new()
+            .main_axis_size(MainAxisSize::Min)
+            .cross_axis_alignment(CrossAxisAlignment::Stretch)
+            .child(Flexible::new(1, disclosure))
+            .child(input);
+
+        if room > 4 {
+            let (scroll_read, dim) = (scroll.clone(), dim.clone());
+            let scrolls = ListenableBuilder::new(Rc::new(scroll.clone()), move |_, _| {
+                let overflows = scroll_read
+                    .try_position()
+                    .ok()
+                    .filter(ScrollPosition::has_extents)
+                    .is_some_and(|position| position.max_scroll_extent() > 0);
+                let line = if overflows {
+                    let (key, words) = strings::SCROLL_HINT;
+                    Text::rich(vec![
+                        Span::styled(key, dim.clone()),
+                        Span::styled(words, dim.clone()),
+                    ])
+                } else {
+                    Text::new(String::new())
+                };
+                SizedBox::new(None, Some(1), Some(line.into())).into()
+            });
+            column = column.child(scrolls);
         }
+
         let variant = |hints: &strings::Hints| {
             let mut entries = Vec::new();
             if can_save {
@@ -274,7 +262,11 @@ pub(super) fn build(view: NoteView, cx: &mut Cx<'_, SheetState>) -> AnyWidget {
             cx.send(Msg::Submit(Destination::LocalZip)),
         );
     }
-    focus.into()
+    Actions::new(focus)
+        .action(CallbackAction::new(
+            cx.map(|intent: ScrollDisclosure| Msg::Scroll(intent.0)),
+        ))
+        .into()
 }
 
 /// Whether the note takes `key` before its field (oracle `FeedbackNoteView::handle_key_event_at`):

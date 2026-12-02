@@ -9,6 +9,7 @@
 //! pages are the sheet's `Navigator` routes.
 
 use rtwk::Handler;
+use rtwk::render::{TextMode, string_width};
 
 use crate::widgets::picker::list::{Columns, Item, List, Role, Span, Tab as ListTab};
 use codex_tui_core::features::plugins::catalog::{
@@ -280,7 +281,7 @@ fn market_label(product: Product, own: &str, s: &Strings) -> String {
 }
 
 fn width_of(text: &str) -> usize {
-    rtwk_core::unicode::string_width(text, rtwk_core::unicode::TextMode::Graphemes, 1)
+    string_width(text, TextMode::Graphemes, 1)
 }
 
 /// The label of a tab, told apart from its twins (`disambiguate_duplicate_tab_labels`).

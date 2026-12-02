@@ -3,21 +3,22 @@
 //! position and its focus are the dock's state (ADR-013), kept here as a value the dock holds.
 //! The dock says what closing the tab and tapping a link mean in its own messages.
 
-use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use codex_tui_core::features::documents::{Destination, File, Location, is_markdown};
 use codex_tui_core::ids::ThreadId;
-use rtwk::binding::AppBinding;
-use rtwk::focus::{Focus, FocusNode, KeyBindings};
-use rtwk::foundation::{ListenableBuilder, ValueNotifier};
+use rtwk::focus::{Focus, FocusNode, FocusScope, KeyBindings};
+use rtwk::foundation::{ListenableBuilder, Listening, ValueNotifier};
 use rtwk::gestures::SelectionArea;
 use rtwk::layout::{Column, CrossAxisAlignment, EdgeInsets, Expanded, Padding, Row, SizedBox};
 use rtwk::provider::Provider;
 use rtwk::scroll::{ScrollController, ScrollNotification, ScrollPosition, SingleChildScrollView};
 use rtwk::style::{Style, Theme};
 use rtwk::widgets::Text;
-use rtwk::{AnyWidget, Cx, NotificationListener, Rebuild, State, Str};
+use rtwk::{
+    AnyWidget, Cx, Handler, Key, LayoutBuilder, NotificationListener, Rebuild, State,
+    StatefulWidget, Str, impl_widget,
+};
 use rtwk_rich::highlight::{CodeView, CodeViewController, language_named};
 use rtwk_rich::image::Image;
 use rtwk_rich::markdown::MarkdownLinkTap;
@@ -49,6 +50,14 @@ impl Open {
     }
 }
 
+/// Compatibility no-op kept for `side_pane.rs` while it is edited in another branch.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Settled;
+
+impl Settled {
+    pub(crate) fn set(self, _: bool) {}
+}
+
 /// One open document tab.
 #[derive(Clone)]
 pub(crate) struct Tab {
@@ -56,23 +65,18 @@ pub(crate) struct Tab {
     pub source: Source,
     pub location: Option<Location>,
     pub name: Str,
-    /// The scroll of the Markdown reader. A tab that is not shown has no reader, so `park` hands
-    /// the next one a controller that starts where this one stood.
-    scroll: Rc<RefCell<ScrollController>>,
+    /// Where the Markdown reader stood when the tab was last scrolled (restored on remount).
+    markdown_offset: Rc<ValueNotifier<i64>>,
+    /// Where the source reader stood when the tab was parked (restored on remount).
+    parked_line: Rc<ValueNotifier<Option<i64>>>,
     pub controller: CodeViewController,
-    /// Whether text lies above and below the window of the reader (what the arrows are drawn
-    /// from).
-    reach: Rc<ValueNotifier<(bool, bool)>>,
     /// The tab's own node, there from the first frame (waiting, failure and picture have no
     /// reader): the dock gives it the focus when the tab opens, and Esc closes from it.
     pub focus: FocusNode,
     /// The reader's node (the scrolling Markdown or source), below `focus`.
     pub reader: FocusNode,
-    /// The line the source reader is to show at its top, taken once the reader is there: the
-    /// link's line, or the line the reader stood at when the tab was parked.
-    goto: Rc<Cell<Option<i64>>>,
-    /// The focus went from `focus` to the reader (once per open, when there is a reader).
-    pub settled: Rc<Cell<bool>>,
+    /// No-op compatibility field for `side_pane.rs`.
+    pub settled: Settled,
 }
 
 impl Tab {
@@ -87,27 +91,27 @@ impl Tab {
             },
             location: None,
             name: Str::copy(File::name(&open.file.path)),
-            scroll: Rc::new(RefCell::new(ScrollController::new())),
+            markdown_offset: Rc::new(ValueNotifier::new(0)),
+            parked_line: Rc::new(ValueNotifier::new(None)),
             controller: CodeViewController::new(),
-            reach: Rc::new(ValueNotifier::new((false, false))),
             focus: FocusNode::new(),
             reader: FocusNode::new(),
-            goto: Rc::new(Cell::new(None)),
-            settled: Rc::new(Cell::new(false)),
+            settled: Settled,
         };
         tab.open(open.file.location);
         tab
     }
 
-    /// The link is tapped again (or the file chosen): the position it names is taken, and the
-    /// focus comes to the reader anew. A link with no position leaves the reader where it is.
+    /// The link is tapped again (or the file chosen): the position it names is taken directly by
+    /// `CodeViewController::scroll_to_line`. A link with no position leaves the reader where it
+    /// is.
     pub(crate) fn open(&mut self, location: Option<Location>) {
         self.location = location;
         if let Some(location) = location {
-            self.goto
-                .set(Some(i64::try_from(location.line).unwrap_or(1)));
+            self.parked_line.set_value(None);
+            self.controller
+                .scroll_to_line(i64::try_from(location.line).unwrap_or(1), Some(0.0));
         }
-        self.settled.set(false);
     }
 
     /// The tab is read again from a new start (its read failed and the link was tapped again).
@@ -115,68 +119,18 @@ impl Tab {
         self.source.nonce = nonce;
     }
 
-    /// The dock stops showing the tab: where its reader stood is kept, for the reader that
-    /// shows it next. The loaded file is the feature's and stays while the tab is open.
+    /// The dock stops showing the tab: where its source reader stood is kept, for the reader that
+    /// shows it next. The Markdown offset is tracked continuously by [`MarkdownPane`].
     pub(crate) fn park(&self) {
-        let offset = self
-            .scroll
-            .borrow()
-            .try_position()
-            .ok()
-            .map(|position| position.pixels());
-        if let Some(offset) = offset {
-            *self.scroll.borrow_mut() = ScrollController::with(offset, false);
-        }
         if let Some((first, _)) = self.controller.lines_in_view() {
-            self.goto.set(Some(first));
+            self.parked_line.set_value(Some(first));
         }
-        self.settled.set(false);
     }
 
     pub(crate) fn dispose(&self) {
+        self.controller.dispose();
         self.reader.dispose();
         self.focus.dispose();
-    }
-
-    /// The reader is there: the focus the dock put on the tab's node goes to it, once, when
-    /// nothing took it meanwhile, and the arrows learn where the reader stands (its first layout
-    /// sends no scroll notification). `lines` is the number of lines of a source reader.
-    fn settle<S: State>(&self, cx: &mut Cx<'_, S>, lines: Option<i64>) {
-        if self.settled.replace(true) {
-            return;
-        }
-        let (home, reader) = (self.focus.clone(), self.reader.clone());
-        let (scroll, controller, reach) = (
-            self.scroll.borrow().clone(),
-            self.controller.clone(),
-            self.reach.clone(),
-        );
-        if let Some(binding) = AppBinding::maybe_of(cx) {
-            binding.add_post_frame_callback(cx.callback_with(move |_, _, _| {
-                if home.has_primary_focus() {
-                    reader.request_focus();
-                }
-                let reached = match lines {
-                    None => scroll
-                        .try_position()
-                        .ok()
-                        .filter(ScrollPosition::has_extents)
-                        .map(|position| {
-                            (
-                                position.pixels() > 0,
-                                position.pixels() < position.max_scroll_extent(),
-                            )
-                        }),
-                    Some(lines) => controller
-                        .lines_in_view()
-                        .map(|(first, last)| (first > 1, last < lines)),
-                };
-                if let Some(reached) = reached {
-                    reach.set_value(reached);
-                }
-                Rebuild::No
-            }));
-        }
     }
 }
 
@@ -232,56 +186,254 @@ fn failed<S: State>(cx: &mut Cx<'_, S>, path: &str, detail: &str) -> AnyWidget {
     failed_lines(cx, strings::COULD_NOT_OPEN, None, path, detail)
 }
 
-/// The reader and, in the column the oracle keeps free at its right, the arrows of
-/// `paint_document_scroll_indicators`: "↑" on the first row while text lies above, "↓" on the
-/// last while text lies below. `reach` holds which, as the reader's own scroll notifications
-/// tell it (the first layout sends none: `Tab::settle` seeds it).
-fn with_arrows<S: State>(
-    cx: &mut Cx<'_, S>,
-    reader: AnyWidget,
-    reach: Rc<ValueNotifier<(bool, bool)>>,
-) -> AnyWidget {
-    let muted = Theme::of(cx).muted.clone();
-    let (tell, read) = (reach.clone(), reach.clone());
-    let reader =
-        NotificationListener::<ScrollNotification>::new(reader).on_notification(move |note| {
-            tell.set_value((
-                note.metrics.pixels > 0,
-                note.metrics.pixels < note.metrics.max_scroll_extent,
-            ));
-            false
-        });
-    let arrows = ListenableBuilder::new(reach, move |_, _| {
-        let (above, below) = read.value();
-        let arrow = |shown: bool, glyph: &'static str| -> AnyWidget {
-            Text::line(if shown { glyph } else { " " })
-                .style(muted.clone())
-                .into()
-        };
-        Column::new()
-            .child(arrow(above, "↑"))
-            .child(Expanded::new(1, SizedBox::shrink()))
-            .child(arrow(below, "↓"))
+fn arrow_column(above: bool, below: bool, muted: &Style) -> AnyWidget {
+    let arrow = |shown: bool, glyph: &'static str| -> AnyWidget {
+        Text::line(if shown { glyph } else { " " })
+            .style(muted.clone())
             .into()
-    });
-    Row::new()
-        .child(Expanded::new(1, reader))
-        .child(SizedBox::new(Some(1), None, Some(arrows.into())))
+    };
+    Column::new()
+        .child(arrow(above, "↑"))
+        .child(Expanded::new(1, SizedBox::shrink()))
+        .child(arrow(below, "↓"))
         .into()
 }
 
-fn source_view(tab: &Tab, path: &str, text: Rc<str>) -> AnyWidget {
-    let mut code = CodeView::new(text)
-        .line_numbers(true)
-        .controller(tab.controller.clone())
-        .focus_node(tab.reader.clone());
-    if let Some(language) = path
-        .rsplit_once('.')
-        .map(|(_, extension)| language_named(extension))
-    {
-        code = code.language(language);
+/// Scrolling Markdown reader: owns its `ScrollController`, observes it with `ListenableBuilder`
+/// for the scroll arrows (no `ScrollNotification`) and persists its offset into `offset` via
+/// `Listening` so tab switches resume at the same row.
+#[derive(Clone)]
+struct MarkdownPane {
+    offset: Rc<ValueNotifier<i64>>,
+    reader: FocusNode,
+    autofocus: bool,
+    view: AnyWidget,
+    taps: Handler<MarkdownLinkTap>,
+}
+
+impl PartialEq for MarkdownPane {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.offset, &other.offset)
+            && self.reader == other.reader
+            && self.autofocus == other.autofocus
+            && self.view == other.view
+            && self.taps == other.taps
     }
-    SelectionArea::new(code).into()
+}
+
+struct MarkdownPaneState {
+    scroll: ScrollController,
+    listening: Option<Listening>,
+}
+
+impl StatefulWidget for MarkdownPane {
+    type State = MarkdownPaneState;
+
+    fn create_state(&self) -> MarkdownPaneState {
+        MarkdownPaneState {
+            scroll: ScrollController::with(self.offset.value(), false),
+            listening: None,
+        }
+    }
+}
+
+impl_widget!(stateful eq MarkdownPane);
+
+impl State for MarkdownPaneState {
+    type Widget = MarkdownPane;
+    type Msg = ();
+
+    fn init_state(&mut self, _: &MarkdownPane, cx: &mut Cx<'_, Self>) {
+        self.listening = Some(Listening::new(cx, Rc::new(self.scroll.clone()), ()));
+    }
+
+    fn dispose(&mut self) {
+        self.listening = None;
+        self.scroll.dispose();
+    }
+
+    fn update(&mut self, (): (), w: &MarkdownPane, _: &mut Cx<'_, Self>) -> Rebuild {
+        if let Ok(position) = self.scroll.try_position()
+            && position.has_extents()
+        {
+            w.offset.set_value(position.pixels());
+        }
+        Rebuild::No
+    }
+
+    fn build(&self, w: &MarkdownPane, cx: &mut Cx<'_, Self>) -> AnyWidget {
+        let muted = Theme::of(cx).muted.clone();
+        let scroll_view = SingleChildScrollView::new(w.view.clone())
+            .controller(self.scroll.clone())
+            .focus_node(w.reader.clone())
+            .autofocus(w.autofocus);
+        let reader = Provider::value(LinkTaps(w.taps.clone()))
+            .child(SelectionArea::new(scroll_view));
+        let scroll = self.scroll.clone();
+        let arrows = ListenableBuilder::new(Rc::new(self.scroll.clone()), move |_, _| {
+            let (above, below) = scroll
+                .try_position()
+                .ok()
+                .filter(ScrollPosition::has_extents)
+                .map_or((false, false), |position| {
+                    (
+                        position.pixels() > 0,
+                        position.pixels() < position.max_scroll_extent(),
+                    )
+                });
+            arrow_column(above, below, &muted)
+        });
+        FocusScope::new(
+            Row::new()
+                .child(Expanded::new(1, reader))
+                .child(SizedBox::new(Some(1), None, Some(arrows.into()))),
+        )
+        .into()
+    }
+}
+
+/// Source code reader: restores a parked line on mount, relies on `CodeView::autofocus`, and
+/// drives the right-edge scroll arrows from `ScrollNotification` with an immediate initial
+/// fallback derived from viewport height and line count (no post-frame callback).
+#[derive(Clone)]
+struct SourcePane {
+    path: String,
+    text: Rc<str>,
+    lines: i64,
+    controller: CodeViewController,
+    parked_line: Rc<ValueNotifier<Option<i64>>>,
+    reader: FocusNode,
+    autofocus: bool,
+}
+
+impl PartialEq for SourcePane {
+    fn eq(&self, other: &Self) -> bool {
+        self.path == other.path
+            && self.text == other.text
+            && self.lines == other.lines
+            && self.controller == other.controller
+            && Rc::ptr_eq(&self.parked_line, &other.parked_line)
+            && self.reader == other.reader
+            && self.autofocus == other.autofocus
+    }
+}
+
+struct SourcePaneState {
+    reach: Rc<ValueNotifier<Option<(bool, bool)>>>,
+}
+
+impl StatefulWidget for SourcePane {
+    type State = SourcePaneState;
+
+    fn create_state(&self) -> SourcePaneState {
+        SourcePaneState {
+            reach: Rc::new(ValueNotifier::new(None)),
+        }
+    }
+}
+
+impl_widget!(stateful eq SourcePane);
+
+fn observe_source_scroll(
+    reader: AnyWidget,
+    reach: Rc<ValueNotifier<Option<(bool, bool)>>>,
+) -> AnyWidget {
+    NotificationListener::<ScrollNotification>::new(reader)
+        .on_notification(move |note| {
+            reach.set_value(Some((
+                note.metrics.pixels > 0,
+                note.metrics.pixels < note.metrics.max_scroll_extent,
+            )));
+            false
+        })
+        .into()
+}
+
+impl State for SourcePaneState {
+    type Widget = SourcePane;
+    type Msg = ();
+
+    fn init_state(&mut self, w: &SourcePane, _: &mut Cx<'_, Self>) {
+        if let Some(line) = w.parked_line.value() {
+            w.parked_line.set_value(None);
+            w.controller.scroll_to_line(line, Some(0.0));
+        }
+    }
+
+    fn build(&self, w: &SourcePane, cx: &mut Cx<'_, Self>) -> AnyWidget {
+        let muted = Theme::of(cx).muted.clone();
+        let mut code = CodeView::new(w.text.clone())
+            .line_numbers(true)
+            .controller(w.controller.clone())
+            .focus_node(w.reader.clone())
+            .autofocus(w.autofocus);
+        if let Some(language) = w
+            .path
+            .rsplit_once('.')
+            .map(|(_, extension)| language_named(extension))
+        {
+            code = code.language(language);
+        }
+        let reader = observe_source_scroll(SelectionArea::new(code).into(), self.reach.clone());
+        let reach = self.reach.clone();
+        let lines = w.lines;
+        let arrows = LayoutBuilder::new(move |_, constraints| {
+            let viewport = i64::from(constraints.max_height.max(0));
+            let (read, muted) = (reach.clone(), muted.clone());
+            ListenableBuilder::new(reach.clone(), move |_, _| {
+                let (above, below) = read.value().unwrap_or((false, lines > viewport));
+                arrow_column(above, below, &muted)
+            })
+            .into()
+        });
+        FocusScope::new(
+            Row::new()
+                .child(Expanded::new(1, reader))
+                .child(SizedBox::new(Some(1), None, Some(arrows.into()))),
+        )
+        .into()
+    }
+}
+
+/// Transfers primary focus from `tab.focus` to `tab.reader` whenever the dock focuses an
+/// already-loaded tab, without any post-frame callback.
+#[derive(Clone, PartialEq)]
+struct DocumentFocusRelay {
+    focus: FocusNode,
+    reader: FocusNode,
+    child: AnyWidget,
+}
+
+struct DocumentFocusRelayState;
+
+impl StatefulWidget for DocumentFocusRelay {
+    type State = DocumentFocusRelayState;
+
+    fn create_state(&self) -> DocumentFocusRelayState {
+        DocumentFocusRelayState
+    }
+}
+
+impl_widget!(stateful eq DocumentFocusRelay);
+
+impl State for DocumentFocusRelayState {
+    type Widget = DocumentFocusRelay;
+    type Msg = bool;
+
+    fn update(&mut self, focused: bool, w: &DocumentFocusRelay, _: &mut Cx<'_, Self>) -> Rebuild {
+        if focused && w.focus.has_primary_focus() && w.reader.attached() {
+            w.reader.request_focus();
+        }
+        Rebuild::No
+    }
+
+    fn build(&self, w: &DocumentFocusRelay, cx: &mut Cx<'_, Self>) -> AnyWidget {
+        Focus::new(w.child.clone())
+            .focus_node(w.focus.clone())
+            .skip_traversal(true)
+            .on_focus_change(cx.map(|focused| focused))
+            .into()
+    }
 }
 
 fn body<S: State>(
@@ -324,6 +476,7 @@ fn body<S: State>(
                     Some(strings::HINT_FAILED),
                 );
             }
+            let autofocus = tab.focus.has_primary_focus();
             if !code {
                 let theme = Tokens::of(cx).transcript_markdown(cx);
                 let math = markdown::math_preference(cx);
@@ -331,31 +484,28 @@ fn body<S: State>(
                 let view = markdown::reader(markdown::reader_view(&text, Some(cwd), math), theme);
                 let taps =
                     cx.map(move |tap: MarkdownLinkTap| link(thread.clone(), tap.destination));
-                tab.settle(cx, None);
-                let scroll = SingleChildScrollView::new(view)
-                    .controller(tab.scroll.borrow().clone())
-                    .focus_node(tab.reader.clone());
-                let reader = SelectionArea::new(scroll);
-                let reader = with_arrows(
-                    cx,
-                    Provider::value(LinkTaps(taps)).child(reader).into(),
-                    tab.reach.clone(),
-                );
-                (reader, Some(strings::HINT_READ))
+                let pane = AnyWidget::from(MarkdownPane {
+                    offset: tab.markdown_offset.clone(),
+                    reader: tab.reader.clone(),
+                    autofocus,
+                    view: view.into(),
+                    taps,
+                })
+                .with_key(Key::value(tab.id));
+                (pane, Some(strings::HINT_READ))
             } else {
-                if let Some(line) = tab.goto.take() {
-                    tab.controller.scroll_to_line(line, Some(0.0));
-                }
-                tab.settle(
-                    cx,
-                    Some(i64::try_from(text.lines().count()).unwrap_or(i64::MAX)),
-                );
-                let reader = with_arrows(
-                    cx,
-                    source_view(tab, &path, Rc::from(&*text)),
-                    tab.reach.clone(),
-                );
-                (reader, Some(strings::HINT_READ))
+                let lines = i64::try_from(text.lines().count()).unwrap_or(i64::MAX);
+                let pane = AnyWidget::from(SourcePane {
+                    path,
+                    text: Rc::from(&*text),
+                    lines,
+                    controller: tab.controller.clone(),
+                    parked_line: tab.parked_line.clone(),
+                    reader: tab.reader.clone(),
+                    autofocus,
+                })
+                .with_key(Key::value(tab.id));
+                (pane, Some(strings::HINT_READ))
             }
         }
     }
@@ -385,9 +535,11 @@ where
             Text::line(hint).style(theme.muted.clone()),
         ));
     }
-    let focus = Focus::new(page)
-        .focus_node(tab.focus.clone())
-        .skip_traversal(true);
+    let focus = DocumentFocusRelay {
+        focus: tab.focus.clone(),
+        reader: tab.reader.clone(),
+        child: page.into(),
+    };
     KeyBindings::new([("escape", cx.map(move |()| close.clone()))], focus)
         .include_repeats(false)
         .debug_label("document-reader")

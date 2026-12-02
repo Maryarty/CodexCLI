@@ -2,6 +2,7 @@
 
 use codex_tui_core::features::subagents::{Activity, Entry, Note, Subagents};
 use rtwk::layout::{Column, CrossAxisAlignment, EdgeInsets, MainAxisSize, Padding};
+use rtwk::render::grapheme_boundaries;
 use rtwk::style::Attrs;
 use rtwk::text::{Text, segmenter_of};
 use rtwk::{AnyWidget, Cx, LayoutBuilder, StatelessWidget, impl_widget};
@@ -119,7 +120,7 @@ impl StatelessWidget for Feed {
 
 fn activity(activity: &Activity) -> String {
     let text = strings::activity(activity);
-    let end = rtwk_core::unicode::grapheme_boundaries(&text)
+    let end = grapheme_boundaries(&text)
         .nth(240)
         .map_or(text.len(), |(start, _)| start);
     text[..end].split_whitespace().collect::<Vec<_>>().join(" ")

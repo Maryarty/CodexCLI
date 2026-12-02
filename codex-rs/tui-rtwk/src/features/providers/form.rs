@@ -4,28 +4,25 @@
 //!
 //! In Flutter: a `StatefulWidget` whose `State` holds a `TextEditingController` and a `FocusNode`
 //! per field (and one for Save), the field marked (the fields in turn, then Save: the form's own),
-//! and a `ScrollController` for a pane too short for the form (the oracle scrolls the form as one
-//! paragraph: the marked row stays in view, Save shows the feedback below it as far as the room
-//! goes). What is asked of the server is a verb (`Intent::Save`, the patch `Draft::patch` makes of
-//! the changes), what happens to it is the feature's state: while it is written the form shows
+//! and a `ListController` over a shrink-wrapped `ListView` for a pane too short for the form (the
+//! marked row stays in view, Save shows the feedback below it as far as the room goes). What is
+//! asked of the server is a verb (`Intent::Save`, the patch `Draft::patch` makes of the changes),
+//! what happens to it is the feature's state: while it is written the form shows
 //! `Saving model provider…` (the page holds the feature's `Interest::Saving`, so a write that
 //! ends while the user is here is shown here), a write that went through pops the form (the list
 //! behind it reads again), one that failed is the error line of the form.
 
-use std::cell::Cell;
 use std::rc::Rc;
-use std::time::Duration;
 
-use rtwk::binding::AppBinding;
 use rtwk::editing::{TextEditingController, TextField};
-use rtwk::focus::{Focus, FocusNode, KeyEventResult, KeyPress};
+use rtwk::focus::{Focus, FocusNode, KeyBindings, KeyHandler, KeyPress};
 use rtwk::foundation::{Listenable, ListenableBuilder};
 use rtwk::gestures::{GestureDetector, PointerEvent};
-use rtwk::layout::{Column, CrossAxisAlignment, Expanded, Flexible, MainAxisSize, Row, SizedBox};
+use rtwk::layout::{Column, CrossAxisAlignment, Expanded, MainAxisSize, Row, SizedBox};
 use rtwk::navigation::Navigator;
 use rtwk::prelude::HitTestBehavior;
 use rtwk::provider::{read, select};
-use rtwk::scroll::{ScrollController, SingleChildScrollView};
+use rtwk::scroll::{ListController, ListView};
 use rtwk::style::{Attrs, Span, Style};
 use rtwk::text::{Text, TextWrap, segmenter_of};
 use rtwk::{
@@ -41,10 +38,8 @@ use super::strings;
 use crate::app::theme::Tokens;
 use crate::features::verb;
 use crate::keymap::press::is_escape;
-use crate::keymap::pressed_fixed;
+use crate::keymap::{fixed_names, pressed_fixed};
 use crate::widgets::interest::Interest;
-use crate::widgets::key_guard::{GuardKey, KeyGuard};
-use crate::widgets::measure;
 use crate::widgets::picker::{Event, Picker};
 
 /// The form of a draft: an edit of a provider, or of a new gateway.
@@ -63,12 +58,7 @@ pub struct FormState {
     fields: Vec<TextEditingController>,
     /// The fields' nodes, and Save's after them.
     nodes: Vec<FocusNode>,
-    scroll: ScrollController,
-    /// The row of the marked line and the rows of the form, as the last layout measured them.
-    marked: Rc<Cell<i64>>,
-    total: Rc<Cell<i64>>,
-    /// A held Enter acts once: it does not go on from a field to Save.
-    guard: KeyGuard,
+    list: ListController,
     /// The error line: why the form cannot be saved, or why the write failed.
     error: Option<String>,
     /// The write this form asked for, as the number of writes the feature had before it.
@@ -93,10 +83,6 @@ pub enum Msg {
     Complete,
     /// Esc.
     Back,
-    /// The marked node takes the focus once the frame mounted it.
-    Settle,
-    /// A new size of the form: the marked row is scrolled into view.
-    Reveal,
     /// `Back` of the saving page.
     Left(Event),
 }
@@ -122,10 +108,7 @@ impl StatefulWidget for Form {
             at: 0,
             nodes: (0..=fields.len()).map(|_| FocusNode::new()).collect(),
             fields,
-            scroll: ScrollController::default(),
-            marked: Rc::new(Cell::new(0)),
-            total: Rc::new(Cell::new(0)),
-            guard: KeyGuard::default(),
+            list: ListController::new(),
             error: None,
             attempt: None,
             seen_saving: false,
@@ -134,6 +117,22 @@ impl StatefulWidget for Form {
 }
 
 impl_widget!(stateful eq Form);
+
+/// Keys shared by every field and Save: Esc leaves, Up/Down/Tab/Shift+Tab move the mark,
+/// Ctrl+Space completes the API key variable in its field.
+fn form_key(key: KeyPress, index: usize, count: usize, variable: Option<usize>) -> Option<Msg> {
+    if is_escape(&key) {
+        Some(Msg::Back)
+    } else if pressed_fixed(fixed::FORM_PREVIOUS, &key) {
+        Some(Msg::Mark((index + count - 1) % count))
+    } else if pressed_fixed(fixed::FORM_NEXT, &key) {
+        Some(Msg::Mark((index + 1) % count))
+    } else if pressed_fixed(fixed::GATEWAY_COMPLETE, &key) && Some(index) == variable {
+        Some(Msg::Complete)
+    } else {
+        None
+    }
+}
 
 impl FormState {
     /// The index of Save: after the fields.
@@ -168,22 +167,12 @@ impl FormState {
             self.attempt = None;
             self.seen_saving = false;
             self.error = Some(strings::trouble_words(trouble));
-            Self::after_frame(cx);
+            self.list.ensure_index_visible(1 + self.at);
         } else if self.seen_saving {
             self.attempt = None;
             self.seen_saving = false;
             Navigator::maybe_pop(cx);
         }
-    }
-
-    fn after_frame(cx: &mut Cx<'_, Self>) {
-        if let Some(binding) = AppBinding::maybe_of(cx) {
-            binding.add_post_frame_callback(cx.map(|_: Duration| Msg::Settle));
-        }
-    }
-
-    fn now(cx: &Cx<'_, Self>) -> Duration {
-        AppBinding::maybe_of(cx).map_or(Duration::ZERO, |binding| binding.clock().now())
     }
 
     fn texts(&self) -> Vec<String> {
@@ -201,65 +190,6 @@ impl FormState {
             .position(|(field, _)| *field == Field::Variable)
     }
 
-    /// The form scrolled so that its marked row shows (`visible_layout`: Save shows what is
-    /// below it as far as the room goes, a field ends at the bottom); false: nothing to scroll.
-    fn reveal(&self) -> bool {
-        if !self.scroll.has_clients() {
-            return false;
-        }
-        let view = self.scroll.position().viewport_dimension();
-        let (marked, total) = (self.marked.get(), self.total.get());
-        let top = if self.at == self.save_at() {
-            (total - view).max(0).min(marked)
-        } else {
-            (marked + 1 - view).max(0)
-        };
-        self.scroll.jump_to(top);
-        true
-    }
-
-    /// The keys of each node: the form's moves (`move_provider_field`), Enter on Save, the
-    /// completion of the key's name, Esc.
-    fn keys(&self, w: &Form, cx: &mut Cx<'_, Self>) {
-        let send = cx.local_sender();
-        let clock = AppBinding::maybe_of(cx).map(|binding| binding.clock());
-        let count = self.nodes.len();
-        let save = self.save_at();
-        let variable = Self::variable(w);
-        for (index, node) in self.nodes.iter().enumerate() {
-            let send = send.clone();
-            let guard = self.guard.clone();
-            let clock = clock.clone();
-            node.set_on_key_event(Some(Rc::new(move |_, key: KeyPress| {
-                let now = clock.as_ref().map_or(Duration::ZERO, |clock| clock.now());
-                if guard.press(GuardKey::of_press(&key), now) {
-                    return KeyEventResult::Handled;
-                }
-                let is = |id| pressed_fixed(id, &key);
-                let msg = if is_escape(&key) {
-                    Some(Msg::Back)
-                } else if is(fixed::FORM_PREVIOUS) {
-                    Some(Msg::Mark((index + count - 1) % count))
-                } else if is(fixed::FORM_NEXT) {
-                    Some(Msg::Mark((index + 1) % count))
-                } else if is(fixed::ONBOARD_CONFIRM) && index == save {
-                    Some(Msg::Save)
-                } else if is(fixed::GATEWAY_COMPLETE) && Some(index) == variable {
-                    Some(Msg::Complete)
-                } else {
-                    None
-                };
-                match msg {
-                    Some(msg) => {
-                        send(msg);
-                        KeyEventResult::Handled
-                    }
-                    None => KeyEventResult::Ignored,
-                }
-            })));
-        }
-    }
-
     /// Asks the feature to write what the form changed, or says why it cannot.
     fn save(&mut self, w: &Form, cx: &mut Cx<'_, Self>) -> Rebuild {
         if self.attempt.is_some() {
@@ -273,7 +203,10 @@ impl FormState {
                 self.seen_saving = false;
                 verb(cx, Intent::Save(params));
             }
-            Err(invalid) => self.error = Some(strings::invalid(invalid).to_owned()),
+            Err(invalid) => {
+                self.error = Some(strings::invalid(invalid).to_owned());
+                self.list.ensure_index_visible(1 + self.save_at());
+            }
         }
         Rebuild::Yes
     }
@@ -282,11 +215,6 @@ impl FormState {
 impl State for FormState {
     type Widget = Form;
     type Msg = Msg;
-
-    fn init_state(&mut self, w: &Form, cx: &mut Cx<'_, Self>) {
-        self.keys(w, cx);
-        Self::after_frame(cx);
-    }
 
     fn did_change_dependencies(&mut self, _w: &Form, cx: &mut Cx<'_, Self>) {
         let seen = self.seen(cx);
@@ -297,33 +225,46 @@ impl State for FormState {
         for field in &self.fields {
             field.dispose();
         }
+        for node in &self.nodes {
+            node.dispose();
+        }
+        self.list.as_scroll_controller().dispose();
     }
 
     fn update(&mut self, msg: Msg, w: &Form, cx: &mut Cx<'_, Self>) -> Rebuild {
         match msg {
             Msg::Submit => {
-                // From the last field the mark goes to Save: a held Enter does not go on to
-                // save (`KeyEventKind::Press`).
+                // Save's `KeyBindings` ignores repeats (`include_repeats(false)`), so a held
+                // Enter reaching Save from the last field does not submit it.
                 if self.at < self.save_at() {
-                    if self.at + 1 == self.save_at() {
-                        self.guard.arm(GuardKey::Enter, Self::now(cx));
-                    }
-                    self.nodes[self.at + 1].request_focus();
+                    let next = self.at + 1;
+                    self.nodes[next].request_focus();
+                    self.list.ensure_index_visible(1 + next);
                 }
             }
-            Msg::Save => return self.save(w, cx),
+            Msg::Save => {
+                if cx.key_repeat().is_repeat() {
+                    return Rebuild::No;
+                }
+                return self.save(w, cx);
+            }
             Msg::TapSave => {
                 if self.at == self.save_at() {
                     return self.save(w, cx);
                 }
-                self.nodes[self.save_at()].request_focus();
+                let save = self.save_at();
+                self.nodes[save].request_focus();
+                self.list.ensure_index_visible(1 + save);
             }
-            // The focus moves at once (`FocusNode.requestFocus` in the key handler); its change
-            // marks the field.
-            Msg::Mark(index) => self.nodes[index].request_focus(),
+            // The focus moves at once (`FocusNode.requestFocus`); its change marks the field.
+            Msg::Mark(index) => {
+                self.nodes[index].request_focus();
+                self.list.ensure_index_visible(1 + index);
+            }
             Msg::Focused(index, true) => {
                 if self.at != index {
                     self.at = index;
+                    self.list.ensure_index_visible(1 + index);
                     return Rebuild::Yes;
                 }
             }
@@ -346,16 +287,6 @@ impl State for FormState {
                 Navigator::maybe_pop(cx);
             }
             Msg::Left(_) => {}
-            Msg::Settle => {
-                let node = self.at.min(self.save_at());
-                if !self.nodes[node].has_focus() {
-                    self.nodes[node].request_focus();
-                }
-                self.reveal();
-            }
-            Msg::Reveal => {
-                self.reveal();
-            }
         }
         Rebuild::No
     }
@@ -374,21 +305,6 @@ impl State for FormState {
     }
 }
 
-/// The text of a line, for measuring it.
-fn text_of(line: &[Span]) -> String {
-    line.iter().map(|span| span.text.as_ref()).collect()
-}
-
-/// The rows the lines take at `width`.
-fn rows_of<S>(cx: &mut Cx<'_, S>, lines: &[Line], width: usize) -> usize {
-    let seg = segmenter_of(cx);
-    let width = width.max(1);
-    lines
-        .iter()
-        .map(|line| measure::rows(seg, &text_of(line), width).len().max(1))
-        .sum()
-}
-
 /// The lines as a column: each wraps where it stands, a blank line is a row.
 fn block(lines: &[Line]) -> AnyWidget {
     let mut column = Column::new()
@@ -405,7 +321,7 @@ fn block(lines: &[Line]) -> AnyWidget {
 }
 
 impl FormState {
-    /// The form (`ProviderForm::layout`): one scrolling paragraph of the title, the fields, Save,
+    /// The form (`ProviderForm::layout`): one scrolling list of the title, the fields, Save,
     /// the error and the hints.
     fn form(&self, w: &Form, cx: &mut Cx<'_, Self>) -> AnyWidget {
         let tokens = Tokens::of(cx);
@@ -415,13 +331,16 @@ impl FormState {
         let dim = Style::new().attrs(Attrs::DIM);
         let selected = self.at;
         let save_at = self.save_at();
+        let count = self.nodes.len();
+        let variable = Self::variable(w);
         let fields: Vec<(Field, Option<String>)> = w
             .draft
             .fields()
             .into_iter()
             .map(|(field, original)| (field, original.map(str::to_owned)))
             .collect();
-        // A field: the text, which a click marks (`Focus.onFocusChange`).
+        // A field: the text, which a click marks (`Focus.onFocusChange`) and whose keys route
+        // declaratively via `Focus::on_key`.
         let inputs: Vec<AnyWidget> = fields
             .iter()
             .enumerate()
@@ -429,6 +348,7 @@ impl FormState {
                 let input: AnyWidget = TextField::new()
                     .controller(self.fields[index].clone())
                     .focus_node(self.nodes[index].clone())
+                    .autofocus(index == selected)
                     .placeholder(strings::example(*field))
                     .placeholder_style(dim.clone())
                     .style(Style::new())
@@ -440,22 +360,36 @@ impl FormState {
                     .can_request_focus(false)
                     .skip_traversal(true)
                     .on_focus_change(cx.map(move |on: bool| Msg::Focused(index, on)))
+                    .on_key(KeyHandler::filter_map(
+                        move |key| form_key(key, index, count, variable),
+                        cx.map(|msg| msg),
+                    ))
                     .into()
             })
             .collect();
         let tap: Handler<PointerEvent> = cx.map(|_| Msg::TapSave);
+        let mut save_focus = Focus::new(Text::rich([if selected == save_at {
+            Span::styled(strings::SAVE_SELECTED, bold.clone())
+        } else {
+            Span::new(strings::SAVE)
+        }]))
+        .focus_node(self.nodes[save_at].clone())
+        .on_focus_change(cx.map(move |on: bool| Msg::Focused(save_at, on)))
+        .on_key(KeyHandler::filter_map(
+            move |key| form_key(key, save_at, count, None),
+            cx.map(|msg| msg),
+        ));
+        if selected == save_at {
+            save_focus = save_focus.autofocus();
+        }
+        let confirm: Vec<_> = fixed_names(fixed::ONBOARD_CONFIRM)
+            .into_iter()
+            .map(|name| (name, cx.send(Msg::Save)))
+            .collect();
         let save: AnyWidget = GestureDetector::new()
             .behavior(HitTestBehavior::Opaque)
             .on_tap(tap)
-            .child(
-                Focus::new(Text::rich([if selected == save_at {
-                    Span::styled(strings::SAVE_SELECTED, bold.clone())
-                } else {
-                    Span::new(strings::SAVE)
-                }]))
-                .focus_node(self.nodes[save_at].clone())
-                .on_focus_change(cx.map(move |on: bool| Msg::Focused(save_at, on))),
-            )
+            .child(KeyBindings::new(confirm, save_focus).include_repeats(false))
             .into();
         let title = w.draft.provider().map_or_else(
             || strings::CREATE_CUSTOM_PROVIDER.to_owned(),
@@ -470,9 +404,9 @@ impl FormState {
         let mut notes: Vec<Line> = vec![Vec::new()];
         if has(Field::Name) {
             let hint = if has(Field::Variable) {
-                "Enter the environment variable name on the app server."
+                strings::VARIABLE_HINT
             } else {
-                "Authentication is managed on the app server."
+                strings::AUTH_MANAGED_HINT
             };
             notes.push(vec![Span::styled(strings::REQUIRED, dim.clone())]);
             notes.push(vec![Span::styled(hint, dim.clone())]);
@@ -485,14 +419,9 @@ impl FormState {
             Span::styled(strings::KEY_ESC, bold.clone()),
             Span::styled(strings::KEY_ESC_DOES, dim.clone()),
         ]];
-        let variable = Self::variable(w);
         let controllers = self.fields.clone();
         let draft = w.draft.clone();
-        let (marked, total, scroll) =
-            (self.marked.clone(), self.total.clone(), self.scroll.clone());
-        // A new size settles the scroll too (the room is known only after the layout:
-        // `addPostFrameCallback` from the builder).
-        let reveal = cx.map(|_: Duration| Msg::Reveal);
+        let list = self.list.clone();
         // The marks and the suggestion follow what is typed: the form is a listener of its fields.
         let listened: Rc<dyn Listenable> = <dyn Listenable>::merge(
             self.fields
@@ -505,25 +434,16 @@ impl FormState {
             let (top, notes, keys, error) =
                 (top.clone(), notes.clone(), keys.clone(), error.clone());
             let (save, draft, dim, bold) = (save.clone(), draft.clone(), dim.clone(), bold.clone());
-            let (marked, total, scroll) = (marked.clone(), total.clone(), scroll.clone());
-            let reveal = reveal.clone();
+            let list = list.clone();
             LayoutBuilder::new(move |cx, constraints| {
-                if let Some(binding) = AppBinding::maybe_of(cx) {
-                    binding.add_post_frame_callback(reveal.clone());
-                }
                 let width = usize::try_from(constraints.max_width).unwrap_or(0);
                 let texts: Vec<String> = controllers
                     .iter()
                     .map(|field| field.text().to_string())
                     .collect();
                 let changes = draft.changes(&texts);
-                let mut content = Column::new()
-                    .main_axis_size(MainAxisSize::Min)
-                    .cross_axis_alignment(CrossAxisAlignment::Stretch);
-                let mut row_at = 0i64;
-                let mut mark_at = 0i64;
-                content = content.child(block(&top));
-                row_at += i64::try_from(rows_of(cx, &top, width)).unwrap_or(0);
+                let mut items: Vec<AnyWidget> = Vec::with_capacity(fields.len() + 2);
+                items.push(block(&top));
                 for (index, ((field, _), input)) in fields.iter().zip(&inputs).enumerate() {
                     let label = format!(
                         "{}{}{}  ",
@@ -540,50 +460,44 @@ impl FormState {
                     let crowded = segmenter_of(cx).width(&label) + 8 > width;
                     let mut value = Row::new();
                     if Some(index) == variable && width > 1 {
-                        value = value.child(Text::rich([Span::styled(strings::VARIABLE_PREFIX, dim.clone())]));
+                        value = value.child(Text::rich([Span::styled(
+                            strings::VARIABLE_PREFIX,
+                            dim.clone(),
+                        )]));
                     }
                     let value = value.child(Expanded::new(1, input.clone()));
                     if crowded {
                         let words = vec![vec![Span::styled(label, bold.clone())]];
-                        let rows = i64::try_from(rows_of(cx, &words, width)).unwrap_or(1);
-                        if index == selected {
-                            mark_at = row_at + rows;
-                        }
-                        row_at += rows + 1;
-                        content = content.child(
+                        items.push(
                             Column::new()
                                 .main_axis_size(MainAxisSize::Min)
                                 .cross_axis_alignment(CrossAxisAlignment::Stretch)
                                 .child(block(&words))
-                                .child(value),
+                                .child(value)
+                                .into(),
                         );
                     } else {
-                        if index == selected {
-                            mark_at = row_at;
-                        }
-                        row_at += 1;
-                        content = content.child(
+                        items.push(
                             Row::new()
                                 .child(
                                     Text::rich([Span::styled(label, bold.clone())])
                                         .wrap(TextWrap::None),
                                 )
-                                .child(Expanded::new(1, value)),
+                                .child(Expanded::new(1, value))
+                                .into(),
                         );
                     }
                 }
-                if selected == save_at {
-                    mark_at = row_at;
-                }
-                row_at += 1;
-                content = content.child(save.clone());
+                // Save and the feedback/notes/keys under it share the final item so
+                // `ensure_index_visible` on Save reveals what follows it as far as room allows.
+                let mut tail = Column::new()
+                    .main_axis_size(MainAxisSize::Min)
+                    .cross_axis_alignment(CrossAxisAlignment::Stretch)
+                    .child(save.clone());
                 if let Some(error) = &error {
-                    let lines = vec![error.clone()];
-                    row_at += i64::try_from(rows_of(cx, &lines, width)).unwrap_or(1);
-                    content = content.child(block(&lines));
+                    tail = tail.child(block(std::slice::from_ref(error)));
                 }
-                row_at += i64::try_from(rows_of(cx, &notes, width)).unwrap_or(0);
-                content = content.child(block(&notes));
+                tail = tail.child(block(&notes));
                 // The completion of the key's name: only while the caret ends the text.
                 if let Some(variable) = variable
                     && selected == variable
@@ -595,22 +509,16 @@ impl FormState {
                             Span::styled(strings::KEY_COMPLETE, bold.clone()),
                             Span::styled(strings::complete_does(name), dim.clone()),
                         ];
-                        row_at += i64::try_from(rows_of(cx, std::slice::from_ref(&line), width))
-                            .unwrap_or(1);
-                        content = content.child(block(&[line]));
+                        tail = tail.child(block(&[line]));
                     }
                 }
-                row_at += i64::try_from(rows_of(cx, &keys, width)).unwrap_or(0);
-                content = content.child(block(&keys));
-                marked.set(mark_at);
-                total.set(row_at);
-                Column::new()
-                    .main_axis_size(MainAxisSize::Min)
-                    .cross_axis_alignment(CrossAxisAlignment::Stretch)
-                    .child(Flexible::new(
-                        1,
-                        SingleChildScrollView::new(content).controller(scroll.clone()),
-                    ))
+                tail = tail.child(block(&keys));
+                items.push(tail.into());
+                ListView::new(items)
+                    .shrink_wrap(true)
+                    .cache_extent(64)
+                    .can_request_focus(false)
+                    .controller(list.clone())
                     .into()
             })
             .into()

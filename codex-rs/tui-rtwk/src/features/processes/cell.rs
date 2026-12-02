@@ -7,11 +7,11 @@
 //! Flutter: a `Column` of one-line `Text.rich` in a `LayoutBuilder`; the words are `strings.rs`'s.
 
 use rtwk::layout::{Column, CrossAxisAlignment, MainAxisSize, SizedBox};
+use rtwk::render::{TextSegmenter, grapheme_boundaries};
 use rtwk::style::{Attrs, Span, Style};
 use rtwk::text::{TextOverflow, segmenter_of};
 use rtwk::widgets::Text;
 use rtwk::{AnyWidget, Cx, LayoutBuilder, StatelessWidget, impl_widget};
-use rtwk_core::unicode::{TextSegmenter, grapheme_boundaries};
 
 use codex_tui_core::features::processes::Note;
 
@@ -153,18 +153,10 @@ fn rows(note: &Note, tokens: &Tokens, seg: TextSegmenter, width: usize) -> AnyWi
     }
     let remaining = note.terminals.len().saturating_sub(shown);
     if remaining > 0 {
-        let mark_width = seg.width(PROCESS_MARK);
-        let spans = if width <= mark_width {
-            vec![Span::styled(PROCESS_MARK, faint)]
-        } else {
-            let text = more(remaining);
-            let (kept, _) = head(seg, &text, width - mark_width);
-            vec![
-                Span::styled(PROCESS_MARK, faint.clone()),
-                Span::styled(kept.to_owned(), faint),
-            ]
-        };
-        column = column.child(row(spans));
+        column = column.child(row(vec![
+            Span::styled(PROCESS_MARK, faint.clone()),
+            Span::styled(more(remaining), faint),
+        ]));
     }
     column.into()
 }
