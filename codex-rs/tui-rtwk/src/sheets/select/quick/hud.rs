@@ -11,7 +11,10 @@ use rtwk::layout::{BoxWidget, Column, CrossAxisAlignment, EdgeInsets, MainAxisSi
 use rtwk::provider::select;
 use rtwk::style::Span;
 use rtwk::widgets::Text;
-use rtwk::{AnyWidget, Cx, LayoutBuilder, State, StatelessWidget, impl_widget};
+use rtwk::{
+    AnyWidget, Cx, Handler, LayoutBuilder, Rebuild, State, StatefulWidget, StatelessWidget,
+    impl_widget,
+};
 
 use codex_tui_core::keymap::{ActionId, Stroke, fixed};
 use codex_tui_core::screens::ScreenStates;
@@ -149,18 +152,57 @@ impl_widget!(stateless eq QuickHud);
 
 impl QuickHud {
     /// Wraps `child` in the presets HUD's declarative key layer: bound keys (`Esc`, `Enter`,
-    /// `n`, `s`, `e`, `d`, `0`–`9`) fire their [`Step`] via `KeyBindings::include_repeats(false)`
-    /// and any other key notifies `Step::Other` via a passing `Focus::on_key` so it continues up
-    /// to the composer.
+    /// `n`, `s`, `e`, `d`, `0`–`9`) are consumed by `KeyBindings` (dropping key repeats so held
+    /// keys never bubble to the composer), and any other key notifies `Step::Other` via a passing
+    /// `Focus::on_key` so it continues up to the composer.
     pub fn key_layer<S>(
         cx: &Cx<'_, S>,
-        map: impl Fn(Step) -> S::Msg,
+        map: impl Fn(Step) -> S::Msg + 'static,
         child: impl Into<AnyWidget>,
     ) -> AnyWidget
     where
         S: State,
-        S::Msg: Clone + PartialEq + 'static,
     {
+        QuickHudKeys {
+            on_step: cx.map(map),
+            child: child.into(),
+        }
+        .into()
+    }
+}
+
+#[derive(Clone, PartialEq)]
+struct QuickHudKeys {
+    on_step: Handler<Step>,
+    child: AnyWidget,
+}
+
+#[derive(Default)]
+struct QuickHudKeysState;
+
+impl StatefulWidget for QuickHudKeys {
+    type State = QuickHudKeysState;
+
+    fn create_state(&self) -> QuickHudKeysState {
+        QuickHudKeysState
+    }
+}
+
+impl_widget!(stateful eq QuickHudKeys);
+
+impl State for QuickHudKeysState {
+    type Widget = QuickHudKeys;
+    type Msg = Step;
+
+    fn update(&mut self, step: Step, w: &QuickHudKeys, cx: &mut Cx<'_, Self>) -> Rebuild {
+        if cx.key_repeat().is_repeat() {
+            return Rebuild::No;
+        }
+        cx.emit(&w.on_step, step);
+        Rebuild::No
+    }
+
+    fn build(&self, w: &QuickHudKeys, cx: &mut Cx<'_, Self>) -> AnyWidget {
         let mut combos = Vec::new();
         for (id, step) in [
             (fixed::DISMISS, Step::Close),
@@ -170,21 +212,20 @@ impl QuickHud {
             (fixed::QUICK_EDIT, Step::Edit),
             (fixed::QUICK_DELETE, Step::Delete),
         ] {
-            let handler = cx.send(map(step));
+            let handler = cx.send(step);
             for combo in fixed_combos(id) {
                 combos.push((combo, handler.clone()));
             }
         }
         for (slot, combo) in fixed_combos(fixed::QUICK_SLOT).into_iter().enumerate() {
             if let Ok(slot) = u8::try_from(slot) {
-                combos.push((combo, cx.send(map(Step::Slot(slot)))));
+                combos.push((combo, cx.send(Step::Slot(slot))));
             }
         }
-        let bound = KeyBindings::combos(combos, child).include_repeats(false);
-        let other = map(Step::Other);
+        let bound = KeyBindings::combos(combos, w.child.clone());
         Focus::new(bound)
             .can_request_focus(false)
-            .on_key(cx.keys(move |_| Some(other.clone())).passing())
+            .on_key(cx.keys(|_| Some(Step::Other)).passing())
             .into()
     }
 }
@@ -228,17 +269,17 @@ impl StatelessWidget for QuickHud {
         let empty = Text::line(words.hud_empty).style(dim.clone());
         let content = LayoutBuilder::new(move |_, constraints| {
             let columns = column_count(constraints.max_width, entries.len());
-            let rows = Column::new()
+            let middle: AnyWidget = if entries.is_empty() {
+                empty.clone().into()
+            } else {
+                grid(&entries, columns)
+            };
+            Column::new()
                 .main_axis_size(MainAxisSize::Min)
                 .cross_axis_alignment(CrossAxisAlignment::Stretch)
+                .spacing(1)
                 .child(Text::line(words.hud_title).style(bold.clone()))
-                .child(Text::new(String::new()));
-            let rows = if entries.is_empty() {
-                rows.child(empty.clone())
-            } else {
-                rows.child(grid(&entries, columns))
-            };
-            rows.child(Text::new(String::new()))
+                .child(middle)
                 .child(keys.clone())
                 .into()
         });
@@ -259,8 +300,8 @@ pub fn view<S: 'static>(_cx: &mut Cx<'_, S>) -> AnyWidget {
 mod tests {
     use super::*;
     use crate::keymap::typed;
+    use rtwk::focus::KeyRepeat;
     use rtwk::layout::SizedBox;
-    use rtwk::{Rebuild, StatefulWidget};
     use rtwk_test::{Options, Tester};
 
     #[derive(Clone, Copy, PartialEq, Eq)]
@@ -269,13 +310,13 @@ mod tests {
     #[derive(Default)]
     struct KeyHarnessState {
         steps: Vec<Step>,
-        passed: Vec<char>,
+        passed: Vec<KeyPress>,
     }
 
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    #[derive(Clone, Debug, PartialEq, Eq)]
     enum HarnessMsg {
         Step(Step),
-        Passed(char),
+        Passed(KeyPress),
     }
 
     impl StatefulWidget for KeyHarness {
@@ -295,7 +336,7 @@ mod tests {
         fn update(&mut self, msg: HarnessMsg, _: &KeyHarness, _: &mut Cx<'_, Self>) -> Rebuild {
             match msg {
                 HarnessMsg::Step(step) => self.steps.push(step),
-                HarnessMsg::Passed(ch) => self.passed.push(ch),
+                HarnessMsg::Passed(key) => self.passed.push(key),
             }
             Rebuild::No
         }
@@ -308,7 +349,7 @@ mod tests {
             );
             Focus::new(inner)
                 .can_request_focus(false)
-                .on_key(cx.keys(|k| k.as_char().map(HarnessMsg::Passed)))
+                .on_key(cx.keys(|k| Some(HarnessMsg::Passed(k))))
                 .into()
         }
     }
@@ -345,6 +386,34 @@ mod tests {
                 Step::Other,
             ]
         );
-        assert_eq!(passed, vec!['x']);
+        assert_eq!(passed, vec![typed('x')]);
+    }
+
+    #[test]
+    fn key_layer_consumes_bound_repeats_without_firing_or_passing_up() {
+        let mut t = Tester::with(Options::new().size(20, 4));
+        t.pump_widget(KeyHarness);
+        let enter = fixed_presses(fixed::ENTER)[0].clone();
+        let esc = fixed_presses(fixed::DISMISS)[0].clone();
+        assert!(t.tree_mut().key_as(enter, KeyRepeat::Reported));
+        assert!(t.tree_mut().key_as(esc, KeyRepeat::Guessed));
+        assert!(t.tree_mut().key_as(typed('n'), KeyRepeat::Reported));
+        assert!(t.tree_mut().key_as(typed('7'), KeyRepeat::Reported));
+        t.pump();
+        let tree = t.tree().expect("mounted tree");
+        let id = tree.states_of::<KeyHarnessState>()[0];
+        let (steps, passed) = tree
+            .with_state(id, |s: &KeyHarnessState| {
+                (s.steps.clone(), s.passed.clone())
+            })
+            .unwrap();
+        assert!(
+            steps.is_empty(),
+            "bound repeats must not emit steps: {steps:?}"
+        );
+        assert!(
+            passed.is_empty(),
+            "bound repeats must not pass up to outer focus: {passed:?}"
+        );
     }
 }
