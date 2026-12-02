@@ -9,7 +9,7 @@
 use rtwk::AnyWidget;
 use rtwk::layout::{Column, CrossAxisAlignment, MainAxisSize};
 use rtwk::style::{Span, Style};
-use rtwk::text::{TextOverflow, TextWrap};
+use rtwk::text::{LineBreaks, TextOverflow, TextWrap};
 use rtwk::widgets::Text;
 
 use codex_tui_core::threads::{ExplorationAction, ToolActivity, ToolKind, ToolStatus};
@@ -208,45 +208,16 @@ fn step_of(action: &ExplorationAction, strings: &Strings) -> Step {
 }
 
 /// How many visual rows `step` takes in `text_width` columns when wrapped by word with a
-/// continuation indent under `step.title`.
+/// continuation indent under `step.title` (rtwk's `TextPainter` via `measure::wrapped_lines`).
 fn visual_rows(step: &Step, room: Room, text_width: usize) -> usize {
     let indent = room.segmenter.width(step.title).saturating_add(1);
-    let pieces: String = step
-        .pieces
-        .iter()
-        .map(|(piece, _)| piece.as_str())
-        .collect();
-    if pieces.trim().is_empty() {
-        return measure::rows(room.segmenter, step.title, text_width)
-            .len()
-            .max(1);
-    }
-    let plain_rows = measure::rows(room.segmenter, &step.plain(), text_width);
-    if text_width <= indent {
-        // When `indent` reaches the right edge, `Text` clamps continuation indent to
-        // `text_width - 1`, leaving 1 column per continuation row.
-        return if plain_rows.len() <= 1 {
-            1
-        } else {
-            let rest = step
-                .plain()
-                .len()
-                .saturating_sub(plain_rows[0].len());
-            1 + rest.max(1)
-        };
-    }
-    let cont_width = text_width - indent;
-    let piece_rows = measure::rows(room.segmenter, &pieces, cont_width)
-        .len()
-        .max(1);
-    if plain_rows
-        .first()
-        .is_some_and(|first| first.trim_end() == step.title)
-    {
-        1 + piece_rows
-    } else {
-        piece_rows
-    }
+    measure::wrapped_lines(
+        room.segmenter,
+        &step.plain(),
+        text_width,
+        LineBreaks::TWK,
+        indent,
+    )
 }
 
 /// The steps that fit within `PREVIEW_ROWS`, each paired with its remaining `max_lines` budget.

@@ -23,9 +23,3 @@
 ratchet build_purity src/features/feedback/note.rs 1
 # layout: the marked row, set in the sign-in form's builder
 ratchet build_purity src/pages/startup/onboarding/signin/provider/bedrock.rs 1
-# layout: "more below" follows the search in a ListenableBuilder; handler: the scroll notification
-ratchet build_purity src/sheets/pets/mod.rs 2
-# memo: the binding and navigator cells the delay and the place read
-ratchet build_purity src/sheets/presenter.rs 2
-# handler: the scroll notification of the session list
-ratchet build_purity src/widgets/session_list.rs 1

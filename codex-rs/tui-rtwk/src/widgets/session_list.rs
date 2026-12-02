@@ -3,22 +3,19 @@
 //! `ListView.builder` with a `ListController` (scroll to an index), a
 //! `SelectionController` (the cursor, a `ValueNotifier`), a row in a
 //! `ListenableBuilder` on it (the row reads `controller.isSelected`) and a
-//! `NotificationListener` that tells where the list is scrolled to (G35: not
-//! a gap, the keys are the page's `Shortcuts`/`Actions`, here `Move` and
-//! `target`). Each page keeps its row, its keys and where it draws the
-//! overflow marks.
+//! scroll observer directly on `ListController` (G35: not a gap, the keys are
+//! the page's `Shortcuts`/`Actions`, here `Move` and `target`). Each page
+//! keeps its row, its keys and where it draws the overflow marks.
 
 use std::rc::Rc;
 
-use rtwk::AnyWidget;
-use rtwk::Handler;
-use rtwk::NotificationListener;
 use rtwk::controls::Pressable;
 use rtwk::controls::SelectionController;
 use rtwk::focus::FocusNode;
-use rtwk::foundation::{ListenableBuilder, ValueNotifier};
+use rtwk::foundation::{ListenableBuilder, Listening, ValueNotifier};
 use rtwk::gestures::{GestureDetector, PointerEvent};
-use rtwk::scroll::{ListController, ListView, ScrollNotification};
+use rtwk::scroll::{ListController, ListView};
+use rtwk::{AnyWidget, Cx, Handler, Rebuild, State, StatefulWidget, impl_widget};
 
 /// Where the list is scrolled to: the pixels above the window and the
 /// extent that can be scrolled.
@@ -153,25 +150,115 @@ impl<K: Clone + Eq + std::hash::Hash + std::fmt::Debug + 'static> SessionList<K>
             })
             .into()
         };
-        let mut view = ListView::builder(len, builder).controller(list);
+        let mut view = ListView::builder(len, builder).controller(list.clone());
         if let Some(rows) = extent {
             view = view.item_extent(rows);
         }
-        let scrolled =
-            NotificationListener::<ScrollNotification>::new(view).on_notification(move |note| {
-                scroll.set_value(Scrolled {
-                    pixels: note.metrics.pixels,
-                    max: note.metrics.max_scroll_extent,
-                });
-                false
-            });
-        let scrolled: AnyWidget = scrolled.into();
+        let mirrored: AnyWidget = ScrollMirror {
+            list,
+            scroll,
+            child: view.into(),
+        }
+        .into();
         // The list is a focus stop (a click on a row focuses it) whose keys
         // are the page's: they bubble to its `KeyBindings`.
-        Pressable::new(move |_, _| scrolled.clone())
+        Pressable::new(move |_, _| mirrored.clone())
             .focus_node(focus)
             .autofocus(true)
             .into()
+    }
+}
+
+/// Where `list` is scrolled to, read directly from its `ListController`.
+pub fn scrolled(list: &ListController) -> Scrolled {
+    list.try_position().map_or_else(
+        |_| Scrolled::default(),
+        |at| Scrolled {
+            pixels: at.pixels(),
+            max: at.max_scroll_extent(),
+        },
+    )
+}
+
+/// Observes `ListController` directly via `Listening` and mirrors its position
+/// into the caller's `ValueNotifier<Scrolled>` without a `ScrollNotification`
+/// listener or writes in `build`.
+#[derive(Clone)]
+struct ScrollMirror {
+    list: ListController,
+    scroll: Rc<ValueNotifier<Scrolled>>,
+    child: AnyWidget,
+}
+
+impl PartialEq for ScrollMirror {
+    fn eq(&self, other: &Self) -> bool {
+        self.list == other.list
+            && Rc::ptr_eq(&self.scroll, &other.scroll)
+            && self.child == other.child
+    }
+}
+
+#[derive(Default)]
+struct ScrollMirrorState {
+    listening: Option<Listening>,
+}
+
+impl ScrollMirrorState {
+    fn sync(w: &ScrollMirror) {
+        let next = scrolled(&w.list);
+        if w.scroll.value() != next {
+            w.scroll.set_value(next);
+        }
+    }
+}
+
+impl StatefulWidget for ScrollMirror {
+    type State = ScrollMirrorState;
+
+    fn create_state(&self) -> ScrollMirrorState {
+        ScrollMirrorState::default()
+    }
+}
+
+impl_widget!(stateful eq ScrollMirror);
+
+impl State for ScrollMirrorState {
+    type Widget = ScrollMirror;
+    type Msg = ();
+
+    fn init_state(&mut self, w: &ScrollMirror, cx: &mut Cx<'_, Self>) {
+        self.listening = Some(Listening::new(cx, Rc::new((*w.list).clone()), ()));
+        Self::sync(w);
+    }
+
+    fn did_update_widget(&mut self, old: &ScrollMirror, w: &ScrollMirror, cx: &mut Cx<'_, Self>) {
+        if old.list != w.list {
+            if let Some(listening) = self.listening.take() {
+                listening.cancel();
+            }
+            self.listening = Some(Listening::new(cx, Rc::new((*w.list).clone()), ()));
+        }
+        if old.list != w.list || !Rc::ptr_eq(&old.scroll, &w.scroll) {
+            Self::sync(w);
+        }
+    }
+
+    fn dispose(&mut self) {
+        if let Some(listening) = self.listening.take() {
+            listening.cancel();
+        }
+    }
+
+    fn update(&mut self, (): (), w: &ScrollMirror, _: &mut Cx<'_, Self>) -> Rebuild {
+        if let Some(listening) = &self.listening {
+            listening.handled();
+        }
+        Self::sync(w);
+        Rebuild::No
+    }
+
+    fn build(&self, w: &ScrollMirror, _: &mut Cx<'_, Self>) -> AnyWidget {
+        w.child.clone()
     }
 }
 

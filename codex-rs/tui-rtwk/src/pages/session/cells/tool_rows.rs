@@ -90,7 +90,9 @@ pub fn result_row(index: usize, text: impl Into<String>, tokens: &Tokens) -> Any
 /// A wrapped dim row of plain text (the expanded forms).
 pub fn detail_row(index: usize, text: impl Into<String>, tokens: &Tokens) -> AnyWidget {
     let dim = tokens.dim().attrs(Attrs::DIM);
-    let body: AnyWidget = Text::rich(vec![Span::styled(text.into(), dim.clone())]).into();
+    let body: AnyWidget = Text::rich(vec![Span::styled(text.into(), dim.clone())])
+        .continuation_indent(4)
+        .into();
     branch_row(index, body, dim)
 }
 

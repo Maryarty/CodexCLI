@@ -6,22 +6,20 @@
 //! Oracle: `pets/picker.rs` (`build_pet_picker_params`), `pets/preview.rs`.
 
 use std::rc::Rc;
-use std::time::Duration;
 
-use rtwk::NotificationListener;
-use rtwk::binding::AppBinding;
 use rtwk::controls::SelectionController;
 use rtwk::editing::{TextEditingController, TextField};
 use rtwk::focus::Focus;
-use rtwk::foundation::{ListenableBuilder, ValueListenableBuilder, ValueNotifier};
+use rtwk::foundation::ListenableBuilder;
 use rtwk::gestures::{GestureDetector, PointerEvent};
 use rtwk::graphics::GraphicsScope;
 use rtwk::layout::{
-    Align, Alignment, BoxWidget, Column, CrossAxisAlignment, Expanded, MainAxisSize, Row, SizedBox,
+    Align, Alignment, BoxConstraints, BoxWidget, Column, ConstrainedBox, CrossAxisAlignment,
+    Expanded, MainAxisSize, Row, SizedBox,
 };
 use rtwk::overlay::{Dialog, DialogResult, close_dialog, show_dialog};
 use rtwk::provider::{read, select};
-use rtwk::scroll::{ListController, ListView, ScrollNotification};
+use rtwk::scroll::{ListController, ListView, ScrollPosition};
 use rtwk::style::Style;
 use rtwk::text::{Text, TextWrap};
 use rtwk::{AnyWidget, Cx, Handler, Rebuild, State, StatefulWidget, impl_widget};
@@ -96,7 +94,7 @@ pub fn debug_entries() -> Vec<DebugEntry> {
 /// dimming, at the bottom edge, as the oracle draws it in place of the
 /// composer (architecture §1, amendment 2026-11-19b).
 pub fn open<S: 'static>(cx: &mut Cx<'_, S>) -> DialogResult<()> {
-    open_visit(cx, None, None)
+    open_visit(cx, None)
 }
 
 /// The slash command keeps its argument all the way to the local pet feature.
@@ -112,28 +110,11 @@ pub fn command<S: State + 'static>(cx: &mut Cx<'_, S>, args: &str) {
             },
         );
     } else {
-        let return_focus = Focus::maybe_of(cx, false)
-            .and_then(|node| node.manager())
-            .and_then(|manager| manager.primary_focus())
-            .map(|focus| {
-                cx.callback_with(move |_, _: Duration, _| {
-                    focus.request_focus();
-                    Rebuild::No
-                })
-            });
-        drop(open_visit(
-            cx,
-            (!args.is_empty()).then(|| args.to_owned()),
-            return_focus,
-        ));
+        drop(open_visit(cx, (!args.is_empty()).then(|| args.to_owned())));
     }
 }
 
-fn open_visit<S: 'static>(
-    cx: &mut Cx<'_, S>,
-    selector: Option<String>,
-    return_focus: Option<Handler<Duration>>,
-) -> DialogResult<()> {
+fn open_visit<S: 'static>(cx: &mut Cx<'_, S>, selector: Option<String>) -> DialogResult<()> {
     let visit = Visit::fresh();
     let graphics =
         GraphicsScope::of(cx).is_some_and(|caps| caps.protocol != GraphicsProtocol::None);
@@ -147,13 +128,7 @@ fn open_visit<S: 'static>(
     );
     show_dialog(
         cx,
-        move |_| {
-            Screen {
-                visit,
-                return_focus: return_focus.clone(),
-            }
-            .into()
-        },
+        move |_| Screen { visit }.into(),
         crate::sheets::sheet_options(),
     )
 }
@@ -167,7 +142,6 @@ pub fn open_empty() -> DebugOpen {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Screen {
     visit: Visit,
-    return_focus: Option<Handler<Duration>>,
 }
 
 impl Screen {
@@ -175,22 +149,21 @@ impl Screen {
     fn debug() -> Self {
         Self {
             visit: Visit::SEEDED,
-            return_focus: None,
         }
     }
 }
 
 /// Widget state: rtwk's controllers (R14): the cursor row (a key into the
-/// picker's pets), the search text, and whether rows lie below the window.
+/// picker's pets), the list scroll, and the search text.
 pub struct ScreenState {
     /// The catalog was seen: the cursor started on its configured pet.
     started: bool,
     live_seen: bool,
+    closing: bool,
     live: Option<(Rc<Hs>, Visit)>,
     cursor: SelectionController<usize>,
     list: ListController,
     query: TextEditingController,
-    below: Rc<ValueNotifier<bool>>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -202,8 +175,6 @@ pub enum Msg {
     Search,
     Pick,
     Close,
-    Finished,
-    Retired,
 }
 
 impl StatefulWidget for Screen {
@@ -213,11 +184,11 @@ impl StatefulWidget for Screen {
         ScreenState {
             started: false,
             live_seen: false,
+            closing: false,
             live: None,
             cursor: SelectionController::new(),
             list: ListController::new(),
             query: TextEditingController::default(),
-            below: Rc::new(ValueNotifier::new(false)),
         }
     }
 }
@@ -251,13 +222,8 @@ impl ScreenState {
 
     /// Leaves the picker: its preview is not wanted any more.
     fn leave(w: &Screen, cx: &mut Cx<'_, Self>) {
-        let restore = w.return_focus.clone().zip(AppBinding::maybe_of(cx));
         verb(cx, LiveIntent::RetirePreview(w.visit));
         close_dialog::<_, ()>(cx, None);
-        // The opener's callback is still mounted after the dialog route pops.
-        if let Some((focus, binding)) = restore {
-            binding.add_post_frame_callback(focus);
-        }
     }
 
     fn apply(w: &Screen, selector: String, cx: &mut Cx<'_, Self>) {
@@ -298,10 +264,16 @@ impl State for ScreenState {
             self.live = Some((read::<Hs, _>(cx), w.visit));
         }
         let phase = phase(w, cx);
-        if matches!(phase, Some(Phase::Finished)) {
-            cx.local_sender()(Msg::Finished);
-        } else if self.live_seen && phase.is_none() {
-            cx.local_sender()(Msg::Retired);
+        if !self.closing {
+            if matches!(phase, Some(Phase::Finished)) {
+                self.closing = true;
+                Self::leave(w, cx);
+                return;
+            } else if self.live_seen && phase.is_none() {
+                self.closing = true;
+                close_dialog::<_, ()>(cx, None);
+                return;
+            }
         }
         self.live_seen |= phase.is_some();
         let picker = picker(w, cx);
@@ -310,7 +282,6 @@ impl State for ScreenState {
             let initial = picker.initial();
             self.cursor.select(initial);
             self.cursor.set_cursor(Some(initial));
-            self.below.set_value(picker.pets.len() > WINDOW);
             let catalog_row = picker.pets.get(initial).map(|pet| pet.selector.as_str());
             if let Some(selector) = picker.current.as_deref().or(catalog_row) {
                 Self::request_preview(w, selector, cx);
@@ -320,14 +291,6 @@ impl State for ScreenState {
     }
 
     fn update(&mut self, msg: Msg, w: &Screen, cx: &mut Cx<'_, Self>) -> Rebuild {
-        if matches!(msg, Msg::Finished) {
-            Self::leave(w, cx);
-            return Rebuild::No;
-        }
-        if matches!(msg, Msg::Retired) {
-            close_dialog::<_, ()>(cx, None);
-            return Rebuild::No;
-        }
         let Some(picker) = picker(w, cx) else {
             if matches!(msg, Msg::Close)
                 || (matches!(msg, Msg::Pick) && matches!(phase(w, cx), Some(Phase::Unavailable(_))))
@@ -394,7 +357,6 @@ impl State for ScreenState {
                     }
                 }
             }
-            Msg::Finished | Msg::Retired => {}
         }
         Rebuild::Yes
     }
@@ -407,29 +369,28 @@ impl State for ScreenState {
             return live_status(w, cx, s, &tokens);
         };
         let picker = Rc::new(picker);
-        let (cursor, below, list) = (self.cursor.clone(), self.below.clone(), self.list.clone());
+        let (cursor, list) = (self.cursor.clone(), self.list.clone());
         let taps: Rc<Vec<Handler<PointerEvent>>> = Rc::new(
             (0..picker.pets.len())
                 .map(|index| cx.map(move |_: PointerEvent| Msg::Row(index)))
                 .collect(),
         );
-        // The list and the "more below" row follow the search text.
-        let list = {
+        // The list follows the search text, shrink-wrapped up to `WINDOW` rows.
+        let list_widget = {
             let (picker, tokens) = (picker.clone(), tokens.clone());
             ListenableBuilder::new(self.query.listenable(), {
                 let query = self.query.clone();
                 move |_, _| {
                     let visible = Rc::new(picker.visible(&query.text()));
-                    below.set_value(visible.len() > WINDOW);
+                    let visible_len = visible.len();
                     let rows = {
-                        let (picker, visible, cursor, tokens, taps) = (
+                        let (picker, cursor, tokens, taps) = (
                             picker.clone(),
-                            visible.clone(),
                             cursor.clone(),
                             tokens.clone(),
                             taps.clone(),
                         );
-                        ListView::builder(visible.len(), move |row: usize| -> AnyWidget {
+                        ListView::builder(visible_len, move |row: usize| -> AnyWidget {
                             let index = visible[row];
                             let (picker, cursor, tokens) =
                                 (picker.clone(), cursor.clone(), tokens.clone());
@@ -461,19 +422,13 @@ impl State for ScreenState {
                             });
                             GestureDetector::new().on_tap(tap).child(row).into()
                         })
+                        .shrink_wrap(true)
                         .controller(list.clone())
                         .item_extent(1)
                     };
-                    let scroll = below.clone();
-                    let rows = NotificationListener::<ScrollNotification>::new(rows)
-                        .on_notification(move |note| {
-                            scroll.set_value(note.metrics.pixels < note.metrics.max_scroll_extent);
-                            false
-                        });
-                    SizedBox::new(
-                        None,
-                        Some(i32::try_from(visible.len().min(WINDOW)).unwrap_or(1)),
-                        Some(rows.into()),
+                    ConstrainedBox::new(
+                        BoxConstraints::new(0, i32::MAX, 0, i32::try_from(WINDOW).unwrap_or(8)),
+                        rows,
                     )
                     .into()
                 }
@@ -481,7 +436,7 @@ impl State for ScreenState {
         };
         let body = Row::new()
             .cross_axis_alignment(CrossAxisAlignment::Start)
-            .child(Expanded::new(1, list))
+            .child(Expanded::new(1, list_widget))
             .child(SizedBox::new(
                 Some(PREVIEW_WIDTH),
                 Some(PREVIEW_HEIGHT),
@@ -490,14 +445,29 @@ impl State for ScreenState {
             .child(SizedBox::new(Some(RIGHT_MARGIN), None, None));
         let more = {
             let style = tokens.dim();
-            ValueListenableBuilder::new(self.below.clone(), move |_, below: &bool, _| {
-                if *below {
-                    Text::line(s.more_below.to_string())
-                        .style(style.clone())
-                        .into()
-                } else {
-                    AnyWidget::default()
-                }
+            let list = self.list.clone();
+            let query = self.query.clone();
+            ListenableBuilder::new(self.query.listenable(), move |_, _| {
+                let visible_over = picker.visible(&query.text()).len() > WINDOW;
+                let list = list.clone();
+                let style = style.clone();
+                let watched = Rc::new((*list).clone());
+                ListenableBuilder::new(watched, move |_, _| {
+                    let below = visible_over
+                        && list
+                            .try_position()
+                            .ok()
+                            .filter(ScrollPosition::has_extents)
+                            .is_none_or(|at| at.pixels() < at.max_scroll_extent());
+                    if below {
+                        Text::line(s.more_below.to_string())
+                            .style(style.clone())
+                            .into()
+                    } else {
+                        AnyWidget::default()
+                    }
+                })
+                .into()
             })
         };
         let column = Column::new()

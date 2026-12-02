@@ -15,8 +15,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use rtwk::focus::KeyPress;
-use rtwk::prelude::Mods;
-use rtwk_core::input::{KeyCode, KeyEvent};
+use rtwk::prelude::{KeyCode, Mods};
+use rtwk_core::input::KeyEvent;
 
 /// How long a guarded key stays guarded without being seen again.
 pub const GUARD: Duration = Duration::from_secs(1);

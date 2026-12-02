@@ -20,7 +20,9 @@ use linkify::{LinkFinder, LinkKind};
 use rtwk::controls::SelectionController;
 use rtwk::foundation::ListenableBuilder;
 use rtwk::gestures::{GestureDetector, PointerEvent};
-use rtwk::layout::{CrossAxisAlignment, Expanded, Flexible, Row as Line, SizedBox};
+use rtwk::layout::{
+    BoxConstraints, ConstrainedBox, CrossAxisAlignment, Expanded, Flexible, Row as Line, SizedBox,
+};
 use rtwk::scroll::{ListController, ListView};
 use rtwk::style::{Attrs, Span, Style};
 use rtwk::text::{LineBreaks, Text, TextOverflow, TextWrap, segmenter_of};
@@ -130,12 +132,12 @@ fn linked_spans_from(
             out.push(Span::styled(text[at..range.start].to_owned(), style.clone()));
         }
         let raw = &text[range.clone()];
-        let display = if breakable {
-            breakable_url(raw)
+        let span = if breakable {
+            Span::styled(breakable_url(raw), style.clone().link(dest.as_str())).copy_as(raw)
         } else {
-            raw.to_owned()
+            Span::styled(raw.to_owned(), style.clone().link(dest.as_str()))
         };
-        out.push(Span::styled(display, style.clone().link(dest.as_str())));
+        out.push(span);
         at = range.end;
     }
     if at < text.len() {
@@ -437,8 +439,9 @@ impl Rows {
         self.tallest(&layout.heights)
     }
 
-    /// The list, `height` lines high: a `ListView` over every entry, which
-    /// scrolls under the `ListController` when the room is less than it wants.
+    /// The list, bounded to `height` lines: a `ListView` (`shrink_wrap`) over
+    /// every entry, which scrolls under the `ListController` when the room is
+    /// less than it wants.
     pub fn list(self: &Rc<Self>, layout: &Layout, height: i32) -> AnyWidget {
         let rows = self.clone();
         let label = layout.label;
@@ -451,9 +454,20 @@ impl Rows {
                 None => rows.rule(),
             }
         })
+        .shrink_wrap(true)
         .controller(self.list.clone())
         .can_request_focus(false);
-        SizedBox::new(None, Some(height), Some(list.into())).into()
+        let max_height = height.max(0);
+        let min_height = if max_height > self.wanted(layout) {
+            max_height
+        } else {
+            0
+        };
+        ConstrainedBox::new(
+            BoxConstraints::new(0, i32::MAX, min_height, max_height),
+            list,
+        )
+        .into()
     }
 
     /// The label column and the height of each row at `room` cells.

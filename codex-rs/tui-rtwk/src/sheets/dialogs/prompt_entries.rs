@@ -5,8 +5,6 @@
 //! delivered (the two never in one build), as the oracle's tests call `handle_key_event` and
 //! `handle_paste` and then `apply_text_suggestion`.
 
-use std::cell::Cell;
-
 use rtwk::editing::TextSelection;
 use rtwk::{AnyWidget, Cx, Rebuild, State, StatefulWidget, impl_widget};
 
@@ -74,7 +72,6 @@ pub struct PromptEntry {
 pub struct PromptEntryState {
     c: ComposerControllers,
     suggest: Suggest,
-    started: Cell<bool>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -95,7 +92,6 @@ impl StatefulWidget for PromptEntry {
             } else {
                 Suggest::Off
             },
-            started: Cell::new(false),
         }
     }
 }
@@ -129,6 +125,11 @@ impl State for PromptEntryState {
     type Widget = PromptEntry;
     type Msg = Msg;
 
+    fn init_state(&mut self, _: &PromptEntry, cx: &mut Cx<'_, Self>) {
+        let start = cx.send(Msg::Start);
+        cx.emit(&start, ());
+    }
+
     fn update(&mut self, msg: Msg, w: &PromptEntry, _cx: &mut Cx<'_, Self>) -> Rebuild {
         match msg {
             Msg::Start => {
@@ -146,9 +147,6 @@ impl State for PromptEntryState {
     }
 
     fn build(&self, w: &PromptEntry, cx: &mut Cx<'_, Self>) -> AnyWidget {
-        if !self.started.replace(true) {
-            cx.local_sender()(Msg::Start);
-        }
         let s = &strings::EN;
         let prompt = TextPrompt::new(
             s.debug_prompt_title,

@@ -26,8 +26,8 @@ use rtwk::style::Style;
 use rtwk::widgets::Text;
 use rtwk::{AnyWidget, Cx, State, StatefulWidget, impl_widget};
 use rtwk_rich::markdown::{
-    Block, Definitions, MarkdownStream, MarkdownTheme, MarkdownView, MdBlock, MdCodeBlock,
-    MdInline, MdList, MdListItem, MdTable,
+    Block, Definitions, MarkdownStream, MarkdownTheme, MarkdownView, MathDelimiters, MdBlock,
+    MdCodeBlock, MdInline, MdList, MdListItem, MdTable,
 };
 
 use codex_tui_core::app::facts::{Rendering, TuiSettings};
@@ -675,7 +675,7 @@ impl Directives<'_> {
                 // a directive splits the text the oracle reads math in: a formula with a marker
                 // in it is not one, its delimiters are the text they were typed as
                 MdInline::Math { source, delimiters } if source.contains(OPEN) => {
-                    text.push_str(&self.unmath(source, delimiters.is_display()));
+                    text.push_str(&unmath(source, *delimiters));
                     continue;
                 }
                 _ => {}
@@ -685,22 +685,6 @@ impl Directives<'_> {
         }
         self.flush(&mut text, &mut out, read);
         out
-    }
-
-    /// The text of a formula (`source` with markers) that holds a directive: its delimiters as
-    /// typed (`\[` and `\(` as the brackets they escape) and the source between them.
-    fn unmath(&self, source: &str, display: bool) -> String {
-        let body = self.restore(source);
-        let forms: [(&str, &str, &str, &str); 2] = if display {
-            [("$$", "$$", "$$", "$$"), ("\\[", "\\]", "[", "]")]
-        } else {
-            [("$", "$", "$", "$"), ("\\(", "\\)", "(", ")")]
-        };
-        let (.., open, close) = forms
-            .iter()
-            .find(|(open, close, ..)| self.source.contains(&format!("{open}{body}{close}")))
-            .unwrap_or(&forms[0]);
-        format!("{open}{source}{close}")
     }
 
     fn flush(&self, text: &mut String, out: &mut Vec<MdInline>, read: bool) {
@@ -784,6 +768,19 @@ impl Directives<'_> {
             other => other.clone(),
         }
     }
+}
+
+/// The text of a formula (`source` with markers) that holds a directive: its delimiters as
+/// typed (`\[` and `\(` as the brackets they escape) and the source between them.
+fn unmath(source: &str, delimiters: MathDelimiters) -> String {
+    let (open, close) = match delimiters {
+        MathDelimiters::Dollar => ("$", "$"),
+        MathDelimiters::DoubleDollar => ("$$", "$$"),
+        MathDelimiters::Paren => ("(", ")"),
+        MathDelimiters::Bracket => ("[", "]"),
+        other => (other.open(), other.close()),
+    };
+    format!("{open}{source}{close}")
 }
 
 #[cfg(test)]

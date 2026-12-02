@@ -9,7 +9,7 @@ use std::borrow::Cow;
 
 use rtwk::layout::{Column, CrossAxisAlignment, MainAxisSize};
 use rtwk::style::{Attrs, Span, Style};
-use rtwk::text::{TextOverflow, segmenter_of};
+use rtwk::text::{LineBreaks, TextOverflow, TextWrap, segmenter_of};
 use rtwk::widgets::Text;
 use rtwk::{AnyWidget, Key, LayoutBuilder};
 
@@ -51,8 +51,14 @@ pub fn mcp(call: &McpCall, env: &Env<'_>, inline_room: Option<Room>) -> Parts {
     if let Some(room) = inline_room
         && display::applies(call, true)
     {
-        let plan = display::plan(call, strings, text_room(room));
-        return Parts::Rows(display::rows(call, &plan, strings, tokens));
+        let text_room = text_room(room);
+        let plan = display::plan(call, strings, text_room);
+        let mut rows = display::rows(call, &plan, strings, tokens);
+        let preview = inline_preview(call, strings, text_room.after(BRANCH));
+        let first = rows.body.len().saturating_sub(preview.rows.len());
+        rows.body.truncate(first);
+        rows.body.extend(preview_body(preview, first, tokens));
+        return Parts::Rows(rows);
     }
     let preview = mcp_preview(call, strings, inline_room.map(text_room));
     let mut spans = Vec::new();
@@ -60,20 +66,39 @@ pub fn mcp(call: &McpCall, env: &Env<'_>, inline_room: Option<Room>) -> Parts {
         spans.extend([Span::styled(verb, tokens.bold()), Span::new(INLINE_GAP)]);
     }
     spans.push(Span::styled(compact_title(call, strings), tokens.accent()));
+    let disclosure = preview.disclosure.clone();
     Parts::Rows(Rows {
         mark,
         header: Text::rich(spans)
             .max_lines(Some(1))
             .overflow(TextOverflow::Ellipsis)
             .into(),
-        body: preview
-            .rows
-            .into_iter()
-            .enumerate()
-            .map(|(index, text)| result_row(index, text, tokens))
-            .collect(),
-        disclosure: preview.disclosure,
+        body: preview_body(preview, 0, tokens),
+        disclosure,
     })
+}
+
+fn preview_body(preview: McpPreview, first: usize, tokens: &Tokens) -> Vec<AnyWidget> {
+    let dim = tokens.dim().attrs(Attrs::DIM);
+    preview
+        .rows
+        .into_iter()
+        .enumerate()
+        .map(
+            |(index, text)| match preview.max_lines.get(index).copied().flatten() {
+                Some(budget) => branch_row(
+                    index + first,
+                    Text::new(text)
+                        .style(dim.clone())
+                        .wrap(TextWrap::Word)
+                        .max_lines(Some(budget))
+                        .into(),
+                    dim.clone(),
+                ),
+                None => result_row(index + first, text, tokens),
+            },
+        )
+        .collect()
 }
 
 /// The bullet's style of an MCP call: running, called, failed.
@@ -89,6 +114,8 @@ pub fn mcp_mark(call: &McpCall, tokens: &Tokens) -> Style {
 struct McpPreview {
     verb: Option<&'static str>,
     rows: Vec<String>,
+    /// Per-row `Text::max_lines` budget for wrapped inline previews (`None` = single-line clipped).
+    max_lines: Vec<Option<usize>>,
     disclosure: Option<String>,
 }
 
@@ -129,6 +156,7 @@ fn mcp_preview(call: &McpCall, strings: &Strings, inline: Option<Room>) -> McpPr
             return McpPreview {
                 verb: None,
                 rows,
+                max_lines: Vec::new(),
                 disclosure: Some(match omitted {
                     0 => strings.show_details.to_owned(),
                     1 => strings.repl_hidden_line.to_owned(),
@@ -144,6 +172,7 @@ fn mcp_preview(call: &McpCall, strings: &Strings, inline: Option<Room>) -> McpPr
             None => strings.calling_tool,
         }),
         rows: tail_preview(call, strings),
+        max_lines: Vec::new(),
         disclosure: Some(strings.show_details.to_owned()),
     }
 }
@@ -154,18 +183,24 @@ fn mcp_preview(call: &McpCall, strings: &Strings, inline: Option<Room>) -> McpPr
 /// still counts as hidden.
 fn inline_preview(call: &McpCall, strings: &Strings, room: Room) -> McpPreview {
     let mut rows = Vec::new();
+    let mut max_lines = Vec::new();
+    let mut used = 0;
     let mut omitted = 0;
     let width = usize::try_from(room.width).unwrap_or_default().max(1);
     let mut push = |line: &str| {
-        let available = PREVIEW_LINES - rows.len();
+        let available = PREVIEW_LINES - used;
         if available == 0 {
             omitted += 1;
             return;
         }
         let end = line.floor_char_boundary(PREVIEW_LINE_BYTES);
-        let wrapped = crate::widgets::measure::rows(room.segmenter, &line[..end], width);
-        omitted += usize::from(end < line.len() || wrapped.len() > available);
-        rows.extend(wrapped.into_iter().take(available));
+        let slice = &line[..end];
+        let needed =
+            crate::widgets::measure::wrapped_lines(room.segmenter, slice, width, LineBreaks::TWK, 0);
+        omitted += usize::from(end < line.len() || needed > available);
+        rows.push(slice.to_owned());
+        max_lines.push(Some(available));
+        used += needed.min(available);
     };
     match &call.result {
         Some(Ok(result)) => {
@@ -194,6 +229,7 @@ fn inline_preview(call: &McpCall, strings: &Strings, room: Room) -> McpPreview {
             count => strings.label(strings.repl_hidden_lines, &count.to_string()),
         };
         rows.push(strings.label(strings.inline_repl_hidden, &count));
+        max_lines.push(None);
     }
     McpPreview {
         verb: call
@@ -205,6 +241,7 @@ fn inline_preview(call: &McpCall, strings: &Strings, room: Room) -> McpPreview {
                 strings.calling_tool
             }),
         rows,
+        max_lines,
         disclosure: None,
     }
 }
@@ -538,7 +575,22 @@ pub(super) fn mcp_texts(call: &McpCall, env: &TextEnv<'_>, room: Room, inline: b
     let room = text_room(room);
     let expanded = env.detailed || env.expanded;
     if !expanded && display::applies(call, inline) {
-        return display::texts(&display::plan(call, s, room), room);
+        let plan = display::plan(call, s, room);
+        let mut parts = display::texts(&plan, room);
+        let preview = inline_preview(call, s, room.after(BRANCH));
+        let first = usize::from(parts.get(2).is_some_and(|p| p.gutter && p.text == BRANCH));
+        parts.truncate(if first == 1 { 4 } else { 2 });
+        for (index, row) in preview.rows.into_iter().enumerate() {
+            let clipped = preview
+                .max_lines
+                .get(index)
+                .copied()
+                .flatten()
+                .is_none()
+                .then_some(room);
+            result_parts(index + first, row, clipped, &mut parts);
+        }
+        return parts;
     }
     let mut parts = vec![Part::gutter(BULLET)];
     if expanded {
@@ -554,7 +606,14 @@ pub(super) fn mcp_texts(call: &McpCall, env: &TextEnv<'_>, room: Room, inline: b
             None => title,
         }));
         for (index, row) in preview.rows.into_iter().enumerate() {
-            result_parts(index, row, Some(room), &mut parts);
+            let clipped = preview
+                .max_lines
+                .get(index)
+                .copied()
+                .flatten()
+                .is_none()
+                .then_some(room);
+            result_parts(index, row, clipped, &mut parts);
         }
         if let Some(label) = preview.disclosure {
             parts.extend(super::disclosure::parts(&label));

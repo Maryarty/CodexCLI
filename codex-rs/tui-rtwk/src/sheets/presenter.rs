@@ -6,8 +6,9 @@
 //! in `closed` and after each ingested event, never from a provider read in
 //! the same flush (G14). The dialog itself is `sheets::approvals`'s.
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use rtwk::app::AppCx;
@@ -15,7 +16,7 @@ use rtwk::app::MemoCx;
 use rtwk::app::ViewRoot;
 use rtwk::binding::{AppBinding, Timer};
 use rtwk::navigation::{Navigator, NavigatorState};
-use rtwk::{AnyWidget, Cx, Handler, StatelessWidget, impl_widget};
+use rtwk::{AnyWidget, Cx, Handler, Rebuild, State, StatefulWidget, impl_widget};
 
 use codex_tui_core::ids::RequestKey;
 use codex_tui_core::screens::approvals::Prompt;
@@ -29,14 +30,17 @@ use crate::sheets;
 /// `y` could answer.
 pub const TYPING_IDLE_DELAY: Duration = Duration::from_secs(1);
 
+static NEXT_HOME_GENERATION: AtomicU64 = AtomicU64::new(1);
+
 /// Where the home left its handles. A replaced home writes its own.
 #[derive(Clone, Default)]
-pub struct Place(Rc<PlaceState>);
+pub struct Place(Rc<RefCell<PlaceState>>);
 
 #[derive(Default)]
 struct PlaceState {
-    root: Cell<Option<ViewRoot<UiApp>>>,
-    navigator: RefCell<Option<NavigatorState>>,
+    root: Option<ViewRoot<UiApp>>,
+    navigator: Option<NavigatorState>,
+    generation: u64,
 }
 
 impl PartialEq for Place {
@@ -48,18 +52,31 @@ impl PartialEq for Place {
 impl Place {
     /// The memo node other presenters use to open their dialogs.
     pub fn get(&self) -> Option<ViewRoot<UiApp>> {
-        self.0.root.get()
+        self.0.borrow().root
     }
 
     /// Records the home memo node used to open dialogs.
     pub fn set_root(&self, root: Option<ViewRoot<UiApp>>) {
-        self.0.root.set(root);
+        self.0.borrow_mut().root = root;
+    }
+
+    fn attach_navigator(&self, generation: u64, navigator: Option<NavigatorState>) {
+        let mut state = self.0.borrow_mut();
+        state.generation = generation;
+        state.navigator = navigator;
+    }
+
+    fn detach_navigator(&self, generation: u64) {
+        let mut state = self.0.borrow_mut();
+        if state.generation == generation {
+            state.navigator = None;
+        }
     }
 
     fn visible_navigator(&self) -> Option<NavigatorState> {
         self.0
-            .navigator
             .borrow()
+            .navigator
             .as_ref()
             .filter(|nav| nav.mounted() && !nav.can_pop())
             .cloned()
@@ -70,30 +87,61 @@ impl Place {
 /// built inside the app) and the handler that presents again when the delay is over.
 #[derive(Default)]
 pub struct Delay {
-    binding: RefCell<Option<AppBinding>>,
-    due: RefCell<Option<Handler<()>>>,
-    timer: RefCell<Option<Timer>>,
+    inner: RefCell<DelayState>,
+}
+
+#[derive(Default)]
+struct DelayState {
+    binding: Option<AppBinding>,
+    due: Option<Handler<()>>,
+    timer: Option<Timer>,
+    generation: u64,
+}
+
+impl Drop for Delay {
+    fn drop(&mut self) {
+        if let Some(timer) = self.inner.get_mut().timer.take() {
+            timer.cancel();
+        }
+    }
 }
 
 impl Delay {
     /// The app clock's time (none while the home has not been built).
     fn now(&self) -> Option<Duration> {
-        self.binding
+        self.inner
             .borrow()
+            .binding
             .as_ref()
             .map(|binding| binding.clock().now())
     }
 
     /// Presents again after `left`, instead of any timer armed before.
     fn arm(&self, left: Duration) {
-        let (binding, due) = (self.binding.borrow(), self.due.borrow());
-        if let (Some(binding), Some(due)) = (binding.as_ref(), due.as_ref())
-            && let Some(old) = self
-                .timer
-                .borrow_mut()
-                .replace(binding.start_timer(left, due.clone()))
-        {
+        let mut inner = self.inner.borrow_mut();
+        let (Some(binding), Some(due)) = (inner.binding.clone(), inner.due.clone()) else {
+            return;
+        };
+        if let Some(old) = inner.timer.replace(binding.start_timer(left, due)) {
             old.cancel();
+        }
+    }
+
+    fn attach(&self, generation: u64, binding: Option<AppBinding>, due: Handler<()>) {
+        let mut inner = self.inner.borrow_mut();
+        inner.generation = generation;
+        inner.binding = binding;
+        inner.due = Some(due);
+    }
+
+    fn detach(&self, generation: u64) {
+        let mut inner = self.inner.borrow_mut();
+        if inner.generation == generation {
+            if let Some(timer) = inner.timer.take() {
+                timer.cancel();
+            }
+            inner.binding = None;
+            inner.due = None;
         }
     }
 }
@@ -316,29 +364,95 @@ pub fn home_node(
     cx: &mut MemoCx<'_, '_, UiApp>,
 ) -> AnyWidget {
     deps.0.set_root(Some(cx.root()));
-    *deps.1.0.due.borrow_mut() = Some(cx.on(present));
     Home {
         place: deps.0.clone(),
         delay: deps.1.clone(),
+        due: cx.on(present),
         child: deps.2.clone(),
     }
     .into()
 }
 
-/// The home's child, which leaves the app's binding where the delay reads its clock.
+/// The home's child, which binds the app's clock and navigator in lifecycle hooks and cancels
+/// any armed idle timer on unmount.
 #[derive(Clone, PartialEq)]
 struct Home {
     place: Place,
     delay: DelayHandle,
+    due: Handler<()>,
     child: AnyWidget,
 }
 
-impl_widget!(stateless eq Home);
+struct HomeState {
+    generation: u64,
+    place: Option<Place>,
+    delay: Option<DelayHandle>,
+}
 
-impl StatelessWidget for Home {
-    fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
-        *self.delay.0.binding.borrow_mut() = AppBinding::maybe_of(cx);
-        *self.place.0.navigator.borrow_mut() = Navigator::maybe_of(cx);
-        self.child.clone()
+impl StatefulWidget for Home {
+    type State = HomeState;
+
+    fn create_state(&self) -> HomeState {
+        HomeState {
+            generation: NEXT_HOME_GENERATION.fetch_add(1, Ordering::Relaxed),
+            place: None,
+            delay: None,
+        }
+    }
+}
+
+impl_widget!(stateful eq Home);
+
+impl HomeState {
+    fn sync(&mut self, w: &Home, cx: &mut Cx<'_, Self>) {
+        self.place = Some(w.place.clone());
+        self.delay = Some(w.delay.clone());
+        w.place
+            .attach_navigator(self.generation, Navigator::maybe_of(cx));
+        w.delay
+            .0
+            .attach(self.generation, AppBinding::maybe_of(cx), w.due.clone());
+    }
+}
+
+impl State for HomeState {
+    type Widget = Home;
+    type Msg = ();
+
+    fn init_state(&mut self, w: &Home, cx: &mut Cx<'_, Self>) {
+        self.sync(w, cx);
+    }
+
+    fn did_change_dependencies(&mut self, w: &Home, cx: &mut Cx<'_, Self>) {
+        self.sync(w, cx);
+    }
+
+    fn did_update_widget(&mut self, old: &Home, w: &Home, cx: &mut Cx<'_, Self>) {
+        if old.place != w.place {
+            old.place.detach_navigator(self.generation);
+        }
+        if old.delay != w.delay {
+            old.delay.0.detach(self.generation);
+        }
+        if old.place != w.place || old.delay != w.delay || old.due != w.due {
+            self.sync(w, cx);
+        }
+    }
+
+    fn dispose(&mut self) {
+        if let Some(place) = self.place.take() {
+            place.detach_navigator(self.generation);
+        }
+        if let Some(delay) = self.delay.take() {
+            delay.0.detach(self.generation);
+        }
+    }
+
+    fn update(&mut self, (): (), _: &Home, _: &mut Cx<'_, Self>) -> Rebuild {
+        Rebuild::No
+    }
+
+    fn build(&self, w: &Home, _: &mut Cx<'_, Self>) -> AnyWidget {
+        w.child.clone()
     }
 }

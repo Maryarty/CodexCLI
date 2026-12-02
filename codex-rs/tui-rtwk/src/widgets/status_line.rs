@@ -5,15 +5,17 @@
 //! Oracle: `bottom_pane/status_line_style.rs` (`status_line_from_segments`,
 //! `StatusLineAccent::for_item`, `fallback_color`).
 
-use crate::widgets::measure::Measure;
-use rtwk::layout::{Expanded, Row, SizedBox};
-use rtwk::style::{Color, Span, Style};
-use rtwk::text::{TextOverflow, segmenter_of};
+use rtwk::controls::KeyHintsBar;
+use rtwk::layout::{
+    BoxConstraints, ConstrainedBox, EdgeInsets, Expanded, MainAxisSize, Padding, Row,
+};
+use rtwk::style::{Attrs, Color, Span, Style};
+use rtwk::text::TextOverflow;
 use rtwk::widgets::Text;
 use rtwk::{AnyWidget, LayoutBuilder};
-use rtwk_core::style::Attrs;
 
 use crate::app::theme::Tokens;
+use crate::widgets::adaptive_row::{Adaptive, Give};
 
 /// `STATUS_LINE_SEPARATOR`.
 pub const SEPARATOR: &str = " \u{b7} ";
@@ -165,38 +167,74 @@ pub struct Notice<'a> {
     pub key_style: Style,
 }
 
-impl Notice<'_> {
-    /// The three spellings of `warning_labels`: full, compact, count.
-    fn labels(&self, count: usize) -> [Vec<(String, Style)>; 3] {
+impl Notice<'static> {
+    /// The three spellings of `warning_labels` (full, compact, count) built as
+    /// `KeyHintsBar` + `Row` widgets so `Adaptive` picks the widest fit by
+    /// intrinsic width without hand cell measurement.
+    fn forms(&self, count: usize) -> [AnyWidget; 3] {
         let word = if count == 1 {
             self.singular
         } else {
             self.plural
         };
-        let sep = || (SEPARATOR.to_string(), self.secondary.clone());
-        let key = || (self.key.to_string(), self.key_style.clone());
-        let badge = || (self.badge.to_string(), self.secondary.clone());
-        [
-            vec![
-                badge(),
-                (format!("{count} {word}"), self.accent.clone()),
-                sep(),
-                key(),
-                (self.view.to_string(), self.secondary.clone()),
-            ],
-            vec![
-                badge(),
-                (count.to_string(), self.accent.clone()),
-                sep(),
-                key(),
-            ],
-            vec![badge(), (count.to_string(), self.accent.clone())],
-        ]
+        let badge = self.badge;
+        let key = self.key;
+        let view = self.view;
+        let sep = || Text::rich_line(vec![Span::styled(SEPARATOR, self.secondary.clone())]);
+        let badge_text = |text: String| -> AnyWidget {
+            if let Some(trimmed) = badge.strip_suffix(' ') {
+                KeyHintsBar::from_pairs([("f2", text)])
+                    .key_label(move |_| trimmed.to_owned())
+                    .key_style(self.secondary.clone())
+                    .hint_style(self.accent.clone())
+                    .pressable(true)
+                    .into()
+            } else {
+                Text::rich_line(vec![
+                    Span::styled(badge, self.secondary.clone()),
+                    Span::styled(text, self.accent.clone()),
+                ])
+                .into()
+            }
+        };
+        let key_view: AnyWidget = if let Some(trimmed) = view.strip_prefix(' ') {
+            KeyHintsBar::from_pairs([("f2", trimmed)])
+                .key_label(move |_| key.to_owned())
+                .key_style(self.key_style.clone())
+                .hint_style(self.secondary.clone())
+                .pressable(true)
+                .into()
+        } else {
+            Text::rich_line(vec![
+                Span::styled(key, self.key_style.clone()),
+                Span::styled(view, self.secondary.clone()),
+            ])
+            .into()
+        };
+        let key_only: AnyWidget = KeyHintsBar::from_pairs([("f2", "")])
+            .show_unhinted(true)
+            .key_label(move |_| key.to_owned())
+            .key_style(self.key_style.clone())
+            .pressable(true)
+            .into();
+        let only = badge_text(count.to_string());
+        let full: AnyWidget = Row::new()
+            .main_axis_size(MainAxisSize::Min)
+            .child(badge_text(format!("{count} {word}")))
+            .child(sep())
+            .child(key_view)
+            .into();
+        let compact: AnyWidget = Row::new()
+            .main_axis_size(MainAxisSize::Min)
+            .child(only.clone())
+            .child(sep())
+            .child(key_only)
+            .into();
+        let pad = |form: AnyWidget| -> AnyWidget {
+            Padding::new(EdgeInsets::only(0, 0, 1, 0), form).into()
+        };
+        [pad(full), pad(compact), pad(only)]
     }
-}
-
-fn labels_width(seg: Measure, parts: &[(String, Style)]) -> i32 {
-    parts.iter().map(|(text, _)| seg.width(text) as i32).sum()
 }
 
 /// `footer` with the oracle's warning notice at its right (`warning_notice_layout`):
@@ -207,32 +245,18 @@ pub fn with_warning_notice(footer: AnyWidget, count: usize, notice: Notice<'stat
     if count == 0 {
         return footer;
     }
-    LayoutBuilder::new(move |cx, constraints| {
-        let seg = segmenter_of(cx);
-        let footer = footer.clone();
+    let adaptive: AnyWidget = Adaptive::new(notice.forms(count), Give::default()).into();
+    LayoutBuilder::new(move |_, constraints| {
         let available = (constraints.max_width - 1).max(0);
-        let budget = (available / 2).max(14).min(available);
-        let labels = notice.labels(count);
-        let [full, compact, only] = labels;
-        let chosen = [full, compact, only]
-            .into_iter()
-            .find(|parts| labels_width(seg, parts) <= budget);
-        match chosen {
-            Some(parts) => {
-                // One line of spans: the notice is the secondary style with
-                // the count in the accent and the key bold.
-                let spans: Vec<Span> = parts
-                    .into_iter()
-                    .map(|(text, style)| Span::styled(text, style))
-                    .collect();
-                Row::new()
-                    .child(Expanded::new(1, footer))
-                    .child(Text::rich_line(spans))
-                    .child(SizedBox::new(Some(1), None, None))
-                    .into()
-            }
-            None => footer,
+        if available == 0 {
+            return footer.clone();
         }
+        let budget = (available / 2).max(14).min(available);
+        let right = ConstrainedBox::new(BoxConstraints::new(0, budget + 1, 0, 1), adaptive.clone());
+        Row::new()
+            .child(Expanded::new(1, footer.clone()))
+            .child(right)
+            .into()
     })
     .into()
 }

@@ -1,23 +1,33 @@
 //! What the editor of the async questions measures before it lays out: the rows the wrapped
-//! question, a choice, the draft and the footer take at a width (G38: `break_lines`, the engine
+//! question, a choice, the draft and the footer take at a width (G38: `TextPainter`, the engine
 //! `Text` wraps with), and the footer's tips packed into rows and cut with an ellipsis as the
 //! oracle cuts them (`truncate_line_word_boundary_with_ellipsis`).
 
 use rtwk::style::Span;
+use rtwk::text::LineBreaks;
 use rtwk_core::unicode::{TextSegmenter, grapheme_boundaries};
 
 use crate::pages::session::transcript::markdown_text;
-use crate::widgets::markdown;
-use crate::widgets::measure;
+use crate::widgets::{markdown, measure as text_measure};
 
 /// The rows `text` takes at `width` cells, one at least.
 pub fn rows(seg: TextSegmenter, text: &str, width: usize) -> usize {
-    measure::rows(seg, text, width.max(1)).len().max(1)
+    let width = width.max(1);
+    text.split('\n')
+        .map(|part| {
+            if part.trim().is_empty() {
+                1
+            } else {
+                text_measure::wrapped_lines(seg, part, width, LineBreaks::TWK, 0)
+            }
+        })
+        .sum::<usize>()
+        .max(1)
 }
 
 /// The display width of each visual row `text` takes at `width` cells, one row at least.
 pub fn line_widths(seg: TextSegmenter, text: &str, width: usize) -> Vec<usize> {
-    let lines = measure::rows(seg, text, width.max(1));
+    let lines = text_measure::rows(seg, text, width.max(1));
     if lines.is_empty() {
         return vec![0];
     }
@@ -28,7 +38,10 @@ pub fn line_widths(seg: TextSegmenter, text: &str, width: usize) -> Vec<usize> {
 /// and the blank row between two blocks. `math` is the `tui.rendering.math` preference the view
 /// draws under (`widgets::markdown::source`): the formula is measured as the text it is drawn as.
 pub fn markdown_rows(seg: TextSegmenter, source: &str, width: usize, math: bool) -> usize {
-    markdown_line_widths(seg, source, width, math).len()
+    nodes_of(source, math, width)
+        .into_iter()
+        .map(|node| usize::from(node.before == "\n\n") + rows(seg, &node.text, width))
+        .sum()
 }
 
 /// The display width of each visual row of the Markdown `source` at `width` cells.

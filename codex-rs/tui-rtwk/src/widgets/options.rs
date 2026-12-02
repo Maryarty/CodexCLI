@@ -25,7 +25,7 @@ use rtwk::layout::{
 use rtwk::prelude::HitTestBehavior;
 use rtwk::scroll::{ListController, ListView, ScrollController};
 use rtwk::style::{Span, Style};
-use rtwk::text::{Text, segmenter_of};
+use rtwk::text::{LineBreaks, Text, segmenter_of};
 use rtwk::{AnyWidget, Cx, Handler, LayoutBuilder, Rebuild, State, StatefulWidget, impl_widget};
 
 use super::measure;
@@ -240,7 +240,8 @@ impl Options {
                 let seg = segmenter_of(cx);
                 let width = usize::try_from(constraints.max_width).unwrap_or(0).max(1);
                 let lines = |text: &str| -> i64 {
-                    i64::try_from(measure::rows(seg, text, width).len().max(1)).unwrap_or(1)
+                    i64::try_from(measure::wrapped_lines(seg, text, width, LineBreaks::TWK, 0))
+                        .unwrap_or(1)
                 };
                 let full: i64 = rows
                     .iter()
@@ -317,28 +318,7 @@ impl Options {
     /// below), in `style`: the oracle's `↑` and `↓` of a picker. It follows
     /// the scroll of the rows.
     pub fn arrow(&self, above: bool, mark: &'static str, style: Style) -> AnyWidget {
-        let scroll = self.scroll.clone();
-        let watched = Rc::new((*self.scroll).clone());
-        SizedBox::new(
-            None,
-            Some(1),
-            Some(
-                ListenableBuilder::new(watched, move |_, _| {
-                    let shown = scroll.try_position().is_ok_and(|at| {
-                        if above {
-                            at.pixels() > 0
-                        } else {
-                            at.pixels() < at.max_scroll_extent()
-                        }
-                    });
-                    Text::new(if shown { mark } else { "" })
-                        .style(style.clone())
-                        .into()
-                })
-                .into(),
-            ),
-        )
-        .into()
+        scroll_arrow(&self.scroll, above, mark, style)
     }
 
     /// `child` as the row `index`'s: a tap on it moves the cursor there or
@@ -402,16 +382,16 @@ impl Options {
                 let heights: Vec<i64> = items
                     .iter()
                     .map(|item| {
-                        let desc_lines = item
-                            .description
-                            .as_deref()
-                            .map_or(1, |text| measure::rows(seg, text, description_width).len());
+                        let desc_lines = item.description.as_deref().map_or(1, |text| {
+                            measure::wrapped_lines(seg, text, description_width, LineBreaks::TWK, 0)
+                        });
                         let text = if hang {
                             item.text()
                         } else {
                             ["\u{203a} ", item.text().as_str()].concat()
                         };
-                        let label_lines = measure::rows(seg, &text, label_cols).len();
+                        let label_lines =
+                            measure::wrapped_lines(seg, &text, label_cols, LineBreaks::TWK, 0);
                         i64::try_from(desc_lines.max(label_lines).max(1)).unwrap_or(1)
                     })
                     .collect();
@@ -459,7 +439,7 @@ impl Options {
                             st.description.clone()
                         };
                         let mut line = Row::new().cross_axis_alignment(CrossAxisAlignment::Start);
-                        if hang {
+                        let label_widget = if hang {
                             line = line.child(SizedBox::new(
                                 Some(lead_cols),
                                 None,
@@ -469,42 +449,27 @@ impl Options {
                                         .into(),
                                 ),
                             ));
-                            let label_widget = Text::rich(label.clone()).style(label_style.clone());
-                            if described {
-                                line = line
-                                    .child(SizedBox::new(
-                                        Some(label_width),
-                                        None,
-                                        Some(label_widget.into()),
-                                    ))
-                                    .child(SizedBox::new(Some(2), None, None))
-                                    .child(Expanded::new(
-                                        1,
-                                        Text::new(desc.clone()).style(desc_style),
-                                    ));
-                            } else {
-                                line = line.child(Expanded::new(1, label_widget));
-                            }
+                            Text::rich(label.clone()).style(label_style.clone())
                         } else {
                             let mut spans = Vec::with_capacity(label.len() + 1);
                             spans.push(Span::new(mark));
                             spans.extend(label.iter().cloned());
-                            let label_widget = Text::rich(spans).style(label_style.clone());
-                            if described {
-                                line = line
-                                    .child(SizedBox::new(
-                                        Some(label_width),
-                                        None,
-                                        Some(label_widget.into()),
-                                    ))
-                                    .child(SizedBox::new(Some(2), None, None))
-                                    .child(Expanded::new(
-                                        1,
-                                        Text::new(desc.clone()).style(desc_style),
-                                    ));
-                            } else {
-                                line = line.child(Expanded::new(1, label_widget));
-                            }
+                            Text::rich(spans).style(label_style.clone())
+                        };
+                        if described {
+                            line = line
+                                .child(SizedBox::new(
+                                    Some(label_width),
+                                    None,
+                                    Some(label_widget.into()),
+                                ))
+                                .child(SizedBox::new(Some(2), None, None))
+                                .child(Expanded::new(
+                                    1,
+                                    Text::new(desc.clone()).style(desc_style),
+                                ));
+                        } else {
+                            line = line.child(Expanded::new(1, label_widget));
                         }
                         cursor_fill(on, &label_style, line.into())
                     });
@@ -514,28 +479,31 @@ impl Options {
                 .padding(EdgeInsets::only(indent, 0, indent, tail))
                 .controller(scroll.clone())
                 .can_request_focus(false);
-                OptionsScroll {
-                    scroll: scroll.clone(),
-                    selection: sel_for_scroll,
-                    heights,
-                    max_height,
-                    child: list.into(),
+                if total > max_height {
+                    OptionsScroll {
+                        scroll: scroll.clone(),
+                        selection: sel_for_scroll,
+                        heights,
+                        child: list.into(),
+                    }
+                    .into()
+                } else {
+                    list.into()
                 }
-                .into()
             }),
         )
         .into()
     }
 }
 
-/// Keeps the `ListView` aligned to whole-item windows when the cursor moves (oracle
-/// `is_selected_visible_in_wrapped_viewport`), without mutating any state during layout.
+/// Aligns `ListController` to a whole item when selection changes on a wrapped
+/// overflowing list (the oracle's `is_selected_visible_in_wrapped_viewport`),
+/// driven strictly from `SelectionController` updates rather than during layout.
 #[derive(Clone)]
 struct OptionsScroll {
     scroll: ListController,
     selection: SelectionController<usize>,
     heights: Vec<i64>,
-    max_height: i64,
     child: AnyWidget,
 }
 
@@ -544,7 +512,6 @@ impl PartialEq for OptionsScroll {
         self.scroll == other.scroll
             && self.selection == other.selection
             && self.heights == other.heights
-            && self.max_height == other.max_height
             && self.child == other.child
     }
 }
@@ -613,12 +580,6 @@ impl State for OptionsScrollState {
                 listening.cancel();
             }
             self.listening = Some(Listening::new(cx, w.selection.listenable(), ()));
-            self.sync(w);
-        } else if old.scroll != w.scroll
-            || old.heights != w.heights
-            || old.max_height != w.max_height
-        {
-            self.sync(w);
         }
     }
 
@@ -659,6 +620,37 @@ fn fits(heights: &[i64], at: usize, view: i64) -> bool {
         }
     }
     false
+}
+
+/// A 1-row overflow arrow (`↑` / `↓`) observing a `ListController` directly.
+pub fn scroll_arrow(
+    scroll: &ListController,
+    above: bool,
+    mark: &'static str,
+    style: Style,
+) -> AnyWidget {
+    let scroll = scroll.clone();
+    let watched = Rc::new((*scroll).clone());
+    SizedBox::new(
+        None,
+        Some(1),
+        Some(
+            ListenableBuilder::new(watched, move |_, _| {
+                let shown = scroll.try_position().is_ok_and(|at| {
+                    if above {
+                        at.pixels() > 0
+                    } else {
+                        at.pixels() < at.max_scroll_extent()
+                    }
+                });
+                Text::line(if shown { mark } else { "" })
+                    .style(style.clone())
+                    .into()
+            })
+            .into(),
+        ),
+    )
+    .into()
 }
 
 /// The cursor row's cell filled edge to edge in the cursor style (the oracle
