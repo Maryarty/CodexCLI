@@ -1788,9 +1788,10 @@ fn render_workspace_block(
                                 ));
                             }
                         }
-                        crate::widgets::markdown::math::Piece::Display(source) => {
-                            let math_block =
-                                Arc::new(MdBlock::Paragraph(vec![MdInline::math(source, true)]));
+                        crate::widgets::markdown::math::Piece::Display(source, delimiters) => {
+                            let math_block = Arc::new(MdBlock::Paragraph(vec![
+                                MdInline::math_with(source, delimiters),
+                            ]));
                             col = col.child(crate::widgets::markdown::reader(
                                 MarkdownView::blocks(vec![math_block], definitions.clone()),
                                 theme.clone(),
@@ -2074,8 +2075,7 @@ fn collect_link_pieces(
                 );
             }
             MdInline::Math { source, delimiters } => {
-                let rendered =
-                    crate::widgets::markdown::math::inline(source, delimiters.is_display());
+                let rendered = crate::widgets::markdown::math::inline(source, *delimiters);
                 *byte_offset += rendered.len();
                 pieces.push(LinkPiece {
                     text: rendered,
