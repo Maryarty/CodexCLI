@@ -13,14 +13,13 @@ use std::borrow::Cow;
 use std::sync::Arc;
 
 use rtwk::layout::{
-    ColoredBox, Column, ConstrainedBox, CrossAxisAlignment, EdgeInsets, Expanded, MainAxisSize,
-    Padding, Row, SizedBox,
+    BoxConstraints, ColoredBox, Column, ConstrainedBox, CrossAxisAlignment, EdgeInsets, Expanded,
+    MainAxisSize, Padding, Row, SizedBox, UNBOUNDED,
 };
 use rtwk::style::{Attrs, Span, Style};
-use rtwk::text::{TextAlign, TextWrap};
+use rtwk::text::TextWrap;
 use rtwk::widgets::Text;
 use rtwk::{AnyWidget, Cx, Rebuild, State, StatefulWidget, impl_widget};
-use rtwk_render::{BoxConstraints, UNBOUNDED};
 use rtwk_rich::diff::{Diff, DiffLineKind};
 use rtwk_rich::highlight::{Highlighter, Language, SyntaxTheme, language_named};
 
@@ -45,9 +44,52 @@ pub struct PatchCell {
     pub detailed: bool,
 }
 
+struct HighlightedLine {
+    number: usize,
+    kind: DiffLineKind,
+    text: String,
+    spans: Vec<Span>,
+}
+
+struct CachedChange {
+    gutter: usize,
+    hunks: Vec<Vec<HighlightedLine>>,
+}
+
+struct CachedPatch {
+    activity: Arc<PatchActivity>,
+    syntax: SyntaxTheme,
+    changes: Vec<CachedChange>,
+}
+
 #[derive(Default)]
 pub struct PatchCellState {
     expanded: bool,
+    cache: Option<CachedPatch>,
+}
+
+impl PatchCellState {
+    fn sync(&mut self, activity: &Arc<PatchActivity>, syntax: SyntaxTheme) {
+        if self.cache.as_ref().is_some_and(|c| {
+            (Arc::ptr_eq(&c.activity, activity) || c.activity == *activity) && c.syntax == syntax
+        }) {
+            return;
+        }
+        let changes = if activity.recorded_failure() || activity.changes.is_empty() {
+            Vec::new()
+        } else {
+            activity
+                .changes
+                .iter()
+                .map(|change| highlight_change(change, &syntax))
+                .collect()
+        };
+        self.cache = Some(CachedPatch {
+            activity: activity.clone(),
+            syntax,
+            changes,
+        });
+    }
 }
 
 impl StatefulWidget for PatchCell {
@@ -62,6 +104,21 @@ impl State for PatchCellState {
     type Widget = PatchCell;
     type Msg = bool;
 
+    fn did_change_dependencies(&mut self, widget: &PatchCell, cx: &mut Cx<'_, Self>) {
+        let syntax = SyntaxTheme::of(cx);
+        self.sync(&widget.activity, syntax);
+    }
+
+    fn did_update_widget(&mut self, old: &PatchCell, widget: &PatchCell, cx: &mut Cx<'_, Self>) {
+        if !Arc::ptr_eq(&old.activity, &widget.activity) && old.activity != widget.activity {
+            let syntax = self
+                .cache
+                .as_ref()
+                .map_or_else(|| SyntaxTheme::of(cx), |c| c.syntax.clone());
+            self.sync(&widget.activity, syntax);
+        }
+    }
+
     fn update(&mut self, expanded: bool, _: &PatchCell, _: &mut Cx<'_, Self>) -> Rebuild {
         self.expanded = expanded;
         Rebuild::Yes
@@ -71,20 +128,25 @@ impl State for PatchCellState {
         let tokens = Tokens::of(cx);
         let strings = super::strings::of(cx);
         let activity = &widget.activity;
-        let syntax = SyntaxTheme::of(cx);
-        let styles = PatchStyles {
-            tokens: &tokens,
-            syntax: &syntax,
-            strings,
-            cwd: widget.cwd.as_deref(),
-        };
         let expanded = widget.detailed || super::disclosure::expanded(cx, self.expanded);
         let mut column = Column::new()
             .main_axis_size(MainAxisSize::Min)
             .cross_axis_alignment(CrossAxisAlignment::Stretch);
         let has_changes = !activity.recorded_failure() && !activity.changes.is_empty();
         if has_changes {
-            let summary = patch(activity, &styles, (!expanded).then_some(PREVIEW_LINES));
+            let cached = self
+                .cache
+                .as_ref()
+                .map(|c| c.changes.as_slice())
+                .unwrap_or(&[]);
+            let summary = patch_cached(
+                activity,
+                cached,
+                &tokens,
+                strings,
+                widget.cwd.as_deref(),
+                (!expanded).then_some(PREVIEW_LINES),
+            );
             column = column.child(if widget.detailed {
                 summary
             } else {
@@ -141,9 +203,29 @@ pub fn patch(
     styles: &PatchStyles<'_>,
     preview: Option<usize>,
 ) -> AnyWidget {
-    let PatchStyles {
-        tokens, strings, ..
-    } = *styles;
+    let cached: Vec<CachedChange> = activity
+        .changes
+        .iter()
+        .map(|change| highlight_change(change, styles.syntax))
+        .collect();
+    patch_cached(
+        activity,
+        &cached,
+        styles.tokens,
+        styles.strings,
+        styles.cwd,
+        preview,
+    )
+}
+
+fn patch_cached(
+    activity: &PatchActivity,
+    cached: &[CachedChange],
+    tokens: &Tokens,
+    strings: &Strings,
+    cwd: Option<&str>,
+    preview: Option<usize>,
+) -> AnyWidget {
     let mut column = Column::new()
         .main_axis_size(MainAxisSize::Min)
         .cross_axis_alignment(CrossAxisAlignment::Stretch);
@@ -151,12 +233,12 @@ pub fn patch(
     column = column.child(Text::rich(header_spans(
         activity,
         &counts,
-        styles.cwd,
+        cwd,
         strings,
         Some(tokens),
     )));
     let single = activity.changes.len() == 1;
-    for (index, change) in activity.changes.iter().enumerate() {
+    for (index, (change, highlighted)) in activity.changes.iter().zip(cached).enumerate() {
         if index > 0 {
             column = column.child(SizedBox::new(None, Some(1), None));
         }
@@ -164,12 +246,12 @@ pub fn patch(
             column = column.child(Text::rich(file_spans(
                 change,
                 counts[index],
-                styles.cwd,
+                cwd,
                 strings,
                 Some(tokens),
             )));
         }
-        let lines = change_lines(change, styles, preview.is_some());
+        let lines = render_change_lines(highlighted, tokens, strings, preview.is_some());
         match preview {
             // The oracle stops at `limit` screen rows a file, a wrapped line
             // counting for each row it takes (`lines.truncate(limit)` after
@@ -337,11 +419,7 @@ fn language_for_extension(extension: &str) -> &'static Language {
     language_named(mapped)
 }
 
-fn change_lines(
-    change: &PatchChange,
-    styles: &PatchStyles<'_>,
-    changed_only: bool,
-) -> Vec<AnyWidget> {
+fn highlight_change(change: &PatchChange, syntax: &SyntaxTheme) -> CachedChange {
     let path = match &change.kind {
         PatchKind::Update {
             move_path: Some(to),
@@ -351,7 +429,6 @@ fn change_lines(
     let language = path
         .rsplit_once('.')
         .map(|(_, extension)| language_for_extension(extension));
-    let mut out = Vec::new();
     with_numbered_hunks(change, |hunks| {
         let widest = hunks
             .iter()
@@ -360,96 +437,103 @@ fn change_lines(
             .max()
             .unwrap_or_default();
         let gutter = widest.max(1).to_string().len();
-        let strings = styles.strings;
-        for (index, hunk) in hunks.iter().enumerate() {
-            if index > 0 {
-                let left = (strings.diff_indent.len() + gutter + 1) as i32;
-                out.push(
-                    Padding::new(
-                        EdgeInsets::only(left, 0, 0, 0),
-                        Text::new(strings.hunk_gap).style(styles.tokens.dim()),
-                    )
-                    .into(),
-                );
-            }
-            let source: String = hunk
-                .iter()
-                .map(|line| line.text.as_ref())
-                .collect::<Vec<_>>()
-                .join("\n");
-            let highlighted = language.map(|language| {
-                let lexer = Highlighter::new(language, &source);
-                (0..hunk.len())
-                    .map(|row| {
-                        let text = hunk[row].text.as_ref();
-                        styles
-                            .syntax
-                            .spans(text, lexer.tokens(row))
-                            .into_iter()
-                            .map(|span| Span::styled(span.text, span.style))
-                            .collect::<Vec<_>>()
-                    })
+        let cached_hunks = hunks
+            .iter()
+            .map(|hunk| {
+                let source: String = hunk
+                    .iter()
+                    .map(|line| line.text.as_ref())
                     .collect::<Vec<_>>()
-            });
-            for (row, line) in hunk.iter().enumerate() {
-                // The preview leaves the context out (diff_render.rs
-                // `render_change_with_preview`), after it measured and
-                // highlighted the whole hunk.
-                if changed_only && line.kind == DiffLineKind::Context {
-                    continue;
-                }
-                let sign = line_sign(line.kind, strings);
-                let sign_style = match line.kind {
-                    DiffLineKind::Added => styles.tokens.success(),
-                    DiffLineKind::Removed => styles.tokens.error(),
-                    DiffLineKind::Context => Style::new(),
-                };
-                let body = match highlighted.as_ref().and_then(|rows| rows.get(row)) {
-                    Some(spans) if !spans.is_empty() => spans.clone(),
-                    _ => vec![Span::styled(line.text.to_string(), sign_style.clone())],
-                };
-                // Fixed columns: the indent, the number aligned right, its blank
-                // and the sign (a line's trailing blanks take no room).
-                let width = |columns: usize, child: AnyWidget| {
-                    SizedBox::new(Some(columns as i32), None, Some(child))
-                };
-                let row_widget: AnyWidget = Row::new()
-                    .cross_axis_alignment(CrossAxisAlignment::Start)
-                    .child(width(
-                        strings.diff_indent.len(),
-                        Text::new(strings.gap).into(),
-                    ))
-                    .child(width(
-                        gutter,
-                        Text::new(line.number.to_string())
-                            .style(styles.tokens.dim())
-                            .text_align(TextAlign::Right)
-                            .into(),
-                    ))
-                    .child(width(
-                        2,
-                        Text::rich(vec![
-                            Span::new(strings.gap),
-                            Span::styled(sign, sign_style.clone()),
-                        ])
-                        .into(),
-                    ))
-                    .child(Expanded::new(1, Text::rich(body).wrap(TextWrap::Grapheme)))
-                    .into();
-                // oracle `style_line_bg_for`: the whole row, indent to the right edge, is tinted.
-                out.push(match line.kind {
-                    DiffLineKind::Added => {
-                        ColoredBox::new(styles.tokens.diff_line(true), row_widget).into()
-                    }
-                    DiffLineKind::Removed => {
-                        ColoredBox::new(styles.tokens.diff_line(false), row_widget).into()
-                    }
-                    DiffLineKind::Context => row_widget,
-                });
-            }
+                    .join("\n");
+                let lexer = language.map(|language| Highlighter::new(language, &source));
+                hunk.iter()
+                    .enumerate()
+                    .map(|(row, line)| {
+                        let spans = lexer
+                            .as_ref()
+                            .map(|lexer| {
+                                syntax
+                                    .spans(line.text.as_ref(), lexer.tokens(row))
+                                    .into_iter()
+                                    .map(|span| Span::styled(span.text, span.style))
+                                    .collect::<Vec<_>>()
+                            })
+                            .unwrap_or_default();
+                        HighlightedLine {
+                            number: line.number,
+                            kind: line.kind,
+                            text: line.text.to_string(),
+                            spans,
+                        }
+                    })
+                    .collect()
+            })
+            .collect();
+        CachedChange {
+            gutter,
+            hunks: cached_hunks,
         }
-        out
     })
+}
+
+fn render_change_lines(
+    change: &CachedChange,
+    tokens: &Tokens,
+    strings: &Strings,
+    changed_only: bool,
+) -> Vec<AnyWidget> {
+    let gutter = change.gutter;
+    let mut out = Vec::new();
+    for (index, hunk) in change.hunks.iter().enumerate() {
+        if index > 0 {
+            let left = (strings.diff_indent.len() + gutter + 1) as i32;
+            out.push(
+                Padding::new(
+                    EdgeInsets::only(left, 0, 0, 0),
+                    Text::new(strings.hunk_gap).style(tokens.dim()),
+                )
+                .into(),
+            );
+        }
+        for line in hunk {
+            // The preview leaves the context out (diff_render.rs
+            // `render_change_with_preview`), after it measured and
+            // highlighted the whole hunk.
+            if changed_only && line.kind == DiffLineKind::Context {
+                continue;
+            }
+            let sign = line_sign(line.kind, strings);
+            let sign_style = match line.kind {
+                DiffLineKind::Added => tokens.success(),
+                DiffLineKind::Removed => tokens.error(),
+                DiffLineKind::Context => Style::new(),
+            };
+            let body = if !line.spans.is_empty() {
+                line.spans.clone()
+            } else {
+                vec![Span::styled(line.text.clone(), sign_style.clone())]
+            };
+            let row_widget: AnyWidget = Row::new()
+                .cross_axis_alignment(CrossAxisAlignment::Start)
+                .child(Text::line(strings.diff_indent))
+                .child(Text::line(format!("{:>gutter$}", line.number)).style(tokens.dim()))
+                .child(Text::rich_line(vec![
+                    Span::new(strings.gap),
+                    Span::styled(sign, sign_style),
+                ]))
+                .child(Expanded::new(1, Text::rich(body).wrap(TextWrap::Grapheme)))
+                .into();
+            // oracle `style_line_bg_for`: the whole row, indent to the right edge, is tinted.
+            out.push(match line.kind {
+                DiffLineKind::Added => ColoredBox::new(tokens.diff_line(true), row_widget).into(),
+                DiffLineKind::Removed => {
+                    ColoredBox::new(tokens.diff_line(false), row_widget).into()
+                }
+                DiffLineKind::Context => row_widget,
+            });
+        }
+    }
+    out
 }
 
 fn with_numbered_hunks<R>(change: &PatchChange, read: impl FnOnce(&[Vec<Numbered<'_>>]) -> R) -> R {
@@ -552,14 +636,21 @@ pub(super) fn texts(
                 )));
             }
             with_numbered_hunks(change, |hunks| {
+                let widest = hunks
+                    .iter()
+                    .flatten()
+                    .map(|line| line.number)
+                    .max()
+                    .unwrap_or_default();
+                let gutter = widest.max(1).to_string().len();
                 for (index, hunk) in hunks.iter().enumerate() {
                     if index != 0 {
                         parts.push(Part::text(strings.hunk_gap));
                     }
                     for line in hunk {
                         parts.extend([
-                            Part::text(strings.gap),
-                            Part::text(line.number.to_string()),
+                            Part::text(strings.diff_indent),
+                            Part::text(format!("{:>gutter$}", line.number)),
                             Part::text(format!("{}{}", strings.gap, line_sign(line.kind, strings))),
                             Part::text(line.text.as_ref()),
                         ]);

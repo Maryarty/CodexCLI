@@ -343,7 +343,7 @@ fn feed_popups(w: &ComposerEffects, cx: &mut Cx<'_, EffectsState>) {
             t.screen_slots().chat.parent_owned,
         )
     });
-    let tui = read::<TuiSettings, _>(cx);
+    let tui = select::<TuiSettings, TuiSettings, _>(cx, |s| *s);
     let daybreak = select::<ThreadModel, popup::Thread, _>(cx, move |t| popup::Thread::of(t, &tui));
     let slash = select::<ScreenStates, popup::Slash, _>(cx, move |states| {
         popup::slash(states, model.as_deref(), &daybreak)

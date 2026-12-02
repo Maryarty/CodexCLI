@@ -24,14 +24,10 @@ use super::tool_call::{body_text, detail_rows, environment_suffix};
 /// The lines of `source` (oracle `raw_lines_from_source`): split at each
 /// newline, a trailing newline leaving no last line, an empty source none.
 pub fn source_lines(source: &str) -> Vec<String> {
-    if source.is_empty() {
-        return Vec::new();
-    }
-    let mut parts: Vec<&str> = source.split('\n').collect();
-    if source.ends_with('\n') {
-        parts.pop();
-    }
-    parts.into_iter().map(str::to_owned).collect()
+    super::tool_rows::source_lines(source)
+        .into_iter()
+        .map(str::to_owned)
+        .collect()
 }
 
 /// The raw lines of an MCP call (oracle `McpToolCallCell::raw_lines`): the

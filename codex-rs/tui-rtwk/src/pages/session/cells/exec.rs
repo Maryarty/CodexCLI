@@ -33,23 +33,48 @@ const PREVIEW_LINE_BYTES: usize = 16 * 1024;
 /// Horizontal inset for tool cells (2-cell bullet + 2-cell hanging detail gutter).
 pub(in crate::pages::session) const CONTENT_INSET: usize = display::GUTTER as usize;
 
+/// Highlights every shell call's bash command once for [`ToolRowState`].
+pub fn highlight_calls<'a>(
+    calls: impl Iterator<Item = &'a ToolActivity>,
+    syntax: &SyntaxTheme,
+) -> Vec<Vec<Vec<Span>>> {
+    calls
+        .map(|call| {
+            let ToolKind::Shell { command, .. } = &call.kind else {
+                return Vec::new();
+            };
+            let source = command_text(command);
+            let code = Highlighter::new(language_named("bash"), &source);
+            (0..code.line_count())
+                .map(|index| {
+                    syntax
+                        .spans(code.line(index), code.tokens(index))
+                        .into_iter()
+                        .map(|span| Span::styled(span.text, span.style))
+                        .collect()
+                })
+                .collect()
+        })
+        .collect()
+}
+
 /// The shell calls of one row (`calls[0]` is the row's first item).
 pub fn parts(
     calls: &[&ToolActivity],
     env: &Env<'_>,
     output_lines: Option<usize>,
     room: Room,
+    highlighted: &[Vec<Vec<Span>>],
 ) -> Parts {
     let Env {
         strings,
         tokens,
-        syntax,
         detailed,
         expanded,
         ..
     } = *env;
     if detailed {
-        return Parts::Plain(detailed_shells(calls, strings, tokens, syntax), None);
+        return Parts::Plain(detailed_shells(calls, strings, tokens, highlighted), None);
     }
     let Some(mut head) = Headline::of(calls, strings) else {
         return Parts::Plain(AnyWidget::default(), None);
@@ -60,11 +85,17 @@ pub fn parts(
     }
     let (status, exploring, failed) = (head.status, head.exploring, head.failed);
     let tool = calls[0];
+    let first_highlighted = highlighted.first().map(Vec::as_slice).unwrap_or(&[]);
     if !expanded && display::applies(&head, tool, env.inline) {
         let plan = display::plan(tool, &head, strings, room);
         let disclosure = (!env.inline && plan.hidden).then(|| strings.show_details.to_owned());
         return Parts::Rows(display::rows(
-            &plan, &head, tool, tokens, syntax, disclosure,
+            &plan,
+            &head,
+            tool,
+            tokens,
+            first_highlighted,
+            disclosure,
         ));
     }
     let mut header = vec![Span::styled(head.title.to_string(), tokens.bold())];
@@ -74,14 +105,11 @@ pub fn parts(
         }
     } else {
         header.push(Span::new(INLINE_GAP));
-        let first = head.first_line();
-        let lexer = Highlighter::new(language_named("bash"), first);
-        header.extend(
-            syntax
-                .spans(first, lexer.tokens(0))
-                .into_iter()
-                .map(|span| Span::styled(span.text, span.style)),
-        );
+        if let Some(first_spans) = first_highlighted.first() {
+            header.extend(first_spans.iter().cloned());
+        } else {
+            header.push(Span::new(head.first_line().to_owned()));
+        }
         if head.multiline() {
             header.push(Span::new(MORE));
         }
@@ -613,13 +641,13 @@ fn detailed_shells(
     calls: &[&ToolActivity],
     strings: &Strings,
     tokens: &Tokens,
-    syntax: &SyntaxTheme,
+    highlighted: &[Vec<Vec<Span>>],
 ) -> AnyWidget {
     let mut rows = Column::new()
         .main_axis_size(MainAxisSize::Min)
         .cross_axis_alignment(CrossAxisAlignment::Stretch)
         .spacing(1);
-    for call in calls {
+    for (call_index, call) in calls.iter().enumerate() {
         let ToolKind::Shell {
             command,
             duration_ms,
@@ -628,19 +656,16 @@ fn detailed_shells(
         else {
             continue;
         };
-        let source = command_text(command);
-        let code = Highlighter::new(language_named("bash"), &source);
         let mut spans = Vec::new();
-        for index in 0..code.line_count() {
-            if index != 0 {
-                spans.push(Span::new(LINE_BREAK));
+        if let Some(lines) = highlighted.get(call_index) {
+            for (index, line_spans) in lines.iter().enumerate() {
+                if index != 0 {
+                    spans.push(Span::new(LINE_BREAK));
+                }
+                spans.extend(line_spans.iter().cloned());
             }
-            spans.extend(
-                syntax
-                    .spans(code.line(index), code.tokens(index))
-                    .into_iter()
-                    .map(|span| Span::styled(span.text, span.style)),
-            );
+        } else {
+            spans.push(Span::new(command_text(command).into_owned()));
         }
         let mut detail = Column::new()
             .main_axis_size(MainAxisSize::Min)

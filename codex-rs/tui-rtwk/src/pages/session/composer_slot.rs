@@ -29,13 +29,13 @@ use crate::app::theme::Tokens;
 use crate::app::view::Hs;
 use crate::keymap::{holds_command_mod, holds_ctrl_or_alt, pressed, pressed_fixed};
 use crate::pages::session::composer::box_::{
-    ChatComposer, ComposerBox, Field, Keys, Layers, ModeWrap,
+    ChatComposer, ComposerBox, Field, Keys, Layers, ModeWrap, SparkleSpec,
 };
 use crate::pages::session::composer::edit_keys::wants_search_key;
 use crate::pages::session::composer::footer::{ComposerFooter, GlobalScope};
 use crate::pages::session::composer::restricted::restrict;
 use crate::pages::session::composer::strings as composer_strings;
-use crate::pages::session::footer::{FooterSlot, Sparkle};
+use crate::pages::session::footer::FooterSlot;
 use crate::pages::session::live::provider_error::Lock;
 use crate::pages::session::slice;
 use crate::pages::session::strings as chat_strings;
@@ -68,13 +68,13 @@ impl Stand {
     /// What stands now; `focused`: the page is the chat in front (a pane beside it never edits
     /// questions).
     pub(super) fn of<S: 'static>(cx: &mut Cx<'_, S>, ui: &ThreadUi, focused: bool) -> Stand {
-        let id = read::<ThreadModel, _>(cx).id().clone();
+        let (id, locked, read_only) = select::<ThreadModel, (ThreadId, bool, bool), _>(cx, |t| {
+            (t.id().clone(), lock_of(t).is_some(), t.read_only())
+        });
         let forking = {
             let id = id.clone();
             select::<SessionSlice, bool, _>(cx, move |session| session.fork_pending(&id))
         };
-        let (locked, read_only) =
-            select::<ThreadModel, (bool, bool), _>(cx, |t| (lock_of(t).is_some(), t.read_only()));
         let asked = asking(cx, &id);
         match () {
             () if forking => Stand::Fork,
@@ -347,7 +347,7 @@ fn composer(
     presentation: Presentation,
     wired: &Wired,
 ) -> AnyWidget {
-    let id = read::<ThreadModel, _>(cx).id().clone();
+    let id = select::<ThreadModel, ThreadId, _>(cx, |t| t.id().clone());
     let shortcuts = OverlayController::of(cx).value().is_shortcuts();
     let focused = presentation.focused();
     let searching = ui.composer.history.searching();
@@ -453,7 +453,7 @@ fn composer(
     // the footer's overlay and search row, and a turn that runs, take the stage
     let hidden = shortcuts || held.running || searching;
     let shell = ui.composer.draft.shell();
-    let sparkle = Sparkle {
+    let sparkle = SparkleSpec {
         ui: ui.clone(),
         focus: ui.composer.node.clone(),
         eligible: held.eligible,
@@ -462,7 +462,6 @@ fn composer(
         shell,
         hidden,
         placeholder: protected,
-        child: SizedBox::shrink().into(),
     };
     ComposerBox { chat, voice: VoiceStrip.into(), sparkle: Some(sparkle) }.slot()
 }
@@ -523,10 +522,15 @@ fn footer(cx: &mut Cx<'_>, ui: &Rc<ThreadUi>, presentation: Presentation) -> Any
             ))
         }
         Stand::Composer => {
-            let thread = read::<ThreadModel, _>(cx);
             let closing =
                 select::<ScreenStates, bool, _>(cx, |states| states.chat.facts.shutting_down);
-            if composer_state(&thread, closing) == ComposerState::ShuttingDown {
+            let (id, shutting_down) = select::<ThreadModel, (ThreadId, bool), _>(cx, move |t| {
+                (
+                    t.id().clone(),
+                    composer_state(t, closing) == ComposerState::ShuttingDown,
+                )
+            });
+            if shutting_down {
                 return replaced(SizedBox::shrink().into());
             }
             let overlay = OverlayController::of(cx).value();
@@ -555,7 +559,7 @@ fn footer(cx: &mut Cx<'_>, ui: &Rc<ThreadUi>, presentation: Presentation) -> Any
                 draft: ui.composer.draft.clone(),
                 global: Some(GlobalScope {
                     c: ui.composer.clone(),
-                    thread: Some(thread.id().clone()),
+                    thread: Some(id),
                 }),
                 slot: slot.into(),
             }

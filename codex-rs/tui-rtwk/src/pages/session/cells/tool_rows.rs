@@ -31,7 +31,6 @@ use codex_tui_core::threads::{Item, McpCall, ToolActivity, ToolKind};
 pub struct Env<'a> {
     pub strings: &'static Strings,
     pub tokens: &'a Tokens,
-    pub syntax: &'a SyntaxTheme,
     pub detailed: bool,
     pub expanded: bool,
     pub inline: bool,
@@ -227,9 +226,54 @@ impl ToolRow {
     }
 }
 
+struct ShellHighlightCache {
+    first: Arc<ToolActivity>,
+    rest: Vec<Arc<ToolActivity>>,
+    syntax: SyntaxTheme,
+    /// Highlighted spans per line for each call in `[first, rest...]`.
+    calls: Vec<Vec<Vec<Span>>>,
+}
+
+impl ShellHighlightCache {
+    fn matches(&self, widget: &ToolRow, syntax: &SyntaxTheme) -> bool {
+        self.syntax == *syntax
+            && (Arc::ptr_eq(&self.first, &widget.first) || self.first == widget.first)
+            && self.rest.len() == widget.rest.len()
+            && self
+                .rest
+                .iter()
+                .zip(&widget.rest)
+                .all(|(a, b)| Arc::ptr_eq(a, b) || a == b)
+    }
+}
+
 #[derive(Default)]
 pub struct ToolRowState {
     expanded: bool,
+    shell_cache: Option<ShellHighlightCache>,
+}
+
+impl ToolRowState {
+    fn sync_shell(&mut self, widget: &ToolRow, syntax: SyntaxTheme) {
+        if !matches!(widget.first.kind, ToolKind::Shell { .. }) {
+            self.shell_cache = None;
+            return;
+        }
+        if self
+            .shell_cache
+            .as_ref()
+            .is_some_and(|cache| cache.matches(widget, &syntax))
+        {
+            return;
+        }
+        let calls = exec::highlight_calls(widget.calls(), &syntax);
+        self.shell_cache = Some(ShellHighlightCache {
+            first: widget.first.clone(),
+            rest: widget.rest.clone(),
+            syntax,
+            calls,
+        });
+    }
 }
 
 impl StatefulWidget for ToolRow {
@@ -244,6 +288,36 @@ impl State for ToolRowState {
     type Widget = ToolRow;
     type Msg = bool;
 
+    fn did_change_dependencies(&mut self, widget: &ToolRow, cx: &mut Cx<'_, Self>) {
+        if matches!(widget.first.kind, ToolKind::Shell { .. }) {
+            let syntax = SyntaxTheme::of(cx);
+            self.sync_shell(widget, syntax);
+        } else {
+            self.shell_cache = None;
+        }
+    }
+
+    fn did_update_widget(&mut self, old: &ToolRow, widget: &ToolRow, cx: &mut Cx<'_, Self>) {
+        if !matches!(widget.first.kind, ToolKind::Shell { .. }) {
+            self.shell_cache = None;
+            return;
+        }
+        let same_calls = (Arc::ptr_eq(&old.first, &widget.first) || old.first == widget.first)
+            && old.rest.len() == widget.rest.len()
+            && old
+                .rest
+                .iter()
+                .zip(&widget.rest)
+                .all(|(a, b)| Arc::ptr_eq(a, b) || a == b);
+        if !same_calls || self.shell_cache.is_none() {
+            let syntax = self
+                .shell_cache
+                .as_ref()
+                .map_or_else(|| SyntaxTheme::of(cx), |c| c.syntax.clone());
+            self.sync_shell(widget, syntax);
+        }
+    }
+
     fn update(&mut self, expanded: bool, _: &ToolRow, _: &mut Cx<'_, Self>) -> Rebuild {
         self.expanded = expanded;
         Rebuild::Yes
@@ -252,12 +326,10 @@ impl State for ToolRowState {
     fn build(&self, widget: &ToolRow, cx: &mut Cx<'_, Self>) -> AnyWidget {
         let tokens = Tokens::of(cx);
         let strings = super::strings::of(cx);
-        let syntax = SyntaxTheme::of(cx);
         let expanded = widget.detailed || disclosure::expanded(cx, self.expanded);
         let env = Env {
             strings,
             tokens: &tokens,
-            syntax: &syntax,
             detailed: widget.detailed,
             expanded,
             inline: widget.inline_room.is_some(),
@@ -267,7 +339,12 @@ impl State for ToolRowState {
             ToolKind::Shell { .. } => {
                 let room =
                     Provider::<Room>::maybe_of(cx, true).map_or_else(Room::default, |room| *room);
-                exec::parts(&calls, &env, widget.output_lines, room)
+                let highlighted = self
+                    .shell_cache
+                    .as_ref()
+                    .map(|c| c.calls.as_slice())
+                    .unwrap_or(&[]);
+                exec::parts(&calls, &env, widget.output_lines, room, highlighted)
             }
             ToolKind::Mcp(_) if calls[0].is_computer_activity() => {
                 let group: Vec<&McpCall> = calls

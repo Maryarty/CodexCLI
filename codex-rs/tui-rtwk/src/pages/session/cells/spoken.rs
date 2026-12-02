@@ -8,14 +8,15 @@
 //! flattening).
 
 use std::collections::BTreeSet;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use rtwk::provider::Provider;
 use rtwk::style::Span;
-use rtwk::{AnyWidget, Cx, StatelessWidget, impl_widget};
+use rtwk::{AnyWidget, Cx, State, StatefulWidget, impl_widget};
 use rtwk_rich::markdown::{
-    Block, LinkDestinations, MarkdownTheme, MarkdownView, MdBlock, MdInline, MdList, MdListItem,
-    MdTable, MdText, TableOverflow,
+    Block, Definitions, LinkDestinations, MarkdownTheme, MarkdownView, MdBlock, MdInline, MdList,
+    MdListItem, MdTable, MdText, TableOverflow,
 };
 
 use codex_tui_core::app::facts::{Rendering, TuiSettings};
@@ -50,27 +51,86 @@ struct SpokenBody {
     cells: &'static Strings,
 }
 
-impl_widget!(stateless eq SpokenBody);
+struct ParsedSpoken {
+    text: String,
+    cwd: Option<String>,
+    cells: &'static Strings,
+    rendering: Rendering,
+    blocks: Rc<[Block]>,
+    definitions: Definitions,
+    leaves: Vec<Vec<Span>>,
+}
 
-impl StatelessWidget for SpokenBody {
-    fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
-        let rendering = Provider::<TuiSettings>::maybe_of(cx, true)
-            .map_or_else(Rendering::default, |settings| settings.rendering);
-        let link_display = Tokens::link_display(cx);
-        let taps = Provider::<LinkTaps>::maybe_of(cx, true).map(|t| t.0.clone());
-        let view = citation::view_with(
-            &self.text,
-            false,
-            self.cwd.as_deref(),
-            self.cells,
-            rendering,
-        );
-        let blocks = view.blocks.clone().unwrap_or_default();
+#[derive(Default)]
+struct SpokenBodyState {
+    parsed: Option<ParsedSpoken>,
+}
+
+impl SpokenBodyState {
+    fn sync(&mut self, w: &SpokenBody, rendering: Rendering) {
+        if self.parsed.as_ref().is_some_and(|p| {
+            p.rendering == rendering
+                && p.text == w.text
+                && p.cwd == w.cwd
+                && p.cells == w.cells
+        }) {
+            return;
+        }
+        let view = citation::view_with(&w.text, false, w.cwd.as_deref(), w.cells, rendering);
+        let blocks: Rc<[Block]> = view.blocks.unwrap_or_default();
         let definitions = view.definitions;
         let mut leaves = Vec::new();
         collect_text_leaves(&blocks, &mut leaves);
-        let theme = self.theme.clone();
-        crate::features::link_spoken(cx, self.cwd.as_deref(), leaves, move |linked| {
+        self.parsed = Some(ParsedSpoken {
+            text: w.text.clone(),
+            cwd: w.cwd.clone(),
+            cells: w.cells,
+            rendering,
+            blocks,
+            definitions,
+            leaves,
+        });
+    }
+}
+
+impl StatefulWidget for SpokenBody {
+    type State = SpokenBodyState;
+
+    fn create_state(&self) -> SpokenBodyState {
+        SpokenBodyState::default()
+    }
+}
+
+impl_widget!(stateful eq SpokenBody);
+
+impl State for SpokenBodyState {
+    type Widget = SpokenBody;
+    type Msg = ();
+
+    fn did_change_dependencies(&mut self, w: &SpokenBody, cx: &mut Cx<'_, Self>) {
+        let rendering = Provider::<TuiSettings>::maybe_of(cx, true)
+            .map_or_else(Rendering::default, |settings| settings.rendering);
+        self.sync(w, rendering);
+    }
+
+    fn did_update_widget(&mut self, _old: &SpokenBody, w: &SpokenBody, _cx: &mut Cx<'_, Self>) {
+        let rendering = self
+            .parsed
+            .as_ref()
+            .map_or_else(Rendering::default, |p| p.rendering);
+        self.sync(w, rendering);
+    }
+
+    fn build(&self, w: &SpokenBody, cx: &mut Cx<'_, Self>) -> AnyWidget {
+        let Some(parsed) = &self.parsed else {
+            return AnyWidget::default();
+        };
+        let link_display = Tokens::link_display(cx);
+        let taps = Provider::<LinkTaps>::maybe_of(cx, true).map(|t| t.0.clone());
+        let blocks = parsed.blocks.clone();
+        let definitions = parsed.definitions.clone();
+        let theme = w.theme.clone();
+        crate::features::link_spoken(cx, w.cwd.as_deref(), parsed.leaves.clone(), move |linked| {
             let mut cursor = linked.into_iter();
             let patched = patch_blocks(&blocks, &mut cursor, link_display);
             let schemes = BTreeSet::from([

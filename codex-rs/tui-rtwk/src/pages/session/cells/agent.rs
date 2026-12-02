@@ -136,7 +136,7 @@ pub fn framed(markdown: AnyWidget, look: &Look<'_>) -> AnyWidget {
         // narrower than the bullet, the bullet is cut (the oracle draws the prefix alone)
         .overflow_intended(true)
         .child(ExcludeSelection::new(
-            Text::new(look.bullet.to_owned()).style(look.bullet_style.clone()),
+            Text::line(look.bullet.trim_end().to_owned()).style(look.bullet_style.clone()),
         ))
         // one column of the text stays free (oracle `right_reserve`)
         .child(Expanded::new(

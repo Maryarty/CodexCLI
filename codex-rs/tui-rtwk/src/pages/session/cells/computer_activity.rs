@@ -19,7 +19,7 @@ use crate::app::theme::Tokens;
 use crate::widgets::dots::dots_end;
 
 use super::strings::Strings;
-use super::text::{Env as TextEnv, Part, Room};
+use super::text::{Env as TextEnv, Part, Room, one_line};
 use super::tool_call::{mcp_mark, text_room, transcript, transcript_parts};
 use super::tool_rows::{BULLET, BULLET_COLUMNS, Env, Parts, Rows, glyph_row};
 
@@ -321,9 +321,4 @@ fn summary(call: &McpCall, last: bool, strings: &'static Strings, tokens: &Token
         dots_end(preview(call, &title, strings), dim.clone())
     };
     glyph_row(if last { "└ " } else { "├ " }, body, dim)
-}
-
-/// Whitespace as single blanks (oracle `preview`'s normalisation).
-fn one_line(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }

@@ -12,11 +12,13 @@ use std::rc::Rc;
 use rtwk::editing::{TextArea, TextEditingController};
 use rtwk::focus::{Action, ActionCx, Actions};
 use rtwk::layout::Column;
+use rtwk::provider::Provider;
 use rtwk_test::{Options, Tester};
 
 use codex_tui_core::commands::{CommandPopupFlags, ServiceTierCommand};
 use codex_tui_core::data::files::{FileMatch, FileMatches, FileSearchAsk, MatchType};
 use codex_tui_core::data::mention::{Mention, MentionKind};
+use codex_tui_core::keymap::Keymap;
 use codex_tui_core::kit::mentions::popup::Popup;
 use codex_tui_core::kit::mentions::search_mode::SearchMode;
 use codex_tui_core::kit::mentions::session::{ComposerBinding, MentionPick};
@@ -98,23 +100,25 @@ fn rig(width: u16) -> Rig {
             .autofocus(true),
     );
     t.pump_widget(
-        Actions::new(
-            Column::new()
-                .child(
-                    MentionOptions {
-                        mentions: mentions.clone(),
-                    }
-                    .widget(),
-                )
-                .child(
-                    SlashOptions {
-                        slash: slash.clone(),
-                    }
-                    .widget(),
-                )
-                .child(field),
-        )
-        .action(Picked(told.clone())),
+        Provider::value_shared(Rc::new(Keymap::defaults())).child(
+            Actions::new(
+                Column::new()
+                    .child(
+                        MentionOptions {
+                            mentions: mentions.clone(),
+                        }
+                        .widget(),
+                    )
+                    .child(
+                        SlashOptions {
+                            slash: slash.clone(),
+                        }
+                        .widget(),
+                    )
+                    .child(field),
+            )
+            .action(Picked(told.clone())),
+        ),
     );
     Rig {
         t,

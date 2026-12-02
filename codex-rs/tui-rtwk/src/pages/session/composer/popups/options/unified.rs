@@ -99,7 +99,7 @@ pub(super) fn unified(at: Rc<At>, part: Part, tab_taps: Vec<Handler<PointerEvent
             return AnyWidget::default();
         }
         let table = part.table;
-        let view = Rc::new(UnifiedRows::new(&at, &part, &|text| seg.width(text), width));
+        let view = Rc::new(UnifiedRows::new(at.clone(), &part, &|text| seg.width(text), width));
         let list = |rows: i32| -> AnyWidget {
             if at.rows.is_empty() {
                 let message = match at.empty {
@@ -209,7 +209,7 @@ pub(super) fn unified(at: Rc<At>, part: Part, tab_taps: Vec<Handler<PointerEvent
 /// What the rows of the unified popup are drawn from, measured once at one
 /// width.
 struct UnifiedRows {
-    rows: Vec<Candidate>,
+    at: Rc<At>,
     look: Look,
     table: &'static Strings,
     /// The cells of the name column, the widest name bounded so a long one
@@ -221,7 +221,7 @@ struct UnifiedRows {
 const CLOUD_PREFIX: &str = "☁\u{fe0e} ";
 
 impl UnifiedRows {
-    fn new(at: &At, part: &Part, measure: &dyn Fn(&str) -> usize, width: usize) -> UnifiedRows {
+    fn new(at: Rc<At>, part: &Part, measure: &dyn Fn(&str) -> usize, width: usize) -> UnifiedRows {
         let table = part.table;
         // the mark, the gap before the type tag and the tag
         let chrome = measure(table.mark_off) + 2 + usize::try_from(TAG_CELLS).unwrap_or(0);
@@ -234,7 +234,7 @@ impl UnifiedRows {
             .max()
             .unwrap_or(0);
         UnifiedRows {
-            rows: at.rows.clone(),
+            at,
             look: part.look.clone(),
             table,
             primary: i32::try_from(widest.min(content.saturating_sub(2) / 2)).unwrap_or(0),
@@ -262,7 +262,7 @@ impl UnifiedRows {
     }
 
     fn cells(&self, index: usize, selected: bool) -> AnyWidget {
-        let Some(row) = self.rows.get(index) else {
+        let Some(row) = self.at.rows.get(index) else {
             return AnyWidget::default();
         };
         let look = &self.look;

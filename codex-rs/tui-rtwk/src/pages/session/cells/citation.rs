@@ -240,7 +240,7 @@ pub fn filled_rows(
             theme.clone(),
         );
         // the bullet again, kept as room and not painted, in the rows after the first
-        let bullet = Text::new(filled.bullet.clone()).style(filled.bullet_style.clone());
+        let bullet = Text::line(filled.bullet.trim_end().to_owned()).style(filled.bullet_style.clone());
         let gutter: AnyWidget = if first {
             bullet.into()
         } else {

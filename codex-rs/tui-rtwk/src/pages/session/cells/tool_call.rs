@@ -368,7 +368,7 @@ pub fn transcript(call: McpCall, strings: &'static Strings, tokens: Tokens) -> A
                 .child(Text::line(verb).style(tokens.bold()))
                 .child(branch_row(
                     0,
-                    Text::rich(invocation).into(),
+                    Text::rich(invocation).continuation_indent(4).into(),
                     tokens.dim().attrs(Attrs::DIM),
                 ));
         }
@@ -711,7 +711,6 @@ pub(super) fn dynamic_texts(call: &DynamicCall, env: &TextEnv<'_>, room: Room) -
 #[cfg(test)]
 mod tests {
     use codex_tui_core::threads::McpCall;
-    use rtwk_rich::highlight::SyntaxTheme;
     use serde_json::json;
 
     use crate::app::theme::{self, Tokens};
@@ -757,11 +756,9 @@ mod tests {
         );
 
         let tokens = Tokens::new(theme::data());
-        let syntax = SyntaxTheme::default();
         let env = Env {
             strings: &CELLS,
             tokens: &tokens,
-            syntax: &syntax,
             detailed: false,
             expanded: false,
             inline: false,

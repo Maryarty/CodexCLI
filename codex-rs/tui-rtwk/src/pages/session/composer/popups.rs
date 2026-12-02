@@ -36,7 +36,6 @@ use rtwk::foundation::Listenable;
 use rtwk::foundation::ValueNotifier;
 use rtwk::foundation::VoidCallback;
 use rtwk::impl_widget;
-use rtwk::provider::Provider;
 use rtwk::scroll::ListController;
 use rtwk::widgets::SizedBox;
 
@@ -1089,8 +1088,7 @@ impl_widget!(stateless PopupKeyLayer);
 
 impl StatelessWidget for PopupKeyLayer {
     fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
-        let km = Provider::<Keymap>::maybe_of(cx, true)
-            .unwrap_or_else(|| Rc::new(Keymap::defaults()));
+        let km = crate::keymap::keymap(cx);
         let keys = self.keys.clone();
         let text = keys.text.clone();
         EditingKeys::new(

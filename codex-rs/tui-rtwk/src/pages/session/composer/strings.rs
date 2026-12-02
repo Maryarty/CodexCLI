@@ -43,19 +43,6 @@ pub struct Strings {
     /// The status row's header and details while it runs (`show_windows_sandbox_setup_status`).
     pub setup_header: &'static str,
     pub setup_details: &'static str,
-    /// The footer while reverse history search is open
-    /// (`history_search.rs`, `history_search_footer_line`): the label, the
-    /// state after the query, and the two actions of a match, each key and
-    /// its word.
-    pub search_label: &'static str,
-    pub search_gap: &'static str,
-    pub search_no_match: &'static str,
-    pub search_searching: &'static str,
-    pub search_accept_key: &'static str,
-    pub search_accept: &'static str,
-    pub search_cancel_key: &'static str,
-    pub search_cancel: &'static str,
-    pub search_between: &'static str,
     pub num: NumSyms,
 }
 
@@ -102,15 +89,6 @@ pub const EN: Strings = Strings {
     setup_running: "Input disabled until setup completes.",
     setup_header: "Setting up sandbox...",
     setup_details: "Hang tight, this may take a few minutes",
-    search_label: "reverse-i-search: ",
-    search_gap: "  ",
-    search_no_match: "  no match",
-    search_searching: "  searching",
-    search_accept_key: "enter",
-    search_accept: " accept",
-    search_cancel_key: "esc",
-    search_cancel: " cancel",
-    search_between: " \u{b7} ",
     num: NumSyms::ENGLISH,
 };
 

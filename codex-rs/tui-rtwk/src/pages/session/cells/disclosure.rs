@@ -100,7 +100,7 @@ pub fn disclosing<S: State<Msg = bool>>(
 ) -> AnyWidget {
     // under a tile the control opens and closes the cell through the thread's controller, as a
     // key does; the cell reads the answer back with `expanded`
-    let control: AnyWidget = if let Some(tile) = Provider::<Tile>::maybe_of(cx, false) {
+    let control: AnyWidget = if let Some(tile) = Provider::<Tile>::maybe_of(cx, true) {
         // in focus the control is the accent, bold and no longer dim
         let style = if tile.focused {
             Tokens::of(cx).accent().attrs(Attrs::BOLD)

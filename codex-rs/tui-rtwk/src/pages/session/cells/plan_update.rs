@@ -11,11 +11,11 @@
 //! Flutter: a `StatefulWidget` holding `expanded` (as an `ExpansionTile`), a
 //! `LayoutBuilder` choosing between the cell with and without its control from
 //! the measured width, the control from `disclosure.rs`, rows of `Text` in
-//! `Row`/`Expanded`/`SizedBox`.
+//! `Row`/`Expanded`.
 
 use std::sync::Arc;
 
-use rtwk::layout::{Column, CrossAxisAlignment, Expanded, MainAxisSize, Row, SizedBox};
+use rtwk::layout::{Column, CrossAxisAlignment, Expanded, MainAxisSize, Row};
 use rtwk::style::{Attrs, Span, Style};
 use rtwk::text::{Text, TextWrap, segmenter_of};
 use rtwk::{AnyWidget, Cx, LayoutBuilder, Rebuild, State, StatefulWidget, impl_widget};
@@ -27,7 +27,7 @@ use crate::app::theme::Tokens;
 use super::dispatch::{CellEnv, Place, below};
 use super::one_row::one_row;
 use super::strings::Strings;
-use super::text::Part;
+use super::text::{Part, one_line};
 use crate::widgets::measure::Measure;
 use codex_tui_core::threads::Item;
 
@@ -117,11 +117,6 @@ fn discloses(update: &PlanUpdate, seg: Measure, width: usize) -> bool {
             .steps
             .iter()
             .any(|step| seg.width(&one_line(&step.text)) + STEP_RESERVE > width)
-}
-
-/// A step on one line: runs of white space are one blank.
-fn one_line(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// The marker of a step by its status.
@@ -285,11 +280,7 @@ fn revealed(update: &PlanUpdate, tokens: &Tokens, strings: &Strings) -> AnyWidge
         body = body.child(
             Row::new()
                 .cross_axis_alignment(CrossAxisAlignment::Start)
-                .child(SizedBox::new(
-                    Some(2),
-                    None,
-                    Some(Text::new(mark).style(style.clone()).into()),
-                ))
+                .child(Text::line(mark).style(style.clone()))
                 .child(Expanded::new(
                     1,
                     Text::new(step.text.clone())
@@ -309,15 +300,7 @@ fn revealed(update: &PlanUpdate, tokens: &Tokens, strings: &Strings) -> AnyWidge
         .child(
             Row::new()
                 .cross_axis_alignment(CrossAxisAlignment::Start)
-                .child(SizedBox::new(
-                    Some(4),
-                    None,
-                    Some(
-                        Text::new(strings.plan_branch)
-                            .style(tokens.dim().attrs(Attrs::DIM))
-                            .into(),
-                    ),
-                ))
+                .child(Text::line(strings.plan_branch).style(tokens.dim().attrs(Attrs::DIM)))
                 .child(Expanded::new(1, body)),
         )
         .into()

@@ -4,11 +4,11 @@
 //! of `⚠ ` over the message, the rest of its rows indented two columns, the
 //! `Attention` tone: bold, yellow on a dark background).
 //!
-//! Flutter: a `Row` of a two-column `SizedBox` for the mark and an `Expanded`
+//! Flutter: a `Row` of a `Text::line` gutter for the mark and an `Expanded`
 //! `Text`.
 
 use rtwk::gestures::ExcludeSelection;
-use rtwk::layout::{CrossAxisAlignment, Expanded, Row, SizedBox};
+use rtwk::layout::{CrossAxisAlignment, Expanded, Row};
 use rtwk::style::Attrs;
 use rtwk::widgets::Text;
 use rtwk::{AnyWidget, Cx, StatelessWidget, impl_widget};
@@ -19,9 +19,6 @@ use super::dispatch::{CellEnv, Place, below};
 use super::strings::Strings;
 use super::text::Part;
 use codex_tui_core::threads::Item;
-
-/// The mark and its blank (oracle `"⚠ "` and `"  "`).
-const MARK_COLUMNS: i32 = 2;
 
 /// The message as the oracle's wrapping lays it out: a blank line of the message is dropped
 /// (`adaptive_wrap` keeps the rows of its lines that have words).
@@ -52,15 +49,9 @@ impl StatelessWidget for WarningCell {
         let attention = tokens.warning().attrs(Attrs::BOLD);
         Row::new()
             .cross_axis_alignment(CrossAxisAlignment::Start)
-            .child(ExcludeSelection::new(SizedBox::new(
-                Some(MARK_COLUMNS),
-                None,
-                Some(
-                    Text::new(strings.warning_mark)
-                        .style(attention.clone())
-                        .into(),
-                ),
-            )))
+            .child(ExcludeSelection::new(
+                Text::line(strings.warning_mark).style(attention.clone()),
+            ))
             .child(Expanded::new(
                 1,
                 Text::new(displayed(&self.message)).style(attention),

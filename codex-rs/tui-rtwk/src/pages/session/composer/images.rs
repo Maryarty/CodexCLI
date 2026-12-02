@@ -28,6 +28,7 @@ use rtwk::gestures::Listener;
 use rtwk::gestures::PointerEvent;
 use rtwk::graphics::GraphicsScope;
 use rtwk::hooks::{HookBuilder, use_value_notifier};
+use rtwk::input::InputEvent;
 use rtwk::provider::Provider;
 use rtwk::impl_widget;
 use rtwk::layout::Column;
@@ -41,7 +42,6 @@ use rtwk::style::Attrs;
 use rtwk::style::Style;
 use rtwk::text::Text;
 use rtwk_core::graphics::GraphicsProtocol;
-use rtwk_core::input::InputEvent;
 use rtwk_rich::image::Image;
 
 use codex_protocol::models::local_image_label_text;

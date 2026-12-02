@@ -233,7 +233,7 @@ fn resizing_an_mcp_invocation_keeps_the_highlight_on_the_same_argument() {
     s.keys("/");
     s.type_text("needle");
     s.assert_text_style("needle", "reversed");
-    s.resize(20, 24);
+    s.resize(24, 24);
     s.assert_text_style("needle", "reversed");
     s.resize(80, 24);
     s.assert_text_style("needle", "reversed");

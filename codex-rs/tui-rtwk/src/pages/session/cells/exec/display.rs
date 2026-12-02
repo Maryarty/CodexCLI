@@ -17,10 +17,10 @@ use rtwk::AnyWidget;
 use rtwk::layout::{
     Border, BorderType, BoxWidget, Column, CrossAxisAlignment, EdgeInsets, MainAxisSize, SizedBox,
 };
+use rtwk::render::break_lines;
 use rtwk::style::{Attrs, Span};
-use rtwk::text::{TextOverflow, TextWrap};
+use rtwk::text::{LineBreaks, TextOverflow, TextWrap};
 use rtwk::widgets::Text;
-use rtwk_rich::highlight::{Highlighter, SyntaxTheme, language_named};
 
 use codex_tui_core::threads::{ToolActivity, ToolKind, ToolStatus};
 
@@ -81,6 +81,8 @@ pub(super) enum OutputEntry {
     Line {
         raw: String,
         plain: String,
+        /// Byte offset into `plain` / `ansi_spans(raw)` where rendering starts (tail truncation).
+        byte_start: usize,
         max_lines: Option<usize>,
     },
     /// A hint or `(no output)` notice.
@@ -99,8 +101,20 @@ pub(super) struct Plan {
 }
 
 /// How many wrapped visual rows `text` takes at `width` cells (blank line = 1).
-fn measured_rows(room: Room, text: &str, width: i32) -> Vec<String> {
-    measure::rows(room.segmenter, text, usize::try_from(width.max(1)).unwrap_or(1))
+fn row_count(room: Room, text: &str, width: i32) -> usize {
+    measure::wrapped_lines(
+        room.segmenter,
+        text,
+        usize::try_from(width.max(1)).unwrap_or(1),
+        LineBreaks::TWK,
+        0,
+    )
+}
+
+/// Visual row byte ranges of `text` at `width` cells (used only to locate a byte split offset
+/// for native `Text::rich(..).wrap(TextWrap::Word)`).
+fn line_ranges(room: Room, text: &str, width: i32) -> Vec<(usize, usize)> {
+    break_lines(&room.segmenter, text, width.max(1), TextWrap::Word)
 }
 
 /// `… +N lines` with the transcript hint after it (oracle `output_ellipsis_text`).
@@ -184,18 +198,21 @@ pub(super) fn plan(
     let first_width = (width - prefix).max(1);
     let body_width = (width - GUTTER).max(1);
     let first = command.first().copied().unwrap_or_default();
-    let first_wrapped = measured_rows(room, first, first_width);
+    let first_rows = row_count(room, first, first_width);
 
     let mut continuation = Vec::new();
     let mut used = 0usize;
     let mut cut = 0usize;
 
-    let (header_bytes, header_text) = if first_wrapped.len() <= 1 {
+    let (header_bytes, header_text) = if first_rows <= 1 {
         (first.len(), first.to_owned())
     } else {
-        let head_len = first_wrapped[0].len();
-        let rest_start = first.len() - first[head_len..].trim_start().len();
-        let extra = first_wrapped.len() - 1;
+        let first_ranges = line_ranges(room, first, first_width);
+        let head_len = first_ranges.first().map_or(first.len(), |&(_, end)| end);
+        let rest_start = first_ranges
+            .get(1)
+            .map_or(first.len(), |&(start, _)| start);
+        let extra = first_ranges.len().saturating_sub(1);
         let kept = extra.min(CONTINUATION_LINES);
         if kept > 0 {
             continuation.push(Continuation::FirstTail {
@@ -210,7 +227,7 @@ pub(super) fn plan(
     };
 
     for (index, line) in command.iter().enumerate().skip(1) {
-        let rows = measured_rows(room, line, body_width).len().max(1);
+        let rows = row_count(room, line, body_width);
         let remaining = CONTINUATION_LINES.saturating_sub(used);
         let kept = rows.min(remaining);
         if kept > 0 {
@@ -279,7 +296,7 @@ fn preview_output(tool: &ToolActivity, strings: &Strings, room: Room, plan: &mut
         }
         let bounded = &line[..line.floor_char_boundary(PREVIEW_LINE_BYTES)];
         let plain = plain_text(bounded);
-        let rows = measured_rows(room, &plain, width).len().max(1);
+        let rows = row_count(room, &plain, width);
         if bounded.len() < line.len() || rows > remaining {
             omitted += 1;
             full = true;
@@ -288,6 +305,7 @@ fn preview_output(tool: &ToolActivity, strings: &Strings, room: Room, plan: &mut
         plan.output.push(OutputEntry::Line {
             raw: bounded.to_owned(),
             plain,
+            byte_start: 0,
             max_lines: (rows > remaining).then_some(remaining),
         });
         used += rows.min(remaining);
@@ -353,7 +371,7 @@ fn user_output(tool: &ToolActivity, strings: &Strings, room: Room, plan: &mut Pl
     let mut entries: Vec<Measured> = Vec::new();
     let measure_line = |line: &str| -> Measured {
         let plain = plain_text(line);
-        let rows = measured_rows(room, &plain, width).len().max(1);
+        let rows = row_count(room, &plain, width);
         Measured::Line {
             raw: line.to_owned(),
             plain,
@@ -365,7 +383,7 @@ fn user_output(tool: &ToolActivity, strings: &Strings, room: Room, plan: &mut Pl
     }
     if let Some(count) = omitted {
         let text = omitted_hint(strings, count);
-        let rows = measured_rows(room, &text, width).len().max(1);
+        let rows = row_count(room, &text, width);
         entries.push(Measured::Omitted { text, rows });
     }
     for line in &tail {
@@ -379,6 +397,7 @@ fn user_output(tool: &ToolActivity, strings: &Strings, room: Room, plan: &mut Pl
                 Measured::Line { raw, plain, .. } => plan.output.push(OutputEntry::Line {
                     raw,
                     plain,
+                    byte_start: 0,
                     max_lines: None,
                 }),
                 Measured::Omitted { text, .. } => plan.output.push(OutputEntry::Note {
@@ -392,9 +411,7 @@ fn user_output(tool: &ToolActivity, strings: &Strings, room: Room, plan: &mut Pl
 
     let had = usize::from(omitted.is_some());
     let estimated = omitted.unwrap_or(0) + total_rows.saturating_sub(had);
-    let cost = measured_rows(room, &omitted_hint(strings, estimated), width)
-        .len()
-        .max(1);
+    let cost = row_count(room, &omitted_hint(strings, estimated), width);
     if cost >= USER_SHELL_LINES {
         plan.output.push(OutputEntry::Note {
             text: omitted_hint(strings, estimated),
@@ -419,6 +436,7 @@ fn user_output(tool: &ToolActivity, strings: &Strings, room: Room, plan: &mut Pl
                 plan.output.push(OutputEntry::Line {
                     raw: raw.clone(),
                     plain: plain.clone(),
+                    byte_start: 0,
                     max_lines: (*rows > rem).then_some(rem),
                 });
                 head_taken += take;
@@ -447,16 +465,21 @@ fn user_output(tool: &ToolActivity, strings: &Strings, room: Room, plan: &mut Pl
                     tail_out.push(OutputEntry::Line {
                         raw: raw.clone(),
                         plain: plain.clone(),
+                        byte_start: 0,
                         max_lines: None,
                     });
                     tail_taken += *rows;
                 } else {
-                    // Single over-long tail line: keep its last `rem` visual rows.
-                    let wrapped = measured_rows(room, plain, width);
-                    let kept = wrapped[wrapped.len().saturating_sub(rem)..].join("\n");
+                    // Single over-long tail line: slice from the byte offset of its last `rem`
+                    // visual rows so `Text::rich(..).wrap(Word)` wraps natively and keeps ANSI.
+                    let ranges = line_ranges(room, plain, width);
+                    let byte_start = ranges
+                        .get(ranges.len().saturating_sub(rem))
+                        .map_or(0, |&(start, _)| start);
                     tail_out.push(OutputEntry::Line {
-                        raw: kept.clone(),
-                        plain: kept,
+                        raw: raw.clone(),
+                        plain: plain[byte_start..].to_owned(),
+                        byte_start,
                         max_lines: None,
                     });
                     tail_taken += rem;
@@ -517,16 +540,11 @@ pub(super) fn rows(
     head: &Headline<'_>,
     tool: &ToolActivity,
     tokens: &Tokens,
-    syntax: &SyntaxTheme,
+    highlighted: &[Vec<Span>],
     disclosure: Option<String>,
 ) -> Rows {
-    let code = Highlighter::new(language_named("bash"), &head.command);
     let command_spans = |index: usize| -> Vec<Span> {
-        syntax
-            .spans(code.line(index), code.tokens(index))
-            .into_iter()
-            .map(|span| Span::styled(span.text, span.style))
-            .collect()
+        highlighted.get(index).cloned().unwrap_or_default()
     };
     let dim = tokens.dim().attrs(Attrs::DIM);
     let first_spans = command_spans(0);
@@ -582,11 +600,23 @@ pub(super) fn rows(
     for (index, entry) in plan.output.iter().enumerate() {
         let glyph = if index == 0 { BRANCH } else { BLANK };
         let row: AnyWidget = match entry {
-            OutputEntry::Line { raw, max_lines, .. } => Text::rich(ansi_spans(raw))
-                .wrap(TextWrap::Word)
-                .max_lines(*max_lines)
-                .overflow(TextOverflow::Clip)
-                .into(),
+            OutputEntry::Line {
+                raw,
+                byte_start,
+                max_lines,
+                ..
+            } => {
+                let spans = if *byte_start == 0 {
+                    ansi_spans(raw)
+                } else {
+                    drop_spans_before(&ansi_spans(raw), *byte_start)
+                };
+                Text::rich(spans)
+                    .wrap(TextWrap::Word)
+                    .max_lines(*max_lines)
+                    .overflow(TextOverflow::Clip)
+                    .into()
+            }
             OutputEntry::Note { text, wrap: true } => Text::new(text.clone())
                 .style(dim.clone())
                 .wrap(TextWrap::Word)

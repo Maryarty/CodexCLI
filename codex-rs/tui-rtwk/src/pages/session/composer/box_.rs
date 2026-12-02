@@ -33,7 +33,8 @@ use rtwk::editing::TextEditingController;
 use rtwk::focus::Action;
 use rtwk::focus::ActionCx;
 use rtwk::focus::Actions;
-use rtwk::focus::{KeyCombo, KeyPress};
+use rtwk::focus::FocusNode;
+use rtwk::focus::KeyPress;
 use rtwk::foundation::Listenable;
 use rtwk::foundation::ListenableBuilder;
 use rtwk::gestures::IgnorePointer;
@@ -56,12 +57,14 @@ use rtwk::layout::Row;
 use rtwk::layout::SizedBox;
 use rtwk::scroll::ScrollController;
 use rtwk::style::Attrs;
+use rtwk::style::CursorShape;
 use rtwk::style::Style;
 use rtwk::widgets::Text;
-use rtwk_core::presenter::CursorShape;
 
+use codex_tui_core::commands::{CommandFlags, ServiceTierCommand};
 use codex_tui_core::data::links::web_destination;
 use codex_tui_core::ids::ThreadId;
+use codex_tui_core::keymap::fixed::{ENTER, FIELD_DELETE_BACKWARD, FIELD_DELETE_FORWARD, TAB};
 use codex_tui_core::kit::history::SearchStatus;
 use codex_tui_core::kit::vim::VimMode;
 use codex_tui_core::screens::composer::restricted::Restricted;
@@ -69,6 +72,7 @@ use codex_tui_core::screens::composer::restricted::Restricted;
 use crate::app::theme::Tokens;
 use crate::keymap::holds_ctrl_or_alt;
 use crate::keymap::press::yielding;
+use crate::keymap::pressed_fixed;
 use crate::l10n::strings as l10n;
 use crate::pages::session::composer::strings;
 use crate::pages::session::composer::variants::prompt;
@@ -371,8 +375,8 @@ impl StatelessWidget for Keys {
         // moves (the field keeps its state by its `GlobalKey`)
         let c = &self.c;
         let tokens = Tokens::of(cx);
-        let owns_scroll = Provider::<OwnsRightMargin>::maybe_of(cx, false).is_some();
-        let sparkle = Provider::<SparkleController>::maybe_of(cx, false).map(|s| (*s).clone());
+        let owns_scroll = Provider::<OwnsRightMargin>::maybe_of(cx, true).is_some();
+        let sparkle = Provider::<SparkleController>::maybe_of(cx, true).map(|s| (*s).clone());
         // the draft is in it: shell mode's `!` takes the placeholder away; history and highlights
         // rebuild the range styler when a search match or highlight changes
         let on: [Rc<dyn Listenable>; 6] = [
@@ -450,9 +454,10 @@ impl StatelessWidget for TypingNote {
 fn counts_as_typing(key: &KeyPress) -> bool {
     !holds_ctrl_or_alt(key)
         && (key.text().is_some()
-            || ["backspace", "delete", "enter", "tab"]
-                .iter()
-                .any(|name| KeyCombo::parse(name).is_ok_and(|combo| combo.accepts_press(key))))
+            || pressed_fixed(FIELD_DELETE_BACKWARD, key)
+            || pressed_fixed(FIELD_DELETE_FORWARD, key)
+            || pressed_fixed(ENTER, key)
+            || pressed_fixed(TAB, key))
 }
 
 impl Keys {
@@ -794,7 +799,7 @@ impl StatelessWidget for ChatComposer {
     fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
         let tokens = Tokens::of(cx);
         let table = chat_strings::of(cx);
-        let right_margin = Provider::<OwnsRightMargin>::maybe_of(cx, false).is_some();
+        let right_margin = Provider::<OwnsRightMargin>::maybe_of(cx, true).is_some();
         if let Some(off) = self.off {
             // the dim `›` and the words, the draft not drawn, no caret
             let text = rtwk::widgets::Text::new([table.prompt, off].concat()).style(tokens.dim());
@@ -901,17 +906,47 @@ impl StatelessWidget for ChatComposer {
                 .child(Flexible::new(1, thumbnails.clone()))
                 .child(draft_row.with_key(Key::value("draft")));
             // the pane leaves the page its transcript: the rest of the rows go to the thumbnails
-            let body = ConstrainedBox::new(
+            ConstrainedBox::new(
                 BoxConstraints::new(0, UNBOUNDED, 0, window.height.unwrap_or(UNBOUNDED)),
                 body,
-            );
-            Aura { child: body.into() }.into()
+            )
+            .into()
         })
         .into()
     }
 }
 
 // ----------------------------------------------------------------------------- the box --
+
+/// Configuration for wrapping `ComposerBox`'s prompt surface in [`Sparkle`], without needing a
+/// placeholder child at the call site.
+#[derive(Clone, PartialEq)]
+pub struct SparkleSpec {
+    pub ui: Rc<ThreadUi>,
+    pub focus: FocusNode,
+    pub eligible: bool,
+    pub flags: CommandFlags,
+    pub tiers: Vec<ServiceTierCommand>,
+    pub shell: bool,
+    pub hidden: bool,
+    pub placeholder: &'static str,
+}
+
+impl SparkleSpec {
+    fn mount(&self, child: AnyWidget) -> Sparkle {
+        Sparkle {
+            ui: self.ui.clone(),
+            focus: self.focus.clone(),
+            eligible: self.eligible,
+            flags: self.flags,
+            tiers: self.tiers.clone(),
+            shell: self.shell,
+            hidden: self.hidden,
+            placeholder: self.placeholder,
+            child,
+        }
+    }
+}
 
 /// The composer in the session page's bottom pane: the options views of the `@`, `$` and `/`
 /// popups (in the layout, above the prompt surface, each in the flex-1000 loose slot of its own
@@ -926,7 +961,7 @@ pub struct ComposerBox {
     pub chat: ChatComposer,
     pub voice: AnyWidget,
     /// Optional sparkle overlay wrapped around the prompt surface.
-    pub sparkle: Option<Sparkle>,
+    pub sparkle: Option<SparkleSpec>,
 }
 
 impl_widget!(stateless eq ComposerBox);
@@ -950,19 +985,17 @@ impl StatelessWidget for ComposerBox {
             keys.c.slash.clone(),
             keys.field.passive,
         );
+        let padded = Padding::new(
+            EdgeInsets::only(0, 1, 0, 1),
+            Provider::value(OwnsRightMargin).child(ambient::reserve(chat)),
+        );
         let surface = BoxWidget::new()
             .style(tokens.prompt_surface(cx, false))
-            .padding(EdgeInsets::only(0, 1, 0, 1))
-            .child(
-                Provider::value(OwnsRightMargin)
-                    .child(ambient::reserve(chat)),
-            );
+            .child(Aura {
+                child: padded.into(),
+            });
         let surface: AnyWidget = match &self.sparkle {
-            Some(sparkle) => {
-                let mut sparkle = sparkle.clone();
-                sparkle.child = surface.into();
-                sparkle.into()
-            }
+            Some(spec) => spec.mount(surface.into()).into(),
             None => surface.into(),
         };
         let voice = self.voice.clone();
@@ -995,7 +1028,7 @@ impl StatelessWidget for ComposerBox {
             }
             column.child(voice.clone()).child(surface.clone()).into()
         };
-        match Provider::<TranscriptModes>::maybe_of(cx, false).map(|modes| modes.find.phase.clone())
+        match Provider::<TranscriptModes>::maybe_of(cx, true).map(|modes| modes.find.phase.clone())
         {
             Some(phase) => ListenableBuilder::new(phase.clone(), move |_, _| {
                 column(phase.value() != Phase::Closed)

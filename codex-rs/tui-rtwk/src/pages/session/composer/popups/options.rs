@@ -27,6 +27,7 @@ use rtwk::gestures::PointerEvent;
 use rtwk::hooks::HookBuilder;
 use rtwk::hooks::Hooks;
 use rtwk::hooks::use_context;
+use rtwk::hooks::use_listenable;
 use rtwk::hooks::use_value_listenable;
 use rtwk::layout::BoxConstraints;
 use rtwk::layout::BoxWidget;
@@ -206,7 +207,7 @@ impl MentionOptions {
     pub fn widget(self) -> AnyWidget {
         let mentions = self.mentions;
         HookBuilder::new(move |h| {
-            use_value_listenable(h, mentions.session().clone());
+            use_listenable(h, mentions.session().clone());
             let Some(shown) = Shown::read(&mentions) else {
                 return closed();
             };

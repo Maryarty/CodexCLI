@@ -13,6 +13,7 @@ use rtwk::layout::{
     Column, CrossAxisAlignment, EdgeInsets, Grid, GridPlacement, GridTrack, MainAxisSize, Padding,
     SizedBox,
 };
+use rtwk::render::grapheme_boundaries;
 use rtwk::style::{Attrs, Span};
 use rtwk::widgets::Text;
 
@@ -21,7 +22,7 @@ use codex_tui_core::screens::status::{Figure, StatusSnapshot};
 
 use super::super::text::Part;
 use super::cell::{Entry, Look, Value, entries};
-use crate::widgets::measure::{self, Measure};
+use crate::widgets::measure::Measure;
 
 /// The cells before a card's text, and between a label and its value.
 const INDENT: i32 = 2;
@@ -150,15 +151,15 @@ pub(super) fn plan(width: i32, facts: &Facts<'_>) -> Plan {
     }
 }
 
-/// Whether `Text` lays the value out wider than `room` cells.
+/// Whether `Text` lays the value out wider than `room` cells (a single grapheme wider than the track).
 fn overflows(value: &Value, seg: Measure, room: i32) -> bool {
     let Value::Spans(spans) = value else {
         return false;
     };
     let room = usize::try_from(room).unwrap_or(0);
-    measure::rows(seg, &text_of(spans), room)
-        .iter()
-        .any(|row| seg.width(row) > room)
+    spans.iter().any(|span| {
+        grapheme_boundaries(&span.text).any(|(start, end)| seg.width(&span.text[start..end]) > room)
+    })
 }
 
 /// One row as a paragraph: the label, a gap, the value.

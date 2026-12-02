@@ -10,7 +10,7 @@
 //! control from `disclosure.rs`.
 
 use rtwk::gestures::ExcludeSelection;
-use rtwk::layout::{Column, CrossAxisAlignment, Expanded, MainAxisSize, Row, SizedBox};
+use rtwk::layout::{Column, CrossAxisAlignment, Expanded, MainAxisSize, Row};
 use rtwk::style::{Attrs, Span};
 use rtwk::widgets::Text;
 use rtwk::{AnyWidget, Cx, Rebuild, State, StatefulWidget, impl_widget};
@@ -107,11 +107,9 @@ impl State for ViewedImageCellState {
             // path wrapped under two blanks.
             Row::new()
                 .cross_axis_alignment(CrossAxisAlignment::Start)
-                .child(ExcludeSelection::new(SizedBox::new(
-                    Some(2),
-                    None,
-                    Some(Text::new(strings.bullet).style(tokens.dim()).into()),
-                )))
+                .child(ExcludeSelection::new(
+                    Text::line(strings.bullet).style(tokens.dim()),
+                ))
                 .child(Expanded::new(
                     1,
                     Text::rich(vec![

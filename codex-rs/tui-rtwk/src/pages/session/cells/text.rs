@@ -30,6 +30,11 @@ use super::{
     session_info, user, viewed_image, voice_transcript, warning, web, websocket_timing,
 };
 
+/// Collapses runs of whitespace into single spaces for one-line previews.
+pub(super) fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// Default horizontal inset (2-cell gutter) for transcript cells without extra hanging indent.
 pub(in crate::pages::session) const DEFAULT_CONTENT_INSET: usize = 2;
 

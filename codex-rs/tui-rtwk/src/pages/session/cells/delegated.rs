@@ -12,7 +12,7 @@
 use std::sync::Arc;
 
 use rtwk::gestures::ExcludeSelection;
-use rtwk::layout::{Column, CrossAxisAlignment, Expanded, MainAxisSize, Row, SizedBox};
+use rtwk::layout::{Column, CrossAxisAlignment, Expanded, MainAxisSize, Row};
 use rtwk::style::Attrs;
 use rtwk::widgets::Text;
 use rtwk::{AnyWidget, Cx, StatelessWidget, impl_widget};
@@ -22,9 +22,6 @@ use codex_tui_core::threads::DelegatedMessage;
 use super::dispatch::{CellEnv, Place, below};
 use crate::app::theme::Tokens;
 use codex_tui_core::threads::Item;
-
-/// The bullet and its blank (oracle `initial_indent("• ")`, indent `"  "`).
-const BULLET_COLUMNS: i32 = 2;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DelegatedCell {
@@ -43,15 +40,9 @@ impl StatelessWidget for DelegatedCell {
             .replace("{}", &self.message.source);
         Row::new()
             .cross_axis_alignment(CrossAxisAlignment::Start)
-            .child(ExcludeSelection::new(SizedBox::new(
-                Some(BULLET_COLUMNS),
-                None,
-                Some(
-                    Text::new(strings.bullet)
-                        .style(tokens.dim().attrs(Attrs::DIM))
-                        .into(),
-                ),
-            )))
+            .child(ExcludeSelection::new(
+                Text::line(strings.bullet).style(tokens.dim().attrs(Attrs::DIM)),
+            ))
             .child(Expanded::new(
                 1,
                 Column::new()

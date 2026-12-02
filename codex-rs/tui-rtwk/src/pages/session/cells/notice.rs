@@ -3,7 +3,8 @@
 //! and `new_review_status_line`).
 
 use rtwk::gestures::ExcludeSelection;
-use rtwk::layout::{Column, CrossAxisAlignment, Expanded, MainAxisSize, Row, SizedBox};
+use rtwk::layout::{Column, CrossAxisAlignment, Expanded, MainAxisSize, Row};
+use rtwk::render::grapheme_boundaries;
 use rtwk::style::{Attrs, Span, Style};
 use rtwk::widgets::Text;
 use rtwk::{AnyWidget, Cx, StatelessWidget, impl_widget};
@@ -21,9 +22,6 @@ use super::text::Part;
 use super::update_available;
 use super::{interaction, request_input, session_info};
 use codex_tui_core::threads::Item;
-
-/// The mark and its blank (oracle `"⚠ "` and `"  "`).
-const MARK_COLUMNS: i32 = 2;
 
 /// The notice's texts, the mark of a row that has one included. `detailed`: the Ctrl+T
 /// transcript, whose end of a review names the review's text (the chat's does not).
@@ -117,7 +115,7 @@ fn unconfirmed_words(text: &str) -> String {
     let preview = if text.trim().is_empty() {
         "message with attachments".into()
     } else {
-        let mut boundaries = rtwk_core::unicode::grapheme_boundaries(text);
+        let mut boundaries = grapheme_boundaries(text);
         let truncate = boundaries.nth(77);
         match (truncate, boundaries.nth(2)) {
             (Some((end, _)), Some(_)) => format!("{}...", &text[..end]),
@@ -235,15 +233,9 @@ impl StatelessWidget for NoticeCell {
                 let message = rate_limit_warning_words(*remaining_percent, *window, strings);
                 Row::new()
                     .cross_axis_alignment(CrossAxisAlignment::Start)
-                    .child(ExcludeSelection::new(SizedBox::new(
-                        Some(MARK_COLUMNS),
-                        None,
-                        Some(
-                            Text::new(strings.warning_mark)
-                                .style(attention.clone())
-                                .into(),
-                        ),
-                    )))
+                    .child(ExcludeSelection::new(
+                        Text::line(strings.warning_mark).style(attention.clone()),
+                    ))
                     .child(Expanded::new(1, Text::new(message).style(attention)))
                     .into()
             }
@@ -282,11 +274,9 @@ impl StatelessWidget for NoticeCell {
                 }
                 Row::new()
                     .cross_axis_alignment(CrossAxisAlignment::Start)
-                    .child(ExcludeSelection::new(SizedBox::new(
-                        Some(MARK_COLUMNS),
-                        None,
-                        Some(Text::new(strings.warning_mark).style(attention).into()),
-                    )))
+                    .child(ExcludeSelection::new(
+                        Text::line(strings.warning_mark).style(attention),
+                    ))
                     .child(Expanded::new(1, body))
                     .into()
             }
