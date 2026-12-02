@@ -17,13 +17,15 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
+use rtwk::binding::InputListener;
 use rtwk::editing::{EditingKeys, KeyCx, TextArea, TextEditingController};
 use rtwk::focus::{
-    Actions, AnyIntent, CallbackAction, FocusManager, Intent, KeyPress, KeyRepeat, Shortcuts,
-    UnmatchedKeys,
+    Actions, AnyIntent, CallbackAction, Focus, FocusManager, FocusNode, Intent, KeyPress,
+    KeyRepeat, Shortcuts, UnmatchedKeys,
 };
 use rtwk::foundation::{Listenable, ListenableBuilder, Listening};
 use rtwk::gestures::{CaretMove, CaretSelection, MouseTracker};
+use rtwk::input::InputEvent;
 use rtwk::layout::{Column, CrossAxisAlignment, MainAxisSize, SizedBox};
 use rtwk::provider::{Provider, read, select, watch};
 use rtwk::{AnyWidget, Cx, Rebuild, State, StatefulWidget, StatelessWidget, impl_widget};
@@ -67,8 +69,9 @@ use crate::pages::session::transcript::strings::Strings as FoldStrings;
 use crate::pages::session::transcript::{copy, find, history, select};
 use crate::sheets::select::hud;
 use codex_tui_core::keymap::fixed::{
-    INTERRUPT_OR_QUIT, TRANSCRIPT_LATEST, TRANSCRIPT_LATEST_ALT, TRANSCRIPT_PAGE_DOWN,
-    TRANSCRIPT_PAGE_UP, TRANSCRIPT_TOP, TRANSCRIPT_TOP_ALT,
+    FIELD_DELETE_BACKWARD, FIELD_DELETE_FORWARD, INTERRUPT_OR_QUIT, TRANSCRIPT_LATEST,
+    TRANSCRIPT_LATEST_ALT, TRANSCRIPT_PAGE_DOWN, TRANSCRIPT_PAGE_UP, TRANSCRIPT_TOP,
+    TRANSCRIPT_TOP_ALT,
 };
 
 // ------------------------------------------------------------------------- the reader --
@@ -170,6 +173,7 @@ impl Reader {
     }
 
     fn row_content_width(&self, thread: &ThreadModel, row: usize) -> usize {
+        use crate::pages::session::cells::text::{DEFAULT_CONTENT_INSET, content_inset};
         let width = usize::try_from(self.modes.width.value())
             .unwrap_or(80)
             .max(1);
@@ -177,12 +181,8 @@ impl Reader {
             Some(Row::Cell { at, .. }) => at
                 .first()
                 .and_then(|a| thread.transcript().get(a.index))
-                .map_or(2, |(_, item)| match item {
-                    codex_tui_core::threads::Item::Agent { .. } => 3,
-                    codex_tui_core::threads::Item::Tool(_) => 4,
-                    _ => 2,
-                }),
-            _ => 2,
+                .map_or(DEFAULT_CONTENT_INSET, |(_, item)| content_inset(item)),
+            _ => DEFAULT_CONTENT_INSET,
         };
         width.saturating_sub(inset).max(1)
     }
@@ -347,8 +347,6 @@ pub enum Heard {
     Resized,
     /// Disclosures, folded-run reveals, or retained snapshots finished layout.
     TextLaid,
-    /// `Follow` changed (e.g. `note_activity`); suppress `New activity` for empty or visible tails.
-    Follow,
 }
 
 /// The listening on Find's query.
@@ -360,18 +358,9 @@ pub struct ModeActionsState {
     laid: Option<Listening>,
     resized: Option<Listening>,
     text_laid: Option<Listening>,
-    follow: Option<Listening>,
     /// The prompt marked, the nth, that the list was asked to show: a tick of the mode that
     /// moves nothing (the details, Esc) asks nothing more of the list.
     shown: Option<usize>,
-    /// Last non-empty tail item `(thread, key, revision)` observed for `New activity` filtering.
-    non_empty_tail: Option<(
-        codex_tui_core::ids::ThreadId,
-        codex_tui_core::threads::ItemKey,
-        u64,
-    )>,
-    /// Whether `ui.follow.unseen()` was already true before the latest `Heard::Follow` tick.
-    was_unseen: bool,
     /// A plan with a different row count is waiting for the list below to finish updating its
     /// items before Find/mark queries `ListController` (`selection_point` / `ensure_index_visible`).
     plan_dirty: bool,
@@ -484,10 +473,7 @@ impl StatefulWidget for ModeActions {
             laid: None,
             resized: None,
             text_laid: None,
-            follow: None,
             shown: None,
-            non_empty_tail: None,
-            was_unseen: false,
             plan_dirty: false,
             select_beginning: false,
             cells: None,
@@ -523,10 +509,6 @@ impl State for ModeActionsState {
             self.resized = Some(Listening::new(cx, resized, Heard::Resized));
             let text_laid: Rc<dyn Listenable> = reader.modes.text_laid.clone();
             self.text_laid = Some(Listening::new(cx, text_laid, Heard::TextLaid));
-            self.follow = Some(Listening::new(cx, w.ui.follow.listenable(), Heard::Follow));
-            let thread = read::<ThreadModel, _>(cx);
-            self.non_empty_tail = last_non_empty_tail(&thread);
-            self.was_unseen = w.ui.follow.unseen();
         }
         // the plan the mark is in moved (browsing began over the details, which it closes): the
         // prompt is shown again, in its new row
@@ -569,11 +551,6 @@ impl State for ModeActionsState {
             if let Some(laid) = &mut self.laid {
                 laid.set(&w.ui.follow.list().visible_items_listenable());
             }
-            if let Some(follow) = &mut self.follow {
-                follow.set(&w.ui.follow.listenable());
-            }
-            self.non_empty_tail = None;
-            self.was_unseen = w.ui.follow.unseen();
         }
     }
 
@@ -588,7 +565,6 @@ impl State for ModeActionsState {
             &self.laid,
             &self.resized,
             &self.text_laid,
-            &self.follow,
         ]
         .into_iter()
         .flatten()
@@ -663,46 +639,6 @@ impl State for ModeActionsState {
                         reader.modes.find.reapply(host, false, true)
                     });
                 }
-            }
-            Heard::Follow => {
-                if let Some(follow) = &self.follow {
-                    follow.handled();
-                }
-                let unseen_now = w.ui.follow.unseen();
-                let became_unseen = unseen_now && !self.was_unseen;
-                let thread = read::<ThreadModel, _>(cx);
-                let now = last_non_empty_tail(&thread);
-                if became_unseen && w.ui.follow.held().is_none() {
-                    let items = thread.transcript();
-                    let tail_is_empty = items
-                        .len()
-                        .checked_sub(1)
-                        .and_then(|idx| items.get(idx))
-                        .is_some_and(|(_, item)| {
-                            matches!(item, codex_tui_core::threads::Item::Agent { text, .. } if text.trim().is_empty())
-                        });
-                    let same_non_empty = self
-                        .non_empty_tail
-                        .as_ref()
-                        .is_some_and(|before| now.as_ref().is_some_and(|now| before == now));
-                    let visible_tail = now.as_ref().is_some_and(|(_, key, _)| {
-                        reader
-                            .plan
-                            .position(&rtwk::Key::value(key.clone()))
-                            .is_some_and(|row| {
-                                w.ui
-                                    .follow
-                                    .list()
-                                    .visible_items()
-                                    .is_some_and(|seen| seen.contains(row) && seen.last_rows_below == 0)
-                            })
-                    });
-                    if (tail_is_empty && same_non_empty) || visible_tail {
-                        w.ui.follow.clear_unseen();
-                    }
-                }
-                self.was_unseen = w.ui.follow.unseen();
-                self.non_empty_tail = now;
             }
         }
         Rebuild::No
@@ -1294,9 +1230,21 @@ impl PartialEq for ModeKeys {
 
 impl_widget!(stateful eq ModeKeys);
 
-/// Holds pending field-key browse-chord prefix state (`ValueNotifier`, no `Cell`).
+/// Holds the focus node and listener used when prompt browsing routes keys through `Shortcuts`.
 pub struct ModeKeysState {
-    pending_browse_chord: Rc<rtwk::foundation::ValueNotifier<Option<KeyPress>>>,
+    browse_focus: FocusNode,
+    browse_watch: Option<Listening>,
+}
+
+/// Messages for [`ModeKeysState`].
+#[derive(Clone, Debug, PartialEq)]
+pub enum ModeKeysMsg {
+    /// Browsing, reader mode, overlay, or selection changed: sync focus between browsing and field.
+    BrowseSync,
+    /// Unmatched plain text while browsing: exit browsing, return focus to composer, and insert it.
+    LeaveAndType(String),
+    /// Unmatched editing key (Backspace/Delete) while browsing: exit browsing and focus composer.
+    LeaveEditing,
 }
 
 impl StatefulWidget for ModeKeys {
@@ -1304,7 +1252,8 @@ impl StatefulWidget for ModeKeys {
 
     fn create_state(&self) -> ModeKeysState {
         ModeKeysState {
-            pending_browse_chord: Rc::new(rtwk::foundation::ValueNotifier::new(None)),
+            browse_focus: FocusNode::new(),
+            browse_watch: None,
         }
     }
 }
@@ -1320,7 +1269,15 @@ struct Env {
     focus: FocusManager,
     mouse: Option<MouseTracker>,
     offline: bool,
-    pending_browse_chord: Rc<rtwk::foundation::ValueNotifier<Option<KeyPress>>>,
+}
+
+/// Whether prompt browsing owns keyboard routing (`Shortcuts` + `Actions`) above the composer.
+fn browse_active(ui: &ThreadUi, modes: &TranscriptModes, overlay: &OverlayController) -> bool {
+    ui.modes.browsing()
+        && modes.mode.value() == Mode::Reading
+        && overlay.value() == Overlay::None
+        && !modes.area.has_selection()
+        && modes.point.value().is_none()
 }
 
 /// One mode's layer: mounted while `on`, it answers `take`.
@@ -1355,8 +1312,8 @@ const COMPOSER: [Layer; 9] = [
         take: take_select,
     },
     Layer {
-        on: |env| env.ui.modes.browsing(),
-        take: take_browse,
+        on: |env| browse_active(&env.ui, &env.modes, &env.overlay),
+        take: take_browse_before_focus,
     },
     Layer {
         on: |env| {
@@ -1396,11 +1353,87 @@ const QUERY: [Layer; 3] = [
     },
 ];
 
+impl ModeKeysState {
+    fn browse_listenable<S: 'static>(ui: &Rc<ThreadUi>, cx: &mut Cx<'_, S>) -> Rc<dyn Listenable> {
+        let modes = read::<TranscriptModes, _>(cx);
+        let overlay = OverlayController::of(cx);
+        merged([
+            modes.mode.clone(),
+            Rc::new(crate::pages::session::transcript::modes::Held(
+                modes.area.clone(),
+            )),
+            modes.point.clone(),
+            overlay.listenable(),
+            ui.modes.listenable(),
+        ])
+    }
+
+    fn sync_browse_focus(&self, w: &ModeKeys, cx: &mut Cx<'_, Self>) {
+        if w.at == At::Query {
+            return;
+        }
+        let modes = read::<TranscriptModes, _>(cx);
+        let overlay = OverlayController::of(cx);
+        if browse_active(&w.ui, &modes, &overlay) {
+            if !self.browse_focus.has_primary_focus() {
+                self.browse_focus.request_focus();
+            }
+        } else if self.browse_focus.has_primary_focus() && modes.mode.value() != Mode::Find {
+            w.ui.composer.node.request_focus();
+        }
+    }
+}
+
 impl State for ModeKeysState {
     type Widget = ModeKeys;
-    type Msg = ();
+    type Msg = ModeKeysMsg;
 
-    fn update(&mut self, (): (), _: &ModeKeys, _: &mut Cx<'_, Self>) -> Rebuild {
+    fn did_change_dependencies(&mut self, w: &ModeKeys, cx: &mut Cx<'_, Self>) {
+        if w.at != At::Query && self.browse_watch.is_none() {
+            let listen = Self::browse_listenable(&w.ui, cx);
+            self.browse_watch = Some(Listening::new(cx, listen, ModeKeysMsg::BrowseSync));
+        }
+        self.sync_browse_focus(w, cx);
+    }
+
+    fn did_update_widget(&mut self, old: &ModeKeys, w: &ModeKeys, cx: &mut Cx<'_, Self>) {
+        if !Rc::ptr_eq(&old.ui, &w.ui)
+            && let Some(watch) = &mut self.browse_watch
+        {
+            let listen = Self::browse_listenable(&w.ui, cx);
+            watch.set(&listen);
+        }
+        self.sync_browse_focus(w, cx);
+    }
+
+    fn dispose(&mut self) {
+        if let Some(watch) = self.browse_watch.take() {
+            watch.cancel();
+        }
+    }
+
+    fn update(&mut self, msg: ModeKeysMsg, w: &ModeKeys, cx: &mut Cx<'_, Self>) -> Rebuild {
+        match msg {
+            ModeKeysMsg::BrowseSync => {
+                if let Some(watch) = &self.browse_watch {
+                    watch.handled();
+                }
+                self.sync_browse_focus(w, cx);
+            }
+            ModeKeysMsg::LeaveAndType(text) => {
+                if !cx.key_repeat().is_repeat() {
+                    w.ui.modes.leave_browsing();
+                    w.ui.composer.node.request_focus();
+                    w.ui.composer.text.insert(&text);
+                }
+            }
+            ModeKeysMsg::LeaveEditing => {
+                if !cx.key_repeat().is_repeat() {
+                    w.ui.modes.leave_browsing();
+                    w.ui.composer.node.request_focus();
+                }
+            }
+        }
         Rebuild::No
     }
 
@@ -1432,7 +1465,6 @@ impl State for ModeKeysState {
             focus: cx.focus_manager(),
             mouse: MouseTracker::of(cx),
             offline,
-            pending_browse_chord: self.pending_browse_chord.clone(),
         };
         let at = w.at;
         let layers = match at {
@@ -1450,6 +1482,25 @@ impl State for ModeKeysState {
             w.ui.modes.listenable(),
         ]);
         let (workspace, field) = (w.workspace, w.child.clone());
+        let browse_focus = self.browse_focus.clone();
+        let exit_focus = self.browse_focus.clone();
+        let browse_exit = cx.keys(move |key: KeyPress| {
+            if !exit_focus.has_primary_focus() {
+                return None;
+            }
+            if !crate::keymap::holds_ctrl_or_alt(&key)
+                && !crate::keymap::holds_command_mod(&key)
+                && let Some(text) = key.text()
+            {
+                return Some(ModeKeysMsg::LeaveAndType(text.to_owned()));
+            }
+            if pressed_fixed(FIELD_DELETE_BACKWARD, &key)
+                || pressed_fixed(FIELD_DELETE_FORWARD, &key)
+            {
+                return Some(ModeKeysMsg::LeaveEditing);
+            }
+            None
+        });
         let stack = ListenableBuilder::new(listen, move |_, field| {
             let field = field.cloned().unwrap_or_else(|| field_of(&env));
             let inside = match at {
@@ -1470,25 +1521,64 @@ impl State for ModeKeysState {
             if at == At::Query {
                 return layered;
             }
+            let focused: AnyWidget = Focus::new(layered)
+                .focus_node(browse_focus.clone())
+                .skip_traversal(true)
+                .can_request_focus(true)
+                .into();
+            let browsing = browse_active(&env.ui, &env.modes, &env.overlay);
             let (chords, hints, label) = if env.modes.mode.value() == Mode::Select {
                 (select_chords(&env.keymap), Vec::new(), "select-leader-chords")
-            } else if env.ui.modes.browsing() {
+            } else if browsing {
                 let (c, h) = browse_chords(&env.keymap);
                 (c, h, "browse-leader-chords")
             } else {
                 (Vec::new(), Vec::new(), "select-leader-chords")
             };
-            let shortcuts = Shortcuts::new(chords, layered)
+            let (once_singles, repeat_singles) = if browsing {
+                browse_singles(&env.keymap)
+            } else {
+                (Vec::new(), Vec::new())
+            };
+            let with_chords = Shortcuts::new(chords, focused)
                 .hints(hints)
                 .sequence_timeout(None)
                 .unmatched(UnmatchedKeys::Drop)
+                .include_repeats(false)
                 .debug_label(label);
-            Actions::new(shortcuts)
-                .action(crate::pages::session::composer::chords::Cancel)
+            let with_once = Shortcuts::new(once_singles, with_chords)
+                .include_repeats(false)
+                .debug_label("browse-once");
+            let with_scroll =
+                Shortcuts::new(repeat_singles, with_once).debug_label("browse-scroll");
+            let with_actions = Actions::new(with_scroll)
+                .action(crate::pages::session::composer::chords::Cancel);
+            Focus::new(with_actions)
+                .skip_traversal(true)
+                .can_request_focus(false)
+                .on_key(browse_exit.clone())
                 .into()
         })
         .child(field);
-        stack.into()
+        if at == At::Query {
+            return stack.into();
+        }
+        let paste_ui = w.ui.clone();
+        let paste_focus = self.browse_focus.clone();
+        InputListener::new(stack, move |event| {
+            if paste_focus.has_primary_focus()
+                && let InputEvent::Paste(paste) = event
+            {
+                paste_ui.modes.leave_browsing();
+                paste_ui.composer.node.request_focus();
+                if !paste_ui.composer.draft.paste(&paste.text) {
+                    paste_ui.composer.text.insert(&paste.text);
+                }
+                return true;
+            }
+            false
+        })
+        .into()
     }
 }
 
@@ -1736,41 +1826,23 @@ fn take_presets(env: &Env, key: &KeyPress, kcx: KeyCx<'_>) -> bool {
     }
 }
 
-/// Esc Esc: the prompts are browsed; another key ends browsing and goes on to the composer.
-fn take_browse(env: &Env, key: &KeyPress, kcx: KeyCx<'_>) -> bool {
-    if let Some(prefix) = env.pending_browse_chord.value() {
-        env.pending_browse_chord.set_value(None);
-        if let Some(step) = match_browse_chord(&env.keymap, &prefix, key) {
-            if !env.focus.key_repeat().is_repeat() {
-                kcx.invoke(BrowseIntent(step));
-            }
-            return true;
-        }
-        if is_escape(key) || *key == prefix {
-            return true;
-        }
-    }
-    if env
-        .focus
-        .key_path()
-        .first()
-        .is_some_and(rtwk::focus::FocusNode::holds_keys)
-    {
+/// Same-frame fallback while focus is still moving from the composer field to `browse_focus`
+/// (e.g. `esc esc left` arriving in one burst): yields chord prefixes to `Shortcuts` and runs
+/// single browse keys via `BrowseIntent`.
+fn take_browse_before_focus(env: &Env, key: &KeyPress, kcx: KeyCx<'_>) -> bool {
+    let chord_prefix = [GLOBAL_OPEN_TRANSCRIPT, PAGER_CLOSE_TRANSCRIPT]
+        .into_iter()
+        .chain(pager::chord_actions(&env.keymap).into_iter().map(|(id, _, _)| id))
+        .any(|id| {
+            chords_of(&env.keymap, id)
+                .iter()
+                .any(|(prefix, _)| prefix.accepts_press(key))
+        });
+    if chord_prefix {
         return false;
     }
-    // prefixes of browsing/pager chords go on to `browse-leader-chords` without cancelling preview
-    if browse_chord_prefixes(&env.keymap)
-        .iter()
-        .any(|prefix| prefix.accepts_press(key))
-    {
-        if is_field_chord_prefix(key) {
-            env.pending_browse_chord.set_value(Some(key.clone()));
-            return true;
-        }
-        return false;
-    }
-    match browse::key(&env.keymap, key) {
-        Some(step) => {
+    for (name, step) in browse::singles(&env.keymap) {
+        if rtwk::focus::KeyCombo::parse(&name).is_ok_and(|combo| combo.accepts_press(key)) {
             let once = matches!(
                 step,
                 browse::Browse::Confirm
@@ -1781,16 +1853,14 @@ fn take_browse(env: &Env, key: &KeyPress, kcx: KeyCx<'_>) -> bool {
             if !once || !env.focus.key_repeat().is_repeat() {
                 kcx.invoke(BrowseIntent(step));
             }
-            true
-        }
-        None => {
-            if env.focus.key_repeat().is_repeat() {
-                return true;
-            }
-            env.ui.modes.leave_browsing();
-            false
+            return true;
         }
     }
+    if env.focus.key_repeat().is_repeat() {
+        return true;
+    }
+    env.ui.modes.leave_browsing();
+    false
 }
 
 /// While offline with no active modal/selection, Ctrl+C quits/interrupts directly instead of
@@ -1997,113 +2067,29 @@ fn browse_chords(keymap: &Keymap) -> BrowseChords {
     (first_of_each(pairs), first_of_each(hints))
 }
 
-fn browse_chord_prefixes(keymap: &Keymap) -> Vec<rtwk::focus::KeyCombo> {
-    let mut out = Vec::new();
-    let mut add = |id: codex_tui_core::keymap::ActionId| {
-        for (prefix, _) in chords_of(keymap, id) {
-            if !out.contains(&prefix) {
-                out.push(prefix);
-            }
-        }
-    };
-    add(GLOBAL_OPEN_TRANSCRIPT);
-    add(PAGER_CLOSE_TRANSCRIPT);
-    for (id, _, _) in pager::chord_actions(keymap) {
-        add(id);
-    }
-    out
-}
+type ShortcutList = Vec<(String, AnyIntent)>;
 
-fn is_field_chord_prefix(key: &KeyPress) -> bool {
-    !crate::keymap::holds_ctrl_or_alt(key) && !crate::keymap::holds_command_mod(key)
-}
-
-/// Owned fullscreen page height provided by `bottom_pane/page.rs`.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(in crate::pages::session) struct PageHeight(pub i32);
-
-/// Caps an open composer popup (`slash`/`mentions`) in an owned fullscreen transcript to the rows
-/// left above the composer and bottom line so opening `/m` never shifts the composer caret.
-pub(in crate::pages::session) fn cap_popup<S: 'static>(
-    cx: &mut Cx<'_, S>,
-    ui: &Rc<ThreadUi>,
-    status_on: bool,
-    slot: AnyWidget,
-) -> AnyWidget {
-    use codex_tui_core::app::facts::TuiSettings;
-    use codex_tui_core::app::{Session, SessionSlice};
-    use rtwk::layout::{BoxConstraints, ConstrainedBox, UNBOUNDED};
-    let Some(page_height) = Provider::<PageHeight>::maybe_of(cx, true) else {
-        return slot;
-    };
-    let owned = select::<TuiSettings, bool, _>(cx, |s| s.transcript_owned);
-    let starting = select::<SessionSlice, bool, _>(cx, |s| s.status == Session::Starting);
-    let has_status =
-        !starting && (status_on || read::<ThreadModel, _>(cx).screen_slots().chat.cwd.is_some());
-    let popup_cap = (page_height.0 - 1 - i32::from(has_status)).max(3);
-    let slash = ui.composer.slash.clone();
-    let mentions = ui.composer.mentions.clone();
-    let listen = Rc::new(<dyn Listenable>::merge([
-        Some(slash.shown().clone() as Rc<dyn Listenable>),
-        Some(mentions.session().clone() as Rc<dyn Listenable>),
-    ]));
-    ListenableBuilder::new(listen, move |_, child| {
-        let Some(child) = child else {
-            return SizedBox::shrink().into();
-        };
-        let max_height = if owned && (slash.is_open() || mentions.is_open()) {
-            popup_cap
+/// Single-key browsing bindings partitioned into one-shot (`include_repeats(false)`) and repeating
+/// navigation actions, deduplicated in `browse::singles` priority order.
+fn browse_singles(keymap: &Keymap) -> (ShortcutList, ShortcutList) {
+    let mut once = Vec::new();
+    let mut repeat = Vec::new();
+    for (name, step) in browse::singles(keymap) {
+        let is_once = matches!(
+            step,
+            browse::Browse::Confirm
+                | browse::Browse::Cancel
+                | browse::Browse::Details
+                | browse::Browse::Pager(pager::Msg::Close | pager::Msg::Action)
+        );
+        let entry = (name, AnyIntent::new(BrowseIntent(step)));
+        if is_once {
+            once.push(entry);
         } else {
-            UNBOUNDED
-        };
-        ConstrainedBox::new(BoxConstraints::new(0, UNBOUNDED, 0, max_height), child.clone()).into()
-    })
-    .child(slot)
-    .into()
-}
-
-fn match_browse_chord(
-    keymap: &Keymap,
-    prefix: &KeyPress,
-    second: &KeyPress,
-) -> Option<browse::Browse> {
-    let matches_action = |id: codex_tui_core::keymap::ActionId| {
-        chords_of(keymap, id)
-            .into_iter()
-            .any(|(p, c)| p.accepts_press(prefix) && c.accepts_press(second))
-    };
-    if matches_action(GLOBAL_OPEN_TRANSCRIPT) || matches_action(PAGER_CLOSE_TRANSCRIPT) {
-        return Some(browse::Browse::Details);
-    }
-    for (id, _, msg) in pager::chord_actions(keymap) {
-        if matches_action(id) {
-            return Some(browse::Browse::Pager(msg));
+            repeat.push(entry);
         }
     }
-    None
-}
-
-fn last_non_empty_tail(
-    thread: &ThreadModel,
-) -> Option<(
-    codex_tui_core::ids::ThreadId,
-    codex_tui_core::threads::ItemKey,
-    u64,
-)> {
-    let items = thread.transcript();
-    items
-        .item_keys()
-        .iter()
-        .enumerate()
-        .rev()
-        .find_map(|(idx, key)| {
-            let (_, item) = items.get(idx)?;
-            if matches!(item, codex_tui_core::threads::Item::Agent { text, .. } if text.trim().is_empty())
-            {
-                return None;
-            }
-            Some((thread.id().clone(), key.clone(), items.item_revision(key)?))
-        })
+    (once, repeat)
 }
 
 /// `leader [`: the caret over the transcript; a key of the mode ends here.

@@ -464,10 +464,7 @@ fn composer(
         placeholder: protected,
         child: SizedBox::shrink().into(),
     };
-    let status_on = !drawn.status.items.as_ref().is_some_and(Vec::is_empty)
-        && (held.model.is_some() || drawn.facts.agent_label.is_some());
-    let slot = ComposerBox { chat, voice: VoiceStrip.into(), sparkle: Some(sparkle) }.slot();
-    super::reading::cap_popup(cx, ui, status_on, slot)
+    ComposerBox { chat, voice: VoiceStrip.into(), sparkle: Some(sparkle) }.slot()
 }
 
 // ------------------------------------------------------------------- the footer --

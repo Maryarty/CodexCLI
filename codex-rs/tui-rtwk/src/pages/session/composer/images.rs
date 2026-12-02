@@ -354,9 +354,9 @@ pub fn visible_thumbnails(width: usize, count: usize) -> (usize, usize) {
 
 /// The rows of the page the composer stands in (its terminal's, or the inline region's room).
 #[derive(Clone, Copy, PartialEq)]
-struct PageRows {
-    rows: i32,
-    inline: bool,
+pub(in crate::pages::session) struct PageRows {
+    pub rows: i32,
+    pub inline: bool,
 }
 
 /// `child` knows how many rows the page has: what the composer shows of its images depends on it
@@ -395,13 +395,16 @@ pub fn page_room(child: AnyWidget) -> AnyWidget {
 }
 
 /// The rows the fullscreen composer has of the page, none in the inline region (where it grows).
-fn owned_composer_rows<S>(cx: &mut Cx<'_, S>) -> Option<i32> {
+/// Remote image rows keep an 8-row floor (`side_pane::composer_height_limit`); a plain draft
+/// shrinks to two-thirds of the page (at least 3 rows for a single prompt line plus insets) so the
+/// transcript stays visible on short terminals.
+fn owned_composer_rows<S>(cx: &mut Cx<'_, S>, floor: i32) -> Option<i32> {
     let page = Provider::<PageRows>::maybe_of(cx, true)?;
     if page.inline {
         return None;
     }
     // the pane leaves room above the composer for the transcript
-    Some((page.rows.saturating_mul(2) / 3).max(8).min(page.rows))
+    Some((page.rows.saturating_mul(2) / 3).max(floor).min(page.rows))
 }
 
 /// What the fullscreen composer leaves of its page to the `remote` image rows and the field.
@@ -411,17 +414,17 @@ pub(in crate::pages::session) struct Window {
     pub rows_shown: usize,
     /// The lines the field may have.
     pub field_lines: usize,
-    /// The rows the composer may take; none: it grows as it needs (inline, or no image rows).
+    /// The rows the composer may take; none: it grows as it needs (inline).
     pub height: Option<i32>,
 }
 
 /// The composer keeps a blank row under the image rows and at least one row for the field; the
 /// inline one shows them all.
 pub(in crate::pages::session) fn remote_window<S>(cx: &mut Cx<'_, S>, remote: usize) -> Window {
-    // the fullscreen pane's top and bottom insets are outside this column
-    let height = owned_composer_rows(cx)
-        .filter(|_| remote > 0)
-        .map(|rows| rows.saturating_sub(2).max(1));
+    // the fullscreen pane's top and bottom insets are outside this column; keep at least 3 field
+    // lines (5 rows with insets) when empty of remote images, 8 rows with remote images
+    let floor = if remote > 0 { 8 } else { 5 };
+    let height = owned_composer_rows(cx, floor).map(|rows| rows.saturating_sub(2).max(1));
     let Some(rows) = height else {
         return Window {
             rows_shown: remote,

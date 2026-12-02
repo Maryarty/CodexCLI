@@ -694,7 +694,6 @@ fn older_page_loading_uses_the_status_row_without_moving_content_or_cursor() {
 }
 
 // ORACLE app/owned_transcript_tests.rs:268 recap_spacing_belongs_to_the_transcript_tail kind=snap owner=chat-live snap=recap_tail_spacing
-// ORACLE app/owned_transcript_tests.rs:268 recap_spacing_belongs_to_the_transcript_tail kind=snap owner=chat-live snap=recap_tail_spacing
 #[test]
 fn recap_spacing_belongs_to_the_transcript_tail() {
     for (width, height, next_action) in [
@@ -990,12 +989,17 @@ fn slash_picker_overlays_history_without_moving_the_transcript_or_composer() {
             before_cursor_y,
             "opening /m keeps composer cursor row",
         );
-        if height >= 14 {
+        let composer_y = before_cursor_y.unwrap_or(0).saturating_sub(1);
+        if composer_y > 0 {
             let menu_y = after_rows
                 .iter()
                 .position(|line| line.contains("/model"))
                 .expect("available rows show command matches");
-            kit::assert_same(menu_y > 0, true, "transcript rows stay visible above picker");
+            kit::assert_same(
+                menu_y < composer_y,
+                true,
+                "picker sits above the composer",
+            );
             s.assert_same_rows_in(&before, 0..menu_y);
             // Filtering /mo keeps the picker and Esc closes it cleanly.
             s.type_text("o");
@@ -1129,9 +1133,6 @@ fn fullscreen_composer_scrolls_without_moving_caret_or_transcript() {
     s.assert_contains("Edited 35 界 pasted here");
     s.assert_row(history, "  History 40");
     s.resize(40, 10);
-    // A shorter screen still leaves a usable composer; at 40x13 `History 40` is visible as well.
-    s.assert_contains("Edited 35 界 pasted here");
-    s.resize(40, 13);
     s.assert_contains("History 40");
     s.assert_contains("Edited 35 界 pasted here");
     s.keys("enter");

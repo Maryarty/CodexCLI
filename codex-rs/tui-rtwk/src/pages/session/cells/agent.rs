@@ -122,6 +122,11 @@ fn plain(source: &str, live: bool, cwd: Option<&str>, look: &Look<'_>) -> AnyWid
     )
 }
 
+/// Right column reserve kept free on assistant messages (oracle `messages.rs` `right_reserve`).
+pub(crate) const RIGHT_RESERVE: i32 = 1;
+/// Horizontal cells outside an assistant message's body: bullet (`1`) + gap (`1`) + right reserve.
+pub(crate) const CONTENT_INSET: usize = 2 + RIGHT_RESERVE as usize;
+
 /// `body` after the bullet, one column free at its right: the frame of every message of the
 /// assistant (a spoken one draws its own body in it).
 pub fn framed(markdown: AnyWidget, look: &Look<'_>) -> AnyWidget {
@@ -136,7 +141,7 @@ pub fn framed(markdown: AnyWidget, look: &Look<'_>) -> AnyWidget {
         // one column of the text stays free (oracle `right_reserve`)
         .child(Expanded::new(
             1,
-            Padding::new(EdgeInsets::only(0, 0, 1, 0), markdown),
+            Padding::new(EdgeInsets::only(0, 0, RIGHT_RESERVE, 0), markdown),
         ))
         .into()
 }

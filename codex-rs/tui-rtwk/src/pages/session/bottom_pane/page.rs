@@ -4,28 +4,40 @@
 use std::rc::Rc;
 
 use rtwk::binding::{AppBinding, ScreenMode};
+use rtwk::foundation::{Listenable, ListenableBuilder};
 use rtwk::gestures::{IgnorePointer, Listener, MouseRegion, PointerEvent};
 use rtwk::layout::{
     BoxWidget, CellPainter, Column, CrossAxisAlignment, CustomPaint, Expanded, Flexible,
-    MainAxisSize, SizedBox, Stack, StackFit,
+    MainAxisSize, Positioned, SizedBox, Stack, StackFit,
 };
-use rtwk::provider::Provider;
+use rtwk::prelude::Mods;
+use rtwk::provider::{Provider, select};
+use rtwk::render::Canvas;
 use rtwk::style::{Attrs, Color, Style};
 use rtwk::{
     AnyWidget, Cx, LayoutBuilder, Rebuild, State, StatefulWidget, StatelessWidget, impl_widget,
     map_static,
 };
-use rtwk_core::canvas::Canvas;
-use rtwk_core::input::Mods;
+
+use codex_tui_core::app::facts::TuiSettings;
+use codex_tui_core::threads::ThreadModel;
 
 use crate::app::theme::Tokens;
 use crate::pages::session::composer::chord_guide::ChordReveal;
-use crate::pages::session::composer::images::page_room;
-use crate::pages::session::reading::PageHeight;
-use crate::pages::session::thread_ui::ThreadUi;
+use crate::pages::session::composer::images::{PageRows, page_room};
+use crate::pages::session::composer::popups::options::{MentionOptions, SlashOptions};
+use crate::pages::session::composer_slot::{Stand, asking};
+use crate::pages::session::thread_ui::{Overlay, OverlayController, ThreadUi};
+use crate::pages::session::transcript::TranscriptModes;
+use crate::pages::session::transcript::find::Phase;
 use crate::sheets::pets::ambient;
 
 use super::{AmbientPet, Presentation};
+
+/// Whether composer popups (`SlashOptions` / `MentionOptions`) are overlaid over the transcript
+/// stack by [`ChatColumn`] instead of mounted inside `ComposerBox`'s `Column`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::pages::session) struct OverlayPopups(pub bool);
 
 /// The window height under which the chat draws nothing.
 const HIDDEN_BELOW_ROWS: i32 = 4;
@@ -44,6 +56,8 @@ pub(in crate::pages::session) fn page(
         transcript: ambient::reserve(transcript),
         body: Bottom { child: body },
         inline_draft,
+        ui: ui.clone(),
+        presentation,
     };
     let column: AnyWidget = if presentation != Presentation::Reader {
         HoverLinkForeground {
@@ -75,43 +89,147 @@ pub(in crate::pages::session) fn page(
     })
 }
 
-#[derive(Clone, PartialEq)]
+#[derive(Clone)]
 struct ChatColumn {
     transcript: AnyWidget,
     body: Bottom,
     inline_draft: bool,
+    ui: Rc<ThreadUi>,
+    presentation: Presentation,
+}
+
+impl PartialEq for ChatColumn {
+    fn eq(&self, other: &Self) -> bool {
+        self.transcript == other.transcript
+            && self.body == other.body
+            && self.inline_draft == other.inline_draft
+            && Rc::ptr_eq(&self.ui, &other.ui)
+            && self.presentation == other.presentation
+    }
 }
 
 impl_widget!(stateless eq ChatColumn);
 
 impl StatelessWidget for ChatColumn {
     fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
-        let inline =
-            AppBinding::maybe_of(cx).is_some_and(|binding| binding.mode() == ScreenMode::Inline);
+        let inline = Provider::<PageRows>::maybe_of(cx, true).map_or_else(
+            || AppBinding::maybe_of(cx).is_some_and(|binding| binding.mode() == ScreenMode::Inline),
+            |page| page.inline,
+        );
+        let overlay = !inline
+            && !self.inline_draft
+            && self.presentation.focused()
+            && select::<TuiSettings, bool, _>(cx, |s| s.transcript_owned)
+            && !select::<ThreadModel, bool, _>(cx, |t| t.task_running() || t.read_only())
+            && {
+                let id = select::<ThreadModel, _, _>(cx, |t| t.id().clone());
+                asking(cx, &id) == 0
+            };
+        let transcript_area: AnyWidget = if inline || self.inline_draft {
+            self.transcript.clone()
+        } else {
+            Stack::new()
+                .fit(StackFit::Expand)
+                .child(self.transcript.clone())
+                .child(
+                    Positioned::new(PopupOverlay {
+                        ui: self.ui.clone(),
+                        enabled: overlay,
+                    })
+                    .left(0)
+                    .right(0)
+                    .bottom(0),
+                )
+                .into()
+        };
         let transcript = match (self.inline_draft, inline) {
-            (true, _) => self.transcript.clone(),
-            (false, true) => Flexible::new(1, self.transcript.clone()).into(),
-            (false, false) => Expanded::new(1, self.transcript.clone()).into(),
+            (true, _) => transcript_area,
+            (false, true) => Flexible::new(1, transcript_area).into(),
+            (false, false) => Expanded::new(1, transcript_area).into(),
         };
         let main_axis = if inline {
             MainAxisSize::Min
         } else {
             MainAxisSize::Max
         };
-        let column: AnyWidget = Column::new()
+        let body = Provider::value(OverlayPopups(overlay))
+            .update_should_notify(|old, new| old != new)
+            .child(self.body.clone());
+        Column::new()
             .main_axis_size(main_axis)
             .cross_axis_alignment(CrossAxisAlignment::Start)
             .overflow_intended(true)
             .child(transcript)
-            .child(self.body.clone())
-            .into();
-        if inline || self.inline_draft {
-            return column;
+            .child(body)
+            .into()
+    }
+}
+
+/// Overlays open slash/mention popups at the bottom of the transcript stack without shifting the
+/// transcript scroll position, composer cursor, or footer rows.
+#[derive(Clone)]
+struct PopupOverlay {
+    ui: Rc<ThreadUi>,
+    enabled: bool,
+}
+
+impl PartialEq for PopupOverlay {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.ui, &other.ui) && self.enabled == other.enabled
+    }
+}
+
+impl_widget!(stateless eq PopupOverlay);
+
+impl StatelessWidget for PopupOverlay {
+    fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
+        if !self.enabled {
+            return SizedBox::shrink().into();
         }
-        LayoutBuilder::new(move |_, constraints| {
-            Provider::value(PageHeight(constraints.max_height))
-                .update_should_notify(|old, new| old != new)
-                .child(column.clone())
+        let ui = self.ui.clone();
+        let slash = ui.composer.slash.clone();
+        let mentions = ui.composer.mentions.clone();
+        let find_phase =
+            Provider::<TranscriptModes>::maybe_of(cx, false).map(|modes| modes.find.phase.clone());
+        let listen = Rc::new(<dyn Listenable>::merge([
+            Some(slash.shown().clone() as Rc<dyn Listenable>),
+            Some(mentions.session().clone() as Rc<dyn Listenable>),
+            Some(OverlayController::listen(cx)),
+            Some(ui.questions.listenable()),
+            find_phase.clone().map(|p| p as Rc<dyn Listenable>),
+        ]));
+        ListenableBuilder::new(listen, move |cx, _| {
+            let find_open = find_phase
+                .as_ref()
+                .is_some_and(|phase| phase.value() != Phase::Closed);
+            let overlay_open = OverlayController::of(cx).value() != Overlay::None;
+            if find_open
+                || overlay_open
+                || !(slash.is_open() || mentions.is_open())
+                || Stand::of(cx, &ui, true) != Stand::Composer
+            {
+                return SizedBox::shrink().into();
+            }
+            BoxWidget::new()
+                .style(Style::new())
+                .child(
+                    Column::new()
+                        .main_axis_size(MainAxisSize::Min)
+                        .cross_axis_alignment(CrossAxisAlignment::Start)
+                        .overflow_intended(true)
+                        .child(
+                            MentionOptions {
+                                mentions: mentions.clone(),
+                            }
+                            .widget(),
+                        )
+                        .child(
+                            SlashOptions {
+                                slash: slash.clone(),
+                            }
+                            .widget(),
+                        ),
+                )
                 .into()
         })
         .into()

@@ -6,12 +6,9 @@
 //! Flutter's `FocusNode.onKeyEvent` of the composer's node: the primary focus
 //! gets a key first, so the mode's keys are read there, never by an ancestor.
 
-use rtwk::focus::KeyPress;
+use codex_tui_core::keymap::actions::{GLOBAL_OPEN_TRANSCRIPT, PAGER_CLOSE_TRANSCRIPT};
+use codex_tui_core::keymap::{Keymap, fixed};
 
-use codex_tui_core::keymap::fixed;
-use codex_tui_core::keymap::{ActionId, Keymap};
-
-use crate::keymap::presses;
 use crate::pages::session::thread_ui::{Follow, Modes};
 use crate::pages::session::transcript::pager;
 
@@ -34,35 +31,38 @@ pub enum Browse {
     Leave,
 }
 
-/// What a key means while prompts are browsed: none when it is the composer's.
-pub fn key(keymap: &Keymap, press: &KeyPress) -> Option<Browse> {
-    let step = |id: ActionId, step: Browse| {
-        presses(keymap, id)
+/// Single-key browsing bindings in priority order, deduplicated by key combo.
+pub fn singles(keymap: &Keymap) -> Vec<(String, Browse)> {
+    let fixed_step = |id, step: Browse| {
+        crate::keymap::fixed_names(id)
             .into_iter()
-            .map(move |key| (key, step.clone()))
-            .collect::<Vec<_>>()
+            .map(move |name| (name, step.clone()))
     };
-    [
-        step(fixed::DISMISS, Browse::Cancel),
-        step(fixed::ENTER, Browse::Confirm),
-        step(fixed::BROWSE_OLDER, Browse::Older),
-        step(fixed::BROWSE_OLDER_VIM, Browse::Older),
-        step(fixed::BROWSE_NEWER, Browse::Newer),
-        step(fixed::BROWSE_NEWER_VIM, Browse::Newer),
+    let mut pairs: Vec<(String, Browse)> = [
+        fixed_step(fixed::DISMISS, Browse::Cancel).collect::<Vec<_>>(),
+        fixed_step(fixed::ENTER, Browse::Confirm).collect(),
+        fixed_step(fixed::BROWSE_OLDER, Browse::Older).collect(),
+        fixed_step(fixed::BROWSE_OLDER_VIM, Browse::Older).collect(),
+        fixed_step(fixed::BROWSE_NEWER, Browse::Newer).collect(),
+        fixed_step(fixed::BROWSE_NEWER_VIM, Browse::Newer).collect(),
     ]
     .into_iter()
     .flatten()
-    .chain(
-        pager::bindings(keymap, false)
+    .collect();
+    pairs.extend(
+        pager::single_actions(keymap)
             .into_iter()
-            .map(|(key, msg)| (key, Browse::Pager(msg))),
-    )
-    .chain(step(
-        codex_tui_core::keymap::actions::GLOBAL_OPEN_TRANSCRIPT,
-        Browse::Details,
-    ))
-    .find(|(key, _)| key == press)
-    .map(|(_, step)| step)
+            .map(|(name, msg)| (name, Browse::Pager(msg))),
+    );
+    for id in [GLOBAL_OPEN_TRANSCRIPT, PAGER_CLOSE_TRANSCRIPT] {
+        pairs.extend(
+            crate::keymap::names(keymap, id)
+                .into_iter()
+                .filter(|name| !name.contains(' '))
+                .map(|name| (name, Browse::Details)),
+        );
+    }
+    crate::keymap::first_of_each(pairs)
 }
 
 /// Takes the step: the prompt marked moves (`prompts`: how many there are),

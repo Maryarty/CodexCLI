@@ -30,6 +30,18 @@ use super::{
     session_info, user, viewed_image, voice_transcript, warning, web, websocket_timing,
 };
 
+/// Default horizontal inset (2-cell gutter) for transcript cells without extra hanging indent.
+pub(in crate::pages::session) const DEFAULT_CONTENT_INSET: usize = 2;
+
+/// Horizontal cells reserved outside `item`'s wrapping text body.
+pub(in crate::pages::session) fn content_inset(item: &Item) -> usize {
+    match item {
+        Item::Agent { .. } => super::agent::CONTENT_INSET,
+        Item::Tool(_) => super::exec::CONTENT_INSET,
+        _ => DEFAULT_CONTENT_INSET,
+    }
+}
+
 /// What the texts are read with: the tables, and the two things of the
 /// transcript's view state a cell's rows depend on.
 pub struct Env<'a> {

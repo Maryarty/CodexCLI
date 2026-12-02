@@ -967,6 +967,10 @@ impl StatelessWidget for ComposerBox {
         };
         let voice = self.voice.clone();
         let surface = surface.with_key(Key::value("composer"));
+        let overlaid = Provider::<crate::pages::session::bottom_pane::OverlayPopups>::maybe_of(
+            cx, true,
+        )
+        .is_some_and(|o| o.0);
         // the popups' rows are kept while Find has the keys and are not drawn (the oracle's
         // composer keeps `ActivePopup` under the footer)
         let column = move |find_open: bool| -> AnyWidget {
@@ -974,7 +978,7 @@ impl StatelessWidget for ComposerBox {
                 .main_axis_size(MainAxisSize::Min)
                 .cross_axis_alignment(CrossAxisAlignment::Start)
                 .overflow_intended(true);
-            if !passive && !find_open {
+            if !passive && !find_open && !overlaid {
                 column = column
                     .child(
                         MentionOptions {

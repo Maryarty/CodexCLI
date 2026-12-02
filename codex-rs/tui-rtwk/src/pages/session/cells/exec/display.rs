@@ -40,7 +40,7 @@ const CONTINUATION_LINES: usize = 2;
 const USER_SHELL_LINES: usize = 50;
 const BLANK: &str = "  ";
 /// The cells of a body row's glyph and the bullet's column before it.
-const GUTTER: i32 = 4;
+pub(super) const GUTTER: i32 = 4;
 
 /// Whether a shell call draws as `command_display_lines`.
 pub(super) fn applies(head: &Headline<'_>, tool: &ToolActivity, inline: bool) -> bool {

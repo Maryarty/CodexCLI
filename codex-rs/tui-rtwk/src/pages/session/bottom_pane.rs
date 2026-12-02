@@ -56,6 +56,7 @@ use crate::widgets::status_line::{SEPARATOR, status_spans, thread_color};
 
 mod page;
 
+pub(in crate::pages::session) use page::OverlayPopups;
 pub(super) use page::page;
 
 use super::Presentation;

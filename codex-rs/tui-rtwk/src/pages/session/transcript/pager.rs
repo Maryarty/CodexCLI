@@ -192,21 +192,31 @@ impl State for PagerState {
             .child(rule(self.scroll.clone(), table, dim.clone()))
             .child(hints(&keymap, action, table, dim));
         let focus = Focus::new(column).autofocus();
-        let mut keys: Vec<(String, Handler<()>)> = actions(false)
-            .flat_map(|(id, msg)| {
-                let handler = cx.send(msg);
-                crate::keymap::bindings(&keymap, id, &handler)
-            })
+        let mut keys: Vec<(String, Msg)> = actions(false)
+            .flat_map(|(id, msg)| crate::keymap::bindings(&keymap, id, &msg))
             .collect();
         if action.is_some() {
-            let handler = cx.send(Msg::Action);
             keys.extend(
                 crate::keymap::fixed_names(fixed::ENTER)
                     .into_iter()
-                    .map(|name| (name, handler.clone())),
+                    .map(|name| (name, Msg::Action)),
             );
         }
-        KeyBindings::new(crate::keymap::first_of_each(keys), focus).into()
+        let mut scroll_keys: Vec<(String, Handler<()>)> = Vec::new();
+        let mut once_keys: Vec<(String, Handler<()>)> = Vec::new();
+        for (name, msg) in crate::keymap::first_of_each(keys) {
+            let once = matches!(msg, Msg::Close);
+            let pair = (name, cx.send(msg));
+            if once {
+                once_keys.push(pair);
+            } else {
+                scroll_keys.push(pair);
+            }
+        }
+        let child = KeyBindings::new(scroll_keys, focus);
+        KeyBindings::new(once_keys, child)
+            .include_repeats(false)
+            .into()
     }
 }
 
@@ -232,6 +242,17 @@ pub fn chords(keymap: &Keymap) -> impl Iterator<Item = (String, Msg)> + '_ {
             .into_iter()
             .filter(|(name, _)| name.contains(' '))
     })
+}
+
+/// Single-key bindings for the pager's actions (excluding multi-key chords).
+pub fn single_actions(keymap: &Keymap) -> Vec<(String, Msg)> {
+    actions(false)
+        .flat_map(|(id, msg)| {
+            crate::keymap::bindings(keymap, id, &msg)
+                .into_iter()
+                .filter(|(name, _)| !name.contains(' '))
+        })
+        .collect()
 }
 
 /// Multi-key chord bindings for the pager's actions, with their [`ActionId`] (for chord guides).

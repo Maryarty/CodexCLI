@@ -30,6 +30,8 @@ use super::tool_rows::{BRANCH, BULLET, Env, Parts, Rows, ansi_row, compact_outpu
 
 const PREVIEW_LINES: usize = 3;
 const PREVIEW_LINE_BYTES: usize = 16 * 1024;
+/// Horizontal inset for tool cells (2-cell bullet + 2-cell hanging detail gutter).
+pub(in crate::pages::session) const CONTENT_INSET: usize = display::GUTTER as usize;
 
 /// The shell calls of one row (`calls[0]` is the row's first item).
 pub fn parts(
