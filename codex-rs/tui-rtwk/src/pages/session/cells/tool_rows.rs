@@ -226,9 +226,15 @@ impl ToolRow {
     }
 }
 
+fn shell_command(call: &ToolActivity) -> Option<&str> {
+    match &call.kind {
+        ToolKind::Shell { command, .. } => Some(command.as_str()),
+        _ => None,
+    }
+}
+
 struct ShellHighlightCache {
-    first: Arc<ToolActivity>,
-    rest: Vec<Arc<ToolActivity>>,
+    commands: Vec<Option<String>>,
     syntax: SyntaxTheme,
     /// Highlighted spans per line for each call in `[first, rest...]`.
     calls: Vec<Vec<Vec<Span>>>,
@@ -237,24 +243,24 @@ struct ShellHighlightCache {
 impl ShellHighlightCache {
     fn matches(&self, widget: &ToolRow, syntax: &SyntaxTheme) -> bool {
         self.syntax == *syntax
-            && (Arc::ptr_eq(&self.first, &widget.first) || self.first == widget.first)
-            && self.rest.len() == widget.rest.len()
+            && self.commands.len() == 1 + widget.rest.len()
             && self
-                .rest
+                .commands
                 .iter()
-                .zip(&widget.rest)
-                .all(|(a, b)| Arc::ptr_eq(a, b) || a == b)
+                .zip(widget.calls())
+                .all(|(cached, call)| cached.as_deref() == shell_command(call))
     }
 }
 
 #[derive(Default)]
 pub struct ToolRowState {
     expanded: bool,
+    syntax: SyntaxTheme,
     shell_cache: Option<ShellHighlightCache>,
 }
 
 impl ToolRowState {
-    fn sync_shell(&mut self, widget: &ToolRow, syntax: SyntaxTheme) {
+    fn sync_shell(&mut self, widget: &ToolRow) {
         if !matches!(widget.first.kind, ToolKind::Shell { .. }) {
             self.shell_cache = None;
             return;
@@ -262,15 +268,18 @@ impl ToolRowState {
         if self
             .shell_cache
             .as_ref()
-            .is_some_and(|cache| cache.matches(widget, &syntax))
+            .is_some_and(|cache| cache.matches(widget, &self.syntax))
         {
             return;
         }
-        let calls = exec::highlight_calls(widget.calls(), &syntax);
+        let calls = exec::highlight_calls(widget.calls(), &self.syntax);
+        let commands = widget
+            .calls()
+            .map(|call| shell_command(call).map(str::to_owned))
+            .collect();
         self.shell_cache = Some(ShellHighlightCache {
-            first: widget.first.clone(),
-            rest: widget.rest.clone(),
-            syntax,
+            commands,
+            syntax: self.syntax.clone(),
             calls,
         });
     }
@@ -289,33 +298,12 @@ impl State for ToolRowState {
     type Msg = bool;
 
     fn did_change_dependencies(&mut self, widget: &ToolRow, cx: &mut Cx<'_, Self>) {
-        if matches!(widget.first.kind, ToolKind::Shell { .. }) {
-            let syntax = SyntaxTheme::of(cx);
-            self.sync_shell(widget, syntax);
-        } else {
-            self.shell_cache = None;
-        }
+        self.syntax = SyntaxTheme::of(cx);
+        self.sync_shell(widget);
     }
 
-    fn did_update_widget(&mut self, old: &ToolRow, widget: &ToolRow, cx: &mut Cx<'_, Self>) {
-        if !matches!(widget.first.kind, ToolKind::Shell { .. }) {
-            self.shell_cache = None;
-            return;
-        }
-        let same_calls = (Arc::ptr_eq(&old.first, &widget.first) || old.first == widget.first)
-            && old.rest.len() == widget.rest.len()
-            && old
-                .rest
-                .iter()
-                .zip(&widget.rest)
-                .all(|(a, b)| Arc::ptr_eq(a, b) || a == b);
-        if !same_calls || self.shell_cache.is_none() {
-            let syntax = self
-                .shell_cache
-                .as_ref()
-                .map_or_else(|| SyntaxTheme::of(cx), |c| c.syntax.clone());
-            self.sync_shell(widget, syntax);
-        }
+    fn did_update_widget(&mut self, _old: &ToolRow, widget: &ToolRow, _cx: &mut Cx<'_, Self>) {
+        self.sync_shell(widget);
     }
 
     fn update(&mut self, expanded: bool, _: &ToolRow, _: &mut Cx<'_, Self>) -> Rebuild {

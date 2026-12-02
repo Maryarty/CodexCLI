@@ -65,13 +65,15 @@ struct CachedPatch {
 #[derive(Default)]
 pub struct PatchCellState {
     expanded: bool,
+    syntax: SyntaxTheme,
     cache: Option<CachedPatch>,
 }
 
 impl PatchCellState {
-    fn sync(&mut self, activity: &Arc<PatchActivity>, syntax: SyntaxTheme) {
+    fn sync(&mut self, activity: &Arc<PatchActivity>) {
         if self.cache.as_ref().is_some_and(|c| {
-            (Arc::ptr_eq(&c.activity, activity) || c.activity == *activity) && c.syntax == syntax
+            (Arc::ptr_eq(&c.activity, activity) || c.activity == *activity)
+                && c.syntax == self.syntax
         }) {
             return;
         }
@@ -81,12 +83,12 @@ impl PatchCellState {
             activity
                 .changes
                 .iter()
-                .map(|change| highlight_change(change, &syntax))
+                .map(|change| highlight_change(change, &self.syntax))
                 .collect()
         };
         self.cache = Some(CachedPatch {
             activity: activity.clone(),
-            syntax,
+            syntax: self.syntax.clone(),
             changes,
         });
     }
@@ -105,17 +107,15 @@ impl State for PatchCellState {
     type Msg = bool;
 
     fn did_change_dependencies(&mut self, widget: &PatchCell, cx: &mut Cx<'_, Self>) {
-        let syntax = SyntaxTheme::of(cx);
-        self.sync(&widget.activity, syntax);
+        self.syntax = SyntaxTheme::of(cx);
+        self.sync(&widget.activity);
     }
 
-    fn did_update_widget(&mut self, old: &PatchCell, widget: &PatchCell, cx: &mut Cx<'_, Self>) {
-        if !Arc::ptr_eq(&old.activity, &widget.activity) && old.activity != widget.activity {
-            let syntax = self
-                .cache
-                .as_ref()
-                .map_or_else(|| SyntaxTheme::of(cx), |c| c.syntax.clone());
-            self.sync(&widget.activity, syntax);
+    fn did_update_widget(&mut self, old: &PatchCell, widget: &PatchCell, _cx: &mut Cx<'_, Self>) {
+        if self.cache.is_none()
+            || (!Arc::ptr_eq(&old.activity, &widget.activity) && old.activity != widget.activity)
+        {
+            self.sync(&widget.activity);
         }
     }
 
