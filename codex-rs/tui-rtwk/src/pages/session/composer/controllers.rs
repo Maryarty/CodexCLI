@@ -10,8 +10,6 @@ use rtwk::foundation::ValueNotifier;
 use rtwk::scroll::ScrollController;
 use rtwk::style::Style;
 
-use codex_tui_core::kit::paste_burst::FlushResult;
-
 use crate::l10n::Lang;
 
 use super::draft::DraftController;
@@ -94,28 +92,6 @@ impl ComposerControllers {
         let slash = SlashController::new(text.clone(), mentions.clone());
         let burst = PasteBurst::default();
         let clipboard = ClipboardImage::default();
-        // Flush buffered typing before a clipboard image paste so undo removes only the image
-        // and preserves the typed characters (while leaving a lone leading `!` held for after
-        // the image on an empty draft).
-        {
-            let (clip_ref, burst_ref, draft_ref, text_ref) = (
-                clipboard.clone(),
-                burst.clone(),
-                draft.clone(),
-                text.clone(),
-            );
-            clipboard.listenable().add_listener(Rc::new(move || {
-                if clip_ref.pending().is_none() {
-                    return;
-                }
-                let held_bang = text_ref.text().is_empty()
-                    && !draft_ref.shell()
-                    && matches!(burst_ref.held(), FlushResult::Typed('!'));
-                if !held_bang {
-                    burst_ref.flush(&draft_ref, &text_ref);
-                }
-            }));
-        }
         // a read waits for the draft as it was: an accepted match is another; Vim Normal rests on
         // the last character of the accepted match
         let (read, accepted_vim) = (clipboard.clone(), vim.clone());

@@ -252,12 +252,15 @@ fn global_key(
         && !pressed(km, GLOBAL_COPY, key)
     {
         // the host is asked by `ComposerEffects`, which hears the clipboard controller
-        if c.clipboard.ask(thread, now()).is_some()
-            && c.text.text().is_empty()
-            && !c.draft.shell()
-            && let Some(bang) = c.burst.take_held_bang()
-        {
-            c.clipboard.hold(bang);
+        if c.clipboard.ask(thread, now()).is_some() {
+            if c.text.text().is_empty()
+                && !c.draft.shell()
+                && let Some(bang) = c.burst.take_held_bang()
+            {
+                c.clipboard.hold(bang);
+            } else {
+                c.burst.flush(&c.draft, &c.text);
+            }
         }
         return true;
     }
