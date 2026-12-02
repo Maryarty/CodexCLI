@@ -127,18 +127,14 @@ struct StepState {
     closed: bool,
 }
 
-/// What the page reads of the model.
+/// What a catalog page reads of `ScreenStates`.
 #[derive(Clone, Debug, PartialEq)]
-struct Facts {
+struct CatalogScreen {
     page: Page,
     phase: Phase,
     scope: u64,
     /// An inline pick waits on the catalog (`Profiles::inline_waits`).
     inline: bool,
-    /// The non-admin Windows sandbox is on: `Ask for approval` says so, and the page hints at
-    /// `/setup-default-sandbox` when the organization allows the admin one
-    /// (`windows_degraded_sandbox_enabled`, `show_elevate_sandbox_hint`).
-    sandbox: Sandbox,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -167,30 +163,19 @@ impl StatefulWidget for Step {
 impl_widget!(stateful eq Step);
 
 impl StepState {
-    /// The projection both `did_change_dependencies` and `build` register: the same selector, so
-    /// whichever ran last leaves the registration right.
-    fn facts(&self, w: &Step, cx: &mut Cx<'_, Self>) -> Facts {
+    /// The `ScreenStates` projection shared by `did_change_dependencies` and `build` for
+    /// `PermissionsMenu::Catalog`, so whichever ran last leaves the registration right.
+    fn catalog_screen(&self, w: &Step, cx: &mut Cx<'_, Self>) -> CatalogScreen {
         let menu = w.menu.clone();
-        let (page, phase, scope, inline) = select::<ScreenStates, _, _>(cx, move |states| {
+        select::<ScreenStates, _, _>(cx, move |states| {
             let select = &states.select;
-            (
-                menu.page(&select.profiles, &select.catalog),
-                menu.phase(&select.profiles),
-                select.profiles.scope,
-                select.profiles.inline_waits(),
-            )
-        });
-        let sandbox = select::<FeatureStates, Sandbox, _>(cx, |features| Sandbox {
-            degraded: features.windows_sandbox.degraded(),
-            elevate_hint: features.windows_sandbox.elevate_hint(),
-        });
-        Facts {
-            page,
-            phase,
-            scope,
-            inline,
-            sandbox,
-        }
+            CatalogScreen {
+                page: menu.page(&select.profiles, &select.catalog),
+                phase: menu.phase(&select.profiles),
+                scope: select.profiles.scope,
+                inline: select.profiles.inline_waits(),
+            }
+        })
     }
 
     fn close(&mut self, cx: &mut Cx<'_, Self>) {
@@ -214,17 +199,17 @@ impl State for StepState {
     // The pages of the catalog go when the scope changes, and the sheet that showed the wait of
     // an inline pick goes when the catalog took the pick. Esc, a pick and the rest are `update`.
     fn did_change_dependencies(&mut self, w: &Step, cx: &mut Cx<'_, Self>) {
-        let facts = self.facts(w, cx);
-        let scope = *self.scope.get_or_insert(facts.scope);
         if !matches!(w.menu, PermissionsMenu::Catalog(_)) {
             return;
         }
-        let gone = facts.scope != scope
-            || (facts.phase == Phase::Listed && self.waited_inline && !facts.inline);
+        let screen = self.catalog_screen(w, cx);
+        let scope = *self.scope.get_or_insert(screen.scope);
+        let gone = screen.scope != scope
+            || (screen.phase == Phase::Listed && self.waited_inline && !screen.inline);
         if gone {
             self.close(cx);
-        } else if facts.phase == Phase::Loading {
-            self.waited_inline |= facts.inline;
+        } else if screen.phase == Phase::Loading {
+            self.waited_inline |= screen.inline;
         }
     }
 
@@ -278,16 +263,36 @@ impl State for StepState {
     }
 
     fn build(&self, w: &Step, cx: &mut Cx<'_, Self>) -> AnyWidget {
-        let facts = self.facts(w, cx);
+        let (page, phase) = if matches!(w.menu, PermissionsMenu::Catalog(_)) {
+            let screen = self.catalog_screen(w, cx);
+            (screen.page, screen.phase)
+        } else {
+            let menu = w.menu.clone();
+            let phase = match w.menu {
+                PermissionsMenu::Presets(_) => Phase::Presets,
+                PermissionsMenu::FullAccess { .. } => Phase::Confirm,
+                PermissionsMenu::Catalog(_) => unreachable!(),
+            };
+            let page = select::<ScreenStates, Page, _>(cx, move |states| {
+                let select = &states.select;
+                menu.page(&select.profiles, &select.catalog)
+            });
+            (page, phase)
+        };
+        let sandbox = if page.rows.iter().any(is_mode_row) {
+            select::<FeatureStates, Sandbox, _>(cx, |features| Sandbox {
+                degraded: features.windows_sandbox.degraded(),
+                elevate_hint: features.windows_sandbox.elevate_hint(),
+            })
+        } else {
+            Sandbox::default()
+        };
         let words = strings::of(cx);
-        let picker: AnyWidget = Picker::new(
-            Rc::new(list(&facts.page, facts.sandbox, words)),
-            cx.map(Msg::Picked),
-        )
-        .into();
+        let picker: AnyWidget =
+            Picker::new(Rc::new(list(&page, sandbox, words)), cx.map(Msg::Picked)).into();
         // The catalog that came is a new picker with its own cursor; a refresh of the same page
         // keeps cursor and scroll.
-        picker.with_key(shape(facts.phase))
+        picker.with_key(shape(phase))
     }
 }
 

@@ -29,19 +29,17 @@ pub struct AgentPicker {
     key: PickerKey,
 }
 
+struct StopReading(Handler<ScreenIntent>, PickerKey);
+
 pub struct AgentPickerState {
     reported: bool,
     closed: bool,
     mounted: Option<StopReading>,
 }
 
-type StopReading = Box<dyn FnOnce(&mut Cx<'_, AgentPickerState>)>;
-
 #[derive(Clone, Debug, PartialEq)]
 pub enum Msg {
     Picked(Event),
-    Read,
-    RootChanged,
 }
 
 impl StatefulWidget for AgentPicker {
@@ -58,9 +56,20 @@ impl StatefulWidget for AgentPicker {
 
 impl_widget!(stateful eq AgentPicker);
 
+/// Shared `ScreenStates` projection registered by both `did_change_dependencies` and `build`,
+/// keeping the `root_visit` and `finished` subscriptions active across rebuilds.
+fn screen(cx: &mut Cx<'_, AgentPickerState>, key: PickerKey) -> (Facts, u64, bool) {
+    select::<ScreenStates, _, _>(cx, move |states| {
+        (
+            Facts::of(states),
+            states.agents.descendant_root_visit,
+            states.agents.descendants_read(&key),
+        )
+    })
+}
+
 /// The rows now: the agents screen's threads, the thread in use, the requests waiting.
-fn current<S: 'static>(cx: &mut Cx<'_, S>) -> (Vec<Row>, Option<ThreadId>) {
-    let facts = select::<ScreenStates, Facts, _>(cx, Facts::of);
+fn current(cx: &mut Cx<'_, AgentPickerState>, facts: &Facts) -> (Vec<Row>, Option<ThreadId>) {
     let active = select::<SessionSlice, Option<ThreadId>, _>(cx, |session| session.active.clone());
     let waiting = select::<RequestQueue, Vec<ThreadId>, _>(cx, waiting_of);
     // A thread the server has not loaded and nothing in the app runs is closed: the app's own
@@ -109,9 +118,7 @@ impl State for AgentPickerState {
         }
         if self.mounted.is_none() {
             let hs = read::<Hs, _>(cx);
-            let door = hs.screen.clone();
-            let stop = ScreenIntent::Agents(agents::Intent::StopReadingDescendants(w.key.clone()));
-            self.mounted = Some(Box::new(move |cx| cx.emit(&door, stop)));
+            self.mounted = Some(StopReading(hs.screen.clone(), w.key.clone()));
             cx.emit(
                 &hs.screen,
                 ScreenIntent::Agents(agents::Intent::ReadDescendants {
@@ -121,6 +128,23 @@ impl State for AgentPickerState {
                 }),
             );
             report(cx, w);
+        }
+        let (facts, root_visit, finished) = screen(cx, w.key.clone());
+        if root_visit != w.root_visit {
+            self.dismiss(cx);
+            return;
+        }
+        if finished && !self.reported {
+            self.reported = true;
+            report(cx, w);
+            let active = read::<SessionSlice, _>(cx).active.clone();
+            let has_children = has_subagents(&facts.rows(active.as_ref(), &[], |_| false));
+            let collab_enabled = read::<ScreenStates, _>(cx).chat.status.collab_enabled;
+            if !collab_enabled && !has_children {
+                let hs = read::<Hs, _>(cx);
+                self.dismiss(cx);
+                crate::features::offer_enable_subagents(cx, &hs);
+            }
         }
     }
 
@@ -132,7 +156,7 @@ impl State for AgentPickerState {
         if self.closed {
             return Rebuild::No;
         }
-        if !matches!(msg, Msg::Picked(Event::Cancel) | Msg::RootChanged) {
+        if !matches!(msg, Msg::Picked(Event::Cancel)) {
             let states = read::<ScreenStates, _>(cx);
             if states.agents.descendant_root_visit != w.root_visit {
                 self.dismiss(cx);
@@ -151,44 +175,15 @@ impl State for AgentPickerState {
                 );
                 self.dismiss(cx);
             }
-            Msg::Picked(Event::Cancel) | Msg::RootChanged => self.dismiss(cx),
-            Msg::Read if !self.reported => {
-                let states = read::<ScreenStates, _>(cx);
-                if !states.agents.descendants_read(&w.key) {
-                    return Rebuild::No;
-                }
-                self.reported = true;
-                report(cx, w);
-                let active = read::<SessionSlice, _>(cx).active.clone();
-                let has_children =
-                    has_subagents(&Facts::of(&states).rows(active.as_ref(), &[], |_| false));
-                if !states.chat.status.collab_enabled && !has_children {
-                    let hs = read::<Hs, _>(cx);
-                    self.dismiss(cx);
-                    crate::features::offer_enable_subagents(cx, &hs);
-                }
-            }
-            _ => {}
+            Msg::Picked(Event::Cancel) => self.dismiss(cx),
+            Msg::Picked(_) => {}
         }
         Rebuild::No
     }
 
     fn build(&self, w: &AgentPicker, cx: &mut Cx<'_, Self>) -> AnyWidget {
-        let (list, active) = current(cx);
-        let key = w.key.clone();
-        let (root_visit, finished) = select::<ScreenStates, (u64, bool), _>(cx, move |states| {
-            (
-                states.agents.descendant_root_visit,
-                states.agents.descendants_read(&key),
-            )
-        });
-        if !self.closed {
-            if root_visit != w.root_visit {
-                cx.local_sender()(Msg::RootChanged);
-            } else if finished && !self.reported {
-                cx.local_sender()(Msg::Read);
-            }
-        }
+        let (facts, _, _) = screen(cx, w.key.clone());
+        let (list, active) = current(cx, &facts);
         let on: Handler<Event> = cx.map(Msg::Picked);
         let initial = list
             .iter()
@@ -213,8 +208,11 @@ impl AgentPickerState {
     }
 
     fn stop_reading(&mut self, cx: &mut Cx<'_, Self>) {
-        if let Some(stop) = self.mounted.take() {
-            stop(cx);
+        if let Some(StopReading(door, key)) = self.mounted.take() {
+            cx.emit(
+                &door,
+                ScreenIntent::Agents(agents::Intent::StopReadingDescendants(key)),
+            );
         }
     }
 }

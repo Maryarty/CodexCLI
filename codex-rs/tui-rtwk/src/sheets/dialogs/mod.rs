@@ -10,11 +10,13 @@ mod prompt_entries;
 mod shortcuts;
 mod warnings;
 
-use rtwk::focus::{Actions, AnyIntent, CallbackAction, Focus, Intent, Shortcuts};
+use rtwk::focus::{Focus, KeyBindings};
 use rtwk::overlay::{DialogResult, show_dialog};
-use rtwk::{AnyWidget, Cx, Rebuild, State, StatefulWidget, impl_widget};
+use rtwk::provider::select;
+use rtwk::{AnyWidget, Cx, Rebuild, State, StatefulWidget, StatelessWidget, impl_widget};
 
 use codex_tui_core::keymap::{ActionId, Stroke};
+use codex_tui_core::screens::ScreenStates;
 
 pub use dialog::Page;
 pub use shortcuts::{ShortcutGuideKeys, ShortcutView, keyboard_fits_width};
@@ -54,28 +56,53 @@ pub struct Panel {
 }
 
 impl Panel {
-    /// The two rows the conversation's flags decide (`collaboration_modes_enabled`,
-    /// `voice_command_enabled` less the side conversation): set from the screens' model where
-    /// the app provides it.
+    /// Resolves the conversation's flags (`collaboration_modes_enabled`,
+    /// `voice_command_enabled` less the side conversation, and `agents_navigation`)
+    /// from `ScreenStates`.
     pub fn with_flags<S: 'static>(self, cx: &mut Cx<'_, S>) -> Panel {
-        if rtwk::provider::Provider::<codex_tui_core::screens::ScreenStates>::maybe_of(cx, false)
-            .is_none()
-        {
-            return self;
-        }
-        let (modes, voice) =
-            rtwk::provider::select::<codex_tui_core::screens::ScreenStates, _, _>(cx, |states| {
-                let flags = &states.chat.flags;
-                (
-                    flags.collaboration_modes_enabled,
-                    flags.voice_command_enabled && !flags.side_conversation_active,
-                )
-            });
+        let (modes, voice, agents) = select::<ScreenStates, _, _>(cx, |states| {
+            let flags = &states.chat.flags;
+            (
+                flags.collaboration_modes_enabled,
+                flags.voice_command_enabled && !flags.side_conversation_active,
+                states.chat.facts.agents_navigation,
+            )
+        });
         Panel {
+            agents: self.agents && agents,
             modes,
             voice,
             ..self
         }
+    }
+}
+
+/// The shortcut overlay body as a standalone `StatelessWidget` taking already-resolved
+/// [`Panel`] flags.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ShortcutPanel {
+    pub panel: Panel,
+    pub flexible: bool,
+}
+
+impl_widget!(stateless eq ShortcutPanel);
+
+impl StatelessWidget for ShortcutPanel {
+    fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
+        let tokens = crate::app::theme::Tokens::of(cx);
+        let s = strings::of(cx);
+        let keymap = crate::keymap::keymap(cx);
+        let guide_keys = ShortcutGuideKeys::from_keymap(&keymap);
+        let sections = shortcuts::resolve(s, &keymap, self.panel);
+        shortcuts::panel(
+            cx,
+            s,
+            &tokens,
+            sections,
+            self.panel,
+            guide_keys,
+            self.flexible,
+        )
     }
 }
 
@@ -86,36 +113,25 @@ impl Panel {
 /// beside it (flex 1, `transcript::follow::gap`): it takes the rows it needs
 /// before the gap's one.
 pub fn shortcut_panel<S: 'static>(cx: &mut Cx<'_, S>, state: Panel) -> (AnyWidget, &'static str) {
-    panel_of(cx, state, true)
+    (
+        ShortcutPanel {
+            panel: state,
+            flexible: true,
+        }
+        .into(),
+        strings::of(cx).shortcuts_close,
+    )
 }
 
 /// `shortcut_panel` in a column of its own kind: the panel takes the rows it has, at most the
 /// room it is given, and what is left is the next child's (the oracle's composer harness, where
 /// the composer fills the area under the overlay and the footer keeps the last row).
-pub fn shortcut_panel_fixed<S: 'static>(cx: &mut Cx<'_, S>, state: Panel) -> AnyWidget {
-    panel_of(cx, state, false).0
-}
-
-fn panel_of<S: 'static>(
-    cx: &mut Cx<'_, S>,
-    state: Panel,
-    flexible: bool,
-) -> (AnyWidget, &'static str) {
-    let tokens = crate::app::theme::Tokens::of(cx);
-    let s = strings::of(cx);
-    let keymap = crate::keymap::keymap(cx);
-    let guide_keys = ShortcutGuideKeys::from_keymap(&keymap);
-    let agents = state.agents
-        && rtwk::provider::Provider::<codex_tui_core::screens::ScreenStates>::maybe_of(cx, false)
-            .is_some()
-        && rtwk::provider::select::<codex_tui_core::screens::ScreenStates, bool, _>(cx, |states| {
-            states.chat.facts.agents_navigation
-        });
-    let sections = shortcuts::resolve(s, &keymap, Panel { agents, ..state });
-    (
-        shortcuts::panel(cx, s, &tokens, sections, state, guide_keys, flexible),
-        s.shortcuts_close,
-    )
+pub fn shortcut_panel_fixed<S: 'static>(_cx: &mut Cx<'_, S>, state: Panel) -> AnyWidget {
+    ShortcutPanel {
+        panel: state,
+        flexible: false,
+    }
+    .into()
 }
 
 /// Interactive standalone shortcut overlay route for debug entries and oracle widget tests
@@ -129,11 +145,6 @@ struct ShortcutOverlayRoute {
 struct ShortcutOverlayRouteState {
     view: ShortcutView,
 }
-
-#[derive(Clone, Debug, PartialEq)]
-struct ToggleOverlayView;
-
-impl Intent for ToggleOverlayView {}
 
 impl StatefulWidget for ShortcutOverlayRoute {
     type State = ShortcutOverlayRouteState;
@@ -163,15 +174,17 @@ impl State for ShortcutOverlayRouteState {
             view: self.view,
             ..widget.panel
         };
-        let content = Focus::new(shortcut_panel_fixed(cx, panel)).autofocus();
-        let on_toggle = CallbackAction::new(cx.map(|_: ToggleOverlayView| ()));
-        let actions = Actions::new(content).action(on_toggle);
+        let content = Focus::new(ShortcutPanel {
+            panel,
+            flexible: false,
+        })
+        .autofocus();
         if let Some(name) = guide_keys.view_name() {
-            Shortcuts::new([(name, AnyIntent::new(ToggleOverlayView))], actions)
+            KeyBindings::new([(name, cx.send(()))], content)
                 .include_repeats(false)
                 .into()
         } else {
-            actions.into()
+            content.into()
         }
     }
 }

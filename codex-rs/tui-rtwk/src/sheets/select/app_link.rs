@@ -15,7 +15,7 @@
 
 use std::rc::Rc;
 
-use rtwk::focus::{Focus, FocusNode, KeyBindings};
+use rtwk::focus::{Focus, KeyBindings};
 use rtwk::layout::{
     BoxWidget, Column, CrossAxisAlignment, EdgeInsets, MainAxisSize, Padding, SizedBox,
 };
@@ -23,19 +23,19 @@ use rtwk::overlay::Dialog;
 use rtwk::provider::read;
 use rtwk::style::{Attrs, Span, Style};
 use rtwk::text::{Text, TextWrap};
-use rtwk::{AnyWidget, Cx, Rebuild, State, StatefulWidget, impl_widget};
+use rtwk::{AnyWidget, Cx, Handler, Rebuild, State, StatefulWidget, impl_widget};
 
 use codex_tui_core::keymap::actions::{
     LIST_ACCEPT, LIST_CANCEL, LIST_MOVE_DOWN, LIST_MOVE_LEFT, LIST_MOVE_RIGHT, LIST_MOVE_UP,
 };
-use codex_tui_core::keymap::fixed;
+use codex_tui_core::keymap::{Binding, Stroke, fixed};
 use codex_tui_core::screens::ScreenIntent;
 use codex_tui_core::screens::approvals::{self, Decision};
 use codex_tui_core::screens::select::apps::{Link, ModalAction};
 
 use crate::app::theme::Tokens;
 use crate::app::view::Hs;
-use crate::keymap::{bind_fixed, bindings, first_of_each, fixed_presses, keymap, label};
+use crate::keymap::{bindings, first_of_each, keymap, label, name_of_binding};
 use crate::widgets::options::{OptionStyles, Options, RichRow};
 
 pub mod strings;
@@ -65,8 +65,6 @@ pub struct AppLinkState {
     /// the saved write.
     enabled: bool,
     options: Options,
-    /// The dialog's keys: its route takes the focus when it is pushed (or shown alone).
-    node: FocusNode,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -89,7 +87,6 @@ impl StatefulWidget for AppLinkView {
             screen: Screen::Link,
             enabled: self.target.enabled(),
             options: Options::new(),
-            node: FocusNode::new(),
         }
     }
 }
@@ -360,24 +357,39 @@ impl State for AppLinkState {
         let focus = Focus::new(Dialog::bare(
             BoxWidget::new().style(Style::new()).child(column),
         ))
-        .focus_node(self.node.clone())
         .autofocus();
-        let focus = bind_fixed(focus, fixed::DISMISS, cx.send(Msg::Cancel));
-        let focus = bind_fixed(focus, fixed::PICK_PREVIOUS, cx.send(Msg::Move(-1)));
-        let focus = bind_fixed(focus, fixed::PICK_NEXT, cx.send(Msg::Move(1)));
-        let focus = bind_fixed(focus, fixed::STEP_PREVIOUS, cx.send(Msg::Move(-1)));
-        let focus = bind_fixed(focus, fixed::STEP_NEXT, cx.send(Msg::Move(1)));
-        let focus = bind_fixed(focus, fixed::ENTER, cx.send(Msg::Enter));
+        let mut named = Vec::new();
+        let mut add_fixed = |id, handler: Handler<()>| {
+            for binding in fixed::bindings_of(id).unwrap_or_default() {
+                if let Some(name) = name_of_binding(&Binding::Single(Stroke::new(
+                    binding.key,
+                    binding.mods.pressed(),
+                ))) {
+                    named.push((name, handler.clone()));
+                }
+            }
+        };
+        add_fixed(fixed::DISMISS, cx.send(Msg::Cancel));
+        add_fixed(fixed::PICK_PREVIOUS, cx.send(Msg::Move(-1)));
+        add_fixed(fixed::PICK_NEXT, cx.send(Msg::Move(1)));
+        add_fixed(fixed::STEP_PREVIOUS, cx.send(Msg::Move(-1)));
+        add_fixed(fixed::STEP_NEXT, cx.send(Msg::Move(1)));
+        add_fixed(fixed::ENTER, cx.send(Msg::Enter));
         // A digit answers the row of its place.
-        let focus = fixed_presses(fixed::PICK_NUMBERS)
-            .into_iter()
+        for (at, binding) in fixed::bindings_of(fixed::PICK_NUMBERS)
+            .unwrap_or_default()
+            .iter()
             .take(rows.len())
             .enumerate()
-            .fold(focus, |focus, (at, key)| {
-                focus.bind(key, cx.send(Msg::Pick(at)))
-            });
+        {
+            if let Some(name) = name_of_binding(&Binding::Single(Stroke::new(
+                binding.key,
+                binding.mods.pressed(),
+            ))) {
+                named.push((name, cx.send(Msg::Pick(at))));
+            }
+        }
         // The keymap's own list keys (a remapped one moves or answers too).
-        let mut named = Vec::new();
         named.extend(bindings(&keys, LIST_CANCEL, &cx.send(Msg::Cancel)));
         named.extend(bindings(&keys, LIST_MOVE_UP, &cx.send(Msg::Move(-1))));
         named.extend(bindings(&keys, LIST_MOVE_LEFT, &cx.send(Msg::Move(-1))));

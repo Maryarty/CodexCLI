@@ -4,7 +4,7 @@ use codex_tui_core::keymap::actions::VOICE_TOGGLE_VOICE_MUTE;
 use codex_tui_core::screens::{ScreenStates, voice::Display};
 use codex_tui_core::threads::ThreadModel;
 use rtwk::layout::{
-    BoxWidget, Column, CrossAxisAlignment, EdgeInsets, Expanded, MainAxisSize, Row, SizedBox,
+    Column, CrossAxisAlignment, EdgeInsets, Expanded, MainAxisSize, Padding, Row, SizedBox,
 };
 use rtwk::provider::select;
 use rtwk::style::{Span, Style};
@@ -80,10 +80,7 @@ impl StatelessWidget for Strip {
                 meter(&mut spans, display.speaker, width, &voice::speaker(), false);
                 pane = pane.child(Text::rich_line(spans).overflow(TextOverflow::Clip));
             }
-            BoxWidget::new()
-                .padding(EdgeInsets::only(1, 1, 1, 0))
-                .child(pane)
-                .into()
+            Padding::new(EdgeInsets::only(1, 1, 1, 0), pane).into()
         })
         .into()
     }

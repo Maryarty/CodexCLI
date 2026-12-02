@@ -10,7 +10,7 @@
 
 use std::rc::Rc;
 
-use rtwk::layout::{Align, Alignment, EdgeInsets, Padding};
+use rtwk::layout::{Center, EdgeInsets, Padding};
 use rtwk::navigation::{Route, RouteBehavior};
 use rtwk::overlay::Dialog;
 use rtwk::{AnyWidget, BuildCx};
@@ -18,16 +18,18 @@ use rtwk::{AnyWidget, BuildCx};
 /// The widest a Centered page is (`dialog_area`).
 const WIDTH: i32 = 72;
 
-/// `page` in the middle of its sheet, 72 cells wide at most, two cells in from the sides.
-pub fn centered(page: impl Into<AnyWidget>) -> AnyWidget {
-    Align::new(
-        Alignment::CENTER,
-        Padding::new(
-            EdgeInsets::symmetric(2, 0),
-            Dialog::bare(page).max_width(WIDTH),
-        ),
+/// `page` framed for centered presentation: 72 cells wide at most, two cells in from the sides.
+pub(super) fn framed(page: impl Into<AnyWidget>) -> AnyWidget {
+    Padding::new(
+        EdgeInsets::symmetric(2, 0),
+        Dialog::bare(page).max_width(WIDTH),
     )
     .into()
+}
+
+/// `page` in the middle of its sheet, 72 cells wide at most, two cells in from the sides.
+pub fn centered(page: impl Into<AnyWidget>) -> AnyWidget {
+    Center::new(framed(page)).into()
 }
 
 /// The route of a page shown Centered over the one under it, which stays visible around it (a

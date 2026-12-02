@@ -4,7 +4,9 @@
 //! the composer; this is its widget. Flutter: a `Column` of `Row`s of an icon and an `Expanded`
 //! `Text` (the text wraps under itself, not under the icon).
 
-use rtwk::layout::{Column, CrossAxisAlignment, EdgeInsets, Expanded, MainAxisSize, Padding, Row};
+use rtwk::layout::{
+    Column, CrossAxisAlignment, EdgeInsets, Expanded, MainAxisSize, Padding, Row, SizedBox,
+};
 use rtwk::provider::select;
 use rtwk::style::{Attrs, Span};
 use rtwk::text::{Text, TextWrap};
@@ -32,14 +34,14 @@ impl_widget!(stateless eq PendingThreadApprovals);
 
 impl StatelessWidget for PendingThreadApprovals {
     fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
+        if self.threads.is_empty() {
+            return SizedBox::shrink().into();
+        }
         let s = strings::of(cx);
         let tokens = Tokens::of(cx);
         let mut column = Column::new()
             .main_axis_size(MainAxisSize::Min)
             .cross_axis_alignment(CrossAxisAlignment::Stretch);
-        if self.threads.is_empty() {
-            return column.into();
-        }
         for thread in self.threads.iter().take(SHOWN) {
             column = column.child(
                 Row::new()

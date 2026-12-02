@@ -4,17 +4,16 @@
 //! `shortcut_overlay/keyboard.rs`.
 
 use std::collections::HashSet;
-use std::rc::Rc;
 
 use rtwk::LayoutBuilder;
 use rtwk::focus::Focus;
 use rtwk::layout::{
-    Axis, Border, BorderType, BoxWidget, Column, CrossAxisAlignment, Divider, EdgeInsets, Expanded,
-    Flexible, Grid, GridPlacement, GridTrack, MainAxisSize, Row, SizedBox,
+    Alignment, Border, BorderType, BoxWidget, Center, Column, CrossAxisAlignment, Divider,
+    EdgeInsets, Expanded, Flexible, Grid, GridPlacement, GridTrack, MainAxisSize, OverflowBox,
+    Padding, Row, SizedBox, UNBOUNDED,
 };
 use rtwk::overlay::Dialog;
 use rtwk::provider::Provider;
-use rtwk::scroll::{NeverScrollableScrollPhysics, SingleChildScrollView};
 use rtwk::style::{Span, Style};
 use rtwk::text::segmenter_of;
 use rtwk::widgets::Text;
@@ -284,14 +283,14 @@ pub(super) fn panel<S: 'static>(
         let body = Column::new()
             .main_axis_size(MainAxisSize::Min)
             .cross_axis_alignment(CrossAxisAlignment::Start)
+            .spacing(1)
             .child(Text::rich(heading_spans))
-            .child(Text::new(String::new()))
-            .child(groups)
-            .child(Text::new(String::new()));
+            .child(groups);
         if list_room > body_rows {
             return Column::new()
                 .main_axis_size(MainAxisSize::Min)
                 .cross_axis_alignment(CrossAxisAlignment::Start)
+                .spacing(1)
                 .child(body)
                 .child(customize)
                 .into();
@@ -301,9 +300,10 @@ pub(super) fn panel<S: 'static>(
             .cross_axis_alignment(CrossAxisAlignment::Start)
             .child(Flexible::new(
                 1,
-                SingleChildScrollView::new(body)
-                    .physics(Rc::new(NeverScrollableScrollPhysics))
-                    .can_request_focus(false),
+                OverflowBox::new(body)
+                    .alignment(Alignment::TOP_LEFT)
+                    .min_height(0)
+                    .max_height(UNBOUNDED),
             ));
         if list_room >= 2 {
             clipped = clipped.child(Text::line(s.shortcuts_resize).style(tokens.dim()));
@@ -315,13 +315,11 @@ pub(super) fn panel<S: 'static>(
             clipped.into()
         }
     });
-    let row = Row::new()
-        .child(SizedBox::new(Some(2), None, None))
-        .child(Expanded::new(1, inner));
+    let padded = Padding::new(EdgeInsets::only(2, 0, 0, 0), inner);
     if flexible {
-        Flexible::new(OUTWEIGHS_THE_GAP, row).into()
+        Flexible::new(OUTWEIGHS_THE_GAP, padded).into()
     } else {
-        row.into()
+        padded.into()
     }
 }
 
@@ -566,15 +564,11 @@ fn key_cap(
     };
     let width = cap.width(geometry);
     let face_width = width - 1;
-    let lead = (face_width - cap.cells).max(0) / 2;
-    let mut face = Row::new();
-    if lead > 0 {
-        face = face.child(SizedBox::new(Some(lead), Some(1), None));
-    }
-    face = face.child(Text::line(cap.label.to_owned()).style(style.clone()));
-    let box_widget = BoxWidget::new()
-        .style(style)
-        .child(SizedBox::new(Some(face_width), Some(1), Some(face.into())));
+    let box_widget = BoxWidget::new().style(style.clone()).child(SizedBox::new(
+        Some(face_width),
+        Some(1),
+        Some(Center::new(Text::line(cap.label.to_owned()).style(style)).into()),
+    ));
     *col += width;
     row.child(box_widget)
         .child(SizedBox::new(Some(1), Some(1), None))
@@ -728,13 +722,7 @@ fn keyboard_widget(
     let geometry = Geometry::for_width(width);
     let inner_width = geometry.inner_width();
     let box_width = inner_width + 4;
-    let blank = || SizedBox::new(Some(inner_width), Some(1), None);
 
-    let top_content = Column::new()
-        .main_axis_size(MainAxisSize::Min)
-        .cross_axis_alignment(CrossAxisAlignment::Start)
-        .child(keyboard_row(0, s, styles, actions, geometry))
-        .child(blank());
     let top_box = BoxWidget::new()
         .style(styles.panel.clone())
         .border(Border {
@@ -745,8 +733,8 @@ fn keyboard_widget(
             bottom: None,
             merge: false,
         })
-        .padding(EdgeInsets::only(1, 0, 1, 0))
-        .child(top_content);
+        .padding(EdgeInsets::only(1, 0, 1, 1))
+        .child(keyboard_row(0, s, styles, actions, geometry));
 
     let divider = SizedBox::new(
         Some(box_width),
@@ -768,11 +756,10 @@ fn keyboard_widget(
 
     let mut bottom_content = Column::new()
         .main_axis_size(MainAxisSize::Min)
-        .cross_axis_alignment(CrossAxisAlignment::Start);
+        .cross_axis_alignment(CrossAxisAlignment::Start)
+        .spacing(1);
     for index in 1..6 {
-        bottom_content = bottom_content
-            .child(keyboard_row(index, s, styles, actions, geometry))
-            .child(blank());
+        bottom_content = bottom_content.child(keyboard_row(index, s, styles, actions, geometry));
     }
     let bottom_box = BoxWidget::new()
         .style(styles.panel.clone())
@@ -784,7 +771,7 @@ fn keyboard_widget(
             bottom: Some(styles.frame.clone()),
             merge: false,
         })
-        .padding(EdgeInsets::only(1, 0, 1, 0))
+        .padding(EdgeInsets::only(1, 0, 1, 1))
         .child(bottom_content);
 
     Column::new()
@@ -834,21 +821,18 @@ fn groups(seg: Measure, tokens: &Tokens, sections: &[Resolved], room: i32) -> (A
     let stack = |indexes: &[usize]| -> AnyWidget {
         let mut column = Column::new()
             .main_axis_size(MainAxisSize::Min)
-            .cross_axis_alignment(CrossAxisAlignment::Start);
-        for (at, index) in indexes.iter().enumerate() {
-            if at > 0 {
-                column = column.child(Text::new(String::new()));
-            }
+            .cross_axis_alignment(CrossAxisAlignment::Start)
+            .spacing(1);
+        for index in indexes {
             column = column.child(section(*index));
         }
         column.into()
     };
     let side = |columns: Vec<AnyWidget>| -> AnyWidget {
-        let mut row = Row::new().cross_axis_alignment(CrossAxisAlignment::Start);
-        for (at, column) in columns.into_iter().enumerate() {
-            if at > 0 {
-                row = row.child(SizedBox::new(Some(COLUMN_GAP), None, None));
-            }
+        let mut row = Row::new()
+            .cross_axis_alignment(CrossAxisAlignment::Start)
+            .spacing(COLUMN_GAP);
+        for column in columns {
             row = row.child(column);
         }
         row.into()
@@ -866,14 +850,16 @@ fn groups(seg: Measure, tokens: &Tokens, sections: &[Resolved], room: i32) -> (A
         (side(vec![stack(&[0]), stack(&[1, 2])]), rows)
     } else {
         // Narrower than the widest row the oracle wraps by word (`word_wrap_lines`);
-        // here the rows are clipped at the right edge (a horizontal view that does
-        // not scroll), one row each.
+        // here the rows are clipped at the right edge, one row each.
         let rows = heights.iter().sum::<i32>() + 2;
-        let clipped = SingleChildScrollView::new(stack(&[0, 1, 2]))
-            .scroll_direction(Axis::Horizontal)
-            .physics(Rc::new(NeverScrollableScrollPhysics))
-            .can_request_focus(false);
-        (clipped.into(), rows)
+        let clipped = OverflowBox::new(stack(&[0, 1, 2]))
+            .alignment(Alignment::TOP_LEFT)
+            .min_width(0)
+            .max_width(UNBOUNDED);
+        (
+            SizedBox::new(None, Some(rows), Some(clipped.into())).into(),
+            rows,
+        )
     }
 }
 
@@ -936,9 +922,11 @@ fn keyboard_rows(s: &Strings, tokens: &Tokens) -> Vec<AnyWidget> {
 
 #[cfg(test)]
 mod tests {
+    use std::rc::Rc;
+
     use super::*;
     use rtwk::prelude::ThemeData;
-    use rtwk_core::unicode::TextSegmenter;
+    use rtwk::render::TextSegmenter;
 
     fn sections() -> Vec<Resolved> {
         // the first group's label is `ｶﾞ`: 4 cells clustered, 5 in legacy, as wide as

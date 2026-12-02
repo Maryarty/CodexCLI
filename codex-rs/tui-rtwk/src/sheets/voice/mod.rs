@@ -1,7 +1,7 @@
 //! Voice settings are pages of a sheet over the session that opened it.
 
 use rtwk::navigation::Navigator;
-use rtwk::overlay::{Dialog, DialogResult, close_dialog, show_dialog};
+use rtwk::overlay::{DialogResult, close_dialog, show_dialog};
 use rtwk::provider::{read, select};
 use rtwk::{AnyWidget, Cx, State, StatefulWidget, impl_widget};
 
@@ -24,9 +24,9 @@ pub fn open<S>(cx: &mut Cx<'_, S>) -> DialogResult<()> {
     show_dialog(
         cx,
         move |_| {
-            Dialog::bare(Screen {
+            Screen {
                 thread: Some(thread.clone()),
-            })
+            }
             .into()
         },
         crate::sheets::sheet_options(),
@@ -34,7 +34,7 @@ pub fn open<S>(cx: &mut Cx<'_, S>) -> DialogResult<()> {
 }
 
 pub fn open_empty() -> DebugOpen {
-    DebugOpen::Dialog(|_| Dialog::bare(Screen { thread: None }).into())
+    DebugOpen::Dialog(|_| Screen { thread: None }.into())
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -45,10 +45,7 @@ pub fn sheet() -> AnyWidget {
 /// The sheet of one app's link dialog, with no directory under it (the debug entries of the
 /// dialog: a link given, not picked).
 pub fn link_sheet(link: Link) -> AnyWidget {
-    Navigator::new()
-        .home(bottom(AppLinkView::apps(link)))
-        .back_key(None)
-        .into()
+    bottom(AppLinkView::apps(link))
 }
 
 /// The options the sheet is shown with: the bottom pane, built under the providers of the page
@@ -105,6 +102,14 @@ pub(super) fn finish<S: 'static>(cx: &mut Cx<'_, S>, action: Option<ModalAction>
     close_dialog::<_, ()>(cx, None);
 }
 
+/// Shared `ScreenStates` projection registered by both `did_change_dependencies` and `build`,
+/// so `build` never clobbers the `scope` subscription.
+fn screen(cx: &mut Cx<'_, DirectoryState>) -> (u64, apps::Page) {
+    select::<ScreenStates, _, _>(cx, |states| {
+        (states.select.apps.scope(), states.select.apps.page())
+    })
+}
+
 impl State for DirectoryState {
     type Widget = Directory;
     type Msg = Msg;
@@ -113,7 +118,7 @@ impl State for DirectoryState {
     // with a change of it (the account or the scope of the directory changed: nothing held is
     // trusted, `invalidate_connector_scope`).
     fn did_change_dependencies(&mut self, _: &Directory, cx: &mut Cx<'_, Self>) {
-        let scope = select::<ScreenStates, u64, _>(cx, |states| states.select.apps.scope());
+        let (scope, _) = screen(cx);
         if scope != *self.scope.get_or_insert(scope) {
             close_dialog::<_, ()>(cx, None);
         }
@@ -148,7 +153,7 @@ impl State for DirectoryState {
     }
 
     fn build(&self, _: &Directory, cx: &mut Cx<'_, Self>) -> AnyWidget {
-        let page = select::<ScreenStates, apps::Page, _>(cx, |states| states.select.apps.page());
+        let (_, page) = screen(cx);
         let list = list(&page, strings::of(cx));
         Picker::new(Rc::new(list), cx.map(Msg::Picked)).into()
     }

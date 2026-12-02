@@ -7,7 +7,7 @@
 use std::rc::Rc;
 
 use rtwk::editing::{TextArea, TextEditingController};
-use rtwk::focus::{Focus, FocusNode};
+use rtwk::focus::Focus;
 use rtwk::layout::{
     BoxWidget, Column, CrossAxisAlignment, EdgeInsets, Expanded, MainAxisSize, Padding, Row,
     SizedBox,
@@ -45,7 +45,6 @@ pub struct Editor {
 
 pub struct EditorState {
     text: TextEditingController,
-    node: FocusNode,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -60,7 +59,6 @@ impl StatefulWidget for Editor {
     fn create_state(&self) -> EditorState {
         EditorState {
             text: TextEditingController::new(&self.initial),
-            node: FocusNode::new(),
         }
     }
 }
@@ -95,7 +93,6 @@ impl State for EditorState {
             .placeholder_style(tokens.dim())
             .min_lines(1)
             .max_lines(8)
-            .focus_node(self.node.clone())
             .autofocus(true)
             .on_submitted(cx.map(Msg::Submit));
         let inset = |child: AnyWidget| -> AnyWidget {

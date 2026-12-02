@@ -19,10 +19,10 @@ pub mod questions;
 mod tips;
 mod user_input;
 
-use rtwk::layout::SizedBox;
+use rtwk::layout::FractionallySizedBox;
 use rtwk::overlay::{Dialog, DialogResult, show_dialog};
 use rtwk::widgets::Text;
-use rtwk::{AnyWidget, Cx, LayoutBuilder, State, StatefulWidget, impl_widget};
+use rtwk::{AnyWidget, Cx, StatelessWidget, impl_widget};
 
 use codex_tui_core::screens::approvals::{ID, NAME};
 
@@ -309,10 +309,7 @@ fn confirming_dialog(seeded: &Seeded) -> AnyWidget {
 }
 
 fn framed(dialog: AnyWidget) -> AnyWidget {
-    LayoutBuilder::new(move |_, constraints| {
-        SizedBox::new(None, Some(constraints.max_height), Some(dialog.clone())).into()
-    })
-    .into()
+    FractionallySizedBox::new(dialog).height_factor(1.0).into()
 }
 
 /// The dialog of the head of the seeded queue.
@@ -360,25 +357,10 @@ pub fn open_empty() -> DebugOpen {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Screen;
 
-/// Widget state: ids, drafts and controllers only (R14).
-#[derive(Debug)]
-pub struct ScreenState;
+impl_widget!(stateless eq Screen);
 
-impl StatefulWidget for Screen {
-    type State = ScreenState;
-
-    fn create_state(&self) -> ScreenState {
-        ScreenState
-    }
-}
-
-impl_widget!(stateful eq Screen);
-
-impl State for ScreenState {
-    type Widget = Screen;
-    type Msg = ();
-
-    fn build(&self, _: &Screen, cx: &mut Cx<'_, Self>) -> AnyWidget {
+impl StatelessWidget for Screen {
+    fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
         let shared = crate::l10n::strings::of(cx);
         Text::new(shared.empty_slot(NAME, ID).to_string()).into()
     }

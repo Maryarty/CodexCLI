@@ -8,15 +8,15 @@
 
 use std::rc::Rc;
 
-use rtwk::layout::{Alignment, EdgeInsets, Padding};
-use rtwk::overlay::{Dialog, DialogOptions, close_dialog};
+use rtwk::layout::Alignment;
+use rtwk::overlay::{DialogOptions, close_dialog};
 use rtwk::provider::read;
 use rtwk::{AnyWidget, Cx, Rebuild, State, StatefulWidget, impl_widget};
 
 use codex_tui_core::screens::ScreenIntent;
 use codex_tui_core::screens::select::{Confirm, Intent};
 
-use super::{lists, strings};
+use super::{centered, lists, strings};
 use crate::app::view::Hs;
 use crate::widgets::picker::{Event, Picker};
 
@@ -70,11 +70,7 @@ impl State for ConfirmSheetState {
         let picker = Picker::new(Rc::new(list), cx.map(Msg::Picked));
         // A confirmation floats: 72 cells wide at most and two cells in from the screen
         // (`dialog_area` of the oracle's view stack).
-        Padding::new(
-            EdgeInsets::symmetric(2, 0),
-            Dialog::bare(picker).max_width(72),
-        )
-        .into()
+        centered::framed(picker)
     }
 }
 

@@ -6,14 +6,14 @@
 //! a typed preset action. In Flutter this is a `Material` banner built by a `LayoutBuilder` into a
 //! grid of `Expanded` columns over a `Wrap` of key hints.
 
-use rtwk::focus::KeyPress;
-use rtwk::layout::{BoxWidget, Column, CrossAxisAlignment, EdgeInsets, MainAxisSize, Row, Wrap};
+use rtwk::focus::{Focus, KeyBindings, KeyCombo, KeyPress};
+use rtwk::layout::{BoxWidget, Column, CrossAxisAlignment, EdgeInsets, MainAxisSize, Wrap};
 use rtwk::provider::select;
 use rtwk::style::Span;
 use rtwk::widgets::Text;
-use rtwk::{AnyWidget, Cx, LayoutBuilder};
+use rtwk::{AnyWidget, Cx, LayoutBuilder, State, StatelessWidget, impl_widget};
 
-use codex_tui_core::keymap::fixed;
+use codex_tui_core::keymap::{ActionId, Stroke, fixed};
 use codex_tui_core::screens::ScreenStates;
 use codex_tui_core::screens::select::quick_dials::{
     Composer, Open, PickerMode, Quick, Settings, Target,
@@ -21,7 +21,7 @@ use codex_tui_core::screens::select::quick_dials::{
 
 use super::strings;
 use crate::app::theme::Tokens;
-use crate::keymap::{fixed_presses, pressed_fixed, same_press};
+use crate::keymap::{combo_of, fixed_presses, pressed_fixed, same_press};
 use crate::widgets::hud::{self, column_count, grid};
 
 /// The gap between two keys of the last row (`COMMAND_SEPARATOR`).
@@ -139,68 +139,179 @@ pub fn recalled(key: Step, quick: &Quick) -> Option<String> {
         .map(|saved| saved.dial.input.clone())
 }
 
-/// The menu as a block over the composer (`ShortcutHud::render`): the menu surface with two cells
-/// at the sides and a row above and below, the title, a blank row, the entries in columns, a
-/// blank row and the keys.
-pub fn view<S: 'static>(cx: &mut Cx<'_, S>) -> AnyWidget {
-    let words = strings::of(cx);
-    let tokens = Tokens::of(cx);
-    let quick = select::<ScreenStates, Quick, _>(cx, |states| states.select.quick.clone());
-    let (accent, dim, bold) = (tokens.accent(), tokens.dim(), tokens.bold());
-    let item = |key: &str, label: &str| -> AnyWidget {
-        hud::item(
-            key.to_owned(),
-            label.to_owned(),
-            words.hud_separator,
-            &accent,
-            &dim,
-        )
-    };
-    let entries: Vec<AnyWidget> = quick
-        .saved()
-        .iter()
-        .map(|saved| item(&saved.slot.to_string(), &saved.dial.label_line()))
-        .collect();
-    let mut keys = Wrap::new().spacing(COMMAND_GAP).run_spacing(0);
-    for (key, label) in words.hud_commands {
-        keys = keys.child(
-            Row::new()
-                .main_axis_size(MainAxisSize::Min)
-                .child(Text::rich(vec![
-                    Span::styled(key, accent.clone()),
-                    Span::styled(words.hud_separator, dim.clone()),
-                    Span::new(label),
-                ])),
-        );
-    }
-    let empty = Text::line(words.hud_empty).style(dim.clone());
-    let content = LayoutBuilder::new(move |_, constraints| {
-        let columns = column_count(constraints.max_width, entries.len());
-        let rows = Column::new()
-            .main_axis_size(MainAxisSize::Min)
-            .cross_axis_alignment(CrossAxisAlignment::Stretch)
-            .child(Text::line(words.hud_title).style(bold.clone()))
-            .child(Text::new(String::new()));
-        let rows = if entries.is_empty() {
-            rows.child(empty.clone())
-        } else {
-            rows.child(grid(&entries, columns))
-        };
-        rows.child(Text::new(String::new()))
-            .child(keys.clone())
+/// The presets HUD over the composer (`ShortcutHud::render`): the menu surface with two cells at
+/// the sides and a row above and below, the title, a blank row, the entries in columns, a blank
+/// row and the keys.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct QuickHud;
+
+impl_widget!(stateless eq QuickHud);
+
+impl QuickHud {
+    /// Wraps `child` in the presets HUD's declarative key layer: bound keys (`Esc`, `Enter`,
+    /// `n`, `s`, `e`, `d`, `0`–`9`) fire their [`Step`] via `KeyBindings::include_repeats(false)`
+    /// and any other key notifies `Step::Other` via a passing `Focus::on_key` so it continues up
+    /// to the composer.
+    pub fn key_layer<S>(
+        cx: &Cx<'_, S>,
+        map: impl Fn(Step) -> S::Msg,
+        child: impl Into<AnyWidget>,
+    ) -> AnyWidget
+    where
+        S: State,
+        S::Msg: Clone + PartialEq + 'static,
+    {
+        let mut combos = Vec::new();
+        for (id, step) in [
+            (fixed::DISMISS, Step::Close),
+            (fixed::ENTER, Step::Hold),
+            (fixed::QUICK_NEW, Step::New),
+            (fixed::QUICK_SETTINGS, Step::Settings),
+            (fixed::QUICK_EDIT, Step::Edit),
+            (fixed::QUICK_DELETE, Step::Delete),
+        ] {
+            let handler = cx.send(map(step));
+            for combo in fixed_combos(id) {
+                combos.push((combo, handler.clone()));
+            }
+        }
+        for (slot, combo) in fixed_combos(fixed::QUICK_SLOT).into_iter().enumerate() {
+            if let Ok(slot) = u8::try_from(slot) {
+                combos.push((combo, cx.send(map(Step::Slot(slot)))));
+            }
+        }
+        let bound = KeyBindings::combos(combos, child).include_repeats(false);
+        let other = map(Step::Other);
+        Focus::new(bound)
+            .can_request_focus(false)
+            .on_key(cx.keys(move |_| Some(other.clone())).passing())
             .into()
-    });
-    BoxWidget::new()
-        .style(tokens.prompt_surface(cx, false))
-        .padding(EdgeInsets::only(2, 1, 2, 1))
-        .child(content)
-        .into()
+    }
+}
+
+fn fixed_combos(id: ActionId) -> Vec<KeyCombo> {
+    fixed::bindings_of(id)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|binding| combo_of(&Stroke::new(binding.key, binding.mods.pressed())))
+        .collect()
+}
+
+impl StatelessWidget for QuickHud {
+    fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
+        let words = strings::of(cx);
+        let tokens = Tokens::of(cx);
+        let quick = select::<ScreenStates, Quick, _>(cx, |states| states.select.quick.clone());
+        let (accent, dim, bold) = (tokens.accent(), tokens.dim(), tokens.bold());
+        let item = |key: &str, label: &str| -> AnyWidget {
+            hud::item(
+                key.to_owned(),
+                label.to_owned(),
+                words.hud_separator,
+                &accent,
+                &dim,
+            )
+        };
+        let entries: Vec<AnyWidget> = quick
+            .saved()
+            .iter()
+            .map(|saved| item(&saved.slot.to_string(), &saved.dial.label_line()))
+            .collect();
+        let mut keys = Wrap::new().spacing(COMMAND_GAP).run_spacing(0);
+        for (key, label) in words.hud_commands {
+            keys = keys.child(Text::rich(vec![
+                Span::styled(key, accent.clone()),
+                Span::styled(words.hud_separator, dim.clone()),
+                Span::new(label),
+            ]));
+        }
+        let empty = Text::line(words.hud_empty).style(dim.clone());
+        let content = LayoutBuilder::new(move |_, constraints| {
+            let columns = column_count(constraints.max_width, entries.len());
+            let rows = Column::new()
+                .main_axis_size(MainAxisSize::Min)
+                .cross_axis_alignment(CrossAxisAlignment::Stretch)
+                .child(Text::line(words.hud_title).style(bold.clone()))
+                .child(Text::new(String::new()));
+            let rows = if entries.is_empty() {
+                rows.child(empty.clone())
+            } else {
+                rows.child(grid(&entries, columns))
+            };
+            rows.child(Text::new(String::new()))
+                .child(keys.clone())
+                .into()
+        });
+        BoxWidget::new()
+            .style(tokens.prompt_surface(cx, false))
+            .padding(EdgeInsets::only(2, 1, 2, 1))
+            .child(content)
+            .into()
+    }
+}
+
+/// The menu as a block over the composer (`ShortcutHud::render`).
+pub fn view<S: 'static>(_cx: &mut Cx<'_, S>) -> AnyWidget {
+    QuickHud.into()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::keymap::typed;
+    use rtwk::layout::SizedBox;
+    use rtwk::{Rebuild, StatefulWidget};
+    use rtwk_test::{Options, Tester};
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    struct KeyHarness;
+
+    #[derive(Default)]
+    struct KeyHarnessState {
+        steps: Vec<Step>,
+        passed: Vec<char>,
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum HarnessMsg {
+        Step(Step),
+        Passed(char),
+    }
+
+    impl StatefulWidget for KeyHarness {
+        type State = KeyHarnessState;
+
+        fn create_state(&self) -> KeyHarnessState {
+            KeyHarnessState::default()
+        }
+    }
+
+    impl_widget!(stateful eq KeyHarness);
+
+    impl State for KeyHarnessState {
+        type Widget = KeyHarness;
+        type Msg = HarnessMsg;
+
+        fn update(&mut self, msg: HarnessMsg, _: &KeyHarness, _: &mut Cx<'_, Self>) -> Rebuild {
+            match msg {
+                HarnessMsg::Step(step) => self.steps.push(step),
+                HarnessMsg::Passed(ch) => self.passed.push(ch),
+            }
+            Rebuild::No
+        }
+
+        fn build(&self, _: &KeyHarness, cx: &mut Cx<'_, Self>) -> AnyWidget {
+            let inner = QuickHud::key_layer(
+                cx,
+                HarnessMsg::Step,
+                Focus::new(SizedBox::shrink()).autofocus(),
+            );
+            Focus::new(inner)
+                .can_request_focus(false)
+                .on_key(cx.keys(|k| k.as_char().map(HarnessMsg::Passed)))
+                .into()
+        }
+    }
 
     #[test]
     fn a_plain_letter_or_digit_leads_on_and_the_rest_goes_to_the_composer() {
@@ -209,5 +320,31 @@ mod tests {
         assert_eq!(Step::of(&typed('x')), Step::Other);
         assert!(!Step::Other.is_taken());
         assert!(Step::Hold.is_taken());
+    }
+
+    #[test]
+    fn key_layer_takes_bound_keys_and_passes_others_up() {
+        let mut t = Tester::with(Options::new().size(20, 4));
+        t.pump_widget(KeyHarness);
+        t.press("n 7 enter escape x");
+        t.pump();
+        let tree = t.tree().expect("mounted tree");
+        let id = tree.states_of::<KeyHarnessState>()[0];
+        let (steps, passed) = tree
+            .with_state(id, |s: &KeyHarnessState| {
+                (s.steps.clone(), s.passed.clone())
+            })
+            .unwrap();
+        assert_eq!(
+            steps,
+            vec![
+                Step::New,
+                Step::Slot(7),
+                Step::Hold,
+                Step::Close,
+                Step::Other,
+            ]
+        );
+        assert_eq!(passed, vec!['x']);
     }
 }

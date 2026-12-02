@@ -20,9 +20,8 @@ pub mod strings;
 
 use std::rc::Rc;
 
-use rtwk::layout::{Align, Alignment, EdgeInsets, Padding};
 use rtwk::navigation::{Navigator, PageRoute};
-use rtwk::overlay::{Dialog, DialogOptions, close_dialog};
+use rtwk::overlay::{DialogOptions, close_dialog};
 use rtwk::provider::{read, select};
 use rtwk::{AnyWidget, Cx, Rebuild, State, StatefulWidget, impl_widget};
 
@@ -30,8 +29,10 @@ use codex_tui_core::screens::select::Intent;
 use codex_tui_core::screens::select::worktree::{Chosen, Entry, Menu, Verb};
 use codex_tui_core::screens::{ScreenIntent, ScreenStates};
 
+use super::centered;
 use crate::app::view::Hs;
 use crate::widgets::picker::{Event, Picker};
+use crate::widgets::sheet::bottom;
 
 /// The sheet that opens on `home`, the checkout choice or `/worktree`'s page.
 pub fn sheet(home: Menu) -> AnyWidget {
@@ -93,12 +94,12 @@ impl State for SheetState {
 
 /// A page where the oracle shows its view: the confirmation centred, the rest at the bottom edge.
 fn placed(menu: Menu) -> AnyWidget {
-    let alignment = if matches!(menu, Menu::Confirm { .. }) {
-        Alignment::CENTER
+    let page = Page { menu };
+    if matches!(page.menu, Menu::Confirm { .. }) {
+        centered(page)
     } else {
-        Alignment::BOTTOM_CENTER
-    };
-    Align::new(alignment, Page { menu }).into()
+        bottom(page)
+    }
 }
 
 fn route(menu: Menu) -> PageRoute<()> {
@@ -112,11 +113,6 @@ struct Page {
 }
 
 struct PageState {
-    /// The directory the session works in: a worktree it runs inside cannot be deleted.
-    cwd: String,
-    /// The clock the browser's ages are counted from (a minute's resolution: the list is not
-    /// rebuilt every second).
-    now: i64,
     /// The loading page has given way to the browser or closed.
     left: bool,
 }
@@ -132,11 +128,7 @@ impl StatefulWidget for Page {
     type State = PageState;
 
     fn create_state(&self) -> PageState {
-        PageState {
-            cwd: String::new(),
-            now: 0,
-            left: false,
-        }
+        PageState { left: false }
     }
 }
 
@@ -161,18 +153,9 @@ impl State for PageState {
     type Widget = Page;
     type Msg = Msg;
 
-    // The page reads the model's facts it draws: where the session works and the clock; the
-    // loading page also waits for the host's list and tells itself when it arrives (between
+    // The loading page waits for the host's list and tells itself when it arrives (between
     // builds: what a change of the model asks of the navigator is never done inside one).
     fn did_change_dependencies(&mut self, w: &Page, cx: &mut Cx<'_, Self>) {
-        let (cwd, minute) = select::<ScreenStates, (String, i64), _>(cx, |states| {
-            (
-                states.select.worktree.cwd().to_owned(),
-                states.status.now / 60,
-            )
-        });
-        self.cwd = cwd;
-        self.now = minute * 60;
         if w.menu != Menu::Loading || self.left {
             return;
         }
@@ -201,7 +184,8 @@ impl State for PageState {
                     replace(cx, Menu::Loading);
                 }
                 Some(Chosen::Actions(entry)) => {
-                    let can_delete = entry.can_delete(&self.cwd);
+                    let can_delete =
+                        entry.can_delete(read::<ScreenStates, _>(cx).select.worktree.cwd());
                     replace(cx, Menu::Actions { entry, can_delete });
                 }
                 Some(Chosen::Confirm { root }) => replace(cx, Menu::Confirm { root }),
@@ -222,17 +206,13 @@ impl State for PageState {
     }
 
     fn build(&self, w: &Page, cx: &mut Cx<'_, Self>) -> AnyWidget {
-        let list = list::of(&w.menu, self.now, strings::of(cx));
-        let picker = Picker::new(Rc::new(list), cx.map(Msg::Picked));
-        if matches!(w.menu, Menu::Confirm { .. }) {
-            // The confirmation floats: 72 cells wide at most and two cells in from the screen
-            // (`dialog_area` of the oracle's view stack).
-            return Padding::new(
-                EdgeInsets::symmetric(2, 0),
-                Dialog::bare(picker).max_width(72),
-            )
-            .into();
-        }
-        picker.into()
+        // Only the browser displays relative ages, so only it subscribes to the minute clock.
+        let now = if matches!(w.menu, Menu::Browser(_)) {
+            select::<ScreenStates, i64, _>(cx, |states| states.status.now / 60) * 60
+        } else {
+            0
+        };
+        let list = list::of(&w.menu, now, strings::of(cx));
+        Picker::new(Rc::new(list), cx.map(Msg::Picked)).into()
     }
 }

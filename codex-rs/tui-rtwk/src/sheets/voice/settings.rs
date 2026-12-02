@@ -12,7 +12,7 @@ use rtwk::overlay::close_dialog;
 use rtwk::provider::{read, select};
 use rtwk::{AnyWidget, Cx, Rebuild, State, StatefulWidget, impl_widget};
 
-use super::strings::{self, EN as S};
+use super::strings::{self, Strings};
 use crate::app::view::Hs;
 use crate::widgets::picker::list::{Item, List, Role, Span};
 use crate::widgets::picker::{Event, Picker};
@@ -116,9 +116,9 @@ fn basic(title: &str) -> List {
     }
 }
 
-fn apply_next(title: &str) -> List {
+fn apply_next(title: &str, s: &Strings) -> List {
     List {
-        subtitle: Some(S.applies_to_next.into()),
+        subtitle: Some(s.applies_to_next.into()),
         ..basic(title)
     }
 }
@@ -131,8 +131,8 @@ fn microphone(audio: &Audio, devices: &[Device]) -> Option<Device> {
     (selected.next().is_none() && first.channels >= 3).then(|| first.clone())
 }
 
-fn devices_list(kind: DeviceKind, seen: Option<&Snapshot>) -> List {
-    let mut list = apply_next(strings::device_label(kind));
+fn devices_list(kind: DeviceKind, seen: Option<&Snapshot>, s: &Strings) -> List {
+    let mut list = apply_next(strings::device_label(kind), s);
     let Some((audio, devices)) =
         seen.and_then(|seen| Some((seen.audio.as_ref()?, seen.devices(kind)?)))
     else {
@@ -145,13 +145,13 @@ fn devices_list(kind: DeviceKind, seen: Option<&Snapshot>) -> List {
     }
     list.items.push(Item {
         current: current.is_none(),
-        ..item("default", S.system_default)
+        ..item("default", s.system_default)
     });
     list.items
         .extend(devices.iter().enumerate().map(|(index, device)| Item {
             current: current == Some(device.name.as_str()),
             disabled_reason:
-                (occurrences[device.name.as_str()] > 1).then(|| S.duplicate_device.into()),
+                (occurrences[device.name.as_str()] > 1).then(|| s.duplicate_device.into()),
             ..item(index.to_string(), &device.name)
         }));
     list.initial = list
@@ -164,60 +164,60 @@ fn devices_list(kind: DeviceKind, seen: Option<&Snapshot>) -> List {
             Item {
                 child_label: Some('a'),
                 description: Some(strings::describe_channels(audio.channels.as_deref())),
-                ..item("channels", S.input_channels)
+                ..item("channels", s.input_channels)
             },
         );
     }
-    list.items.push(item("back", S.back));
+    list.items.push(item("back", s.back));
     list
 }
 
 impl PageState {
-    fn list(&self, panel: &Panel, seen: Option<&Snapshot>) -> List {
+    fn list(&self, panel: &Panel, seen: Option<&Snapshot>, s: &Strings) -> List {
         match panel {
             Panel::Home => List {
                 items: vec![
-                    item("sound", S.set_sound),
-                    item("voice", S.select_voice_action),
+                    item("sound", s.set_sound),
+                    item("voice", s.select_voice_action),
                 ],
-                ..basic(S.settings)
+                ..basic(s.settings)
             },
             Panel::Voices => {
-                let mut list = apply_next(S.select_voice);
+                let mut list = apply_next(s.select_voice, s);
                 if let Some(catalog) = seen.and_then(|seen| seen.catalog.as_ref()) {
                     list.items.extend(catalog.voices.iter().map(|voice| Item {
                         current: Some(*voice) == catalog.current,
                         ..item(voice.wire_name(), voice.wire_name())
                     }));
                     list.initial = list.items.iter().position(|item| item.current);
-                    list.items.push(item("back", S.back));
+                    list.items.push(item("back", s.back));
                 }
                 list
             }
             Panel::Sound => {
-                let mut list = apply_next(S.sound_devices);
+                let mut list = apply_next(s.sound_devices, s);
                 if let Some(audio) = seen.and_then(|seen| seen.audio.as_ref()) {
                     list.items.extend(
                         [(DeviceKind::Input, "input"), (DeviceKind::Output, "output")].map(
                             |(kind, id)| Item {
                                 description: Some(
-                                    audio.device(kind).unwrap_or(S.system_default).into(),
+                                    audio.device(kind).unwrap_or(s.system_default).into(),
                                 ),
                                 ..item(id, strings::device_label(kind))
                             },
                         ),
                     );
-                    list.items.push(item("back", S.back));
+                    list.items.push(item("back", s.back));
                 }
                 list
             }
-            Panel::Devices(kind) => devices_list(*kind, seen),
+            Panel::Devices(kind) => devices_list(*kind, seen, s),
             Panel::Channels { device, .. } => List {
                 title: Some(strings::microphone(&device.name)),
-                subtitle: Some(S.mix_channels.into()),
-                footer_hint: Some(S.channel_hint.into()),
+                subtitle: Some(s.mix_channels.into()),
+                footer_hint: Some(s.channel_hint.into()),
                 footer_note_spans: if self.empty {
-                    vec![Span::new(S.at_least_one, Role::Danger)]
+                    vec![Span::new(s.at_least_one, Role::Danger)]
                 } else {
                     Vec::new()
                 },
@@ -394,6 +394,7 @@ impl State for PageState {
     }
 
     fn build(&self, w: &Page, cx: &mut Cx<'_, Self>) -> AnyWidget {
+        let s = strings::of(cx);
         let thread = w.thread.clone();
         let (seen, pending) = select::<ScreenStates, _, _>(cx, move |states| {
             thread.as_ref().map_or((None, false), |thread| {
@@ -403,10 +404,10 @@ impl State for PageState {
                 )
             })
         });
-        let mut list = self.list(&w.panel, seen.as_deref());
+        let mut list = self.list(&w.panel, seen.as_deref(), s);
         if !matches!(w.panel, Panel::Home) {
             if pending {
-                list.footer_note = Some(S.pending.into());
+                list.footer_note = Some(s.pending.into());
             } else if let Some(feedback) = seen.as_ref().and_then(|seen| seen.feedback.as_ref()) {
                 list.footer_note_spans.push(strings::feedback(feedback));
             }
