@@ -13,7 +13,7 @@ use rtwk::foundation::{Listenable, ListenableBuilder};
 use rtwk::layout::{
     BoxWidget, Column, CrossAxisAlignment, EdgeInsets, Flexible, MainAxisSize, Row, SizedBox,
 };
-use rtwk::provider::{read, select, watch};
+use rtwk::provider::{read, select};
 use rtwk::style::Span;
 use rtwk::widgets::Text;
 use rtwk::{AnyWidget, Cx, StatelessWidget, impl_widget};
@@ -261,23 +261,20 @@ impl StatelessWidget for BottomOverlay {
 }
 
 fn shortcuts<S: 'static>(cx: &mut Cx<'_, S>, ui: &ThreadUi, view: ShortcutView) -> AnyWidget {
-    let running = select::<ThreadModel, bool, _>(cx, ThreadModel::task_running);
+    use codex_tui_core::screens::backtrack::Targets;
+    let (running, has_targets) = select::<ThreadModel, (bool, bool), _>(cx, |t| {
+        (t.task_running(), Targets::of(t.transcript(), t.can_load_history()).count > 0)
+    });
     let starting = select::<SessionSlice, bool, _>(cx, |s| s.status == Session::Starting);
-    let thread = read::<ThreadModel, _>(cx);
     let keymap = crate::keymap::keymap(cx);
-    let inline =
-        AppBinding::maybe_of(cx).is_some_and(|binding| binding.mode() == ScreenMode::Inline);
+    let inline = AppBinding::maybe_of(cx).is_some_and(|b| b.mode() == ScreenMode::Inline);
     // `set_esc_backtrack_hint`: the primed backtrack with a prompt to edit
-    let targets = codex_tui_core::screens::backtrack::Targets::of(
-        thread.transcript(),
-        thread.can_load_history(),
-    );
     let panel = Panel {
         running,
         // the empty prompt's `←` opens the agents page: the panel names it as the footer does
         agents: !starting && agents_key_available(&ui.composer, &keymap),
         queue: starting,
-        esc_primed: ui.modes.primed() && targets.count > 0,
+        esc_primed: ui.modes.primed() && has_targets,
         // the terminal's keyboard protocol is not a fact a widget can read yet
         enhanced: false,
         modes: false,
@@ -365,7 +362,6 @@ leaf!(ComposerGap,);
 impl StatelessWidget for ComposerGap {
     fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
         let ui = self.ui.clone();
-        let session = watch::<SessionSlice, _>(cx);
         let (id, chat_model) = select::<ThreadModel, (ThreadId, Option<String>), _>(cx, |t| {
             (t.id().clone(), t.screen_slots().chat.model.clone())
         });
@@ -374,23 +370,22 @@ impl StatelessWidget for ComposerGap {
             select::<ScreenStates, (BackendId, Option<String>), _>(cx, move |s| {
                 (s.agents.owner_of(id.as_str()), s.chat.status.model.clone())
             });
-        let starting = session.status == Session::Starting;
-        let gap = match (starting, session.launching) {
-            (true, Some(action)) => Text::new(match action {
-                Action::Resume => words.resuming_session,
-                Action::Fork => words.forking_session,
-            })
-            .style(tokens.dim())
-            .into(),
-            _ => {
+        let (starting, launching, notice, reconnecting, session_failed) =
+            select::<SessionSlice, _, _>(cx, move |s| {
                 let model = chat_model.as_deref().or(status_model.as_deref());
-                let notice = limits::notice_of(&session, owner, model).map(AnyWidget::from);
+                let reconnecting = s.connections.get(&owner) == Some(&ConnectionState::Reconnecting);
+                let failed = matches!(s.status, Session::Failed(_));
+                (s.status == Session::Starting, s.launching, limits::notice_of(s, owner, model), reconnecting, failed)
+            });
+        let gap = match (starting, launching) {
+            (true, Some(Action::Resume)) => Text::new(words.resuming_session).style(tokens.dim()).into(),
+            (true, Some(Action::Fork)) => Text::new(words.forking_session).style(tokens.dim()).into(),
+            _ => {
+                let notice = notice.map(AnyWidget::from);
                 let run = select::<ThreadModel, Run, _>(cx, Run::of);
-                let reconnecting =
-                    session.connections.get(&owner) == Some(&ConnectionState::Reconnecting);
                 // the reader's gap sets itself apart from a row above it with a blank row
                 let above = !run.read_only
-                    && (run.word(&session, reconnecting) != "Ready" || run.has_activity_rows());
+                    && (run.word_with(session_failed, reconnecting) != "Ready" || run.has_activity_rows());
                 let area = read::<TranscriptModes, _>(cx).area.clone();
                 transcript::follow::gap(cx, ui.follow.clone(), area, above, notice)
             }
@@ -488,8 +483,15 @@ fn surfaces<S: 'static, R>(
             chat: slots.chat.clone(),
         }
     });
-    let session = watch::<SessionSlice, _>(cx);
     let drawn = slice::drawn(cx, &thread.id);
+    let owner = drawn.owner;
+    let (reconnecting, session_failed, rate_limits) = select::<SessionSlice, _, _>(cx, move |s| {
+        (
+            s.connections.get(&owner) == Some(&ConnectionState::Reconnecting),
+            matches!(s.status, Session::Failed(_)),
+            s.rate_limits.get(&owner).cloned(),
+        )
+    });
     let id = thread.id.clone();
     let cost =
         select::<FeatureStates, Option<Figure>, _>(cx, move |f| f.thread_usage.figure_of(&id));
@@ -497,8 +499,6 @@ fn surfaces<S: 'static, R>(
         Some(Account::ChatGpt { plan, .. }) => plan,
         Some(Account::ApiKey) | None => None,
     });
-    let reconnecting =
-        session.connections.get(&drawn.owner) == Some(&ConnectionState::Reconnecting);
     let strings = l10n::of(cx);
     let context = StatusContext {
         thread_id: (!thread.id.as_str().is_empty()).then_some(&thread.id),
@@ -506,8 +506,8 @@ fn surfaces<S: 'static, R>(
         name: thread.name.as_deref(),
         daybreak_enabled: !drawn.flags.side_conversation_active && thread.daybreak,
         usage: Some(&thread.usage),
-        rate_limits: session.rate_limits.get(&drawn.owner),
-        run_state: Some(thread.run.word(&session, reconnecting)),
+        rate_limits: rate_limits.as_ref(),
+        run_state: Some(thread.run.word_with(session_failed, reconnecting)),
         strings,
         catalog: &drawn.catalog,
         chat: &drawn.facts,
@@ -603,14 +603,15 @@ impl StatelessWidget for AmbientPet {
         let (ui, presentation, child) = (self.ui.clone(), self.presentation, self.child.clone());
         let listen = ui.stand_listenable(cx);
         ListenableBuilder::new(listen, move |cx, _| {
-            let thread = read::<ThreadModel, _>(cx).id().clone();
+            let (thread, running, thread_failed) = select::<ThreadModel, _, _>(cx, |t| {
+                (t.id().clone(), t.is_running(), t.last_error().is_some() || t.screen_slots().chat.error.is_some())
+            });
             let asking = composer_slot::asking(cx, &thread);
-            let run = select::<ThreadModel, Run, _>(cx, Run::of);
-            let session = watch::<SessionSlice, _>(cx);
+            let session_failed = select::<SessionSlice, bool, _>(cx, |s| matches!(s.status, Session::Failed(_)));
             let motion = match () {
                 () if asking > 0 => Motion::Waiting,
-                () if run.running() => Motion::Running,
-                () if run.failure(&session).is_some() => Motion::Failed,
+                () if running => Motion::Running,
+                () if session_failed || thread_failed => Motion::Failed,
                 () => Motion::Idle,
             };
             let hidden = OverlayController::of(cx).value() != Overlay::None

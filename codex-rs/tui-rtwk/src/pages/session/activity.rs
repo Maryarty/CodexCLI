@@ -7,7 +7,7 @@ use std::time::Duration;
 use rtwk::animation::{AnimatedBuilder, AnimationController};
 use rtwk::binding::AppBinding;
 use rtwk::layout::{Column, CrossAxisAlignment, Expanded, MainAxisSize, Row, SizedBox};
-use rtwk::provider::{select, watch};
+use rtwk::provider::select;
 use rtwk::style::{Attrs, Span};
 use rtwk::text::{Text, TextOverflow, TextWrap, segmenter_of};
 use rtwk_core::unicode::{BidiClass, bidi_class_of};
@@ -180,8 +180,8 @@ impl Run {
     }
 
     /// The session's failure first, then the thread's last one.
-    pub(super) fn failure<'a>(&'a self, session: &'a SessionSlice) -> Option<&'a Failure> {
-        match &session.status {
+    pub(super) fn failure_of<'a>(&'a self, status: &'a Session) -> Option<&'a Failure> {
+        match status {
             Session::Failed(failure) => Some(failure),
             _ => self.failure.as_ref(),
         }
@@ -200,6 +200,11 @@ impl Run {
 
     /// The word of the status line's run-state item.
     pub(super) fn word(&self, session: &SessionSlice, reconnecting: bool) -> &'static str {
+        self.word_with(matches!(session.status, Session::Failed(_)), reconnecting)
+    }
+
+    /// The word of the status line's run-state item, without watching the whole `SessionSlice`.
+    pub(super) fn word_with(&self, session_failed: bool, reconnecting: bool) -> &'static str {
         if self.compacting() {
             "Compacting"
         } else if self.running() && self.wait.is_some() {
@@ -211,7 +216,7 @@ impl Run {
             }
         } else if reconnecting {
             "Reconnecting"
-        } else if self.failure(session).is_some() {
+        } else if session_failed || self.failure.is_some() {
             "Error"
         } else {
             "Ready"
@@ -240,7 +245,6 @@ impl StatelessWidget for StatusSlot {
         let session_strings = super::strings::of(cx);
         let status_strings = status::strings::of(cx);
         let composer_strings = super::composer::strings::of(cx);
-        let session = watch::<SessionSlice, _>(cx);
         let run = select::<ThreadModel, Run, _>(cx, Run::of);
         let asking = {
             let thread = run.id.clone();
@@ -279,8 +283,14 @@ impl StatelessWidget for StatusSlot {
             .can_interrupt
             .then(|| crate::keymap::label(&keymap, CHAT_INTERRUPT_TURN))
             .flatten();
-        let reconnecting =
-            session.connections.get(&backend) == Some(&ConnectionState::Reconnecting);
+        let (reconnecting, session_status, startup_draft) =
+            select::<SessionSlice, (bool, Session, bool), _>(cx, move |session| {
+                (
+                    session.connections.get(&backend) == Some(&ConnectionState::Reconnecting),
+                    session.status.clone(),
+                    super::transcript_header::startup_draft(session),
+                )
+            });
         let (spinner, shimmer) = effects(&facts);
         let running = match &run.turn {
             TurnState::Running(running) => Some(running),
@@ -303,16 +313,15 @@ impl StatelessWidget for StatusSlot {
                     .style(tokens.dim())
                     .into(),
             )
-        } else if let Some(failure) = run.failure(&session) {
+        } else if let Some(failure) = run.failure_of(&session_status) {
             Some(
                 Text::new(failure_text(strings, failure))
                     .style(tokens.error())
                     .into(),
             )
-        } else if session.status == Session::Starting {
+        } else if session_status == Session::Starting {
             // the startup draft has no status row of its own: the heading says `loading`
-            let draft = super::transcript_header::startup_draft(&session);
-            (!draft).then(|| Text::new(strings.chat.starting).style(tokens.dim()).into())
+            (!startup_draft).then(|| Text::new(strings.chat.starting).style(tokens.dim()).into())
         } else if setting_up {
             // `show_windows_sandbox_setup_status`: its own header and details, no interrupt, a
             // clock that starts when the setup does (a new key on the run of the setup)

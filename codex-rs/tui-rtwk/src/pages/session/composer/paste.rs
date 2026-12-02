@@ -12,7 +12,6 @@
 //! [`ClipboardImage`] is Ctrl+V's controller: the 250 ms repeat window and the read the host was
 //! asked for. Its answer is taken by `effects::ComposerEffects`.
 
-use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -26,7 +25,6 @@ use rtwk::binding::AppBinding;
 use rtwk::binding::Timer;
 use rtwk::editing::EditingKeys;
 use rtwk::editing::TextEditingController;
-use rtwk::focus::KeyCombo;
 use rtwk::focus::KeyPress;
 use rtwk::foundation::Listenable;
 use rtwk::foundation::Listening;
@@ -324,7 +322,7 @@ fn paste_tab(
     key: &KeyPress,
     now: Moment,
 ) -> bool {
-    let tab = unmodified(key) && KeyCombo::parse("tab").is_ok_and(|tab| tab.accepts_press(key));
+    let tab = unmodified(key) && pressed_fixed(fixed::TAB, key);
     if !tab || !host.typing() {
         return false;
     }
@@ -500,14 +498,19 @@ impl State for BurstState {
 /// How long a second Ctrl+V is the first one's key repeat.
 pub const REPEAT_WINDOW: Duration = Duration::from_millis(250);
 
+#[derive(Default)]
+struct ClipboardMeta {
+    asked_at: Option<Moment>,
+    asked: u64,
+    /// The typing that waits for the read: a `!` held back when it began belongs after the picture.
+    prefix: Option<String>,
+}
+
 /// Ctrl+V's picture: the read the host was asked for and the repeat window. Clones share it.
 #[derive(Clone)]
 pub struct ClipboardImage {
     pending: Rc<ValueNotifier<Option<ClipboardRead>>>,
-    asked_at: Rc<Cell<Option<Moment>>>,
-    asked: Rc<Cell<u64>>,
-    /// The typing that waits for the read: a `!` held back when it began belongs after the picture.
-    prefix: Rc<RefCell<Option<String>>>,
+    meta: Rc<ValueNotifier<ClipboardMeta>>,
 }
 
 impl PartialEq for ClipboardImage {
@@ -520,9 +523,7 @@ impl Default for ClipboardImage {
     fn default() -> Self {
         ClipboardImage {
             pending: Rc::new(ValueNotifier::new(None)),
-            asked_at: Rc::default(),
-            asked: Rc::default(),
-            prefix: Rc::default(),
+            meta: Rc::new(ValueNotifier::new(ClipboardMeta::default())),
         }
     }
 }
@@ -531,21 +532,25 @@ impl ClipboardImage {
     /// Ctrl+V at `now`: the read to ask the host for (`popovers::Intent::PasteImage`), none for a
     /// key repeat of the last. A new read supersedes the one pending: the older answer is no one's.
     pub fn ask(&self, thread: &ThreadId, now: Moment) -> Option<ClipboardRead> {
-        if self
-            .asked_at
-            .get()
-            .is_some_and(|at| now.saturating_sub(at) < REPEAT_WINDOW)
-        {
-            return None;
+        let mut read = None;
+        self.meta.update(|meta| {
+            if meta
+                .asked_at
+                .is_some_and(|at| now.saturating_sub(at) < REPEAT_WINDOW)
+            {
+                return;
+            }
+            meta.asked_at = Some(now);
+            meta.asked += 1;
+            read = Some(ClipboardRead {
+                thread: thread.clone(),
+                number: meta.asked,
+            });
+        });
+        if let Some(read) = &read {
+            self.pending.set_value(Some(read.clone()));
         }
-        self.asked_at.set(Some(now));
-        self.asked.set(self.asked.get() + 1);
-        let read = ClipboardRead {
-            thread: thread.clone(),
-            number: self.asked.get(),
-        };
-        self.pending.set_value(Some(read.clone()));
-        Some(read)
+        read
     }
 
     /// The read waiting for its answer.
@@ -555,7 +560,7 @@ impl ClipboardImage {
 
     /// The typing that waits for the read, `text`: it is typed after the picture.
     pub fn hold(&self, text: String) {
-        *self.prefix.borrow_mut() = Some(text);
+        self.meta.update(|meta| meta.prefix = Some(text));
     }
 
     /// The first `!` typed after the read began also belongs after the picture.
@@ -563,33 +568,41 @@ impl ClipboardImage {
         if self.pending().is_none() {
             return false;
         }
-        let mut prefix = self.prefix.borrow_mut();
-        if prefix.is_some() {
-            return false;
-        }
-        *prefix = Some("!".to_owned());
-        true
+        let mut held = false;
+        self.meta.update(|meta| {
+            if meta.prefix.is_none() {
+                meta.prefix = Some("!".to_owned());
+                held = true;
+            }
+        });
+        held
     }
 
     /// Enter while a held prefix is waiting is a newline of that prefix.
     pub fn hold_newline(&self) -> bool {
-        let mut prefix = self.prefix.borrow_mut();
-        let Some(text) = prefix.as_mut() else {
-            return false;
-        };
-        text.push('\n');
-        true
+        let mut held = false;
+        self.meta.update(|meta| {
+            if let Some(text) = meta.prefix.as_mut() {
+                text.push('\n');
+                held = true;
+            }
+        });
+        held
     }
 
     /// The typing that waited for the read, once.
     pub fn take_prefix(&self) -> Option<String> {
-        self.prefix.borrow_mut().take()
+        let mut prefix = None;
+        self.meta.update(|meta| prefix = meta.prefix.take());
+        prefix
     }
 
     /// The read is over, answered or retired (the draft was cleared, its typing with it): the one
     /// to tell the model about (`popovers::Intent::ClipboardReadFinished`).
     pub fn finish(&self) -> Option<ClipboardRead> {
-        self.prefix.borrow_mut().take();
+        self.meta.update(|meta| {
+            meta.prefix = None;
+        });
         let read = self.pending.value();
         if read.is_some() {
             self.pending.set_value(None);

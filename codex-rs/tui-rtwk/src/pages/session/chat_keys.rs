@@ -256,6 +256,7 @@ pub(super) fn hints(cx: &mut Cx<'_, St>, keymap: &Keymap, child: AnyWidget) -> A
     let higher = AnyIntent::new(ReasoningIntent(Direction::Raise));
     named.extend(bind(CHAT_INCREASE_REASONING_EFFORT, higher));
     Shortcuts::new(crate::keymap::first_of_each(named), child)
+        .include_repeats(false)
         .hints([
             ("left", pages.hint_agents),
             (pages.key_shortcuts, pages.hint_shortcuts),

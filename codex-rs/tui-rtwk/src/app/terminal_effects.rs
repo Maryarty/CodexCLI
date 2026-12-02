@@ -7,18 +7,39 @@
 //! hook before the focus tree: so the root has the outermost door of `EditingKeys` that takes it
 //! for the app, and every nearer door lets it by (`press::yielding`).
 
-use std::cell::Cell;
 use std::rc::Rc;
 
 use rtwk::binding::{AppBinding, InputListener};
 use rtwk::editing::EditingKeys;
 use rtwk::focus::KeyPress;
+use rtwk::input::InputEvent;
+use rtwk::provider::ChangeNotifierProvider;
 use rtwk::{AnyWidget, Cx, Rebuild, State, StatefulWidget, impl_widget};
-use rtwk_core::input::InputEvent;
 
 use codex_tui_core::screens::chat::{DesktopNotice, NoticeKind};
 
 use crate::keymap::press;
+use crate::l10n::{Tables, lang};
+use crate::sheets::pets::ambient::TerminalFocus;
+
+#[derive(Clone, Copy)]
+struct NotifyTitles {
+    turn_complete: &'static str,
+    command_approval: &'static str,
+    edit_approval: &'static str,
+    elicitation: &'static str,
+    question: &'static str,
+}
+
+const EN: NotifyTitles = NotifyTitles {
+    turn_complete: "Agent turn complete",
+    command_approval: "Approval requested",
+    edit_approval: "Codex wants to edit files",
+    elicitation: "Approval requested by a tool",
+    question: "Input requested",
+};
+
+static TABLES: Tables<NotifyTitles> = Tables::english(&EN);
 
 #[derive(Clone)]
 pub(super) struct TerminalEffects {
@@ -44,7 +65,8 @@ fn same_notice(left: &Option<Rc<DesktopNotice>>, right: &Option<Rc<DesktopNotice
 }
 
 pub(super) struct TerminalEffectsState {
-    focused: Rc<Cell<bool>>,
+    focused: Rc<TerminalFocus>,
+    titles: &'static NotifyTitles,
 }
 
 impl StatefulWidget for TerminalEffects {
@@ -52,7 +74,8 @@ impl StatefulWidget for TerminalEffects {
 
     fn create_state(&self) -> Self::State {
         TerminalEffectsState {
-            focused: Rc::new(Cell::new(true)),
+            focused: Rc::new(TerminalFocus::new(true)),
+            titles: &EN,
         }
     }
 }
@@ -61,27 +84,35 @@ impl State for TerminalEffectsState {
     type Widget = TerminalEffects;
     type Msg = ();
 
+    fn did_change_dependencies(&mut self, _: &TerminalEffects, cx: &mut Cx<'_, Self>) {
+        self.titles = TABLES.pick(lang(cx));
+    }
+
     fn did_update_widget(
         &mut self,
         old: &TerminalEffects,
         w: &TerminalEffects,
         cx: &mut Cx<'_, Self>,
     ) {
-        if same_notice(&old.notice, &w.notice) || self.focused.get() && !w.always {
+        if same_notice(&old.notice, &w.notice) || self.focused.is_focused() && !w.always {
             return;
         }
         if let Some(notice) = &w.notice
             && let Some(binding) = AppBinding::maybe_of(cx)
         {
             let title = match notice.kind {
-                NoticeKind::TurnComplete => "Agent turn complete",
-                NoticeKind::CommandApproval => "Approval requested",
-                NoticeKind::EditApproval => "Codex wants to edit files",
-                NoticeKind::Elicitation => "Approval requested by a tool",
-                NoticeKind::Question => "Input requested",
+                NoticeKind::TurnComplete => self.titles.turn_complete,
+                NoticeKind::CommandApproval => self.titles.command_approval,
+                NoticeKind::EditApproval => self.titles.edit_approval,
+                NoticeKind::Elicitation => self.titles.elicitation,
+                NoticeKind::Question => self.titles.question,
             };
             binding.notify(title, notice.preview.as_deref().unwrap_or(""));
         }
+    }
+
+    fn dispose(&mut self) {
+        self.focused.dispose();
     }
 
     fn update(&mut self, (): (), _w: &TerminalEffects, _cx: &mut Cx<'_, Self>) -> Rebuild {
@@ -89,15 +120,19 @@ impl State for TerminalEffectsState {
     }
 
     fn build(&self, w: &TerminalEffects, cx: &mut Cx<'_, Self>) -> AnyWidget {
-        let focused = self.focused.clone();
-        let listener = InputListener::new(w.child.clone(), move |event| {
-            if let InputEvent::Focus(value) = event {
-                focused.set(*value);
-            }
-            false
-        });
+        let provided = ChangeNotifierProvider::value(self.focused.clone()).child(w.child.clone());
+        let listener = InputListener::new(provided, focus_listener(self.focused.clone()));
         let binding = AppBinding::maybe_of(cx);
         EditingKeys::new(move |_, key, _| suspends(binding.as_ref(), key), listener).into()
+    }
+}
+
+fn focus_listener(focused: Rc<TerminalFocus>) -> impl Fn(&InputEvent<'_>) -> bool + 'static {
+    move |event| {
+        if let InputEvent::Focus(value) = event {
+            focused.set_focused(*value);
+        }
+        false
     }
 }
 

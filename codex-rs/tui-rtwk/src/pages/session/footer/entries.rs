@@ -6,7 +6,7 @@
 
 use std::rc::Rc;
 
-use rtwk::provider::read;
+use rtwk::provider::select;
 use rtwk::{AnyWidget, Cx, StatelessWidget, impl_widget};
 
 use codex_tui_core::threads::ThreadModel;
@@ -38,7 +38,7 @@ impl_widget!(stateless eq Overlay);
 
 impl StatelessWidget for Overlay {
     fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
-        let running = read::<ThreadModel, _>(cx).is_running();
+        let running = select::<ThreadModel, bool, _>(cx, |thread| thread.is_running());
         let panel = Panel {
             running,
             esc_primed: self.esc_primed,

@@ -7,12 +7,10 @@
 //! the model as `select::Intent::PlanAnswer` (`plan_mode::Answer`), and the model decides what
 //! switching modes and sending the implement message mean.
 
-use std::rc::Rc;
-
-use rtwk::Cx;
-use rtwk::focus::KeyEventResult;
+use rtwk::focus::KeyHandler;
 use rtwk::navigation::Route;
 use rtwk::provider::read;
+use rtwk::{Cx, Handler};
 
 use crate::widgets::picker::list::{Columns, Item, List};
 use codex_tui_core::screens::chat::plan_mode::{Answer, Used};
@@ -52,7 +50,11 @@ pub fn menu(s: &Strings, used: Option<Used>) -> List {
 /// The page's answer to a new prompt (`directives::Edge::Plan`, each number once, in the thread
 /// that raised it): opens the sheet, unless another sheet is open (`no_modal_or_popup_active`:
 /// the question is skipped, not kept waiting).
-pub fn ask<S>(cx: &mut Cx<'_, S>, copy_selection: impl Fn() -> bool + 'static) {
+pub fn ask<S>(
+    cx: &mut Cx<'_, S>,
+    has_selection: impl Fn() -> bool + 'static,
+    on_copy: Handler<()>,
+) {
     // another sheet over the page (the route is not on top) is the oracle's other popup
     if !Route::is_current_of(cx) {
         return;
@@ -61,16 +63,14 @@ pub fn ask<S>(cx: &mut Cx<'_, S>, copy_selection: impl Fn() -> bool + 'static) {
     let status = &thread.screen_slots().status;
     let used = codex_tui_core::screens::chat::plan_mode::used(status.context, status.tokens);
     let list = menu(strings::of(cx), used);
+    let on_key = KeyHandler::filter_map(
+        move |key| (meaning(&[(COPY_KEYS, ())], &key).is_some() && has_selection()).then_some(()),
+        on_copy,
+    );
     drop(crate::sheets::select::pick_plan(
         cx,
         thread.id().clone(),
         list,
-        Rc::new(move |_, key| {
-            if meaning(&[(COPY_KEYS, ())], &key).is_some() && copy_selection() {
-                KeyEventResult::Handled
-            } else {
-                KeyEventResult::Ignored
-            }
-        }),
+        on_key,
     ));
 }

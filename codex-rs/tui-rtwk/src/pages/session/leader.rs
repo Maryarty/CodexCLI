@@ -67,6 +67,7 @@ pub fn layer(keymap: &Keymap, workspace: bool, child: AnyWidget) -> AnyWidget {
         bindings(keymap, workspace, &prefixes)
     };
     let shortcuts = Shortcuts::new(bindings, child)
+        .include_repeats(false)
         .hints(hints)
         .sequence_timeout(None)
         .unmatched(UnmatchedKeys::Replay)

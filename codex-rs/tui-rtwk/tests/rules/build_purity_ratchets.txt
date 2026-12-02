@@ -19,8 +19,6 @@
 # are gone: the keymap is told by `did_change_dependencies`, the control's chord by the leaf
 # `ControlChord`, the sparkle's verdict by `SparkleState::judge`.
 
-# handler: the focus event of the terminal
-ratchet build_purity src/app/terminal_effects.rs 1
 # layout: the page and the scroll extent of the disclosure, set in its LayoutBuilder; handler: the paste
 ratchet build_purity src/features/feedback/note.rs 3
 # handler: the scroll notification of the setup list

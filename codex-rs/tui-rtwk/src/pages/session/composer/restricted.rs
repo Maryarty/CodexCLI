@@ -11,8 +11,8 @@
 use rtwk::AnyWidget;
 use rtwk::Cx;
 use rtwk::StatelessWidget;
-use rtwk::editing::EditingKeys;
-use rtwk::editing::TextEditingController;
+use rtwk::editing::{EditingKeys, KeyCx, TextEditingController};
+use rtwk::focus::KeyPress;
 use rtwk::impl_widget;
 
 use codex_tui_core::commands::CommandItem;
@@ -27,8 +27,7 @@ use codex_tui_core::screens::composer::restricted::Restricted;
 
 use crate::keymap::keymap;
 use crate::keymap::press::yielding;
-use crate::keymap::pressed;
-use crate::keymap::unmodified;
+use crate::keymap::{pressed, pressed_fixed, unmodified};
 use crate::pages::session::intents::PickIntent;
 
 use super::controllers::ComposerControllers;
@@ -58,7 +57,7 @@ impl StatelessWidget for RestrictedKeys {
         let layer = EditingKeys::new(
             yielding(move |text: &TextEditingController, key, kcx| {
                 // a lost connection leaves Ctrl+C to interrupt or quit
-                if mode == Restricted::Disconnected && pressed(&km, INTERRUPT_OR_QUIT, key) {
+                if mode == Restricted::Disconnected && pressed_fixed(INTERRUPT_OR_QUIT, key) {
                     return false;
                 }
                 // revalidate any open slash/argument popup against the active restricted mode
@@ -73,91 +72,24 @@ impl StatelessWidget for RestrictedKeys {
                 }
                 let sends = pressed(&km, COMPOSER_SUBMIT, key);
                 let queues = pressed(&km, COMPOSER_QUEUE, key);
-                let plain = unmodified(key) && (pressed(&km, ENTER, key) || pressed(&km, TAB, key));
-                let vim_insert = c.vim.enabled() && c.vim.mode() == VimMode::Insert;
+                let tab = unmodified(key) && pressed_fixed(TAB, key);
+                let plain = tab || (unmodified(key) && pressed_fixed(ENTER, key));
+                let repeat = focus.key_repeat().is_repeat();
 
-                // Unavailable thread: delegate popup navigation/dismissal to the mounted
-                // `PopupKeys` layer above while enforcing recovery-command filtering and Vim
-                // Insert Esc semantics (`reconnect.rs:150-224`).
-                if mode == Restricted::UnavailableThread && !expanded && c.slash.is_open() {
-                    if !sends && key_of(key) == Some(PopupKey::Dismiss) && vim_insert {
-                        let was_argument = c.slash.is_argument();
-                        c.slash.dismiss();
-                        if was_argument {
-                            c.slash.dismiss_command_token();
-                        }
-                        return false;
-                    }
-                    if c.slash.is_argument() && !sends {
-                        if matches!(
-                            key_of(key),
-                            Some(
-                                PopupKey::Previous
-                                    | PopupKey::Next
-                                    | PopupKey::Complete
-                                    | PopupKey::Dismiss
-                            )
-                        ) {
-                            return false;
-                        }
-                    } else if c.slash.is_command() {
-                        let tab = unmodified(key) && pressed(&km, TAB, key);
-                        if (sends || tab)
-                            && let Some(selected) = c.slash.selected()
-                        {
-                            let draft = text.text();
-                            let allowed = matches!(
-                                selected,
-                                CommandItem::Builtin(command)
-                                    if allows_recovery_command(command, &draft)
-                            );
-                            if !allowed {
-                                return true;
-                            }
-                            if sends {
-                                if submits
-                                    && !focus.key_repeat().is_repeat()
-                                    && let Slash::Run(line) = c.slash.accept(None)
-                                {
-                                    kcx.invoke(PickIntent(line));
-                                }
-                                return true;
-                            }
-                            if let Slash::Run(line) = c.slash.complete()
-                                && submits
-                            {
-                                kcx.invoke(PickIntent(line));
-                            }
-                            return true;
-                        }
-                        if !sends && key_of(key) == Some(PopupKey::SlashComplete) {
-                            // In `UnavailableThread`, `/` is never slash-popup completion
-                            // (`reconnect.rs:142-224`): close the popup so `PopupKeys` above passes
-                            // `/` on to Vim search or normal text editing (which re-syncs the popup).
-                            c.slash.close();
-                            return false;
-                        }
-                        if !sends
-                            && matches!(
-                                key_of(key),
-                                Some(PopupKey::Previous | PopupKey::Next | PopupKey::Dismiss)
-                            )
-                        {
-                            return false;
-                        }
-                    }
+                if mode == Restricted::UnavailableThread
+                    && !expanded
+                    && c.slash.is_open()
+                    && let Some(handled) =
+                        unavailable_popup(&c, text, key, kcx, sends, tab, submits, repeat)
+                {
+                    return handled;
                 }
 
                 if !(sends || queues || plain) {
                     return false;
                 }
                 // the command must be on the screen before Enter runs it
-                if sends
-                    && !expanded
-                    && mode.dispatches(&text.text())
-                    && submits
-                    && !focus.key_repeat().is_repeat()
-                {
+                if sends && !expanded && mode.dispatches(&text.text()) && submits && !repeat {
                     kcx.invoke(SubmitDraftIntent);
                 }
                 true
@@ -177,6 +109,73 @@ impl StatelessWidget for RestrictedKeys {
             layer.into()
         }
     }
+}
+
+/// Unavailable thread: delegate popup navigation/dismissal to the mounted `PopupKeys` layer above
+/// while enforcing recovery-command filtering and Vim Insert Esc semantics (`reconnect.rs:150-224`).
+#[allow(clippy::too_many_arguments)]
+fn unavailable_popup(
+    c: &ComposerControllers,
+    text: &TextEditingController,
+    key: &KeyPress,
+    kcx: KeyCx<'_>,
+    sends: bool,
+    tab: bool,
+    submits: bool,
+    repeat: bool,
+) -> Option<bool> {
+    let popup_key = key_of(key);
+    let vim_insert = c.vim.enabled() && c.vim.mode() == VimMode::Insert;
+    if !sends && popup_key == Some(PopupKey::Dismiss) && vim_insert {
+        let was_argument = c.slash.is_argument();
+        c.slash.dismiss();
+        if was_argument {
+            c.slash.dismiss_command_token();
+        }
+        return Some(false);
+    }
+    let pass_to_popup = matches!(
+        popup_key,
+        Some(PopupKey::Previous | PopupKey::Next | PopupKey::Dismiss)
+    ) || (c.slash.is_argument() && popup_key == Some(PopupKey::Complete));
+    if !sends && pass_to_popup {
+        return Some(false);
+    }
+    if !c.slash.is_command() {
+        return None;
+    }
+    if (sends || tab)
+        && let Some(selected) = c.slash.selected()
+    {
+        let draft = text.text();
+        let allowed = matches!(
+            selected,
+            CommandItem::Builtin(command) if allows_recovery_command(command, &draft)
+        );
+        if !allowed {
+            return Some(true);
+        }
+        let outcome = if sends {
+            if submits && !repeat {
+                c.slash.accept(None)
+            } else {
+                Slash::Taken
+            }
+        } else {
+            c.slash.complete()
+        };
+        if submits && let Slash::Run(line) = outcome {
+            kcx.invoke(PickIntent(line));
+        }
+        return Some(true);
+    }
+    if !sends && popup_key == Some(PopupKey::SlashComplete) {
+        // In `UnavailableThread`, `/` is never slash-popup completion (`reconnect.rs:142-224`):
+        // close the popup so `PopupKeys` above passes `/` on to Vim search or normal text editing.
+        c.slash.close();
+        return Some(false);
+    }
+    None
 }
 
 /// The state a restricted key finds the draft in: no history search, no selected remote row, no

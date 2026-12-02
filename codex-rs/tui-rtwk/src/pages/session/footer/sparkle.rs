@@ -21,7 +21,7 @@
 use std::rc::Rc;
 use std::time::Duration;
 
-use rtwk::binding::{AppBinding, InputListener, Timer};
+use rtwk::binding::{AppBinding, Timer};
 use rtwk::focus::FocusNode;
 use rtwk::foundation::{Listenable, Listening};
 use rtwk::layout::{CellPainter, CustomPaint};
@@ -29,7 +29,6 @@ use rtwk::provider::Provider;
 use rtwk::text::segmenter_of;
 use rtwk::{AnyWidget, Cx, Handler, Rebuild, State, StatefulWidget, impl_widget};
 use rtwk_core::canvas::Canvas;
-use rtwk_core::input::InputEvent;
 use rtwk_core::style::{Attrs, ColorMode};
 use rtwk_core::surface::BLANK;
 
@@ -38,6 +37,7 @@ use codex_tui_core::commands::{CommandFlags, ServiceTierCommand};
 use crate::app::theme::Rgb;
 use crate::app::theme::effort::{Colors, blend, channels, dot_style};
 use crate::pages::session::thread_ui::ThreadUi;
+use crate::sheets::pets::ambient::TerminalFocus;
 use crate::widgets::composer_sparkle::{Draft, FRAME_TICK, IDLE_FADE, IDLE_TIMEOUT, Phase};
 
 /// The glyphs of the dots (`DOTS`): one or two of the eight braille points.
@@ -182,8 +182,6 @@ pub enum Msg {
     Text,
     /// The next frame of the dots is due.
     Tick,
-    /// The terminal gained or lost window focus (`InputEvent::Focus`).
-    TerminalFocus(bool),
 }
 
 pub struct SparkleState {
@@ -270,10 +268,11 @@ impl State for SparkleState {
         self.listen(w, cx);
     }
 
-    // after `init_state` and whenever the terminal's colour changes: the dots' colour is read
-    // here, and the show is judged with it
+    // after `init_state` and whenever the terminal's colour or focus changes: read them here and
+    // judge the show with them
     fn did_change_dependencies(&mut self, w: &Sparkle, cx: &mut Cx<'_, Self>) {
         self.foreground = Colors::of(cx).fg;
+        self.terminal_focused = TerminalFocus::of(cx);
         self.judge(w, cx);
     }
 
@@ -321,12 +320,6 @@ impl State for SparkleState {
                 // the timer that brought it is spent
                 self.timer = None;
             }
-            Msg::TerminalFocus(focused) => {
-                if self.terminal_focused == focused {
-                    return Rebuild::No;
-                }
-                self.terminal_focused = focused;
-            }
         }
         self.judge(w, cx);
         Rebuild::Yes
@@ -341,15 +334,9 @@ impl State for SparkleState {
                 protected: i32::try_from(segmenter_of(cx).width(w.placeholder)).unwrap_or(i32::MAX),
             });
         }
-        let tell = cx.local_sender();
-        let inner = Provider::value(w.ui.sparkle.clone()).child(paint.child(w.child.clone()));
-        InputListener::new(inner, move |event| {
-            if let InputEvent::Focus(focused) = event {
-                tell(Msg::TerminalFocus(*focused));
-            }
-            false
-        })
-        .into()
+        Provider::value(w.ui.sparkle.clone())
+            .child(paint.child(w.child.clone()))
+            .into()
     }
 }
 

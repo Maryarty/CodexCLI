@@ -9,7 +9,7 @@
 
 use std::rc::Rc;
 
-use rtwk::focus::{Focus, FocusOnKeyEventCallback, KeyCombo, KeyEventResult};
+use rtwk::focus::{Focus, KeyBindings, KeyHandler};
 use rtwk::gestures::Listener;
 use rtwk::layout::{Align, Alignment};
 use rtwk::navigation::{Navigator, Route, RouteBehavior, RouteSettings};
@@ -51,43 +51,70 @@ const PLAN_ROUTE: &str = "/plan-implementation";
 
 struct PlanRoute {
     list: Rc<List>,
-    key: FocusOnKeyEventCallback,
+    on_key: KeyHandler,
 }
 
 impl RouteBehavior for PlanRoute {
-    fn build(&self, cx: &mut BuildCx<'_>) -> AnyWidget {
-        let key = self.key.clone();
-        let route = Route::maybe_of(cx).filter(is_plan_route);
-        let cancel = KeyCombo::parse("ctrl+c").ok();
-        let picker = Focus::new(ListSheet {
+    fn build(&self, _: &mut BuildCx<'_>) -> AnyWidget {
+        PlanSheet {
             list: self.list.clone(),
-            purpose: Purpose::PlanImplementation,
-        })
-        .can_request_focus(false)
-        .on_key_event(move |node, press| {
-            let cancel = cancel.as_ref().is_some_and(|key| key.accepts_press(&press));
-            let result = key(node, press);
-            if cancel
-                && result == KeyEventResult::Ignored
-                && let Some(route) = route.as_ref().filter(|route| route.is_current())
-                && let Some(nav) = route.navigator()
-            {
-                nav.remove_route(route);
-                return KeyEventResult::Handled;
-            }
-            result
-        });
-        BlockSemantics::new(Align::new(
-            Alignment::BOTTOM_CENTER,
-            Listener::new()
-                .behavior(HitTestBehavior::Opaque)
-                .child(picker),
-        ))
+            on_key: self.on_key.clone(),
+        }
         .into()
     }
 
     fn opaque(&self) -> bool {
         false
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct PlanSheet {
+    list: Rc<List>,
+    on_key: KeyHandler,
+}
+
+struct PlanSheetState;
+
+impl StatefulWidget for PlanSheet {
+    type State = PlanSheetState;
+
+    fn create_state(&self) -> PlanSheetState {
+        PlanSheetState
+    }
+}
+
+impl_widget!(stateful eq PlanSheet);
+
+impl State for PlanSheetState {
+    type Widget = PlanSheet;
+    type Msg = ();
+
+    fn update(&mut self, (): (), _: &PlanSheet, cx: &mut Cx<'_, Self>) -> Rebuild {
+        if let Some(route) = Route::maybe_of(cx).filter(is_plan_route)
+            && route.is_current()
+            && let Some(nav) = route.navigator()
+        {
+            nav.remove_route(&route);
+        }
+        Rebuild::No
+    }
+
+    fn build(&self, w: &PlanSheet, cx: &mut Cx<'_, Self>) -> AnyWidget {
+        let picker = Focus::new(ListSheet {
+            list: w.list.clone(),
+            purpose: Purpose::PlanImplementation,
+        })
+        .can_request_focus(false)
+        .on_key(w.on_key.clone());
+        let keys = KeyBindings::new([("ctrl+c", cx.send(()))], picker).include_repeats(false);
+        BlockSemantics::new(Align::new(
+            Alignment::BOTTOM_CENTER,
+            Listener::new()
+                .behavior(HitTestBehavior::Opaque)
+                .child(keys),
+        ))
+        .into()
     }
 }
 
@@ -249,14 +276,14 @@ pub(crate) fn pick_plan<S>(
     cx: &mut Cx<'_, S>,
     thread: ThreadId,
     list: List,
-    key: FocusOnKeyEventCallback,
+    on_key: KeyHandler,
 ) -> DialogResult<()> {
     Navigator::push(
         cx,
         Route::with_settings(
             PlanRoute {
                 list: Rc::new(list),
-                key,
+                on_key,
             },
             RouteSettings::named(PLAN_ROUTE).with_arguments(thread),
         ),

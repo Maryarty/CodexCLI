@@ -10,8 +10,8 @@
 //! oracle's `Theme::default()`, a theme with no scope in it, which the oracle's own
 //! tests set. The scopes are data ([`scopes`]); no syntax-highlighting crate is linked.
 
+use rtwk::style::Color;
 use rtwk::style::color_mix::contrast_rgb;
-use rtwk_core::style::Color;
 
 mod models;
 mod scopes;

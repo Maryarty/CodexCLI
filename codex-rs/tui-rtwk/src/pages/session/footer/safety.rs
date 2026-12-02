@@ -4,7 +4,7 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use rtwk::focus::{Focus, FocusNode, FocusScope};
+use rtwk::focus::{Focus, FocusNode, FocusScope, KeyBindings, KeyCombo};
 use rtwk::foundation::{ChangeNotifier, ValueNotifier};
 use rtwk::layout::{Column, CrossAxisAlignment, EdgeInsets, MainAxisSize, Padding, SizedBox};
 use rtwk::overlay::show_dialog;
@@ -768,21 +768,36 @@ impl State for OptionsState {
         for (id, msg) in [
             (actions::LIST_MOVE_UP, KeyMsg::Move(-1)),
             (actions::LIST_MOVE_DOWN, KeyMsg::Move(1)),
-            (actions::LIST_ACCEPT, KeyMsg::Enter),
-            (actions::LIST_CANCEL, KeyMsg::Escape),
-            (fixed::ESCAPE, KeyMsg::Escape),
         ] {
             for key in crate::keymap::presses(&keys, id) {
                 focus = focus.bind(key, cx.send(msg));
             }
         }
-        for (index, digit) in ['1', '2', '3', '4', '5', '6', '7', '8', '9']
+        let mut once = Vec::new();
+        for (id, msg) in [
+            (actions::LIST_ACCEPT, KeyMsg::Enter),
+            (actions::LIST_CANCEL, KeyMsg::Escape),
+            (fixed::ESCAPE, KeyMsg::Escape),
+        ] {
+            for key in crate::keymap::presses(&keys, id) {
+                let combo = KeyCombo::of(key);
+                if !once.iter().any(|(seen, _)| *seen == combo) {
+                    once.push((combo, cx.send(msg)));
+                }
+            }
+        }
+        for (index, key) in crate::keymap::fixed_presses(fixed::PICK_NUMBERS)
             .into_iter()
             .take(actions.len())
             .enumerate()
         {
-            focus = focus.bind(digit, cx.send(KeyMsg::Pick(index)));
+            let combo = KeyCombo::of(key);
+            if !once.iter().any(|(seen, _)| *seen == combo) {
+                once.push((combo, cx.send(KeyMsg::Pick(index))));
+            }
         }
-        focus.into()
+        KeyBindings::combos(once, focus)
+            .include_repeats(false)
+            .into()
     }
 }

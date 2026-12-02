@@ -153,7 +153,7 @@ pub(super) fn escape<S: 'static>(s: &St, cx: &mut Cx<'_, S>) {
         }
         return;
     }
-    let keymap = crate::keymap::keymap(cx);
+    let keymap = read::<codex_tui_core::keymap::Keymap, _>(cx);
     let esc_is = |id| {
         crate::keymap::press_for(fixed::ESCAPE)
             .is_some_and(|esc| crate::keymap::pressed(&keymap, id, &esc))

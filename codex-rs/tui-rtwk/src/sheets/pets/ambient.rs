@@ -7,21 +7,53 @@ use codex_tui_core::features::FeatureStates;
 use codex_tui_core::ids::ThreadId;
 use codex_tui_core::screens::pets::{Ambient, Anchor, Clip, Motion};
 use rtwk::animation::TickerMode;
-use rtwk::binding::{AppBinding, InputListener, ScreenMode, Timer};
-use rtwk::foundation::ListenableBuilder;
+use rtwk::binding::{AppBinding, ScreenMode, Timer};
+use rtwk::foundation::{ChangeNotifier, ListenableBuilder, ValueNotifier};
 use rtwk::gestures::IgnorePointer;
 use rtwk::graphics::GraphicsScope;
 use rtwk::impl_widget;
 use rtwk::layout::{EdgeInsets, Offstage, Padding, Positioned, RepaintBoundary, Stack, StackFit};
 use rtwk::navigation::Route;
-use rtwk::provider::{Provider, select};
+use rtwk::provider::{AsChangeNotifier, Provider, select};
 use rtwk::{AnyWidget, Cx, Key, LayoutBuilder, Rebuild, State, StatefulWidget, StatelessWidget};
 use rtwk_core::graphics::GraphicsProtocol;
-use rtwk_core::input::InputEvent;
 use rtwk_rich::image::{Image, ImageFit};
 
 use crate::features::{PetIntent, verb};
 use crate::pages::session::thread_ui::ThreadUi;
+
+/// Whether the terminal window currently holds focus, provided from the root
+/// (`app::terminal_effects`) via `ChangeNotifierProvider`.
+pub(crate) struct TerminalFocus(ValueNotifier<bool>);
+
+impl TerminalFocus {
+    pub(crate) fn new(focused: bool) -> Self {
+        Self(ValueNotifier::new(focused))
+    }
+
+    pub(crate) fn is_focused(&self) -> bool {
+        self.0.value()
+    }
+
+    pub(crate) fn set_focused(&self, focused: bool) {
+        self.0.set_value(focused);
+    }
+
+    pub(crate) fn dispose(&self) {
+        self.0.dispose();
+    }
+
+    /// Subscribes to the root `TerminalFocus` provider; defaults to `true` when mounted standalone.
+    pub(crate) fn of<S>(cx: &mut Cx<'_, S>) -> bool {
+        Provider::<Self>::maybe_of(cx, true).is_none_or(|focus| focus.is_focused())
+    }
+}
+
+impl AsChangeNotifier for TerminalFocus {
+    fn change_notifier(&self) -> &ChangeNotifier {
+        self.0.notifier()
+    }
+}
 
 const ROWS: i32 = 5;
 const BOTTOM_GAP: i32 = 1;
@@ -55,7 +87,6 @@ struct Cover {
 }
 
 struct CoverState {
-    focused: bool,
     requested: bool,
 }
 
@@ -63,10 +94,7 @@ impl StatefulWidget for Cover {
     type State = CoverState;
 
     fn create_state(&self) -> CoverState {
-        CoverState {
-            focused: true,
-            requested: false,
-        }
+        CoverState { requested: false }
     }
 }
 
@@ -74,7 +102,7 @@ impl_widget!(stateful eq Cover);
 
 impl State for CoverState {
     type Widget = Cover;
-    type Msg = bool;
+    type Msg = ();
 
     fn did_change_dependencies(&mut self, _: &Cover, cx: &mut Cx<'_, Self>) {
         if !self.requested && supported(cx) {
@@ -83,12 +111,8 @@ impl State for CoverState {
         }
     }
 
-    fn update(&mut self, focused: bool, _: &Cover, _: &mut Cx<'_, Self>) -> Rebuild {
-        if std::mem::replace(&mut self.focused, focused) == focused {
-            Rebuild::No
-        } else {
-            Rebuild::Yes
-        }
+    fn update(&mut self, (): (), _: &Cover, _: &mut Cx<'_, Self>) -> Rebuild {
+        Rebuild::No
     }
 
     fn build(&self, widget: &Cover, cx: &mut Cx<'_, Self>) -> AnyWidget {
@@ -99,10 +123,10 @@ impl State for CoverState {
             select::<FeatureStates, _, _>(cx, |features| features.pets.ambient().cloned());
         let inline =
             AppBinding::maybe_of(cx).is_some_and(|binding| binding.mode() == ScreenMode::Inline);
-        let visible = self.focused && Route::is_current_of(cx) && TickerMode::of(cx);
+        let visible = TerminalFocus::of(cx) && Route::is_current_of(cx) && TickerMode::of(cx);
         let Cover { pet, child } = widget.clone();
         let mentions = pet.ui.composer.mentions.clone();
-        let layout = LayoutBuilder::new(move |_, room| {
+        LayoutBuilder::new(move |_, room| {
             let cols = ambient.as_deref().map_or(0, columns);
             let reserve = if cols == 0 {
                 0
@@ -142,13 +166,6 @@ impl State for CoverState {
                 });
             }
             stack.into()
-        });
-        let tell = cx.local_sender();
-        InputListener::new(layout, move |event| {
-            if let InputEvent::Focus(focused) = event {
-                tell(*focused);
-            }
-            false
         })
         .into()
     }

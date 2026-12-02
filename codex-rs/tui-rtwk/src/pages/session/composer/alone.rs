@@ -16,7 +16,7 @@ use rtwk::editing::TakeKey;
 use rtwk::focus::{Actions, AnyIntent, CallbackAction, Intent, Shortcuts};
 use rtwk::foundation::{ListenableBuilder, Listening, ValueNotifier};
 use rtwk::layout::{Column, CrossAxisAlignment, MainAxisSize};
-use rtwk::provider::read;
+use rtwk::provider::{read, select};
 use rtwk::style::Span;
 use rtwk::{AnyWidget, Cx, Rebuild, State, StatefulWidget, impl_widget};
 
@@ -311,9 +311,9 @@ impl State for AloneState {
 
     fn build(&self, w: &Alone, cx: &mut Cx<'_, Self>) -> AnyWidget {
         let tokens = theme::Tokens::of(cx);
-        let thread = read::<ThreadModel, _>(cx);
-        let running = thread.is_running();
-        let thread_id = thread.id().clone();
+        let (running, thread_id) = select::<ThreadModel, _, _>(cx, |thread| {
+            (thread.is_running(), thread.id().clone())
+        });
         let on_esc = CallbackAction::new(cx.map(|_: AloneEsc| Msg::Esc));
         let on_shortcuts = CallbackAction::new(cx.map(|_: ShortcutsIntent| Msg::Shortcuts));
         let submit = cx.send(Msg::Submitted);

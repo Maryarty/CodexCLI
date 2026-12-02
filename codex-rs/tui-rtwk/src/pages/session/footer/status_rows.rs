@@ -10,16 +10,18 @@
 //! `LayoutBuilder` reads what the footer took from what the `Column` has left. This widget
 //! cuts nothing, `Text` wraps and puts the ellipsis on the last row.
 
+use std::rc::Rc;
+
 use rtwk::binding::{AppBinding, ScreenMode};
 use rtwk::editing::{TextEditingController, TextRows};
-use rtwk::foundation::ListenableBuilder;
+use rtwk::foundation::{ListenableBuilder, ValueNotifier};
 use rtwk::layout::{
     Column, CrossAxisAlignment, EdgeInsets, Flexible, MainAxisSize, Padding, SizedBox,
 };
 use rtwk::provider::Provider;
 use rtwk::style::Span;
 use rtwk::text::{TextWrap, segmenter_of};
-use rtwk::{AnyWidget, Cx, LayoutBuilder, StatelessWidget, impl_widget};
+use rtwk::{AnyWidget, Cx, LayoutBuilder, Rebuild, State, StatefulWidget, impl_widget};
 use rtwk_core::style::PenId;
 use rtwk_render::objects::text::TextPainter;
 
@@ -42,7 +44,21 @@ pub struct StatusRows {
     pub footer: Option<AnyWidget>,
 }
 
-impl_widget!(stateless eq StatusRows);
+impl_widget!(stateful eq StatusRows);
+
+pub struct StatusRowsState {
+    text_rows: Rc<ValueNotifier<TextRows>>,
+}
+
+impl StatefulWidget for StatusRows {
+    type State = StatusRowsState;
+
+    fn create_state(&self) -> StatusRowsState {
+        StatusRowsState {
+            text_rows: Rc::new(ValueNotifier::new(TextRows::new())),
+        }
+    }
+}
 
 /// The rows the host leaves the footer: `max` is one while the pane is short, or the line would
 /// have none; `min` is one when the status line fits below the cap so typing does not shift the
@@ -89,29 +105,56 @@ impl Budget {
     }
 }
 
-impl StatelessWidget for StatusRows {
-    fn build(&self, cx: &mut Cx<'_>) -> AnyWidget {
+fn measure_input_rows(
+    cx: &mut Cx<'_>,
+    rows: &ValueNotifier<TextRows>,
+    composer: &TextEditingController,
+    width: i32,
+    most: usize,
+) -> i32 {
+    let seg = segmenter_of(cx);
+    let mut count = 1;
+    rows.update(|text_rows| {
+        text_rows.update(&composer.buffer(), width, seg, false);
+        count = text_rows.count(most).max(1);
+    });
+    i32::try_from(count).unwrap_or(1)
+}
+
+impl State for StatusRowsState {
+    type Widget = StatusRows;
+    type Msg = ();
+
+    fn dispose(&mut self) {
+        self.text_rows.dispose();
+    }
+
+    fn update(&mut self, (): (), _: &StatusRows, _: &mut Cx<'_, Self>) -> Rebuild {
+        Rebuild::No
+    }
+
+    fn build(&self, w: &StatusRows, cx: &mut Cx<'_, Self>) -> AnyWidget {
         let play = effort::play_of(cx);
         let inline =
             AppBinding::maybe_of(cx).is_some_and(|binding| binding.mode() == ScreenMode::Inline);
-        let footer = self.footer.clone();
-        let spans = self.spans.clone();
-        let composer = self.composer.clone();
+        let footer = w.footer.clone();
+        let spans = w.spans.clone();
+        let composer = w.composer.clone();
         let draft = composer.clone();
+        let text_rows = self.text_rows.clone();
         ListenableBuilder::new(draft.listenable(), move |_, _| {
             let play = play.clone();
             let footer = footer.clone();
             let spans = spans.clone();
             let composer = composer.clone();
+            let text_rows = text_rows.clone();
             LayoutBuilder::new(move |cx, constraints| {
-                let seg = segmenter_of(cx);
                 let frame = constraints.max_height;
                 let width = constraints.max_width.saturating_sub(DRAFT_COLS).max(1);
                 let room = (frame.saturating_mul(2) / 3).max(8).min(frame);
                 let most = usize::try_from(room.max(1)).unwrap_or(1);
-                let mut text_rows = TextRows::new();
-                text_rows.update(&composer.buffer(), width, seg, false);
-                let input = i32::try_from(text_rows.count(most).max(1)).unwrap_or(1);
+                let input = measure_input_rows(cx, &text_rows, &composer, width, most);
+                let seg = segmenter_of(cx);
                 let rows = budget(frame, input, !spans.is_empty(), inline);
                 let mut layout = Column::new()
                     .main_axis_size(MainAxisSize::Min)

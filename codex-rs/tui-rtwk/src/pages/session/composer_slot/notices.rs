@@ -201,11 +201,16 @@ impl State for ReadOnlyNoticeState {
 
 /// The provider's lock of the thread in the composer's place (`footer` false) or as its footer.
 pub(super) fn lock_notice(cx: &mut Cx<'_>, ui: &Rc<ThreadUi>, footer: bool) -> AnyWidget {
-    let thread = read::<ThreadModel, _>(cx);
-    let Some(lock) = lock_of(&thread) else {
+    let (lock, id, can_continue) = select::<ThreadModel, _, _>(cx, |thread| {
+        (
+            lock_of(thread),
+            thread.id().clone(),
+            thread.screen_slots().chat.path.is_some(),
+        )
+    });
+    let Some(lock) = lock else {
         return SizedBox::shrink().into();
     };
-    let id = thread.id().clone();
     let (owner, names, address) = select::<
         ScreenStates,
         (BackendId, Vec<ModelProviderName>, Option<String>),
@@ -226,7 +231,7 @@ pub(super) fn lock_notice(cx: &mut Cx<'_>, ui: &Rc<ThreadUi>, footer: bool) -> A
     ProviderLock {
         ui: ui.clone(),
         lock,
-        can_continue: thread.screen_slots().chat.path.is_some(),
+        can_continue,
         location: address.filter(|_| owner == BackendId::default()),
         names,
         footer,

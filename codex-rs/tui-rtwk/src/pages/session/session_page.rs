@@ -11,9 +11,8 @@
 use std::rc::Rc;
 
 use rtwk::binding::{AppBinding, ScreenMode};
-use rtwk::foundation::{ChangeNotifier, Listening};
 use rtwk::layout::{Stack, StackFit};
-use rtwk::provider::{ChangeNotifierProvider, Provider, read};
+use rtwk::provider::{ChangeNotifierProvider, Provider, select};
 use rtwk::{AnyWidget, Cx, Handler, Key, Rebuild, State, StatefulWidget, impl_widget};
 
 use codex_tui_core::app::SessionSlice;
@@ -67,10 +66,6 @@ pub struct SessionPageScope {
     pub(super) overlay: OverlayController,
     pub(super) ui: Rc<ThreadUi>,
     edges: Option<Handler<Edge>>,
-    /// One-shot bridge for `live::plan_mode::ask`'s copy callback (`pick_plan` / `PlanRoute` in
-    /// `sheets/select/generic.rs` is outside `sp-l-page`'s area and takes a plain `FocusOnKeyEventCallback`).
-    plan_copy: Rc<ChangeNotifier>,
-    plan_copy_listening: Option<Listening>,
 }
 
 pub(super) type St = SessionPageScope;
@@ -84,8 +79,6 @@ impl StatefulWidget for SessionPage {
             overlay: OverlayController::default(),
             ui: self.ui.clone(),
             edges: None,
-            plan_copy: Rc::new(ChangeNotifier::new()),
-            plan_copy_listening: None,
         }
     }
 }
@@ -95,7 +88,6 @@ impl State for SessionPageScope {
     type Msg = ();
 
     fn init_state(&mut self, _: &SessionPage, cx: &mut Cx<'_, Self>) {
-        self.plan_copy_listening = Some(Listening::new(cx, self.plan_copy.clone(), ()));
         self.edges = Some(cx.callback_with(|s: &mut St, edge: Edge, cx| {
             match edge {
                 Edge::Due(due) => act::due(s, cx, &due),
@@ -122,19 +114,11 @@ impl State for SessionPageScope {
         }
     }
 
-    fn update(&mut self, (): (), _: &SessionPage, cx: &mut Cx<'_, Self>) -> Rebuild {
-        if let Some(listening) = &self.plan_copy_listening {
-            listening.handled();
-        }
-        act::selection(&self.ui.reader, cx, Held::Copy);
+    fn update(&mut self, (): (), _: &SessionPage, _: &mut Cx<'_, Self>) -> Rebuild {
         Rebuild::No
     }
 
     fn dispose(&mut self) {
-        if let Some(listening) = self.plan_copy_listening.take() {
-            listening.cancel();
-        }
-        self.plan_copy.dispose();
         self.banner.dispose();
         // the page leaves: the reader's mode with it
         self.ui.modes.close();
@@ -156,7 +140,7 @@ impl State for SessionPageScope {
         };
         let inline = AppBinding::maybe_of(cx).is_some_and(|b| b.mode() == ScreenMode::Inline);
         let inline_draft =
-            inline && super::transcript_header::startup_draft(&read::<SessionSlice, _>(cx));
+            inline && select::<SessionSlice, bool, _>(cx, super::transcript_header::startup_draft);
         let transcript = transcript(ui, &self.ui.reader, &self.overlay, inline_draft);
         let page = bottom_pane::page(transcript, pane, inline_draft, ui, w.presentation);
         let page: AnyWidget = super::leader::layer(&keymap, workspace, page.into());
@@ -194,14 +178,11 @@ impl State for SessionPageScope {
 impl SessionPageScope {
     /// The prompt "Implement this plan?": a selection the reader holds is copied by its keys.
     fn plan_prompt(&self, cx: &mut Cx<'_, Self>) {
-        let copy = self.plan_copy.clone();
         let area = self.ui.reader.area.clone();
-        crate::pages::session::live::plan_mode::ask(cx, move || {
-            let held = area.has_selection();
-            if held {
-                copy.notify_listeners();
-            }
-            held
+        let copy = cx.callback_with(|s: &mut St, (): (), cx| {
+            act::selection(&s.ui.reader, cx, Held::Copy);
+            Rebuild::No
         });
+        crate::pages::session::live::plan_mode::ask(cx, move || area.has_selection(), copy);
     }
 }

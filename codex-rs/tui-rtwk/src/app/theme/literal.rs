@@ -2,8 +2,7 @@
 //! chart colours are worked out from the terminal's own (`palette.rs` of the usage page) and
 //! only the theme directory builds a colour or a foreground style from values.
 
-use rtwk::style::Style;
-use rtwk_core::style::{Attrs, Color};
+use rtwk::style::{Attrs, Color, Style};
 
 use super::Rgb;
 
